@@ -38,7 +38,7 @@ internal sealed class BepuHarness : IDisposable
 
     public MemoryLogSink Log { get; } = new();
 
-    /// <summary>Gets the values of the keys of nPhysics, by key.</summary>
+    /// <summary>Gets the values of the keys of nPhysics and of the backend, by key.</summary>
     public Dictionary<string, string> Settings { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Gets or sets the area of the active ticket that the harness places around the origin once the session starts, so that the bodies there are simulated; <see langword="null"/> for none.</summary>
@@ -175,11 +175,12 @@ internal sealed class BepuHarness : IDisposable
             return manifest;
         }
 
-        private static F.ModuleManifest BackendManifest()
+        private F.ModuleManifest BackendManifest()
         {
             var manifest = new F.ModuleManifest { Format = 1, Id = BepuModule.ModuleId, ShortName = "PhysicsBepu", Version = "1.0.0", Level = F.Level.Platform, Side = F.Side.Both, BackendOf = PhysicsModule.ModuleId };
             manifest.Dependencies.Add(new F.Dependency { Id = PhysicsModule.ModuleId, Range = "^1.0" });
             manifest.Dependencies.Add(new F.Dependency { Id = "nobara.voxel", Range = "^1.0" });
+            manifest.Settings.Add(Setting(BepuSettings.SpreadThreshold, F.SettingDeclaration.Types.Type.Int, harness.Value(BepuSettings.SpreadThreshold, "100")));
             return manifest;
         }
 
