@@ -10,6 +10,7 @@ using Nobara.Blocks;
 using Nobara.Blocks.Build;
 using Nobara.Core;
 using Nobara.Core.Mathematics;
+using Nobara.Entity;
 using Nobara.Game;
 using Nobara.Items.Build;
 using Nobara.Items;
@@ -167,6 +168,40 @@ public sealed class BatchTests : IDisposable
         Assert.True(handle.IsCompleted);
         Assert.True(handle.IsCancelled);
         Assert.Equal(_harness.Owner.Blocks.Air.DefaultState, grid.GetBlock(position));
+    }
+
+    [Fact]
+    public void ABatchWritesInTheGridOfItsIdentifierWhenAnotherGridHasThatEntityIndex()
+    {
+        _harness.OwnerResources = Bundle("<Block><Name>Cube</Name><Content><Shape>shape:nobara.cube</Shape></Content></Block>");
+        using Engine engine = _harness.Start();
+        _harness.Tick(engine, 2);
+        Probe owner = _harness.Owner;
+        BlockType cube = owner.Blocks.Get("block:example.batches.cube");
+        Assert.True(owner.Context.Resolve<IEntityWorlds>().TryGet(DimensionId.Default, out EntityWorld? world));
+
+        // Entities that are not grids put the entity indices of the next grids ahead of their identifiers.
+        for (int i = 0; i < 4; i++)
+        {
+            world!.Create();
+        }
+
+        Grid first = owner.Worlds.CreateGrid(owner.Context, DimensionId.Default);
+        Grid? second = null;
+        for (int i = 0; i < 16 && second is null; i++)
+        {
+            Grid grid = owner.Worlds.CreateGrid(owner.Context, DimensionId.Default);
+            second = grid.Identifier == (ulong)first.Entity.Index ? grid : null;
+        }
+
+        Assert.NotNull(second);
+        var position = new BlockCoordinate(0, 0, 0);
+        VoxelBatchHandle handle = owner.Batches.Place(second, BlockActor.OfCommand("test"), BlockCause.Hand, [new BlockPlacement(position, cube.DefaultState)]);
+        _harness.Tick(engine);
+
+        Assert.True(handle.IsCompleted);
+        Assert.Equal(cube.DefaultState, second.GetBlock(position));
+        Assert.Equal(owner.Blocks.Air.DefaultState, first.GetBlock(position));
     }
 
     [Fact]

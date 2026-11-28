@@ -19,6 +19,9 @@ internal sealed class VoxelWorlds : IVoxelWorlds, IDisposable
     private IEntityWorlds? _entities;
     private readonly Dictionary<DimensionId, DimensionDefinition> _dimensions = [];
     private readonly Dictionary<GridHandle, Grid> _grids = [];
+
+    // The grids by the identifier of their block positions: the index of their handle, never reused.
+    private readonly Dictionary<ulong, Grid> _byIdentifier = [];
     private readonly Dictionary<string, EntityArchetype> _archetypes = new(StringComparer.Ordinal);
     private readonly HashSet<string> _countedOwners = new(StringComparer.Ordinal);
     private readonly GridSpatialIndex _spatialIndex = new();
@@ -126,8 +129,7 @@ internal sealed class VoxelWorlds : IVoxelWorlds, IDisposable
 
     internal bool TryResolve(ulong identifier, out Grid? grid)
     {
-        grid = _grids.Values.FirstOrDefault(candidate => candidate.Identifier == identifier || (ulong)candidate.Entity.Index == identifier);
-        return grid is not null;
+        return _byIdentifier.TryGetValue(identifier, out grid);
     }
 
     internal Grid? ResolveOrNull(ulong identifier) => TryResolve(identifier, out Grid? grid) ? grid : null;
@@ -150,6 +152,7 @@ internal sealed class VoxelWorlds : IVoxelWorlds, IDisposable
         Func<ChunkCoordinate, JobData> chunkDataFactory = _ => _chunkAccess;
         var grid = new Grid(owner, world, entity, handle, _entities!.WorldTransform, options, chunkDataFactory, _spatialIndex);
         _grids.Add(handle, grid);
+        _byIdentifier.Add(grid.Identifier, grid);
         _gridView.Add(grid);
         _spatialIndex.Insert(grid);
         _loader?.OnGridCreated(grid);
@@ -296,6 +299,7 @@ internal sealed class VoxelWorlds : IVoxelWorlds, IDisposable
         _loader?.OnGridDestroying(grid);
         _spatialIndex.Remove(grid);
         _grids.Remove(grid.Handle);
+        _byIdentifier.Remove(grid.Identifier);
         _gridView.Remove(grid);
         if (!grid.Entity.IsNull && _entities!.TryGet(grid.Dimension, out EntityWorld? world)) world.Destroy(grid.Entity);
         grid.Dispose();
