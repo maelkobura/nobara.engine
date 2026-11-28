@@ -64,6 +64,7 @@ internal sealed class VoxelHarness : IDisposable
         ownerManifest.Dependencies.Add(new F.Dependency { Id = "nobara.blocks", Range = "^1.0" });
         ownerManifest.Dependencies.Add(new F.Dependency { Id = "nobara.context", Range = "^1.0" });
         ownerManifest.Dependencies.Add(new F.Dependency { Id = "nobara.game", Range = "^1.0" });
+        ownerManifest.Dependencies.Add(new F.Dependency { Id = "nobara.entity", Range = "^1.0" });
         ownerManifest.States.Add(new F.StateDeclaration { Id = PlayStateId });
         distribution.Modules.Add(new F.DistributionModule { Id = OwnerId, Version = "1.0.0", Hash = ByteString.CopyFrom(new byte[32]) });
 
