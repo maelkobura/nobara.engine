@@ -31,12 +31,17 @@
     them), compile them with the plugins of nAudio, nItems, and nBlocks, then
     run the real modules from nGame to nVoxel and nAudio, with
     nVoxel.Sound, on a client with a backend of nAudio that plays nothing and
-    records what it is asked.
+    records what it is asked. Some tests add nPhysics, its BEPUphysics
+    backend, and Motion, for the sounds of characters and grids.
   -->
   <ItemGroup>
     <ProjectReference Include="..\Nobara.Voxel.Sound\Nobara.Voxel.Sound.csproj" />
     <ProjectReference Include="..\Nobara.Voxel\Nobara.Voxel.csproj" />
     <ProjectReference Include="..\..\nAudio\Nobara.Audio\Nobara.Audio.csproj" />
+    <ProjectReference Include="..\..\nEntity\Nobara.Entity\Nobara.Entity.csproj" />
+    <ProjectReference Include="..\..\nPhysics\Nobara.Physics\Nobara.Physics.csproj" />
+    <ProjectReference Include="..\..\nPhysics\Nobara.Physics.Bepu\Nobara.Physics.Bepu.csproj" />
+    <ProjectReference Include="..\..\Motion\Nobara.Motion\Nobara.Motion.csproj" />
     <ProjectReference Include="..\..\nAudio\Nobara.Audio.Build\Nobara.Audio.Build.csproj" />
     <ProjectReference Include="..\..\nItems\Nobara.Items.Build\Nobara.Items.Build.csproj" />
     <ProjectReference Include="..\..\nBlocks\Nobara.Blocks.Build\Nobara.Blocks.Build.csproj" />

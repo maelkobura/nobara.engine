@@ -12,10 +12,11 @@ using Nobara.Game;
 namespace Nobara.Voxel.Sound;
 
 /// <summary>
-/// Turns the blocks of a batch that were placed or broken into the few sounds
-/// that are worth playing: one per sound event and per zone of
-/// <see cref="ZoneSize"/> blocks, at most <see cref="MaxSoundsPerTick"/> in a
-/// tick, each at the middle of the blocks of its zone.
+/// Turns the blocks that sound together, those of a batch that were placed or
+/// broken or those that grids hit in a step, into the few sounds that are
+/// worth playing: one per sound event and per zone of <see cref="ZoneSize"/>
+/// blocks, at most <see cref="MaxSoundsPerTick"/> in a tick for each player,
+/// each at the middle of the blocks of its zone.
 /// </summary>
 internal sealed class BlockSoundPlayer
 {
@@ -39,6 +40,7 @@ internal sealed class BlockSoundPlayer
     private readonly Func<Grid, GridAnchor> _createAnchor = static grid => new GridAnchor(grid);
     private ulong _budgetTick = ulong.MaxValue;
     private int _started;
+    private int _zoneCount;
 
     public BlockSoundPlayer(IAudioSystem audio, IVoxelWorlds worlds, IMultiBlockRegistry multiBlocks, IGameTime time)
     {
@@ -55,29 +57,7 @@ internal sealed class BlockSoundPlayer
     [HotPath]
     public void Play(BlockBatchView batch, SoundEvent?[] sounds, bool oldState)
     {
-        int zones = Group(batch, sounds, oldState);
-        for (int i = 0; i < zones; i++)
-        {
-            Start(in _zones[i]);
-            _zones[i] = default;
-        }
-
-        _started += zones;
-    }
-
-    // Groups the blocks of the batch by sound and zone; the only pass that grows with the batch.
-    [HotPath]
-    private int Group(BlockBatchView batch, SoundEvent?[] sounds, bool oldState)
-    {
-        ulong tick = _time.Tick;
-        if (tick != _budgetTick)
-        {
-            _budgetTick = tick;
-            _started = 0;
-        }
-
-        int zones = 0;
-        _zoneIndices.Clear();
+        Begin(_time.Tick);
         for (int i = 0; i < batch.Count; i++)
         {
             if (batch.IsRemoved(i))
@@ -100,27 +80,90 @@ internal sealed class BlockSoundPlayer
             }
 
             BlockPosition position = change.Position;
-            var key = new ZoneKey(position.Grid, sound.Index, position.X >> ZoneShift, position.Y >> ZoneShift, position.Z >> ZoneShift);
-            if (!_zoneIndices.TryGetValue(key, out int index))
-            {
-                if (_started + zones == MaxSoundsPerTick)
-                {
-                    continue;
-                }
-
-                index = zones++;
-                _zoneIndices.Add(key, index);
-                _zones[index] = new Zone { Grid = position.Grid, Sound = sound };
-            }
-
-            ref Zone zone = ref _zones[index];
-            zone.X += position.X;
-            zone.Y += position.Y;
-            zone.Z += position.Z;
-            zone.Count++;
+            Add(position.Grid, sound, position.X, position.Y, position.Z, 1f);
         }
 
-        return zones;
+        Flush();
+    }
+
+    /// <summary>Starts a group of sounds: the zones of the previous group are forgotten, and the budget starts again on a new tick.</summary>
+    /// <param name="tick">The number of the tick.</param>
+    [HotPath]
+    public void Begin(ulong tick)
+    {
+        if (tick != _budgetTick)
+        {
+            _budgetTick = tick;
+            _started = 0;
+        }
+
+        _zoneIndices.Clear();
+        _zoneCount = 0;
+    }
+
+    /// <summary>Adds the sound of a block to the group: it joins the zone of its sound around it, or opens one while the budget of the tick allows.</summary>
+    /// <param name="grid">The identifier of the grid of the block.</param>
+    /// <param name="sound">The sound.</param>
+    /// <param name="x">The block, in the coordinates of its grid, on X.</param>
+    /// <param name="y">On Y.</param>
+    /// <param name="z">On Z.</param>
+    /// <param name="volume">The volume of the sound; a zone plays at the loudest of its blocks.</param>
+    /// <returns><see langword="false"/> when the budget of the tick is spent and the block opened no zone.</returns>
+    [HotPath]
+    public bool Add(ulong grid, SoundEvent sound, int x, int y, int z, float volume)
+    {
+        var key = new ZoneKey(grid, sound.Index, x >> ZoneShift, y >> ZoneShift, z >> ZoneShift);
+        if (!_zoneIndices.TryGetValue(key, out int index))
+        {
+            if (_started + _zoneCount == MaxSoundsPerTick)
+            {
+                return false;
+            }
+
+            index = _zoneCount++;
+            _zoneIndices.Add(key, index);
+            _zones[index] = new Zone { Grid = grid, Sound = sound };
+        }
+
+        ref Zone zone = ref _zones[index];
+        zone.X += x;
+        zone.Y += y;
+        zone.Z += z;
+        zone.Count++;
+        zone.Volume = MathF.Max(zone.Volume, volume);
+        return true;
+    }
+
+    /// <summary>Starts the sound of each zone of the group, which counts against the budget of the tick.</summary>
+    [HotPath]
+    public void Flush()
+    {
+        for (int i = 0; i < _zoneCount; i++)
+        {
+            Start(in _zones[i]);
+            _zones[i] = default;
+        }
+
+        _started += _zoneCount;
+        _zoneCount = 0;
+        _zoneIndices.Clear();
+    }
+
+    /// <summary>Plays a sound at a point of a grid: at the point of the world on the terrain, attached to the grid on any other, so that it follows it.</summary>
+    /// <param name="grid">The grid.</param>
+    /// <param name="sound">The sound.</param>
+    /// <param name="position">The point, in the world.</param>
+    /// <param name="volume">The volume.</param>
+    [HotPath]
+    public void PlayOn(Grid grid, SoundEvent sound, in WorldPosition position, float volume)
+    {
+        if (grid.IsTerrain)
+        {
+            _audio.PlayAt(sound, position, volume);
+            return;
+        }
+
+        _audio.PlayAttached(sound, AnchorOf(grid), grid.Transform.InverseTransformPoint(position), volume);
     }
 
     // The middle of the blocks of the zone, in the frame of the grid: a sound on a grid that moves follows it.
@@ -139,22 +182,30 @@ internal sealed class BlockSoundPlayer
         if (grid.IsTerrain)
         {
             // The terrain is not moved: its coordinates are those of the world, which a float cannot hold far from the origin.
-            _audio.PlayAt(zone.Sound!, WorldPosition.FromBlocks(x, y, z));
+            _audio.PlayAt(zone.Sound!, WorldPosition.FromBlocks(x, y, z), zone.Volume);
             return;
         }
 
-        var local = new Vector3((float)x, (float)y, (float)z);
-        if (!_anchors.TryGetValue(zone.Grid, out GridAnchor? anchor) || !ReferenceEquals(anchor.Grid, grid))
-        {
-            anchor = _createAnchor(grid);
-            _anchors[zone.Grid] = anchor;
-        }
-
-        _audio.PlayAttached(zone.Sound!, anchor, local);
+        _audio.PlayAttached(zone.Sound!, AnchorOf(grid), new Vector3((float)x, (float)y, (float)z), zone.Volume);
     }
 
     [HotPath]
-    private Grid? Find(ulong identifier)
+    private GridAnchor AnchorOf(Grid grid)
+    {
+        if (!_anchors.TryGetValue(grid.Identifier, out GridAnchor? anchor) || !ReferenceEquals(anchor.Grid, grid))
+        {
+            anchor = _createAnchor(grid);
+            _anchors[grid.Identifier] = anchor;
+        }
+
+        return anchor;
+    }
+
+    /// <summary>Finds a grid that is not destroyed by its identifier.</summary>
+    /// <param name="identifier">The identifier.</param>
+    /// <returns>The grid, or <see langword="null"/>.</returns>
+    [HotPath]
+    public Grid? Find(ulong identifier)
     {
         IReadOnlyList<Grid> grids = _worlds.Grids;
         for (int i = 0; i < grids.Count; i++)
@@ -180,6 +231,7 @@ internal sealed class BlockSoundPlayer
         public long Y;
         public long Z;
         public int Count;
+        public float Volume;
     }
 
     /// <summary>What a sound of a grid that is not the terrain follows: the transform of the grid, while it exists.</summary>

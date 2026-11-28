@@ -63,4 +63,77 @@
       </Variants>
     </Content>
   </Sound>
+
+  <!-- The sounds of steps, landings, and impacts: stone has the short sound, wood the long one. -->
+  <Sound>
+    <Name>StoneStep</Name>
+    <Content>
+      <Category>bus:nobara.audio.effects.blocks</Category>
+      <Spatial refDistance="2" maxDistance="128"/>
+      <Mono>true</Mono>
+      <Variants>
+        <Variant file="Sounds/step.wav"/>
+      </Variants>
+    </Content>
+  </Sound>
+
+  <Sound>
+    <Name>WoodStep</Name>
+    <Content>
+      <Category>bus:nobara.audio.effects.blocks</Category>
+      <Spatial refDistance="2" maxDistance="128"/>
+      <Mono>true</Mono>
+      <Variants>
+        <Variant file="Sounds/wind.wav"/>
+      </Variants>
+    </Content>
+  </Sound>
+
+  <Sound>
+    <Name>StoneFall</Name>
+    <Content>
+      <Category>bus:nobara.audio.effects.blocks</Category>
+      <Spatial refDistance="2" maxDistance="128"/>
+      <Mono>true</Mono>
+      <Variants>
+        <Variant file="Sounds/step.wav"/>
+      </Variants>
+    </Content>
+  </Sound>
+
+  <Sound>
+    <Name>WoodFall</Name>
+    <Content>
+      <Category>bus:nobara.audio.effects.blocks</Category>
+      <Spatial refDistance="2" maxDistance="128"/>
+      <Mono>true</Mono>
+      <Variants>
+        <Variant file="Sounds/wind.wav"/>
+      </Variants>
+    </Content>
+  </Sound>
+
+  <Sound>
+    <Name>StoneImpact</Name>
+    <Content>
+      <Category>bus:nobara.audio.effects.blocks</Category>
+      <Spatial refDistance="2" maxDistance="128"/>
+      <Mono>true</Mono>
+      <Variants>
+        <Variant file="Sounds/step.wav"/>
+      </Variants>
+    </Content>
+  </Sound>
+
+  <Sound>
+    <Name>WoodImpact</Name>
+    <Content>
+      <Category>bus:nobara.audio.effects.blocks</Category>
+      <Spatial refDistance="2" maxDistance="128"/>
+      <Mono>true</Mono>
+      <Variants>
+        <Variant file="Sounds/wind.wav"/>
+      </Variants>
+    </Content>
+  </Sound>
 </Nobara>
