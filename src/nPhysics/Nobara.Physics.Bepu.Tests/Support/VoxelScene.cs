@@ -123,6 +123,30 @@ internal sealed class VoxelScene : IDisposable
 
     public void Tick(int count = 1) => Scene.Tick(count);
 
+    /// <summary>
+    /// Ticks until <paramref name="done"/> holds, for at most 30 seconds of real time, and returns whether it held.
+    /// Chunks load and unload in jobs: wait on the clock, not on a number of ticks, and let the workers run.
+    /// </summary>
+    public bool TickUntil(Func<bool> done)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        for (int tick = 0; watch.Elapsed < TimeSpan.FromSeconds(30); tick++)
+        {
+            if (done())
+            {
+                return true;
+            }
+
+            Scene.Tick();
+            if (tick % 16 == 15)
+            {
+                Thread.Sleep(1);
+            }
+        }
+
+        return done();
+    }
+
     public BodyState State(BodyHandle body) => Physics.GetState(body);
 
     /// <summary>Gets the height of a body above y = 0, in blocks.</summary>
