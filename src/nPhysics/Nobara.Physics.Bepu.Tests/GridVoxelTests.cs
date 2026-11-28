@@ -114,10 +114,7 @@ public sealed class GridVoxelTests
         Assert.True(before > 0);
 
         AreaTicket ticket = scene.Probe.Activate(scene.At(16 + 320, 16, 16), Small);   // stone below y = 0, ten chunks away
-        for (int i = 0; i < 200 && cells.ChunkCount == before; i++)
-        {
-            scene.Tick();
-        }
+        scene.TickUntil(() => cells.ChunkCount > before);
 
         int loaded = cells.ChunkCount;
         Assert.True(loaded > before, "The chunks that entered memory were not followed.");
@@ -125,10 +122,7 @@ public sealed class GridVoxelTests
 
         scene.Probe.Tickets.Remove(ticket);
         ticket.Dispose();
-        for (int i = 0; i < 400 && cells.ChunkCount != before; i++)   // nVoxel keeps a chunk 300 ticks after its last ticket
-        {
-            scene.Tick();
-        }
+        scene.TickUntil(() => cells.ChunkCount == before);   // nVoxel keeps a chunk 300 ticks after its last ticket
 
         Assert.Equal(before, cells.ChunkCount);   // taken out before they left memory
         Assert.True(cells.Maximum.X < 320);
