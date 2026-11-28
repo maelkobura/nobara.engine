@@ -10,6 +10,8 @@ using Nobara.Game;
 using Nobara.Physics;
 using Nobara.Voxel;
 
+[assembly: ModuleEntry(typeof(Nobara.Motion.MotionModule))]
+
 namespace Nobara.Motion;
 
 /// <summary>
