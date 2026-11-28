@@ -17,6 +17,9 @@ using Nobara.Entity;
 using Nobara.Game;
 using Nobara.Items;
 using Nobara.Items.Build;
+using Nobara.Motion;
+using Nobara.Physics;
+using Nobara.Physics.Bepu;
 using Nobara.ResourceCompiler.Nof;
 using Nobara.ResourceCompiler;
 using F = Nobara.Formats;
@@ -27,7 +30,9 @@ namespace Nobara.Voxel.Sound.Tests.Support;
 /// A client engine with nVoxel, nAudio on a backend that plays nothing,
 /// nVoxel.Sound, and a test game: blocks with sounds, and two grids besides
 /// the terrain, one at the origin and one moved and turned. The listener
-/// stands at the origin.
+/// stands at the origin. With <see cref="WithPhysics"/>, nPhysics, its
+/// BEPUphysics backend, and Motion run too, on a terrain whose ground is
+/// <see cref="Floor"/>.
 /// </summary>
 internal sealed class SoundHarness : IDisposable
 {
@@ -37,8 +42,10 @@ internal sealed class SoundHarness : IDisposable
     private static readonly string[] ModuleIds =
     [
         "nobara.game", "nobara.context", "nobara.entity", "nobara.items", "nobara.blocks", "nobara.voxel",
-        AudioModule.ModuleId, "example.audio", VoxelSoundModule.ModuleId, Game,
+        AudioModule.ModuleId, "example.audio", VoxelSoundModule.ModuleId, PhysicsModule.ModuleId, BepuModule.ModuleId, MotionModule.ModuleId, Game,
     ];
+
+    private static readonly string[] PhysicsModuleIds = [PhysicsModule.ModuleId, BepuModule.ModuleId, MotionModule.ModuleId];
 
     private readonly List<string> _folders = [];
 
@@ -57,6 +64,14 @@ internal sealed class SoundHarness : IDisposable
 
     /// <summary>Gets or sets whether the distribution has nAudio and a backend; they are there by default.</summary>
     public bool WithAudio { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets whether the distribution has nPhysics, its BEPUphysics
+    /// backend, and Motion; they are not there by default. With them, nPhysics
+    /// holds the transforms of the grids, and the terrain has a ground that
+    /// <see cref="Floor"/> makes, active once <see cref="ActivateTerrain"/> ran.
+    /// </summary>
+    public bool WithPhysics { get; set; }
 
     public MemoryLogSink Log { get; } = new();
 
@@ -97,7 +112,7 @@ internal sealed class SoundHarness : IDisposable
             Loop = Loop(),
             States = new F.InitialStates { Client = PlayState },
         };
-        foreach (string id in ModuleIds.Where(id => (WithAudio || id is not (AudioModule.ModuleId or "example.audio" or VoxelSoundModule.ModuleId)) && (WithSound || id != VoxelSoundModule.ModuleId)))
+        foreach (string id in ModuleIds.Where(id => (WithAudio || id is not (AudioModule.ModuleId or "example.audio" or VoxelSoundModule.ModuleId)) && (WithSound || id != VoxelSoundModule.ModuleId) && (WithPhysics || !PhysicsModuleIds.Contains(id))))
         {
             distribution.Modules.Add(new F.DistributionModule { Id = id, Version = "1.0.0", Hash = ByteString.CopyFrom(new byte[32]) });
         }
@@ -174,6 +189,90 @@ internal sealed class SoundHarness : IDisposable
     /// <summary>Breaks blocks with a hand batch, applied at the next tick.</summary>
     public VoxelBatchHandle Break(Grid grid, params BlockCoordinate[] positions) =>
         Probe.Batches.Break(grid, BlockActor.OfCommand("test"), BlockCause.Hand, positions);
+
+    /// <summary>
+    /// Holds an area of the terrain around a point at the level
+    /// <see cref="TicketLevel.Active"/>, so that nPhysics simulates the bodies
+    /// and the characters there, and runs frames until its chunks are active.
+    /// </summary>
+    public void ActivateTerrain(in WorldPosition center, ChunkArea area)
+    {
+        Grid terrain = Terrain;
+        Probe.Tickets.Add(Probe.Loading.AddAreaTicket(Probe.Context, terrain, center, area, TicketLevel.Active));
+        ChunkCoordinate middle = VoxelCoordinates.ToChunk(VoxelCoordinates.ToBlock(center));
+
+        // Chunks load in jobs: wait on the clock, not on a number of frames, and let the workers run.
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        for (int frame = 0; watch.Elapsed < TimeSpan.FromSeconds(30); frame++)
+        {
+            bool active = true;
+            for (int y = -area.Height; y <= area.Height && active; y++)
+            {
+                for (int z = -area.Radius; z <= area.Radius && active; z++)
+                {
+                    for (int x = -area.Radius; x <= area.Radius && active; x++)
+                    {
+                        if (area.Contains(x, y, z))
+                        {
+                            active = Probe.Loading.GetStatus(terrain, new ChunkCoordinate(middle.X + x, middle.Y + y, middle.Z + z)).IsActive;
+                        }
+                    }
+                }
+            }
+
+            if (active)
+            {
+                return;
+            }
+
+            Frames(1);
+            if (frame % 16 == 15)
+            {
+                Thread.Sleep(1);
+            }
+        }
+
+        throw new InvalidOperationException("The terrain did not load.");
+    }
+
+    /// <summary>Makes a character of a new entity, its feet at a point.</summary>
+    public EntityId AddCharacter(in WorldPosition feet)
+    {
+        EntityWorld world = Probe.World;
+        EntityId entity = world.Create(world.GetArchetype(Probe.Entities.WorldTransform));
+        world.Set(entity, Probe.Entities.WorldTransform, WorldTransform.At(feet));
+        Probe.Physics.AddCharacter(DimensionId.Default, entity, CharacterBody.Default);
+        return entity;
+    }
+
+    /// <summary>Gives a character the horizontal velocity it wants, in blocks per second.</summary>
+    public void Walk(EntityId character, Vector3 velocity)
+    {
+        Assert.True(Probe.Entities.TryGetComponent(out ComponentType<MovementIntent> intent));
+        Probe.World.Set(character, intent, new MovementIntent { Velocity = velocity });
+    }
+
+    /// <summary>Gets where the feet of a character are.</summary>
+    public WorldPosition Feet(EntityId character) => Probe.World.Read(character, Probe.Entities.WorldTransform).Position;
+
+    /// <summary>Gets the state of a character after the last step.</summary>
+    public CharacterState CharacterStateOf(EntityId character)
+    {
+        Assert.True(Probe.Entities.TryGetComponent(out ComponentType<CharacterState> state));
+        return Probe.World.Read(character, state);
+    }
+
+    /// <summary>Creates a grid at a place, with blocks of one state written straight into its chunks: without hooks, so without sounds.</summary>
+    public Grid CreateGrid(in WorldPosition origin, uint state, params BlockCoordinate[] blocks)
+    {
+        Grid grid = Probe.Worlds.CreateGrid(Probe.Context, DimensionId.Default, new GridOptions { Transform = WorldTransform.At(origin) });
+        foreach (BlockCoordinate block in blocks)
+        {
+            grid.Storage.GetOrCreateChunk(VoxelCoordinates.ToChunk(block)).Palette.Set(VoxelCoordinates.ToIndex(block), state);
+        }
+
+        return grid;
+    }
 
     public void Dispose()
     {
@@ -259,7 +358,19 @@ internal sealed class SoundHarness : IDisposable
     private byte[] GameManifest()
     {
         var manifest = new F.ModuleManifest { Format = 1, Id = Game, Version = "1.0.0", Level = F.Level.Game, Side = F.Side.Client };
-        manifest.Reserves.Add(GridTransformWriter.Reservation);   // the tests move grids, as the physics module does in a game
+        if (WithPhysics)
+        {
+            // nPhysics holds the transforms of the grids.
+            foreach (string dependency in new[] { "nobara.entity", PhysicsModule.ModuleId, MotionModule.ModuleId })
+            {
+                manifest.Dependencies.Add(new F.Dependency { Id = dependency, Range = "^1.0" });
+            }
+        }
+        else
+        {
+            manifest.Reserves.Add(GridTransformWriter.Reservation);   // the tests move grids, as the physics module does in a game
+        }
+
         foreach (string dependency in new[] { "nobara.game", "nobara.context", "nobara.items", "nobara.blocks", "nobara.voxel" })
         {
             manifest.Dependencies.Add(new F.Dependency { Id = dependency, Range = "^1.0" });
@@ -286,6 +397,14 @@ internal sealed class SoundHarness : IDisposable
         return manifest.ToByteArray();
     }
 
+    private static byte[] PhysicsBackendManifest()
+    {
+        var manifest = new F.ModuleManifest { Format = 1, Id = BepuModule.ModuleId, ShortName = "PhysicsBepu", Version = "1.0.0", Level = F.Level.Platform, Side = F.Side.Both, BackendOf = PhysicsModule.ModuleId };
+        manifest.Dependencies.Add(new F.Dependency { Id = PhysicsModule.ModuleId, Range = "^1.0" });
+        manifest.Dependencies.Add(new F.Dependency { Id = "nobara.voxel", Range = "^1.0" });
+        return manifest.ToByteArray();
+    }
+
     private sealed class Source(SoundHarness harness, byte[] bundle, Dictionary<string, byte[]> files) : IModuleSource
     {
         public ModuleImage Discover(ExpectedModule module)
@@ -300,6 +419,9 @@ internal sealed class SoundHarness : IDisposable
                 "nobara.voxel" => Embedded(typeof(VoxelModule)),
                 AudioModule.ModuleId => Embedded(typeof(AudioModule)),
                 VoxelSoundModule.ModuleId => Embedded(typeof(VoxelSoundModule)),
+                PhysicsModule.ModuleId => Embedded(typeof(PhysicsModule)),
+                MotionModule.ModuleId => Embedded(typeof(MotionModule)),
+                BepuModule.ModuleId => PhysicsBackendManifest(),
                 "example.audio" => BackendManifest(),
                 _ => harness.GameManifest(),
             };
@@ -316,6 +438,9 @@ internal sealed class SoundHarness : IDisposable
             "nobara.voxel" => new LoadedModule(typeof(VoxelModule).Assembly, () => new VoxelModule()),
             AudioModule.ModuleId => new LoadedModule(typeof(AudioModule).Assembly, () => new AudioModule()),
             VoxelSoundModule.ModuleId => new LoadedModule(typeof(VoxelSoundModule).Assembly, () => new VoxelSoundModule()),
+            PhysicsModule.ModuleId => new LoadedModule(typeof(PhysicsModule).Assembly, () => new PhysicsModule()),
+            BepuModule.ModuleId => new LoadedModule(typeof(BepuModule).Assembly, () => new BepuModule()),
+            MotionModule.ModuleId => new LoadedModule(typeof(MotionModule).Assembly, () => new MotionModule()),
             "example.audio" => new LoadedModule(null, () => new BackendModule(harness.Backend)),
             _ => new LoadedModule(null, () => harness.Probe = new WorldProbe(harness), Open),
         };
@@ -361,6 +486,22 @@ internal sealed class WorldProbe(SoundHarness harness) : IModule
 
     public IBlockHooks Hooks { get; private set; } = null!;
 
+    public IChunkLoading Loading { get; private set; } = null!;
+
+    /// <summary>Gets the tickets of the terrain the tests placed; they are disposed when the session ends.</summary>
+    public List<AreaTicket> Tickets { get; } = [];
+
+    /// <summary>Gets nPhysics, with <see cref="SoundHarness.WithPhysics"/>.</summary>
+    public IPhysicsSystem Physics { get; private set; } = null!;
+
+    /// <summary>Gets Motion, with <see cref="SoundHarness.WithPhysics"/>.</summary>
+    public IMotionSystem Motion { get; private set; } = null!;
+
+    /// <summary>Gets nEntity, with <see cref="SoundHarness.WithPhysics"/>.</summary>
+    public IEntityWorlds Entities { get; private set; } = null!;
+
+    public EntityWorld World => Entities.TryGet(DimensionId.Default, out EntityWorld? world) ? world : throw new InvalidOperationException("No entity world.");
+
     /// <summary>Gets the grid at the origin that is not the terrain.</summary>
     public Grid Plain { get; private set; } = null!;
 
@@ -376,11 +517,29 @@ internal sealed class WorldProbe(SoundHarness harness) : IModule
         Batches = context.Resolve<IVoxelBatches>();
         Hooks = context.Resolve<IBlockHooks>();
         Sessions = context.Resolve<IWorldSessions>();
+        Loading = context.Resolve<IChunkLoading>();
+        if (harness.WithPhysics)
+        {
+            Physics = context.Resolve<IPhysicsSystem>();
+            Motion = context.Resolve<IMotionSystem>();
+            Entities = context.Resolve<IEntityWorlds>();
+            Loading.AddProvider(context, new Floor(Blocks.Get("block:example.world.stone").DefaultState, Blocks.Get("block:example.world.wood").DefaultState, Blocks.Get("block:example.world.dust").DefaultState));
+        }
+
         context.Resolve<IStateStack>().Register(context, SoundHarness.PlayState, () => new PlayState(Sessions));
         Sessions.SubscribeStarted(context, _ =>
         {
             Plain = Worlds.CreateGrid(context, DimensionId.Default, new GridOptions { Transform = WorldTransform.Identity });
             Moved = Worlds.CreateGrid(context, DimensionId.Default, new GridOptions { Transform = MovedTransform });
+        });
+        Sessions.SubscribeEnding(context, _ =>
+        {
+            foreach (AreaTicket ticket in Tickets)
+            {
+                ticket.Dispose();
+            }
+
+            Tickets.Clear();
         });
         Sessions.SubscribeEnded(context, _ =>
         {
@@ -403,6 +562,37 @@ internal sealed class WorldProbe(SoundHarness harness) : IModule
     private sealed class PlayState(IWorldSessions sessions) : ApplicationState
     {
         public override void Enter() => sessions.Start();
+    }
+}
+
+/// <summary>
+/// The ground of the terrain with nPhysics: every block below y = 0, stone
+/// where x is below <see cref="WoodX"/>, wood up to <see cref="DustX"/>, and
+/// dust, which has no sound, beyond.
+/// </summary>
+internal sealed class Floor(uint stone, uint wood, uint dust) : IChunkProvider
+{
+    /// <summary>The first column of wood, along X.</summary>
+    public const int WoodX = 8;
+
+    /// <summary>The first column of dust, along X.</summary>
+    public const int DustX = 16;
+
+    public bool Accepts(in ChunkRequest request) => request.IsTerrain;
+
+    public void Produce(in ChunkRequest request, Span<uint> states)
+    {
+        if (request.Chunk.Y >= 0)
+        {
+            return;
+        }
+
+        int left = request.Chunk.X * VoxelCoordinates.ChunkSize;
+        for (int i = 0; i < states.Length; i++)
+        {
+            int x = left + (i % VoxelCoordinates.ChunkSize);
+            states[i] = x < WoodX ? stone : x < DustX ? wood : dust;
+        }
     }
 }
 

@@ -14,7 +14,9 @@ nVoxel.Sound, on the client, plays the sounds of blocks that a player or a
 module places and breaks. It reads the sounds that blocks declare and starts
 them with [nAudio](../nAudio/README.md) at the position of the block, in the
 frame of its grid. Neither nVoxel nor nAudio knows the other: the extension
-links them.
+links them. With [nPhysics](../nPhysics/README.md), it also plays the steps
+of characters on blocks, their landings, and the impacts of bodies on blocks,
+those of [Motion](../Motion/README.md) grids first of all.
 
 ## Status
 
@@ -82,11 +84,14 @@ nVoxel.Sound:
 | `nobara.blocks` | `^1.0` | Required |
 | `nobara.game` | `^1.0` | Required |
 | `nobara.voxel` | `^1.0` | Required |
+| `nobara.physics` | `^1.0` | Optional |
 <!-- nobara:generated:end -->
 
 nVoxel.Sound reads the blocks of nBlocks and their hooks, the grids of
 nVoxel, and plays through nAudio. A distribution without it has no sound of
-blocks, and no module fails for that.
+blocks, and no module fails for that. nPhysics is optional: without it,
+nVoxel.Sound plays the sounds of placing and breaking only. No physics module
+depends on nAudio.
 
 ## Entry points
 
@@ -238,6 +243,10 @@ least one state: a batch without such a block costs nothing. The guide
 [Give sounds to a block](../../docs/guides/give-sounds-to-a-block.md) walks
 through it.
 
+With nPhysics, nVoxel.Sound also observes the end of each physics step
+(`IPhysicsSystem.SubscribeStepEnd`) and reads its batches of character steps,
+character landings, and impacts, on the loop thread.
+
 ## Configuration
 
 nVoxel:
@@ -332,13 +341,16 @@ with a `BlockVisualException`; a cube without texture, a model without
 `RenderModel`, and a shape without mesher are drawn by nothing, with a
 warning.
 
-nVoxel.Sound reads two free properties of the `Block` resources, which it
+nVoxel.Sound reads five free properties of the `Block` resources, which it
 declares, variants applied, when it initializes:
 
 | Property | Type | Effect |
 | --- | --- | --- |
 | `PlaceSound` | identifier of a `Sound` | The sound of the block when it is placed. |
 | `BreakSound` | identifier of a `Sound` | The sound of the block when it is broken. |
+| `StepSound` | identifier of a `Sound` | The sound of a step of a character on the block. Needs nPhysics. |
+| `FallSound` | identifier of a `Sound` | The sound of a character that lands on the block. Needs nPhysics. |
+| `ImpactSound` | identifier of a `Sound` | The sound of a body, such as a grid, that hits the block. Needs nPhysics. |
 
 ```xml
 <Block>
@@ -347,6 +359,9 @@ declares, variants applied, when it initializes:
   <Properties>
     <PlaceSound>sound:example.world.stoneplace</PlaceSound>
     <BreakSound>sound:example.world.stonebreak</BreakSound>
+    <StepSound>sound:example.world.stonestep</StepSound>
+    <FallSound>sound:example.world.stonefall</FallSound>
+    <ImpactSound>sound:example.world.stoneimpact</ImpactSound>
   </Properties>
 </Block>
 ```
@@ -370,6 +385,31 @@ of one type that have the same sound event and stand in the same zone of 4 × 4 
 of a grid make one sound, at the middle of their cells, and the blocks of
 all the batches of a tick start at most 16 sounds. The limits of instances of
 nAudio apply on top of that.
+
+The sounds of physics come from the end of each step of nPhysics:
+
+- **Steps.** A character that walks on the ground plays the `StepSound` of
+  the block under its feet, at its feet, every 1.5 blocks it walks relative
+  to the ground. A walk starts with half a stride, so the first step sounds
+  after 0.75 block; a character that stops, or lands, starts again from
+  there. A step plays at most one sound.
+- **Landings.** A character that lands at 4 blocks per second or faster
+  downward, a drop of about 0.8 block, plays the `FallSound` of the block it
+  lands on, from half the volume at 4 blocks per second to the full volume at
+  10 (a drop of about 5 blocks). A slower landing is silent.
+- **Impacts.** An impact of a body that reports its contacts on a block, at 2
+  blocks per second or faster, plays the `ImpactSound` of that block, from
+  0.3 of the volume at 2 blocks per second to the full volume at 10. Motion
+  makes the bodies of grids report their contacts, so a grid that hits the
+  terrain plays the sound of the block of the terrain it hits, and a grid
+  that hits another grid plays the sound of the block of the other. The
+  impacts of a step that share a sound and a zone of 4 × 4 × 4 blocks of a
+  grid make one sound, at the loudest of their volumes, and impacts start at
+  most 16 sounds per tick, apart from those of batches.
+
+A step or a landing on a static body, which has no block, is silent. On a
+grid other than the terrain, the sound is attached to the grid, so it follows
+the grid when it moves.
 
 ## Constraints
 
@@ -401,6 +441,7 @@ nVoxel.Sound:
 - Client only; the hooks run on the loop thread of the client context, which is where nAudio is called.
 - The sound of every state is resolved once, when the module initializes: a hook reads a table, and a hot reload of the properties of blocks is not applied until a restart.
 - A batch makes no allocation once its sounds have played once: the grouping reuses its tables, and a grid gets its sound anchor at its first sound.
+- The sounds of physics make no allocation per step once each walking character has been seen: the walks are kept in a table that reuses its entries.
 
 ## Memory notes
 
@@ -451,7 +492,11 @@ nVoxel.Renderer:
 
 nVoxel.Sound:
 
-- Only placing and breaking make sounds. Steps, falls, and hits are not played, and a block has no persistent sound, such as a machine that hums.
+- Without nPhysics, only placing and breaking make sounds. A block has no persistent sound, such as a machine that hums, and hits on a block (`HitSound`) are not played.
+- A body that is not a grid has no sound of its own: a crate that falls on stone plays the `ImpactSound` of the stone, if the crate reports its contacts, and nothing of the crate.
+- An impact names one block, the one of the other part: a grid that hits another grid plays the sound of the block of the other only.
+- The rhythm of steps, the thresholds, and the volumes are constants, the same for every character, whatever its size or speed.
+- The sounds of impacts are the first 16 zones of the tick in the order of the impacts, not the nearest to the listener.
 - The client plays the sound of the blocks of its own world and nothing is sent by a server.
 - The sounds of a mass batch are the first 16 zones of the tick in the order of the batch, not the nearest to the listener.
 - The anchors of destroyed grids stay in memory, one small object each.

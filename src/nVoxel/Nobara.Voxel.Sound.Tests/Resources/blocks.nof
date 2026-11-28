@@ -12,6 +12,22 @@
     <Properties>
       <PlaceSound>sound:example.world.stoneplace</PlaceSound>
       <BreakSound>sound:example.world.stonebreak</BreakSound>
+      <StepSound>sound:example.world.stonestep</StepSound>
+      <FallSound>sound:example.world.stonefall</FallSound>
+      <ImpactSound>sound:example.world.stoneimpact</ImpactSound>
+    </Properties>
+  </Block>
+
+  <!-- Sounds of steps, landings, and impacts of its own, and none when placed or broken. -->
+  <Block>
+    <Name>Wood</Name>
+    <Content>
+      <Shape>shape:nobara.cube</Shape>
+    </Content>
+    <Properties>
+      <StepSound>sound:example.world.woodstep</StepSound>
+      <FallSound>sound:example.world.woodfall</FallSound>
+      <ImpactSound>sound:example.world.woodimpact</ImpactSound>
     </Properties>
   </Block>
 
