@@ -48,9 +48,11 @@ block, from 0 to 15; with color, a red, a green, and a blue component. See
 
 ### Block sound
 
-A sound that a block declares for what happens to it, such as `PlaceSound`
-and `BreakSound`, a free property that names a [sound event](#sound-event).
-nVoxel.Sound plays it when the block is placed or broken. See [Give sounds to
+A sound that a block declares for what happens to it, such as `PlaceSound`,
+`BreakSound`, `StepSound`, `FallSound`, and `ImpactSound`, a free property
+that names a [sound event](#sound-event). nVoxel.Sound plays it when the
+block is placed or broken and, with nPhysics, when a character walks or lands
+on it or a body, such as a grid, hits it. See [Give sounds to
 a block](../guides/give-sounds-to-a-block.md).
 
 ### Block state
