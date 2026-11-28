@@ -25,7 +25,10 @@ public sealed class BepuModule : IModule
     /// <inheritdoc/>
     public void Initialize(ModuleContext context)
     {
-        _backend = new BepuBackend(context.Resolve<IPhysicsSystem>(), context.Jobs, context.Logger);
+        _backend = new BepuBackend(context.Resolve<IPhysicsSystem>(), context.Jobs, context.Logger)
+        {
+            SpreadThreshold = context.Settings.GetInt(BepuSettings.SpreadThreshold),
+        };
         context.Resolve<IPhysicsBackends>().Register(context, _backend);
     }
 
@@ -43,11 +46,12 @@ public sealed class BepuModule : IModule
 internal sealed class BepuBackend(IPhysicsSystem shapes, ModuleJobs? jobs, Logger logger) : IPhysicsBackend, IDisposable
 {
     /// <summary>
-    /// The number of awake bodies from which a world stepped on the loop thread
-    /// spreads its step over the job system; below it, the step runs on the
-    /// loop thread alone, which costs less than waking the workers.
+    /// The default number of awake bodies from which a world stepped on the
+    /// loop thread spreads its step over the job system; below it, the step
+    /// runs on the loop thread alone, which costs less than waking the workers.
+    /// The module replaces it with <see cref="BepuSettings.SpreadThreshold"/>.
     /// </summary>
-    public const int DefaultSpreadThreshold = 1000;
+    public const int DefaultSpreadThreshold = 100;
 
     private readonly BufferPool _pool = new();
     private readonly List<BepuWorld> _worlds = [];
@@ -58,7 +62,7 @@ internal sealed class BepuBackend(IPhysicsSystem shapes, ModuleJobs? jobs, Logge
     /// <inheritdoc/>
     public string Name => BackendName;
 
-    /// <summary>Gets or sets the number of awake bodies from which a world spreads its step; the tests lower it.</summary>
+    /// <summary>Gets or sets the number of awake bodies from which a world spreads its step; the module sets it from <see cref="BepuSettings.SpreadThreshold"/>, and the tests change it.</summary>
     public int SpreadThreshold { get; set; } = DefaultSpreadThreshold;
 
     /// <summary>Gets or sets the number of workers of the dispatcher of each new world, calling thread included; 0 for every worker of the job system.</summary>

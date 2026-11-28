@@ -40,6 +40,7 @@ player is described in [the core page](../../src/Core/README.md#configuration-ke
 | `physics.backend` | distribution | [nPhysics](../../src/nPhysics/README.md#configuration) |
 | `physics.substeps` | distribution | [nPhysics](../../src/nPhysics/README.md#configuration) |
 | `physics.velocityIterations` | distribution | [nPhysics](../../src/nPhysics/README.md#configuration) |
+| `physicsbepu.spreadThreshold` | distribution | [nPhysics.Bepu](../../src/nPhysics/README.md#configuration) |
 | `ungp.exposure` | distribution | [UNGP](../../src/UNGP/README.md#configuration) |
 | `ungp.renderScale` | user | [UNGP](../../src/UNGP/README.md#configuration) |
 | `ungp.skyColor` | distribution | [UNGP](../../src/UNGP/README.md#configuration) |

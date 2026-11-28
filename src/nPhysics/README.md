@@ -119,6 +119,7 @@ report them, and the boxes of the regions.
 | `PhysicsFrame` | The conversions between positions in the world and positions in a physics world. |
 | `IPhysicsBackends`, `IPhysicsBackend`, `IPhysicsShapeSource`, `PhysicsBackendWorld`, `PhysicsWorldOptions`, `PhysicsStepSettings`, `BackendBody`, `BackendBodyState`, `BackendJoint`, `VoxelChunkCollider`, `VoxelChunkCells`, `VoxelGridCells`, `BackendQuery`, `BackendQueryHit`, `BackendContact` | The interface of a backend, for the extensions that provide one. |
 | `PhysicsSettings` | The names of the configuration keys. |
+| `BepuSettings` | The names of the configuration keys of nPhysics.Bepu. |
 | `PhysicsModule` | The identifier of the module and the name of its tick system. |
 
 Resolve the services with `context.Resolve<IPhysicsSystem>()` and
@@ -812,9 +813,12 @@ the world; two worlds share nothing and can step at the same time.
   that parts slowly a few millimeters apart, hence the grace steps of
   nPhysics before a contact ends.
 - **Threads.** A world steps on the thread that calls it. When
-  `MaySpread` is set and the world has at least 1,000 awake bodies, the step
-  spreads over the job system: the calling thread is a worker, and the other
-  workers run as one parallel job, which the calling thread waits for. The
+  `MaySpread` is set and the world has at least `physicsbepu.spreadThreshold`
+  awake bodies (100 by default), the step spreads over the job system: the
+  calling thread is a worker, and the other workers run as one parallel job,
+  which the calling thread waits for. The default is low because the body
+  of a grid weighs much more on a step than a simple shape: a few hundred
+  falling grids already gain from the workers. The
   extension creates no thread, and a step in a steady state allocates no
   managed memory.
 
@@ -824,6 +828,8 @@ None. The end of each step, with its contact events, is published to the
 observers of `SubscribeStepEnd`, synchronously, on the loop thread.
 
 ## Configuration
+
+nPhysics:
 
 <!-- nobara:generated:begin configuration -->
 | Key | Scope | Type | Default | Values | Side |
@@ -838,6 +844,18 @@ observers of `SubscribeStepEnd`, synchronously, on the loop thread.
 | `physics.backend` | The name of the physics backend, or `auto` for the first one registered. An unknown name takes the first one, with a warning. Read at start. |
 | `physics.substeps` | The number of substeps of each step. More substeps keep stacks and joints stable, at a cost in time. Read at start. |
 | `physics.velocityIterations` | The number of velocity iterations of the solver in each substep. Read at start. |
+
+nPhysics.Bepu:
+
+<!-- nobara:generated:begin configuration nobara.physics.bepu -->
+| Key | Scope | Type | Default | Values | Side |
+| --- | --- | --- | --- | --- | --- |
+| `physicsbepu.spreadThreshold` | distribution | int | `100` | 1 to 1000000 | both |
+<!-- nobara:generated:end -->
+
+| Key | Effect |
+| --- | --- |
+| `physicsbepu.spreadThreshold` | The number of awake bodies from which a world spreads its step over the job system; below it, the step runs on one thread, which costs less than waking the workers. Read when the module initializes. |
 
 ## Resources
 

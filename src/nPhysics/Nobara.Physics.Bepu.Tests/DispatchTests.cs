@@ -59,6 +59,41 @@ public sealed class DispatchTests
     }
 
     [Fact]
+    public void TheSpreadThresholdIsOneHundredAwakeBodiesByDefault()
+    {
+        using var scene = new BepuScene();
+
+        Assert.Equal(100, BepuBackend.DefaultSpreadThreshold);
+        Assert.Equal(BepuBackend.DefaultSpreadThreshold, scene.Harness.Backend.SpreadThreshold);
+    }
+
+    [Fact]
+    public void TheDistributionSetsTheSpreadThreshold()
+    {
+        using var scene = new BepuScene(harness => harness.Settings[BepuSettings.SpreadThreshold] = "250");
+
+        Assert.Equal(250, scene.Harness.Backend.SpreadThreshold);
+    }
+
+    [Theory]
+    [InlineData(99, false)]
+    [InlineData(100, true)]
+    public void AWorldSpreadsItsStepFromTheThresholdOfAwakeBodies(int bodies, bool spreads)
+    {
+        using var scene = new BepuScene();
+        using BepuWorld world = NewWorld(scene);
+        PhysicsShape crate = scene.Physics.CreateBox(new Vector3(0.8f));
+        for (int i = 0; i < bodies; i++)
+        {
+            world.AddBody(Body(scene, crate, new Vector3(i % 10 * 3, 50, i / 10 * 3), canSleep: false));
+        }
+
+        world.Step(new PhysicsStepSettings(Delta, 8, 1, MaySpread: true));
+
+        Assert.Equal(spreads ? 1 : 0, world.SpreadSteps);
+    }
+
+    [Fact]
     public unsafe void ADispatchToNoWorkerRunsNothing()
     {
         using var scene = new BepuScene();

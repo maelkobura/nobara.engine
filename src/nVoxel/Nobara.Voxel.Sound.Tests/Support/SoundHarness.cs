@@ -402,6 +402,7 @@ internal sealed class SoundHarness : IDisposable
         var manifest = new F.ModuleManifest { Format = 1, Id = BepuModule.ModuleId, ShortName = "PhysicsBepu", Version = "1.0.0", Level = F.Level.Platform, Side = F.Side.Both, BackendOf = PhysicsModule.ModuleId };
         manifest.Dependencies.Add(new F.Dependency { Id = PhysicsModule.ModuleId, Range = "^1.0" });
         manifest.Dependencies.Add(new F.Dependency { Id = "nobara.voxel", Range = "^1.0" });
+        manifest.Settings.Add(new F.SettingDeclaration { Key = BepuSettings.SpreadThreshold, Scope = F.SettingDeclaration.Types.Scope.Distribution, Type = F.SettingDeclaration.Types.Type.Int, DefaultValue = "100" });
         return manifest.ToByteArray();
     }
 
