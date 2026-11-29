@@ -683,6 +683,14 @@ exceed 1, so that very bright light keeps its difference from bright light.
 screen by [tonemapping](#tonemapping). See [the render
 pipelines](render-pipelines.md#why-the-scene-is-drawn-in-hdr).
 
+### Headless
+
+Running without a display: no window shows, and nothing is rendered. A
+dedicated server is headless, since it runs without nFrames. A headless
+client uses the null backend of [nFrames](#nframes), which paces its frames
+and takes the events of its window from a test or a script. See
+[nFrames.Null](../../src/nFrames/README.md#nframesnull).
+
 ### Hot path
 
 Code that runs often enough for allocations or slow constructs to matter,

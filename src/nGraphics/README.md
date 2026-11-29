@@ -85,6 +85,10 @@ States provided: none.
 
 nGraphics creates the device when it starts (step 4), after the window and
 every backend. A module that needs it uses it in its own `Start` or later.
+On a window without a display (`IWindow.HasDisplay` is `false`), such as the
+window of the null backend of nFrames, nGraphics refuses to start: the start
+of the context stops with a `NotSupportedException` that names the window
+backend. A target that runs headless leaves nGraphics out.
 
 ```csharp
 public void Start(ModuleContext context)

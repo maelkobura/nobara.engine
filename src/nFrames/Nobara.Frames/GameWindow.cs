@@ -56,6 +56,8 @@ internal sealed class GameWindow : IWindow
 
     public bool IsMinimized { get; private set; }
 
+    public bool HasDisplay => _native.HasDisplay;
+
     public NativeSurface Surface => _native.Surface;
 
     public IOpenGLSurface? OpenGL => _native.OpenGL;

@@ -50,6 +50,20 @@ public sealed class ModuleTests : IDisposable
     }
 
     [Fact]
+    public void Refuses_a_window_without_a_display_and_names_its_backend()
+    {
+        _harness.Windows.HasDisplay = false;
+
+        EngineStopException stop = Assert.Throws<EngineStopException>(() => _harness.Start());
+
+        Assert.Equal("nobara.graphics", stop.ModuleId);
+        NotSupportedException refusal = Assert.IsType<NotSupportedException>(stop.InnerException);
+        Assert.Contains("window backend 'fake'", refusal.Message, StringComparison.Ordinal);
+        Assert.Contains("no display", refusal.Message, StringComparison.Ordinal);
+        Assert.Null(_harness.Backends[0].Device);
+    }
+
+    [Fact]
     public void Follows_the_window_size_and_minimized_state()
     {
         using Engine engine = _harness.Start();
