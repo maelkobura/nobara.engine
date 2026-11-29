@@ -42,6 +42,14 @@ internal static class AnalyzerVerifier
 
                 public string ModuleId { get; }
             }
+
+            [AttributeUsage(AttributeTargets.Assembly)]
+            public sealed class ModuleEntryAttribute : Attribute
+            {
+                public ModuleEntryAttribute(Type type) => Type = type;
+
+                public Type Type { get; }
+            }
         }
         """;
 
@@ -104,6 +112,11 @@ internal static class AnalyzerVerifier
         if (setup.OptionalModules is not null)
         {
             global["build_property.NobaraOptionalModules"] = setup.OptionalModules;
+        }
+
+        if (setup.ProjectKind is not null)
+        {
+            global["build_property.NobaraProjectKind"] = setup.ProjectKind;
         }
 
         var options = new AnalyzerOptions([], new ConfigProvider(new ConfigOptions(global)));
@@ -179,6 +192,9 @@ internal sealed record Setup
 {
     /// <summary>Gets the value of the <c>NobaraOptionalModules</c> build property, or null when it is not set.</summary>
     public string? OptionalModules { get; init; }
+
+    /// <summary>Gets the value of the <c>NobaraProjectKind</c> build property, or null when it is not set.</summary>
+    public string? ProjectKind { get; init; }
 
     /// <summary>Gets referenced assemblies, built from source: assembly name and code.</summary>
     public (string Name, string Source)[] Libraries { get; init; } = [];

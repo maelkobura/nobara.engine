@@ -38,7 +38,7 @@ None.
 | `IEventBus.HasSubscribers` | Tell whether an event type has handlers, to skip building a costly event. |
 | `EventHandle` | Removes a handler when disposed. |
 | `EventPriority` | `Lowest`, `Low`, `Normal`, `High`, `Highest`, and `Monitor`. |
-| `ICancellable` | The marker of an event that handlers can cancel. |
+| `ICancellable` | The marker of an event that handlers can cancel. It is in the contract assembly `Nobara.Event.Contracts`, in the namespace `Nobara.Event`. |
 | `EventCallback<TEvent>`, `MonitorCallback<TEvent>` | The handler signatures: the first receives the event by reference, the second by read-only reference. |
 
 <!-- nobara:generated:begin states -->
@@ -53,6 +53,24 @@ A module that publishes or listens to events declares a dependency on
 An event is a `struct` that the module that emits it declares. A handler
 receives exactly that type, never a related one: to let handlers listen to a
 group of events, declare a more general event.
+
+Declare the events of a module in its contract assembly, the project
+`Nobara.X.Contracts` next to the module `Nobara.X`, in the namespace of the
+module. Another module then listens to them without depending on the whole
+module: it references the contract assembly only, or declares the module as
+an optional dependency and uses the events outside isolation classes. When the
+module is absent, the subscription is valid and the events never come. The
+contract assembly holds only structs, enums, and interfaces of properties: the
+events and the types of their fields. A cancellable event implements
+`ICancellable`, which the contract assembly of nEvent provides, so the
+contract assembly needs no reference to the bus. See [contract
+assemblies](../../tools/Nobara.Sdk/README.md#contract-assemblies).
+
+```text
+src/nMobs/
+  Nobara.Mobs/              the module, which emits the events
+  Nobara.Mobs.Contracts/    the events: PlayerJoinRequested…
+```
 
 ```csharp
 public struct PlayerJoinRequested : ICancellable
@@ -138,7 +156,9 @@ the exception. The bus does not apply an error policy to it.
 
 ## Events
 
-None. nEvent defines no event of its own.
+None. nEvent defines no event of its own. Its contract assembly
+`Nobara.Event.Contracts` holds `ICancellable`, for the contract assemblies of
+other modules.
 
 ## Configuration
 

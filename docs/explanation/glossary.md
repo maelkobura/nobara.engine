@@ -22,7 +22,8 @@ archetype. See [the nEntity module sheet](../../src/nEntity/README.md#entities-a
 
 A project that belongs to a module without being a module: it has no manifest
 and its name ends with a reserved suffix (`.Build`, `.Generators`,
-`.Analyzers`, `.Scripting`, `.TypeGen`, `.Tests`, or `.Benchmarks`). See
+`.Analyzers`, `.Scripting`, `.TypeGen`, `.Tests`, or `.Benchmarks`). A
+[contract assembly](#contract-assembly) is not one either. See
 [the SDK page](../../tools/Nobara.Sdk/README.md#project-kinds).
 
 ### Backend
@@ -121,6 +122,15 @@ The part of nPhysics that moves characters: entities with the component
 and stand on a [support grid](#support-grid). It needs no backend, runs the
 same code on both sides, and reads no input: the player controller of a game
 decides the intent. See [Make a character walk](../guides/make-a-character-walk.md).
+
+### Contract assembly
+
+The assembly `Nobara.X.Contracts` that holds the events a module emits on the
+event bus and the types of their fields, and nothing else. It lives next to
+its module, has its version, and is installed as a library, even when only a
+module that depends on its module is installed: another module subscribes to
+the events without depending on the whole module, and they simply never come
+when the module is absent. See [the SDK page](../../tools/Nobara.Sdk/README.md#contract-assemblies).
 
 ### Crush
 
@@ -764,7 +774,7 @@ the user interface. See [the nRenderer module sheet](../../src/nRenderer/README.
 
 The folders that a build of a target produces: `bin/` for the runtime, the
 core, and the entry assembly; `system/` and `game/` for the modules; `lib/`
-for their libraries; the executable at the root. See [the command-line
+for their libraries and contract assemblies; the executable at the root. See [the command-line
 reference](../reference/cli.md#the-installed-game).
 
 ### Interaction kind

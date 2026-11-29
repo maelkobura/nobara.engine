@@ -3,7 +3,7 @@
   License, v. 2.0. If a copy of the MPL was not distributed with this
   file, You can obtain one at https://mozilla.org/MPL/2.0/.
 -->
-<Project InitialTargets="NobaraReadModule">
+<Project InitialTargets="NobaraReadModule;NobaraReadContractsOwner">
 
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
 
@@ -37,8 +37,65 @@
   </Target>
 
   <!--
+    A contract assembly lives next to the project of its module, in the same
+    folder of the repository, and is versioned with it: it reads the version
+    from the module.nobara of that module. It takes none of the references of
+    the module.
+  -->
+  <Target Name="NobaraReadContractsOwner" Condition="'$(NobaraProjectKind)' == 'Contracts'">
+    <Error Code="NSDK006"
+           File="$(MSBuildProjectFullPath)"
+           Text="the contract assembly $(MSBuildProjectName) has no module next to it: $(NobaraModuleFile) not found; a contract assembly Nobara.X.Contracts lives next to the project Nobara.X of its module"
+           Condition="!Exists('$(NobaraModuleFile)')" />
+    <ReadModuleManifest ManifestFile="$(NobaraModuleFile)"
+                        ProjectName="$(NobaraContractsOwner)">
+      <Output TaskParameter="Version" PropertyName="NobaraModuleVersion" />
+    </ReadModuleManifest>
+
+    <PropertyGroup>
+      <Version>$(NobaraModuleVersion)</Version>
+      <PackageVersion>$(NobaraModuleVersion)</PackageVersion>
+    </PropertyGroup>
+  </Target>
+
+  <!--
+    A module references its contract assembly, the project Nobara.X.Contracts
+    next to its own project, when it has one: its events are declared there.
+    Modules that depend on it receive the contract assembly through it.
+  -->
+  <PropertyGroup Condition="'$(NobaraProjectKind)' == 'Module'">
+    <NobaraContractsProject Condition="'$(NobaraContractsProject)' == ''">$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)/../$(MSBuildProjectName).Contracts/$(MSBuildProjectName).Contracts.csproj'))</NobaraContractsProject>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(NobaraProjectKind)' == 'Module' and Exists('$(NobaraContractsProject)')">
+    <ProjectReference Include="$(NobaraContractsProject)" />
+  </ItemGroup>
+
+  <!--
+    A contract assembly references only the core and other contract
+    assemblies, never a module: it is installed even when the modules that
+    use it are not. Build-only packages, such as analyzers, are allowed.
+  -->
+  <Target Name="NobaraCheckContractsReferences" BeforeTargets="ResolveProjectReferences;CollectPackageReferences" Condition="'$(NobaraProjectKind)' == 'Contracts'">
+    <ItemGroup>
+      <_NobaraContractsBadProject Include="@(ProjectReference)"
+                                  Condition="'%(Filename)' != 'Nobara.Core' and !$([System.String]::Copy('%(Filename)').EndsWith('.Contracts', System.StringComparison.OrdinalIgnoreCase))" />
+      <_NobaraContractsBadPackage Include="@(PackageReference)"
+                                  Condition="'%(PackageReference.IsImplicitlyDefined)' != 'true' and '%(PackageReference.PrivateAssets)' != 'all' and '%(Identity)' != 'Nobara.Core' and !$([System.String]::Copy('%(Identity)').EndsWith('.Contracts', System.StringComparison.OrdinalIgnoreCase))" />
+    </ItemGroup>
+    <Error Code="NSDK007"
+           File="$(MSBuildProjectFullPath)"
+           Text="the contract assembly $(MSBuildProjectName) references '%(_NobaraContractsBadProject.Filename)'; a contract assembly references only the core and other contract assemblies"
+           Condition="'@(_NobaraContractsBadProject)' != ''" />
+    <Error Code="NSDK007"
+           File="$(MSBuildProjectFullPath)"
+           Text="the contract assembly $(MSBuildProjectName) references the package '%(_NobaraContractsBadPackage.Identity)'; a contract assembly references only the core and other contract assemblies"
+           Condition="'@(_NobaraContractsBadPackage)' != ''" />
+  </Target>
+
+  <!--
     Every module references the core, which is not a module and has no
-    module.nobara. The module map may name the project of the core
+    module.nobara; so does every contract assembly. The module map may name the project of the core
     (NobaraCoreProject), as for a local module; otherwise the core is
     restored as the Nobara.Core package. A project opts out with
     NobaraReferenceCore set to false.
@@ -48,7 +105,7 @@
     <NobaraReferenceCore Condition="'$(NobaraReferenceCore)' == ''">true</NobaraReferenceCore>
   </PropertyGroup>
 
-  <ItemGroup Condition="'$(NobaraProjectKind)' == 'Module' and '$(NobaraReferenceCore)' == 'true'">
+  <ItemGroup Condition="('$(NobaraProjectKind)' == 'Module' or '$(NobaraProjectKind)' == 'Contracts') and '$(NobaraReferenceCore)' == 'true'">
     <ProjectReference Include="$(NobaraCoreProject)" Condition="'$(NobaraCoreProject)' != ''" />
     <PackageReference Include="Nobara.Core" Version="$(NobaraCoreVersion)" Condition="'$(NobaraCoreProject)' == ''" />
   </ItemGroup>
@@ -78,12 +135,12 @@
 
   <!--
     The engine analyzers check the code that runs in a context: modules,
-    extensions included, and script facades. Build-time tools (.Build,
+    extensions included, contract assemblies, and script facades. Build-time tools (.Build,
     .Generators, .Analyzers, .TypeGen), tests, and benchmarks are not checked.
   -->
   <PropertyGroup>
     <NobaraEngineAnalyzers>false</NobaraEngineAnalyzers>
-    <NobaraEngineAnalyzers Condition="'$(NobaraProjectKind)' == 'Module' or $(MSBuildProjectName.EndsWith('.Scripting', System.StringComparison.OrdinalIgnoreCase))">true</NobaraEngineAnalyzers>
+    <NobaraEngineAnalyzers Condition="'$(NobaraProjectKind)' == 'Module' or '$(NobaraProjectKind)' == 'Contracts' or $(MSBuildProjectName.EndsWith('.Scripting', System.StringComparison.OrdinalIgnoreCase))">true</NobaraEngineAnalyzers>
   </PropertyGroup>
 
   <Target Name="NobaraAttachEngineAnalyzers" Condition="'$(NobaraEngineAnalyzers)' == 'true'">
@@ -97,10 +154,12 @@
   <!--
     The names of the optional dependencies reach the C# compiler as the
     NobaraOptionalModules build property, so that analyzers can read it as
-    build_property.NobaraOptionalModules in the analyzer config options.
+    build_property.NobaraOptionalModules in the analyzer config options. The
+    kind of project reaches it the same way, as NobaraProjectKind.
   -->
   <ItemGroup>
     <CompilerVisibleProperty Include="NobaraOptionalModules" />
+    <CompilerVisibleProperty Include="NobaraProjectKind" />
     <CustomAdditionalCompileInputs Include="$(NobaraModuleFile)" Condition="Exists('$(NobaraModuleFile)')" />
   </ItemGroup>
 

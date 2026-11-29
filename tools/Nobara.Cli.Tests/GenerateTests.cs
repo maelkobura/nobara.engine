@@ -23,6 +23,7 @@ public sealed class GenerateTests : IDisposable
             .Module("src/Example.Mobs", "example.mobs")
             .Module("src/Example.Zombie", "example.zombie", Depends("example.mobs"));
         _game.Write("src/Example.Mobs.Tests/Example.Mobs.Tests.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+        _game.Write("src/Example.Mobs.Contracts/Example.Mobs.Contracts.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
 
         CliResult result = _game.Run("generate");
 
@@ -36,6 +37,7 @@ public sealed class GenerateTests : IDisposable
               </Folder>
               <Folder Name="/src/">
                 <Project Path="src/Example.Mobs/example.mobs.csproj" />
+                <Project Path="src/Example.Mobs.Contracts/Example.Mobs.Contracts.csproj" />
                 <Project Path="src/Example.Mobs.Tests/Example.Mobs.Tests.csproj" />
                 <Project Path="src/Example.Zombie/example.zombie.csproj" />
               </Folder>

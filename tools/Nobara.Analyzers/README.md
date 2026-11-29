@@ -2,7 +2,8 @@
 
 `Nobara.Analyzers` holds the Roslyn analyzers that enforce the engine rules at
 compile time: hot path rules, no mutable static state, no `async` in loop
-code, and isolation of optional dependencies. This page covers how the
+code, isolation of optional dependencies, and the content of contract
+assemblies. This page covers how the
 analyzers are built, shipped, and tested. The diagnostics themselves are
 described in [the analyzer reference](../../docs/reference/analyzers.md).
 
@@ -10,7 +11,7 @@ described in [the analyzer reference](../../docs/reference/analyzers.md).
 
 The assembly is not a package of its own. `Nobara.Sdk` ships it in its
 package, in the `analyzers/` folder, and attaches it to the compilation of
-modules and script facades through its `NobaraAnalyzers` extension point. See
+modules, contract assemblies, and script facades through its `NobaraAnalyzers` extension point. See
 [the SDK page](../Nobara.Sdk/README.md#engine-analyzers).
 
 Packing the SDK builds this project:
@@ -29,10 +30,12 @@ Pack again after changing the analyzers, as after any change to the SDK.
 | `StaticStateAnalyzer` | `NOB201` to `NOB203` | No mutable static state. |
 | `AsyncAnalyzer` | `NOB301` | No `async` in code marked `[HotPath]` or `[LoopCallback]`. |
 | `OptionalDependencyAnalyzer` | `NOB401` to `NOB403` | Types of optional dependencies stay in isolation classes. |
+| `ContractsAnalyzer` | `NOB501`, `NOB502` | A contract assembly declares only structs, enums, and interfaces of properties, and no module entry. |
 
 The attributes are matched by full name (`Nobara.Core.HotPathAttribute`,
 `Nobara.Core.LoopCallbackAttribute`,
-`Nobara.Core.UsesOptionalDependencyAttribute`), so the analyzers do not
+`Nobara.Core.UsesOptionalDependencyAttribute`,
+`Nobara.Core.ModuleEntryAttribute`), so the analyzers do not
 reference the assembly that defines them.
 
 ## Constraints

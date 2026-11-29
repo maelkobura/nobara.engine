@@ -49,6 +49,7 @@ public sealed class EndToEndTests : IClassFixture<ReleaseBuild>
         Assert.Contains("game/Example.Ticker.dll", client);
         Assert.Contains("game/Example.Clock.dll", client);
         Assert.Contains("lib/System.IO.Hashing.dll", client);
+        Assert.Contains("lib/Example.Clock.Contracts.dll", client);
         Assert.DoesNotContain(client, f => f.StartsWith("bin/Example.", StringComparison.Ordinal) || f.StartsWith("bin/System.IO.Hashing", StringComparison.Ordinal));
         Assert.DoesNotContain(client, f => f.Contains("Nobara.HotReload", StringComparison.Ordinal) || f.Contains("Nobara.ResourceCompiler", StringComparison.Ordinal));
 
@@ -56,6 +57,10 @@ public sealed class EndToEndTests : IClassFixture<ReleaseBuild>
         Assert.True(File.Exists(Out("server/Sample GameServer.exe")));
         Assert.True(File.Exists(Out("server/game/Example.Ticker.dll")));
         Assert.False(File.Exists(Out("server/game/Example.Clock.dll")));
+        Assert.False(File.Exists(Out("server/lib/Example.Clock.dll")));
+
+        // The contract assembly of the client module is a library of the server: the ticker uses its event.
+        Assert.True(File.Exists(Out("server/lib/Example.Clock.Contracts.dll")));
 
         // The dependency file of bin/ only names what bin/ holds.
         string deps = File.ReadAllText(Out("client/bin/SampleGame.deps.json"));
@@ -96,6 +101,7 @@ public sealed class EndToEndTests : IClassFixture<ReleaseBuild>
         Assert.True(exit == 0, server.Output);
         Assert.Contains("library hash", server.Output, StringComparison.Ordinal);
         Assert.Contains("speed 3", server.Output, StringComparison.Ordinal);
+        Assert.Contains("contract event 3", server.Output, StringComparison.Ordinal);
         Assert.Contains("stopping after 5 ticks", server.Output, StringComparison.Ordinal);
         Assert.Contains("profiler off", server.Output, StringComparison.Ordinal);
         Assert.Contains("declared modules example.ticker, example.clock", server.Output, StringComparison.Ordinal);
@@ -121,6 +127,7 @@ public sealed class EndToEndTests : IClassFixture<ReleaseBuild>
         SampleGameCopy.Copy(Out("server"), install);
         File.AppendAllText(Path.Combine(install, "game", "Example.Ticker.dll"), " ");
         File.AppendAllText(Path.Combine(install, "lib", "System.IO.Hashing.dll"), " ");
+        File.AppendAllText(Path.Combine(install, "lib", "Example.Clock.Contracts.dll"), " ");
 
         using RunningGame server = SampleGameCopy.Start(Path.Combine(install, "Sample GameServer.exe"));
         int exit = server.Exit(Timeout);
@@ -128,6 +135,7 @@ public sealed class EndToEndTests : IClassFixture<ReleaseBuild>
         Assert.Equal(1, exit);
         Assert.Contains(Path.Combine(install, "game", "Example.Ticker.dll") + "' differs from the assembly the distribution was built with", server.Output, StringComparison.Ordinal);
         Assert.Contains(Path.Combine(install, "lib", "System.IO.Hashing.dll") + "' differs from the file the distribution was built with", server.Output, StringComparison.Ordinal);
+        Assert.Contains(Path.Combine(install, "lib", "Example.Clock.Contracts.dll") + "' differs from the file the distribution was built with", server.Output, StringComparison.Ordinal);
         Assert.DoesNotContain("stopping after", server.Output, StringComparison.Ordinal);
     }
 

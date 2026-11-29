@@ -241,6 +241,13 @@ scheduler.EveryRealTime(context, TimeSpan.FromSeconds(5), new PingTask());
 Emitted synchronously on the event bus, when it is present and the event has
 handlers. nGame listens to no event.
 
+The events, and `DimensionId` that two of them carry, are declared in the
+contract assembly `Nobara.Game.Contracts`, in the namespace `Nobara.Game`: a
+module that only listens to them may reference that assembly without
+depending on nGame, or declare nGame as an optional dependency and use them
+outside isolation classes. See [contract
+assemblies](../../tools/Nobara.Sdk/README.md#contract-assemblies).
+
 | Event | When |
 | --- | --- |
 | `GamePauseChanged` | `Paused` changes. |

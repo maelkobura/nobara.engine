@@ -249,7 +249,10 @@ events are never delivered.
 ## Events
 
 Emitted on the [event bus](../nEvent/README.md), synchronously, when nEvent is
-active:
+active. They are declared in the contract assembly `Nobara.Frames.Contracts`,
+in the namespace `Nobara.Frames`, so that a module listens to them without
+depending on nFrames (see [contract
+assemblies](../../tools/Nobara.Sdk/README.md#contract-assemblies)):
 
 | Event | When |
 | --- | --- |

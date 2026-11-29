@@ -27,6 +27,8 @@
   <!-- The resource compiler gives the tests the compiled manifest formats. -->
   <ItemGroup>
     <ProjectReference Include="..\Nobara.Event\Nobara.Event.csproj" />
+    <!-- Only the contract assembly of nGame: its events without the module. -->
+    <ProjectReference Include="..\..\nGame\Nobara.Game.Contracts\Nobara.Game.Contracts.csproj" />
     <ProjectReference Include="..\..\Core\Nobara.Core\Nobara.Core.csproj" />
     <ProjectReference Include="..\..\..\tools\Nobara.ResourceCompiler\Nobara.ResourceCompiler.csproj" />
   </ItemGroup>

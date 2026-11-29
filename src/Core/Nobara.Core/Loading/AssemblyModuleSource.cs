@@ -87,7 +87,11 @@ public sealed class AssemblyModuleSource : IModuleSource
                 continue;
             }
 
-            allowed[Path.GetFileNameWithoutExtension(path)] = path;
+            // Symbol and documentation files share the name of their assembly: only an assembly may load.
+            if (path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+            {
+                allowed[Path.GetFileNameWithoutExtension(path)] = path;
+            }
         }
 
         _loadContext.AllowLibraries(allowed);

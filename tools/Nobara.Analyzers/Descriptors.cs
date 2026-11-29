@@ -17,6 +17,7 @@ internal static class Descriptors
     private const string StaticState = "Nobara.StaticState";
     private const string Async = "Nobara.Async";
     private const string OptionalDependency = "Nobara.OptionalDependency";
+    private const string Contracts = "Nobara.Contracts";
     private const string Help = "https://github.com/maelkobura/nobara.engine/blob/main/docs/reference/analyzers.md#";
 
     public static readonly DiagnosticDescriptor HotPathAllocation = new(
@@ -138,4 +139,24 @@ internal static class Descriptors
         isEnabledByDefault: true,
         "The identifier given to [UsesOptionalDependency] must be declared as an optional dependency in module.nobara.",
         Help + "nob403");
+
+    public static readonly DiagnosticDescriptor ContractsTypeNotAllowed = new(
+        "NOB501",
+        "Type not allowed in a contract assembly",
+        "'{0}' is {1}; a contract assembly declares only structs, enums, and interfaces whose members are properties",
+        Contracts,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "A contract assembly holds the events of a module and the types of their fields, so that other modules depend on them without depending on the module. Services, module classes, and other code stay in the module.",
+        Help + "nob501");
+
+    public static readonly DiagnosticDescriptor ContractsModuleEntry = new(
+        "NOB502",
+        "Module entry in a contract assembly",
+        "A contract assembly is not a module and cannot name a module class with [ModuleEntry]",
+        Contracts,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "A contract assembly is installed as a library and never runs as a module: its module is the project next to it, which names its module class itself.",
+        Help + "nob502");
 }

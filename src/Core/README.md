@@ -361,7 +361,8 @@ methods that hot path code calls are marked `[HotPath]` and allocate nothing.
 ### Discovery checks
 
 First, `AssemblyModuleSource` checks the SHA-256 of each file of `lib/` that
-the distribution records, and lets modules load only those libraries. Then,
+the distribution records, symbol files included, and lets modules load only
+the assemblies (`.dll`) among them, contract assemblies included. Then,
 for each module of the distribution, it finds its assembly in `system/` or
 `game/` (the file name is compared without case), checks its SHA-256 against
 the hash that the distribution records, and reads `nobara/module.pb` from its

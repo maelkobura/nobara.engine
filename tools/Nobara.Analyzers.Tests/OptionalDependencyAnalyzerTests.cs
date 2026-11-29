@@ -40,6 +40,24 @@ public sealed class OptionalDependencyAnalyzerTests
         AnalyzerVerifier.Verify(new OptionalDependencyAnalyzer(), "using System; using System.Collections.Generic; using Nobara.Core; using Nobara.Lighting; using Nobara.Debug;\n" + markup, setup ?? Optional);
 
     [Fact]
+    public void Accepts_the_contract_assembly_of_an_optional_dependency_used_anywhere()
+    {
+        // The contract assembly is installed even when its module is absent: its events need no isolation.
+        const string contracts = "namespace Nobara.Lighting { public readonly record struct LightChanged(int Level); }";
+
+        Verify(
+            """
+            class Listener
+            {
+                LightChanged _last;
+                void Handle(in LightChanged e) => _last = e;
+                int Level() => new LightChanged(3).Level + _last.Level;
+            }
+            """,
+            Optional with { Libraries = [.. Optional.Libraries, ("Nobara.Lighting.Contracts", contracts)] });
+    }
+
+    [Fact]
     public void Accepts_a_required_dependency_used_anywhere()
     {
         Verify(

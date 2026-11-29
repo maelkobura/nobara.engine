@@ -39,10 +39,12 @@
   </Folder>
   <Folder Name="/src/nEvent/">
     <Project Path="src/nEvent/Nobara.Event/Nobara.Event.csproj" />
+    <Project Path="src/nEvent/Nobara.Event.Contracts/Nobara.Event.Contracts.csproj" />
     <Project Path="src/nEvent/Nobara.Event.Tests/Nobara.Event.Tests.csproj" />
   </Folder>
   <Folder Name="/src/nFrames/">
     <Project Path="src/nFrames/Nobara.Frames/Nobara.Frames.csproj" />
+    <Project Path="src/nFrames/Nobara.Frames.Contracts/Nobara.Frames.Contracts.csproj" />
     <Project Path="src/nFrames/Nobara.Frames.Null/Nobara.Frames.Null.csproj" />
     <Project Path="src/nFrames/Nobara.Frames.Null.Tests/Nobara.Frames.Null.Tests.csproj" />
     <Project Path="src/nFrames/Nobara.Frames.SDL2/Nobara.Frames.SDL2.csproj" />
@@ -51,6 +53,7 @@
   </Folder>
   <Folder Name="/src/nGame/">
     <Project Path="src/nGame/Nobara.Game/Nobara.Game.csproj" />
+    <Project Path="src/nGame/Nobara.Game.Contracts/Nobara.Game.Contracts.csproj" />
     <Project Path="src/nGame/Nobara.Game.Tests/Nobara.Game.Tests.csproj" />
   </Folder>
   <Folder Name="/src/nGraphics/">

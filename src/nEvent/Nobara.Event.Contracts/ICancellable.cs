@@ -11,9 +11,16 @@ namespace Nobara.Event;
 /// <see cref="Cancelled"/> after the dispatch and gives up the action.
 /// </summary>
 /// <remarks>
+/// <para>
+/// The marker lives in the contract assembly of nEvent, so that the contract
+/// assembly of a module declares cancellable events without depending on the
+/// bus.
+/// </para>
+/// <para>
 /// A cancellable event is emitted synchronously with
-/// <see cref="IEventBus.EmitCancellable{TEvent}(ref TEvent)"/>: it cannot be
+/// <c>IEventBus.EmitCancellable</c>: it cannot be
 /// posted for later, since nobody would be waiting for the answer.
+/// </para>
 /// </remarks>
 /// <example>
 /// <code>
