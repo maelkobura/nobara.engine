@@ -1,0 +1,22 @@
+<!--
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+-->
+<NobaraModule format="1">
+  <Id>nobara.frames.null</Id>
+  <ShortName>FramesNull</ShortName>
+  <Version>1.0.0</Version>
+  <Level>platform</Level>
+  <Side>client</Side>
+
+  <Dependencies>
+    <Module id="nobara.frames" version="^1.0" />
+  </Dependencies>
+
+  <BackendOf module="nobara.frames" />
+
+  <Settings>
+    <Setting key="framesnull.frameRate" scope="user" type="int" min="0" max="1000" default="60" side="client" />
+  </Settings>
+</NobaraModule>

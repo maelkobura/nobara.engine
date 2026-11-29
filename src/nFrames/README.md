@@ -1,8 +1,8 @@
 # nFrames
 
 This page is the module sheet of nFrames, the window module, and of its
-backend extension nFrames.SDL2. It describes what they provide to other
-modules and the rules they enforce. Terms are defined in [the
+backend extensions nFrames.SDL2 and nFrames.Null. It describes what they
+provide to other modules and the rules they enforce. Terms are defined in [the
 glossary](../../docs/explanation/glossary.md).
 
 ## Purpose
@@ -11,7 +11,9 @@ nFrames gives the client a window behind a neutral API: its display modes,
 its size and scale, its events, the requests to close it, cursor and text
 input primitives, the native surface for the graphics backend, and the raw
 input events that the input module reads. A backend extension implements
-it with a windowing library; nFrames.SDL2 does it with SDL2.
+it with a windowing library; nFrames.SDL2 does it with SDL2. nFrames.Null
+implements it without a display, for automated tests, scripted clients, and
+other clients that run headless.
 
 ## Status
 
@@ -28,6 +30,12 @@ Platform module, on the client. Requires an active backend on the client.
 nFrames.SDL2:
 
 <!-- nobara:generated:begin level nobara.frames.sdl2 -->
+Platform module, on the client. Backend of `nobara.frames`.
+<!-- nobara:generated:end -->
+
+nFrames.Null:
+
+<!-- nobara:generated:begin level nobara.frames.null -->
 Platform module, on the client. Backend of `nobara.frames`.
 <!-- nobara:generated:end -->
 
@@ -57,12 +65,20 @@ Third-party libraries of nFrames.SDL2: `Silk.NET.SDL` (MIT), with
 loads the native library from the folder of the bindings when it is there,
 as in `lib/` of an installed game, and otherwise lets Silk.NET search for it.
 
+nFrames.Null:
+
+<!-- nobara:generated:begin dependencies nobara.frames.null -->
+| Module | Versions | Kind |
+| --- | --- | --- |
+| `nobara.frames` | `^1.0` | Required |
+<!-- nobara:generated:end -->
+
 ## Entry points
 
 | Member | Use |
 | --- | --- |
 | `IWindowSystem` | The service of nFrames, resolved with `context.Resolve<IWindowSystem>()`: the window, the monitors, the subscriptions, and the raw input. |
-| `IWindowSystem.MainWindow`, `IWindow` | The window: title, mode, monitor, sizes, scale, focus, minimized state, native surface, OpenGL contexts, cursor, and text input. |
+| `IWindowSystem.MainWindow`, `IWindow` | The window: title, mode, monitor, sizes, scale, focus, minimized state, display, native surface, OpenGL contexts, cursor, and text input. |
 | `IWindowSystem.Monitors`, `MonitorInfo`, `VideoMode` | The monitors, the primary one first, with their video modes. |
 | `IWindowSystem.Subscribe`, `WindowEvent`, `WindowEventKind` | The events of the window and of the application. |
 | `IWindowSystem.SubscribeCloseRequested`, `CloseRequest` | The requests to close the window, which a handler can cancel. |
@@ -72,6 +88,8 @@ as in `lib/` of an installed game, and otherwise lets Silk.NET search for it.
 | `NativeSurface` | The handles of the operating system behind the window. |
 | `FramesSettings` | The names of the configuration keys. |
 | `IWindowBackends`, `IWindowBackend`, `IBackendWindow`, `IWindowEventSink`, `DisplayRequest` | The contract of a window backend. |
+| `INullWindow` | The service of nFrames.Null, resolved with `context.Resolve<INullWindow>()`: queues the events of the window and the raw input, as an operating system would. |
+| `NullSettings` | The names of the configuration keys of nFrames.Null. |
 
 <!-- nobara:generated:begin states -->
 States provided: none.
@@ -98,6 +116,8 @@ game, the runtime identifier of the process, and the side. The game can
 change it with `Title`. On Windows, the window takes the icon of the
 executable, which the build makes from `<Icon>` of `project.nobara`.
 
+`HasDisplay` is `false` for a window that shows on no display, as with the
+null backend: nothing can render to it, and nGraphics refuses to start on it.
 `Size` is in logical units, the coordinates of the user interface and of the
 mouse; `PixelSize` is the size of the framebuffer; `Scale` is the number of
 pixels per logical unit. The window has a default framebuffer of 8-bit color
@@ -175,6 +195,56 @@ where nFrames runs without a backend does not build, and does not start.
 | Extension | Backend name | Library |
 | --- | --- | --- |
 | nFrames.SDL2 (`nobara.frames.sdl2`) | `sdl2` | SDL2, through Silk.NET |
+| nFrames.Null (`nobara.frames.null`) | `null` | None: no display |
+
+### nFrames.Null
+
+The null backend gives nFrames a window on no display, so that nFrames,
+[nInput](../nInput/README.md), and the modules that depend on them start
+without a window, a graphics driver, or a desktop session. Choose it with
+`frames.backend` set to `null`, or ship it as the only backend of a target.
+
+The window behaves as a window of a real backend that no one touches: it
+opens at 1280 by 720 logical units, with the focus, on one virtual monitor,
+`Null display`, of 1920 by 1080 pixels at 60 Hz, with the video modes 3840
+by 2160, 2560 by 1440, 1920 by 1080, and 1280 by 720. The display keys of
+nFrames apply to it as to any window. Its native surface is `None`, it
+creates no OpenGL context, and `HasDisplay` is `false`: a graphics backend
+cannot run on it, and nGraphics stops the start of the context with a
+message that names the window backend. Key names follow a US layout.
+
+Nothing paces the frames of a window without a display, so the null backend
+does: at the start of each frame, it waits until `framesnull.frameRate`
+allows the next frame. The deadlines follow a fixed schedule, so that the
+rate holds on average even when the timer of the operating system wakes the
+loop late. A frame later than 50 ms starts a new schedule. With `0`, frames
+run without a wait. The background rate of nFrames still applies when the
+window loses the focus or is minimized.
+
+A test or a scripted client drives the window through `INullWindow`:
+
+```csharp
+INullWindow window = context.Resolve<INullWindow>();
+window.Key(Scancode.Space, down: true);
+window.Resize(new WindowSize(1600, 900));
+window.RequestClose();
+```
+
+| Member | Event |
+| --- | --- |
+| `Resize` | The window takes a new logical size and scale: `Resized`, and `ScaleChanged` when the scale changes. |
+| `SetFocus` | The window gains or loses the focus: `FocusGained` or `FocusLost`. |
+| `SetMinimized` | The window is minimized or restored: `Minimized` or `Restored`. |
+| `RequestClose` | A request to close the window, which goes the way of the close button of a real window. |
+| `SendLifecycle` | `Suspending`, `Resumed`, `SurfaceLost`, or `SurfaceRecreated`. |
+| `Input`, `Key`, `Text` | A raw input event, in the format that nInput reads. |
+
+Each call queues an event; nFrames receives the queued events at the start
+of the next frame, in the order they were queued, and handles them as those
+of any backend. The calls can come from any thread, and an event queued
+while the backend waits between two frames ends the wait. `InUse` tells
+whether nFrames uses the null backend; when it uses another one, the queued
+events are never delivered.
 
 ## Events
 
@@ -211,6 +281,18 @@ Listened to: none.
 | `frames.fullscreenRefreshRate` | The refresh rate of exclusive full screen, in hertz; 0 for the highest of the resolution, otherwise the nearest. |
 | `frames.backgroundFps` | The highest number of frames per second while the window has no focus or is minimized. |
 
+nFrames.Null:
+
+<!-- nobara:generated:begin configuration nobara.frames.null -->
+| Key | Scope | Type | Default | Values | Side |
+| --- | --- | --- | --- | --- | --- |
+| `framesnull.frameRate` | user | int | `60` | 0 to 1000 | client |
+<!-- nobara:generated:end -->
+
+| Key | Effect |
+| --- | --- |
+| `framesnull.frameRate` | The highest number of frames per second while the null backend is in use; `0` for no limit. A change applies from the next frame on. |
+
 The display keys apply when the window is created and again at the start of
 the frame that follows a change, without a restart. When the operating
 system refuses a display, the window keeps the previous one and a warning
@@ -235,6 +317,8 @@ None.
   The profiler counts the wait in the start of the frame of nFrames.
 - Reading raw input allocates nothing. The buffer grows when a frame has
   more events than any frame before.
+- A frame of the null backend allocates nothing; queuing an event allocates
+  only when the queue grows.
 - SDL keeps one state per process: the SDL2 backend initializes the video
   subsystem of SDL when nFrames first uses it, refuses to start when another
   user already did, and shuts it down when nFrames is released. It sets SDL
@@ -255,5 +339,10 @@ None.
   remembered between sessions.
 - Dropping files on the window is not reported.
 - Handlers of the close request cannot cancel it through the event bus.
-- SDL2 is the only backend. The tests of nFrames.SDL2 open a real window and
-  change the display mode of the monitor.
+- The tests of nFrames.SDL2 open a real window and change the display mode
+  of the monitor.
+- The null backend renders nothing, not even off screen, and cannot capture
+  images.
+- The null backend has one monitor, whose size does not change; queued
+  events cannot move the window to another monitor or change the keyboard
+  layout.

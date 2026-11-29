@@ -196,6 +196,12 @@ public interface IWindow
     /// <summary>Gets whether the window is minimized: nothing of it is visible, and the rendering modules draw nothing.</summary>
     bool IsMinimized { get; }
 
+    /// <summary>
+    /// Gets whether the window shows on a display. A headless backend, such as
+    /// <c>null</c>, gives a window without one: nothing can render to it.
+    /// </summary>
+    bool HasDisplay { get; }
+
     /// <summary>Gets the handles of the operating system behind the window.</summary>
     NativeSurface Surface { get; }
 

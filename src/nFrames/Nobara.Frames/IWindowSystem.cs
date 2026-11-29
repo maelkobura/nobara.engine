@@ -136,6 +136,9 @@ public interface IBackendWindow : IDisposable
     /// <summary>Gets whether the window is minimized.</summary>
     bool IsMinimized { get; }
 
+    /// <summary>Gets whether the window shows on a display; <see langword="false"/> for a headless backend.</summary>
+    bool HasDisplay => true;
+
     /// <summary>Gets the handles of the operating system.</summary>
     NativeSurface Surface { get; }
 

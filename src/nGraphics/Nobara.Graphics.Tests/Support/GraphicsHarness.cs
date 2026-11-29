@@ -189,10 +189,13 @@ internal sealed class FakeWindowBackend : IWindowBackend
 
     public FakeWindow? Window { get; private set; }
 
+    /// <summary>Gets or sets whether the window it creates shows on a display.</summary>
+    public bool HasDisplay { get; set; } = true;
+
     public IReadOnlyList<MonitorInfo> GetMonitors() =>
         [new MonitorInfo(0, "Primary", new WindowRect(0, 0, 1920, 1080), new VideoMode(1920, 1080, 60), [new VideoMode(1920, 1080, 60)], 1f)];
 
-    public IBackendWindow CreateWindow(string title, WindowSize size) => Window = new FakeWindow(size);
+    public IBackendWindow CreateWindow(string title, WindowSize size) => Window = new FakeWindow(size) { HasDisplay = HasDisplay };
 
     public TimeSpan PumpEvents(IWindowEventSink sink, TimeSpan wait)
     {
@@ -226,6 +229,8 @@ internal sealed class FakeWindow(WindowSize size) : IBackendWindow
     public bool HasFocus => true;
 
     public bool IsMinimized { get; set; }
+
+    public bool HasDisplay { get; init; } = true;
 
     public NativeSurface Surface => default;
 

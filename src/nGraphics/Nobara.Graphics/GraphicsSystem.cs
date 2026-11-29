@@ -53,9 +53,17 @@ internal sealed class GraphicsSystem : IGraphicsSystem, IGraphicsBackends
     }
 
     /// <summary>Chooses the backend and creates the device on the window.</summary>
-    public void Start(IWindow window)
+    /// <param name="window">The window.</param>
+    /// <param name="windowBackend">The name of the window backend, for the message of a refusal.</param>
+    /// <exception cref="NotSupportedException">The window has no display, as with a headless window backend.</exception>
+    public void Start(IWindow window, string windowBackend)
     {
         _started = true;
+        if (!window.HasDisplay)
+        {
+            throw new NotSupportedException($"nGraphics cannot run on the window backend '{windowBackend}': its window has no display to render to. Set '{FramesSettings.Backend}' to a backend with a display, such as sdl2, or leave nobara.graphics and the modules that depend on it out of this build.");
+        }
+
         _backend = ChooseBackend();
         var options = new GraphicsDeviceOptions(
             _context.Settings.GetInt(GraphicsSettings.FramesInFlight),

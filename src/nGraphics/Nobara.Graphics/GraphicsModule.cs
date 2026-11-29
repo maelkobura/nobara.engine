@@ -38,7 +38,11 @@ public sealed class GraphicsModule : IModule
     }
 
     /// <inheritdoc/>
-    public void Start(ModuleContext context) => _system!.Start(context.Resolve<IWindowSystem>().MainWindow);
+    public void Start(ModuleContext context)
+    {
+        IWindowSystem windows = context.Resolve<IWindowSystem>();
+        _system!.Start(windows.MainWindow, windows.BackendName);
+    }
 
     /// <inheritdoc/>
     public void Release(ModuleContext context)
