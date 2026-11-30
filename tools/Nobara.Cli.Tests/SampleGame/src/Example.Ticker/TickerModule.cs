@@ -47,6 +47,10 @@ public sealed class TickerModule : IModule
         context.Logger.Info("library hash " + XxHash32.HashToUInt32("ticker"u8).ToString("x8", System.Globalization.CultureInfo.InvariantCulture));
         context.Logger.Info("profiler " + (context.Profiler.Enabled ? "on" : "off"));
 
+        // The event of the clock comes from its contract assembly, in lib/ although the clock is not installed.
+        var struck = new Example.Clock.ClockStruck(3);
+        context.Logger.Info("contract event " + struck.Hour.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
         // The server lists the client module too: it is declared, only not installed.
         context.Logger.Info("declared modules " + string.Join(", ", context.Distribution.Modules));
         Read(context);

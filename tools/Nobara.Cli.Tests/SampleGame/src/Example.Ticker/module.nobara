@@ -8,6 +8,10 @@
   <Version>1.0.0</Version>
   <Level>game</Level>
   <Side>server</Side>
+  <!-- Optional and absent from the server: only its contract assembly is installed there. -->
+  <Dependencies>
+    <Module id="example.clock" version="^1.0" optional="true" />
+  </Dependencies>
   <Libraries>
     <Package id="System.IO.Hashing" version="9.0.0" />
   </Libraries>

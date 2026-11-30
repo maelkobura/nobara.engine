@@ -28,6 +28,12 @@ internal static class KnownNames
     /// <summary>Build property that holds the identifiers of the optional dependencies.</summary>
     public const string OptionalModulesProperty = "build_property.NobaraOptionalModules";
 
+    /// <summary>Build property that holds the kind of project: <c>Module</c>, <c>Contracts</c>, or <c>Auxiliary</c>.</summary>
+    public const string ProjectKindProperty = "build_property.NobaraProjectKind";
+
+    /// <summary><c>Nobara.Core.ModuleEntryAttribute</c>: names the module class of an assembly.</summary>
+    public const string ModuleEntry = "ModuleEntryAttribute";
+
     /// <summary>Returns whether <paramref name="attribute"/> is the recognized attribute named <paramref name="name"/>.</summary>
     public static bool Is(AttributeData attribute, string name) =>
         attribute.AttributeClass is { } type

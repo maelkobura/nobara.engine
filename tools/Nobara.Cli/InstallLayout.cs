@@ -22,14 +22,17 @@ internal sealed class InstalledFiles
 /// Arranges the output of <c>dotnet publish</c> into the folders of an
 /// installed game: <c>bin/</c> for the runtime, the core, and the entry
 /// assembly; <c>system/</c> and <c>game/</c> for the modules of the target;
-/// <c>lib/</c> for the libraries that only modules use.
+/// <c>lib/</c> for the libraries that only modules use, contract assemblies
+/// included.
 /// </summary>
 /// <remarks>
 /// The dependency file of the entry assembly tells which library each file
 /// comes from. Modules of the distribution that the target leaves out, and
 /// build-time assemblies, are not installed. The dependency file in
 /// <c>bin/</c> keeps only what <c>bin/</c> holds, so the .NET host does not
-/// look for the moved files.
+/// look for the moved files. The contract assembly of a module that the
+/// target leaves out is installed when an installed module depends on that
+/// module, optionally or not.
 /// </remarks>
 internal static class InstallLayout
 {
@@ -73,7 +76,9 @@ internal static class InstallLayout
         string entry = targets.Select(t => t.Key).First(k => string.Equals(NameOf(k), entryName, StringComparison.OrdinalIgnoreCase));
         HashSet<string> bin = Closure(targets, [entry], l => modules.Contains(NameOf(l)));
         HashSet<string> activeLibraries = targets.Select(t => t.Key).Where(k => activeById.ContainsKey(NameOf(k))).ToHashSet(StringComparer.Ordinal);
-        HashSet<string> lib = Closure(targets, activeLibraries, l => bin.Contains(l) || modules.Contains(NameOf(l)));
+        Func<string, bool> stop = l => bin.Contains(l) || modules.Contains(NameOf(l));
+        HashSet<string> lib = Closure(targets, activeLibraries, stop);
+        lib.UnionWith(Closure(targets, ContractsBeyond(targets, activeLibraries, l => modules.Contains(NameOf(l)) && !activeById.ContainsKey(NameOf(l))).Where(c => !stop(c)), stop));
         lib.ExceptWith(activeLibraries);
 
         if (Directory.Exists(output))
@@ -161,6 +166,41 @@ internal static class InstallLayout
         File.WriteAllText(Path.Combine(output, "bin", entryName + ".deps.json"), deps.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         installed.Libraries.Sort(StringComparer.Ordinal);
         return installed;
+    }
+
+    // The contract assemblies of the modules that the target leaves out and that the roots reach, such
+    // as an optional dependency that is absent: a module uses the events of such a module through its
+    // contract assembly, without the module.
+    private static HashSet<string> ContractsBeyond(JsonObject targets, IEnumerable<string> roots, Func<string, bool> leftOut)
+    {
+        var byName = targets.ToDictionary(t => t.Key[..t.Key.IndexOf('/', StringComparison.Ordinal)], t => t.Key, StringComparer.OrdinalIgnoreCase);
+        var found = new HashSet<string>(StringComparer.Ordinal);
+        var visited = new HashSet<string>(roots, StringComparer.Ordinal);
+        var pending = new Stack<string>(visited);
+        while (pending.TryPop(out string? library))
+        {
+            foreach ((string name, _) in targets[library]?["dependencies"]?.AsObject() ?? [])
+            {
+                if (!byName.TryGetValue(name, out string? dependency))
+                {
+                    continue;
+                }
+
+                if (leftOut(dependency))
+                {
+                    if (visited.Add(dependency))
+                    {
+                        pending.Push(dependency);
+                    }
+                }
+                else if (leftOut(library) && name.EndsWith(GameGenerator.ContractsSuffix, StringComparison.OrdinalIgnoreCase))
+                {
+                    found.Add(dependency);
+                }
+            }
+        }
+
+        return found;
     }
 
     // The libraries reachable from the roots, without going through those that stop the walk.

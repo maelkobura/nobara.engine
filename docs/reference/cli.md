@@ -38,7 +38,7 @@ resolves the modules of the game and writes:
 
 | File | Kept in version control | Content |
 | --- | --- | --- |
-| `<Name>.slnx` | Yes | The solution: the projects of the local modules and of the overrides, their auxiliary projects, and the entry assembly. |
+| `<Name>.slnx` | Yes | The solution: the projects of the local modules and of the overrides, their auxiliary projects and contract assemblies, and the entry assembly. |
 | [`project.nobara.lock`](formats/project-nobara-lock.md) | Yes | The modules of the game, transitive ones included, with their versions. |
 | `obj/nobara/modules.props` | No | The [module map](../../tools/Nobara.Sdk/README.md#local-modules) that `Nobara.Sdk` reads. |
 | `obj/nobara/entry/` | No | The project of the entry assembly, its `main()` for each side, and the icon of the executables. |
@@ -96,11 +96,16 @@ composition is refused:
 ```text
 out/<target>/
   bin/            .NET runtime, core, entry assembly with the distribution manifest
-  lib/            libraries that modules use
+  lib/            libraries that modules use, contract assemblies included
   system/         platform modules
   game/           game modules
   <Name>.exe      client target; <Name>Server.exe for a server target
 ```
+
+A [contract assembly](../explanation/glossary.md#contract-assembly) is
+installed in `lib/` when its module is installed, and also when only a module
+that depends on its module is, such as a server module whose optional
+dependency is a client module.
 
 The archive `out/<target>.zip` holds the same files under a folder named
 after the executable. At start-up, the core refuses to load a module or a

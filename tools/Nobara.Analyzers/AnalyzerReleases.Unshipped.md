@@ -17,3 +17,5 @@ NOB301 | Nobara.Async | Error | AsyncAnalyzer
 NOB401 | Nobara.OptionalDependency | Error | OptionalDependencyAnalyzer
 NOB402 | Nobara.OptionalDependency | Error | OptionalDependencyAnalyzer
 NOB403 | Nobara.OptionalDependency | Error | OptionalDependencyAnalyzer
+NOB501 | Nobara.Contracts | Error | ContractsAnalyzer
+NOB502 | Nobara.Contracts | Error | ContractsAnalyzer

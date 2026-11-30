@@ -6,6 +6,7 @@ using Nobara.Core;
 using Nobara.Core.Logging;
 using Nobara.Core.Loop;
 using Nobara.Event.Tests.Support;
+using Nobara.Game;
 using F = Nobara.Formats;
 
 namespace Nobara.Event.Tests;
@@ -41,6 +42,27 @@ public sealed class ModuleTests : IDisposable
         engine.MainContext.Stop();
 
         Assert.Equal(["example.first ping 1", "example.second ping 1"], _harness.Journal);
+    }
+
+    [Fact]
+    public void Subscribes_to_the_events_of_an_absent_module_through_its_contract_assembly()
+    {
+        // The tests reference the contract assembly of nGame, not nGame: the
+        // subscription loads without the module, and nothing ever emits.
+        bool subscribed = false;
+        _harness.Module("example.listener", p => p.OnInitialize = (context, bus) =>
+        {
+            bus.Subscribe<GamePauseChanged>(context, (ref GamePauseChanged e) => p.Add($"pause {e.Paused}"));
+            subscribed = bus.HasSubscribers<GamePauseChanged>();
+        });
+        using Engine engine = _harness.Load();
+
+        engine.MainContext.Start();
+        engine.MainContext.Stop();
+
+        Assert.True(subscribed);
+        Assert.Empty(_harness.Journal);
+        Assert.DoesNotContain(AppDomain.CurrentDomain.GetAssemblies(), a => a.GetName().Name == "Nobara.Game");
     }
 
     [Fact]

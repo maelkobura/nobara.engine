@@ -9,12 +9,17 @@
 
   <!--
     Kind of project. A project whose name ends with a reserved suffix is an
-    auxiliary project: it is not a module and has no module.nobara. Every
-    other project is a module, extensions included.
+    auxiliary project: it is not a module and has no module.nobara. A
+    project whose name ends with .Contracts is the contract assembly of the
+    module next to it: it is not a module either, and takes the version of
+    that module. Every other project is a module, extensions included.
   -->
   <PropertyGroup>
     <NobaraProjectKind>Module</NobaraProjectKind>
     <NobaraProjectKind Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(MSBuildProjectName)', '\.(Build|Generators|Analyzers|Scripting|TypeGen|Tests|Benchmarks)$', System.Text.RegularExpressions.RegexOptions.IgnoreCase))">Auxiliary</NobaraProjectKind>
+    <NobaraProjectKind Condition="$(MSBuildProjectName.EndsWith('.Contracts', System.StringComparison.OrdinalIgnoreCase))">Contracts</NobaraProjectKind>
+    <NobaraContractsOwner Condition="'$(NobaraProjectKind)' == 'Contracts'">$(MSBuildProjectName.Substring(0, $([MSBuild]::Subtract($(MSBuildProjectName.Length), 10))))</NobaraContractsOwner>
+    <NobaraModuleFile Condition="'$(NobaraModuleFile)' == '' and '$(NobaraProjectKind)' == 'Contracts'">$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)/../$(NobaraContractsOwner)/module.nobara'))</NobaraModuleFile>
     <NobaraModuleFile Condition="'$(NobaraModuleFile)' == ''">$(MSBuildProjectDirectory)/module.nobara</NobaraModuleFile>
 
     <!-- Tests and benchmarks are never shipped. -->

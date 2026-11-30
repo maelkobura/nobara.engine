@@ -24,6 +24,8 @@ the project file, and sets what the project file leaves out:
   declared range otherwise;
 - one package reference per `<Package>` in `<Libraries>`;
 - a reference to [the core](#the-core), which every module uses;
+- a reference to the [contract assembly](#contract-assemblies) of the module,
+  when it has one;
 - `net10.0` as the target framework, unless the project file sets one;
 - the [engine analyzers](#engine-analyzers);
 - the compilation of the [schemas and resources](#schemas-and-resources) of the
@@ -39,11 +41,13 @@ The project name selects the kind of project.
 | --- | --- | --- |
 | Module | `Nobara.X`, `Nobara.X.Client`, and extensions such as `Nobara.X.Renderer` | Required |
 | Auxiliary project | Ends with `.Build`, `.Generators`, `.Analyzers`, `.Scripting`, `.TypeGen`, `.Tests`, or `.Benchmarks` | Not read |
+| Contract assembly | Ends with `.Contracts`: `Nobara.X.Contracts` | The one of the module `Nobara.X` next to it |
 
 The suffixes also apply to the projects of an extension, as in
 `Nobara.X.Renderer.Tests`. An auxiliary project is not a module: it declares a
 `ProjectReference` to the project of its module itself. `.Tests` and
-`.Benchmarks` projects are not packable.
+`.Benchmarks` projects are not packable. A contract assembly is not a module
+either; see [Contract assemblies](#contract-assemblies).
 
 The project name must match `<Id>` when compared without case, because the
 project name is the assembly name and the package identifier.
@@ -96,6 +100,48 @@ and the attributes of the engine:
 Auxiliary projects reference the core through their module. A module project
 can leave the core out by setting `NobaraReferenceCore` to `false`.
 
+## Contract assemblies
+
+The contract assembly of a module holds the events it emits on the event bus
+and the types of their fields, so that another module uses them without
+depending on the whole module. It is the project `Nobara.X.Contracts` next to
+the project `Nobara.X` of its module, in the same folder, with a project file
+that names the SDK and nothing else:
+
+```text
+src/nGame/
+  Nobara.Game/              the module: module.nobara, services, systems
+  Nobara.Game.Contracts/    its events: GamePauseChanged, TimeScaleChanged…
+```
+
+The SDK:
+
+- reads the `module.nobara` of `Nobara.X` and gives the contract assembly the
+  version of the module: both are released together;
+- adds a reference to the core, and none of the references of the module;
+- attaches the [engine analyzers](#engine-analyzers), which refuse anything but
+  structs, enums, and interfaces whose members are properties
+  ([NOB501](../../docs/reference/analyzers.md#nob501)), and a module entry
+  ([NOB502](../../docs/reference/analyzers.md#nob502));
+- refuses a reference to anything but the core and other contract assemblies
+  (`NSDK007`), since the contract assembly is installed without its module;
+- adds a reference to the contract assembly to `Nobara.X` itself, so that the
+  modules that depend on `Nobara.X`, optionally or not, receive it through
+  that module.
+
+A contract assembly keeps the namespace of its module: moving an event there
+changes neither its name nor its namespace. It has no `module.nobara`, no
+`[ModuleEntry]`, and no resources.
+
+A module that declares an optional dependency uses the contract assembly of
+that dependency anywhere, outside isolation classes: the analyzer of optional
+dependencies only confines the assembly of the module itself (see
+[NOB401](../../docs/reference/analyzers.md#nob401)). At build time,
+[`nobara build`](../../docs/reference/cli.md#the-installed-game) installs a
+contract assembly in `lib/`, with a hash in the distribution manifest, both
+when its module is installed and when only a module that depends on it is:
+the events stay usable when the module is absent, and simply never come.
+
 ## Using the SDK
 
 The SDK is a NuGet package. Resolve it from a local feed:
@@ -119,10 +165,11 @@ clone.
 | --- | --- | --- |
 | `NobaraModuleFile` | `module.nobara` in the project directory | Path of the manifest to read. |
 | `NobaraModulesFile` | Nearest `obj/nobara/modules.props` | Path of the module map. Set it in `Directory.Build.props` or on the command line: it is read before the project file body. |
-| `NobaraProjectKind` | `Module` or `Auxiliary`, from the project name | Read only. |
-| `NobaraModuleVersion` | `<Version>` | Read only. |
+| `NobaraProjectKind` | `Module`, `Contracts`, or `Auxiliary`, from the project name | Read only. Passed to the analyzers as `build_property.NobaraProjectKind`. |
+| `NobaraModuleVersion` | `<Version>`, of the module of a contract assembly for a contract assembly | Read only. |
+| `NobaraContractsProject` | `../Nobara.X.Contracts/Nobara.X.Contracts.csproj` for a module `Nobara.X` | Contract assembly that the module references when the file exists. |
 | `NobaraOptionalModules` | Identifiers of the optional dependencies, separated by commas | Read only. |
-| `NobaraEngineAnalyzers` | `true` for modules and `.Scripting` projects, `false` otherwise | Read only. |
+| `NobaraEngineAnalyzers` | `true` for modules, contract assemblies, and `.Scripting` projects, `false` otherwise | Read only. |
 | `NobaraResourcesDirectory` | `Resources` in the project directory | Folder of the resources. |
 | `NobaraProtobufVersion` | `3.33.0` | Version of `Google.Protobuf` added to modules with schemas. |
 | `NobaraGrpcToolsVersion` | `2.80.0` | Version of `Grpc.Tools` added to modules with schemas. |
@@ -153,6 +200,7 @@ folder. The `NobaraAttachEngineAnalyzers` target, which runs through the
 | Project | Engine analyzers |
 | --- | --- |
 | Module, extensions included | Yes |
+| Contract assembly | Yes, with the rules of contract assemblies. |
 | `.Scripting` | Yes: script facades run in a context. |
 | `.Build`, `.Generators`, `.Analyzers`, `.TypeGen` | No: these tools run at build time. |
 | `.Tests`, `.Benchmarks` | No |
@@ -213,6 +261,8 @@ Errors name `module.nobara` and the line when the position is known.
 | --- | --- |
 | `NSDK001` | `module.nobara` is missing for a project that is not an auxiliary project. |
 | `NSDK005` | `<Id>` does not match the project name. |
+| `NSDK006` | A contract assembly `Nobara.X.Contracts` has no module `Nobara.X` next to it. |
+| `NSDK007` | A contract assembly references a project or a package that is neither the core nor a contract assembly. |
 | `NRC100` to `NRC110` | The manifest is invalid; see [the resource compiler page](../Nobara.ResourceCompiler/README.md#diagnostics). |
 | `NRC001` to `NRC602` | A resource or a schema is invalid, from the resource compiler. |
 
