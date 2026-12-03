@@ -37,8 +37,10 @@ internal sealed class TestDistribution : IDisposable
     /// <summary>Gets the identifiers of the modules whose code was loaded.</summary>
     public List<string> Loaded { get; } = [];
 
-    /// <summary>Gets the number of module instances created.</summary>
-    public int Instances { get; private set; }
+    private int _instances;
+
+    /// <summary>Gets the number of module instances created, in every context.</summary>
+    public int Instances => Volatile.Read(ref _instances);
 
     public F.Policy DefaultPolicy { get; set; } = F.Policy.Stop;
 
@@ -202,7 +204,7 @@ internal sealed class TestDistribution : IDisposable
                 typeof(TestModule).Assembly,
                 () =>
                 {
-                    distribution.Instances++;
+                    Interlocked.Increment(ref distribution._instances);
                     var module = new TestModule(image.Id, distribution.Journal);
                     entry.Behavior?.Invoke(module);
                     return module;

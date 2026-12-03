@@ -91,7 +91,9 @@ public sealed class EngineOptions
 
     /// <summary>
     /// Gets the number of worker threads of the job system. Defaults to the
-    /// number of processors minus one, for the loop thread, and at least 1.
+    /// number of processors minus the loop threads the process can run: two
+    /// for a client that can host an integrated server, one otherwise; at
+    /// least 1.
     /// </summary>
     public int? WorkerCount { get; init; }
 
@@ -145,7 +147,8 @@ public sealed class Engine : IDisposable
     private readonly List<EngineContext> _contexts = [];
     private const string LoggedKey = "Nobara.Logged";
 
-    private ContextControl? _contextControl;
+    private readonly Lock _contextsGate = new();
+    private IntegratedServerHost? _integrated;
     private bool _disposed;
 
     // Hot reload: the inputs of the catalog, the bundles that replaced those
@@ -176,8 +179,10 @@ public sealed class Engine : IDisposable
         Logger = CreateLogger(string.Empty, "core", null);
         DevelopmentMode = options.DevelopmentMode;
         Profiler = new Profiler(options.Profiling);
-        Jobs = new JobScheduler(Math.Max(1, options.WorkerCount ?? Environment.ProcessorCount - 1), options.DevelopmentMode, Profiler);
+        _workerCount = options.WorkerCount;
     }
+
+    private readonly int? _workerCount;
 
     /// <summary>Gets the identity of the game.</summary>
     public DistributionInfo Distribution { get; }
@@ -197,7 +202,12 @@ public sealed class Engine : IDisposable
     /// <summary>Gets whether the checks of development mode run. See <see cref="EngineOptions.DevelopmentMode"/>.</summary>
     public bool DevelopmentMode { get; }
 
-    /// <summary>Gets the number of worker threads of the job system.</summary>
+    /// <summary>
+    /// Gets the number of worker threads of the job system: by default, the
+    /// number of processors minus the loop threads the process can run (two
+    /// for a client that can host an integrated server, one otherwise), and at
+    /// least one.
+    /// </summary>
     public int WorkerCount => Jobs.WorkerCount;
 
     /// <summary>Gets the context created at start-up, which lives as long as the process: the client, or the dedicated server.</summary>
@@ -219,9 +229,21 @@ public sealed class Engine : IDisposable
 
     internal TimeSpan MaxFrameTime { get; }
 
-    internal ContextControl ContextControl => _contextControl ??= new ContextControl(this);
+    internal JobScheduler Jobs { get; private set; } = null!;
 
-    internal JobScheduler Jobs { get; }
+    /// <summary>Gets whether the process can host an integrated server: its main context is a client and the distribution holds modules of the server side.</summary>
+    internal bool CanHostIntegratedServer { get; private set; }
+
+    internal IntegratedServerState IntegratedServerState
+    {
+        get
+        {
+            lock (_contextsGate)
+            {
+                return _integrated?.State ?? IntegratedServerState.None;
+            }
+        }
+    }
 
     /// <summary>
     /// The start-up point of a game: loads the distribution, starts the main
@@ -333,12 +355,15 @@ public sealed class Engine : IDisposable
         try
         {
             IReadOnlyList<ModuleInfo> discovered = engine.LoadModules(distribution, options.ModuleSource ?? new AssemblyModuleSource(install), options.Side);
+            engine.CanHostIntegratedServer = options.Side == Side.Client && engine.Loaded.Any(e => e.Info.RunsOn(Side.Server));
+            int loopThreads = engine.CanHostIntegratedServer ? 2 : 1;
+            engine.Jobs = new JobScheduler(Math.Max(1, engine._workerCount ?? Environment.ProcessorCount - loopThreads), options.DevelopmentMode, engine.Profiler);
             engine.Settings = SettingStore.Create(engine.Modules, distribution.Manifest, paths, engine.Logger);
             engine._catalogModules = engine.Loaded.Select(e => new CatalogModule(e.Info, e.Module.OpenResource)).ToArray();
             // A qualified property may target a module that this target does not install.
             engine._shortNames = discovered.Select(m => m.ShortName).Concat(distribution.DeclaredShortNames).Where(n => n.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
             engine.Resources = ResourceCatalog.Build(engine._catalogModules, engine._shortNames, distribution.ProtectedNamespaces, engine.Logger);
-            engine.MainContext = engine.CreateContext(options.Side);
+            engine.MainContext = engine.CreateContext(options.Side, engine.Pacing);
             return engine;
         }
         catch (Exception exception) when (exception is ModuleCompositionException or ModuleLoadException or ResourceLoadException)
@@ -436,12 +461,19 @@ public sealed class Engine : IDisposable
         }
 
         _disposed = true;
-        foreach (EngineContext context in Enumerable.Reverse(_contexts))
+        StopIntegratedServer();
+        EngineContext[] contexts;
+        lock (_contextsGate)
+        {
+            contexts = [.. _contexts];
+        }
+
+        foreach (EngineContext context in Enumerable.Reverse(contexts))
         {
             context.Stop();
         }
 
-        Jobs.Dispose();
+        Jobs?.Dispose();
         Resources?.Release();
         foreach (ResourceGeneration generation in _generations)
         {
@@ -562,11 +594,96 @@ public sealed class Engine : IDisposable
 
     internal string? ModuleOfType(Type type) => _moduleOfAssembly.GetValueOrDefault(type.Assembly);
 
-    internal EngineContext CreateContext(Side side)
+    internal EngineContext CreateContext(Side side, FramePacing pacing)
     {
-        var context = new EngineContext(this, side);
-        _contexts.Add(context);
+        // A context created after a reload starts from the latest resources, without the reloads before it.
+        ResourceCatalog catalog;
+        int version;
+        lock (_reloadGate)
+        {
+            catalog = Resources;
+            version = _generations.Count;
+        }
+
+        var context = new EngineContext(this, side, pacing, catalog, version);
+        lock (_contextsGate)
+        {
+            _contexts.Add(context);
+        }
+
         return context;
+    }
+
+    internal void CreateIntegratedServer(EngineContext owner, ModuleRuntime module, Action<IntegratedServerNotice>? onNotice)
+    {
+        IntegratedServerHost host;
+        lock (_contextsGate)
+        {
+            if (_disposed)
+            {
+                throw new ObjectDisposedException(nameof(Engine));
+            }
+
+            if (_integrated is not null)
+            {
+                throw new InvalidOperationException(_integrated.State == IntegratedServerState.Stopping
+                    ? "The integrated server is stopping; create the next one once its Stopped notice arrives."
+                    : "An integrated server already exists; a process hosts one at a time.");
+            }
+
+            host = new IntegratedServerHost(this, owner, module, onNotice);
+            _integrated = host;
+        }
+
+        Logger.Info($"Module '{module.Info.Id}' creates the integrated server.");
+        host.Start();
+    }
+
+    internal void DestroyIntegratedServer()
+    {
+        IntegratedServerHost? host;
+        lock (_contextsGate)
+        {
+            host = _integrated;
+        }
+
+        // A server context that stopped by itself is already gone, or about to be.
+        if (host is not null && host.State != IntegratedServerState.Stopping)
+        {
+            Logger.Info("The integrated server is destroyed.");
+            host.RequestDestroy();
+        }
+    }
+
+    /// <summary>Destroys the integrated server, if any, and waits until its loop thread ends.</summary>
+    internal void StopIntegratedServer()
+    {
+        IntegratedServerHost? host;
+        lock (_contextsGate)
+        {
+            host = _integrated;
+        }
+
+        if (host is null)
+        {
+            return;
+        }
+
+        host.RequestDestroy();
+        host.Wait();
+    }
+
+    // Called by the loop thread of the server context when it ends.
+    internal void ForgetIntegratedServer(IntegratedServerHost host)
+    {
+        lock (_contextsGate)
+        {
+            _contexts.Remove(host.Context);
+            if (_integrated == host)
+            {
+                _integrated = null;
+            }
+        }
     }
 
     // Returns every module of the distribution that discovery accepted,

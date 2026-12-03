@@ -64,14 +64,15 @@ public sealed class EngineContext
     private int _stopRequestPending;
     private bool _inFrame;
 
-    internal EngineContext(Engine engine, Side side)
+    internal EngineContext(Engine engine, Side side, FramePacing pacing, ResourceCatalog catalog, int resourceVersion)
     {
         Engine = engine;
         Side = side;
+        Pacing = pacing;
         Name = side == Side.Server ? "server" : "client";
         Logger = engine.CreateLogger(Name, "core", _phase);
         Services = new ServiceRegistry(engine.ModuleOfType);
-        Resources = new ContextResources(engine.Resources, engine.DistributionData.ProtectedNamespaces);
+        Resources = new ContextResources(catalog, engine.DistributionData.ProtectedNamespaces) { Version = resourceVersion };
         _loop = new ContextLoop(this, engine.LoopDeclaration, engine.Time, engine.MaxFrameTime);
 
         _modules = [];
@@ -135,6 +136,8 @@ public sealed class EngineContext
     public bool IsStopRequested => _stopRequested;
 
     internal ServiceRegistry Services { get; }
+
+    internal FramePacing Pacing { get; }
 
     internal ContextResources Resources { get; }
 
@@ -278,7 +281,7 @@ public sealed class EngineContext
             while (!_stopRequested && State == ContextState.Running)
             {
                 RunFrame();
-                if (Engine.Pacing == FramePacing.Tick && !_stopRequested)
+                if (Pacing == FramePacing.Tick && !_stopRequested)
                 {
                     _loop.WaitForNextTick(cancellation);
                 }
@@ -539,6 +542,14 @@ public sealed class EngineContext
         }
 
         string through = culprit == called ? string.Empty : $" (called by '{called.Info.Id}')";
+        if (IsFatal(exception))
+        {
+            // The state of the context is not known after such an error: no policy keeps it running.
+            culprit.Context.Logger.Error(
+                $"Module '{info.Id}'{through} threw during {EngineStopException.Describe(step)} an error after which the state of the {Name} context is not known; the context stops whatever its policy.", exception);
+            EmergencyStop(culprit, step, exception);
+        }
+
         culprit.Context.Logger.Error(
             $"Module '{info.Id}'{through} threw during {EngineStopException.Describe(step)}; its policy is {info.ErrorPolicy}.", exception);
 
@@ -560,6 +571,20 @@ public sealed class EngineContext
         }
 
         Disable(culprit, cascade);
+    }
+
+    // Errors after which the state of the context is not known, also when a job or a reflection call wraps them.
+    private static bool IsFatal(Exception exception)
+    {
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is OutOfMemoryException or InsufficientExecutionStackException or CorruptedStateException)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // The module and every active module that requires it, directly or not,
@@ -632,6 +657,12 @@ public sealed class EngineContext
 
     private void Shutdown()
     {
+        // The integrated server follows the main context: it stops before the modules of the client do.
+        if (this == Engine.MainContext)
+        {
+            Engine.StopIntegratedServer();
+        }
+
         _loop.End();
         State = ContextState.Stopping;
         Step = LifecycleStep.Stop;

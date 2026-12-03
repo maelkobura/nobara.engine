@@ -198,4 +198,55 @@ public sealed class ErrorPolicyTests : IDisposable
         Assert.False(found);
         Assert.Empty(_distribution.Journal.Of("Release"));
     }
+
+    [Theory]
+    [InlineData("corrupted")]
+    [InlineData("memory")]
+    [InlineData("stack")]
+    [InlineData("wrapped")]
+    public void Stops_the_context_whatever_the_policy_after_an_error_that_leaves_its_state_unknown(string kind)
+    {
+        bool emergency = false;
+        _distribution.Module("example.stats", behavior: m => m.OnRegister = c =>
+        {
+            c.AddEmergencyHook(_ => emergency = true);
+            c.Loop.Subscribe("Simulation", new PhaseHandler(_ =>
+            {
+                Exception error = kind switch
+                {
+                    "corrupted" => new CorruptedStateException("the grid index lost a chunk"),
+                    "memory" => new OutOfMemoryException(),
+                    "stack" => new InsufficientExecutionStackException(),
+                    _ => new InvalidOperationException("wrapped", new CorruptedStateException("the grid index lost a chunk")),
+                };
+                throw error;
+            }));
+        })
+            .Policy("example.stats", F.Policy.Log);
+        using Engine engine = _distribution.Load();
+        engine.MainContext.Start();
+        _distribution.Clock.Advance(TimeSpan.FromSeconds(0.04));
+
+        EngineStopException stop = Assert.Throws<EngineStopException>(engine.MainContext.RunFrame);
+
+        Assert.Equal("example.stats", stop.ModuleId);
+        Assert.True(emergency);
+        Assert.Equal(ContextState.Stopped, engine.MainContext.State);
+        Assert.Contains(_distribution.Log.Entries, e => e.Message.Contains("the context stops whatever its policy", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Keeps_the_log_policy_for_an_ordinary_exception()
+    {
+        _distribution.Module("example.stats", behavior: m => m.OnRegister = c =>
+            c.Loop.Subscribe("Simulation", new PhaseHandler(_ => throw new InvalidOperationException("a counter overflowed"))))
+            .Policy("example.stats", F.Policy.Log);
+        using Engine engine = _distribution.Load();
+        engine.MainContext.Start();
+        _distribution.Clock.Advance(TimeSpan.FromSeconds(0.04));
+
+        engine.MainContext.RunFrame();
+
+        Assert.Equal(ContextState.Running, engine.MainContext.State);
+    }
 }

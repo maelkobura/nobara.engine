@@ -170,7 +170,7 @@ The levers of the core go to the modules that hold the matching reservation:
 | Lever | Reservation | What it does |
 | --- | --- | --- |
 | `context.Loop.GetTickControl()` | a fixed phase, such as `loop.simulation` | `Paused` suspends the fixed phases; `TimeScale` changes how fast time accumulates, so the number of ticks per second, and not the duration of a tick; `TickRate` changes the duration of a tick. The time scale goes up to 100 and the tick rate up to 1000 ticks per second. Changes take effect at the next frame. |
-| `context.GetContextControl()` | `core.contexts` | Creates and destroys the server context of an integrated server. This version runs only the main context. |
+| `context.GetContextControl()` | `core.contexts` | Creates and destroys the server context of an integrated server, from the main client context; see [Integrated server](#integrated-server). |
 | `context.InterceptStopRequests(handler)` | `core.contexts` | Hands the stop requests of the context to the module instead of stopping it: Ctrl+C, the cancellation of `Run`, `EngineContext.RequestStop`, and `ModuleContext.ForwardStopRequest`. The handler runs on the loop thread at the start of the next frame; requests made before it runs are merged. The module stops the context with `ModuleContext.RequestStop`, which is never intercepted. Called during registration. |
 
 A module that relays a stop request from outside the game, such as the
@@ -178,6 +178,54 @@ player closing the window, calls `context.ForwardStopRequest()`: the request
 takes the same path as Ctrl+C, so the module that intercepts stop requests
 receives it, and without one the context stops after the frame.
 `RequestStop` is for a module that decides that the context stops.
+
+### Integrated server
+
+A client can host the server context of an integrated server, for a solo
+game or a listen server. The module that reserves `core.contexts` in the main
+client context creates it with `ContextControl.CreateIntegratedServer` and
+destroys it with `DestroyIntegratedServer`; the core decides nothing on its
+own. Both calls return at once:
+
+1. Creating makes a server context with its own instances of the modules of
+   the server side and its own service registry, and starts a second loop
+   thread, owned by the core. On that thread, the modules go through steps 2
+   to 4, then the loop runs, paced by its ticks. Assemblies, integrity, and
+   resources are not loaded again: the decoded resources are shared by the
+   process, and a context created after a reload starts from the reloaded
+   resources.
+2. Destroying stops the server context at the end of its current frame. Its
+   jobs are waited for, its modules go through steps 6 and 7 in reverse
+   order, and its loop thread ends. Destroying, then creating again, leaves
+   nothing behind: module instances, threads, setting subscriptions.
+
+The module learns what happens through the notices it passes to
+`CreateIntegratedServer(onNotice)`: `Started` once steps 2 to 4 are done,
+`StartFailed` with the module, the step, the reason, and the crash report, and
+`Stopped`, destroyed (`Requested`), stopped by itself, or stopped on an
+error. The server context leaves on its own after a stop: destroying it then
+does nothing. Each notice runs on
+the loop thread of the client at the synchronization point of a frame, and
+`ContextControl.IntegratedServerState` tells at any time whether the server
+context is `Starting`, `Running`, `Stopping`, or absent (`None`).
+
+The rules:
+
+- One integrated server at a time, created only from the main client
+  context, and only when the distribution holds modules of the server side
+  (`CanCreateIntegratedServer`). A dedicated server cannot host one
+  (`NotSupportedException`). Creating while one exists, stopping ones
+  included, throws `InvalidOperationException`: wait for its `Stopped` notice.
+- A module whose policy is `Stop` that throws in the server context stops that
+  context alone, after its emergency hooks and its crash report; the client
+  receives `Stopped` or `StartFailed` and goes on. `Stop` in the client
+  context stops the process as before.
+- Ctrl+C and the other stop requests go to the main context. The integrated
+  server follows: when the main context stops, or the engine is disposed, the
+  core destroys the integrated server and waits for it before the modules of
+  the client stop.
+- Logs, crash reports, and profiler markers name the context, `client` or
+  `server`.
 
 ### Synchronization point
 
@@ -242,8 +290,12 @@ sum.Complete();
 - Jobs neither schedule nor wait for other jobs: they declare dependencies
   instead. Schedule and wait from the loop thread of the context.
 
-The worker threads are shared by every context of the process: about one per
-processor, minus the loop thread (`EngineOptions.WorkerCount`). Once the jobs
+The worker threads are shared by every context of the process, in one pool:
+about one per processor, minus the loop threads the process can run, two for
+a client that can host an integrated server and one otherwise
+(`EngineOptions.WorkerCount`). Tick jobs of both contexts share one queue in
+the order they are scheduled, without priority between contexts, and the
+same goes for background jobs. Once the jobs
 of a frame are stable, scheduling and waiting allocate nothing: the tests
 measure it.
 
@@ -626,6 +678,14 @@ The distribution chooses the policy of each module, with `Stop` by default.
 Required modules and platform modules always use `Stop`. A cascade that would
 disable a module whose policy is `Stop` stops the context instead.
 
+Some errors leave the state of the context unknown: `OutOfMemoryException`,
+`InsufficientExecutionStackException`, and `CorruptedStateException`, which a
+module throws when it finds the state of its context broken. They stop the
+context whatever the policy of the module, after the emergency hooks and the
+crash report, also when a job or another exception wraps them. A stack
+overflow, an access violation, and `Environment.FailFast` cannot be caught by
+.NET: they end the process without hooks nor crash report.
+
 Exceptions thrown during steps 6 and 7, and by emergency hooks, are logged.
 
 A module that calls code of other modules itself, such as the systems of the
@@ -680,9 +740,10 @@ It provides no resource type.
 ## Constraints
 
 - Lifecycle methods and phase handlers run on the thread that calls `Start`,
-  `RunFrame`, and `Stop`: the loop thread of the context. `ModuleContext` and
-  the service registry are not thread-safe, except `Post`,
-  `SynchronizationContext`, and `RequestStop`; loggers and sinks are.
+  `RunFrame`, and `Stop`: the loop thread of the context. The core runs the
+  server context of an integrated server on a second loop thread of its own.
+  `ModuleContext` and the service registry are not thread-safe, except
+  `Post`, `SynchronizationContext`, and `RequestStop`; loggers and sinks are.
 - A frame allocates no managed memory once the subscriptions are stable: the
   tests measure it. The dispatch to handlers is not marked `[HotPath]`, so that
   a handler of a phase that is not fixed does not have to follow the hot path
@@ -706,12 +767,22 @@ It provides no resource type.
 
 ## Known limitations
 
-- The lever on contexts cannot create an integrated server yet:
-  `CreateIntegratedServer` throws `NotSupportedException`.
 - The levers on the tick and on contexts do not check that they are used
   from the loop thread.
 - The worker threads are shared by the contexts of a process first come,
-  first served: no share is kept for the tick of a server context.
+  first served: no share is kept for the tick of a server context. Measured
+  with both contexts loaded at 30 ticks per second, each tick stays within
+  its budget; the share will be measured again with a full game.
+- Stopping the main context, or disposing the engine, waits for the
+  integrated server without a time limit: a module of the server context
+  that blocks in step 6 holds the stop of the client. A second Ctrl+C still
+  ends the process.
+- `IntegratedServerState` is `Stopping` only after a destruction is asked; a
+  server context that stops by itself or on an error goes from `Running` to
+  `None` once its steps 6 and 7 are done.
+- The pool does not change size when an integrated server is created or
+  destroyed: a client that can host one keeps one worker fewer even without
+  it.
 - `Complete` does not tell its caller that a job failed; the error policy of
   the module applies at the next synchronization point. A job that depends on
   a job that already failed when it is scheduled runs.

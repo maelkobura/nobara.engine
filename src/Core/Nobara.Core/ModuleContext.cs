@@ -257,7 +257,7 @@ public sealed class ModuleContext
                 $"Module '{Module.Id}' cannot create or destroy contexts: only the module that reserves '{LoopReservations.Contexts}' can.");
         }
 
-        return _context.Engine.ContextControl;
+        return _runtime.ContextControl ??= new ContextControl(_context.Engine, _context, _runtime);
     }
 
     /// <summary>Publishes a service of the module in this context.</summary>

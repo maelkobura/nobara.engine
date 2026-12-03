@@ -134,7 +134,7 @@ public sealed class LeverTests : IDisposable
     }
 
     [Fact]
-    public void The_context_lever_needs_its_reservation_and_cannot_create_an_integrated_server_yet()
+    public void The_context_lever_needs_its_reservation()
     {
         ContextControl? control = null;
         using Engine engine = _distribution
@@ -147,8 +147,8 @@ public sealed class LeverTests : IDisposable
         Assert.NotNull(control);
         Assert.Equal(Side.Client, control.MainSide);
         Assert.False(control.HasIntegratedServer);
-        Assert.False(control.CanCreateIntegratedServer);
-        Assert.Throws<NotSupportedException>(control.CreateIntegratedServer);
+        Assert.Equal(IntegratedServerState.None, control.IntegratedServerState);
+        Assert.True(control.CanCreateIntegratedServer);
         Assert.Contains(_distribution.Log.Entries, e => e.Source == "example.other" && e.Exception?.Message ==
             "Module 'example.other' cannot create or destroy contexts: only the module that reserves 'core.contexts' can.");
     }

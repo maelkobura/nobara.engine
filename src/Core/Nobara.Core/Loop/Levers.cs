@@ -83,40 +83,123 @@ public sealed class TickControl
 /// <see cref="ModuleContext.GetContextControl"/>.
 /// </summary>
 /// <remarks>
-/// This version of the core runs only the main context:
-/// <see cref="CreateIntegratedServer"/> is not supported yet.
+/// <para>
+/// Creating and destroying are asynchronous: they return at once, and the
+/// server context goes through its steps on its own loop thread. The module
+/// learns the outcome through the notices of
+/// <see cref="CreateIntegratedServer(Action{IntegratedServerNotice})"/>,
+/// delivered on the loop thread of its own context at the synchronization
+/// point of a frame, and can read <see cref="IntegratedServerState"/> at any
+/// time.
+/// </para>
+/// <para>
+/// Only the main client context creates an integrated server. The module of
+/// the server context that reserves the same resource gets a lever too, which
+/// reads the state but cannot create nor destroy.
+/// </para>
 /// </remarks>
 public sealed class ContextControl
 {
     private readonly Engine _engine;
+    private readonly EngineContext _context;
+    private readonly ModuleRuntime _module;
 
-    internal ContextControl(Engine engine)
+    internal ContextControl(Engine engine, EngineContext context, ModuleRuntime module)
     {
         _engine = engine;
+        _context = context;
+        _module = module;
     }
 
     /// <summary>Gets the side of the context created at start-up, which lives as long as the process.</summary>
     public Side MainSide => _engine.MainContext.Side;
 
-    /// <summary>Gets whether the server context of an integrated server exists.</summary>
-    public bool HasIntegratedServer => false;
+    /// <summary>Gets whether the server context of an integrated server exists: starting, running, or stopping.</summary>
+    public bool HasIntegratedServer => _engine.IntegratedServerState != IntegratedServerState.None;
 
-    /// <summary>Gets whether this core can create the server context of an integrated server.</summary>
-    public bool CanCreateIntegratedServer => false;
+    /// <summary>Gets where the server context of the integrated server is in its life.</summary>
+    public IntegratedServerState IntegratedServerState => _engine.IntegratedServerState;
+
+    /// <summary>
+    /// Gets whether <see cref="CreateIntegratedServer()"/> would succeed now:
+    /// the lever belongs to the main client context, the distribution holds
+    /// modules of the server side, and no server context exists.
+    /// </summary>
+    public bool CanCreateIntegratedServer =>
+        _engine.CanHostIntegratedServer && _context == _engine.MainContext && _engine.IntegratedServerState == IntegratedServerState.None;
 
     /// <summary>
     /// Creates the server context of an integrated server, next to the main
-    /// client context, and starts it on its own loop thread: its modules go
-    /// through steps 2 to 4.
+    /// client context, and starts it on its own loop thread: its modules of
+    /// the server side go through steps 2 to 4, then its loop runs, paced by
+    /// its ticks, until it is destroyed or stops on an error.
     /// </summary>
-    /// <exception cref="NotSupportedException">This version of the core runs only the main context.</exception>
-    public void CreateIntegratedServer() =>
-        throw new NotSupportedException("This version of the core runs only the main context; it cannot create an integrated server.");
+    /// <exception cref="NotSupportedException">The process cannot host an integrated server: it is a dedicated server, or the distribution has no module of the server side.</exception>
+    /// <exception cref="InvalidOperationException">The module of the lever is disabled, the lever does not belong to the main context, or a server context exists, stopping ones included.</exception>
+    public void CreateIntegratedServer() => CreateIntegratedServer(null);
 
-    /// <summary>Stops and destroys the server context of the integrated server: its modules go through steps 6 and 7.</summary>
-    /// <exception cref="InvalidOperationException">There is no integrated server.</exception>
-    public void DestroyIntegratedServer() =>
-        throw new InvalidOperationException("There is no integrated server to destroy.");
+    /// <summary>
+    /// Creates the server context of an integrated server and reports what
+    /// happens to it.
+    /// </summary>
+    /// <param name="onNotice">
+    /// Receives the notices of the server context: started, failed to start,
+    /// stopped. It runs on the loop thread of the context of this lever, at
+    /// the synchronization point of a frame; an exception it throws is charged
+    /// to the module of the lever. <see langword="null"/> leaves the notices in
+    /// the logs only.
+    /// </param>
+    /// <exception cref="NotSupportedException">The process cannot host an integrated server: it is a dedicated server, or the distribution has no module of the server side.</exception>
+    /// <exception cref="InvalidOperationException">The module of the lever is disabled, the lever does not belong to the main context, or a server context exists, stopping ones included.</exception>
+    public void CreateIntegratedServer(Action<IntegratedServerNotice>? onNotice)
+    {
+        RequireActive();
+        if (!_engine.CanHostIntegratedServer)
+        {
+            throw new NotSupportedException(_engine.MainContext.Side == Side.Server
+                ? "A dedicated server cannot host an integrated server."
+                : "The distribution has no module of the server side; it cannot host an integrated server.");
+        }
+
+        if (_context != _engine.MainContext)
+        {
+            throw new InvalidOperationException($"Module '{_module.Info.Id}' runs in the {_context.Name} context; only the main context creates an integrated server.");
+        }
+
+        _engine.CreateIntegratedServer(_context, _module, onNotice);
+    }
+
+    /// <summary>
+    /// Stops and destroys the server context of the integrated server: it
+    /// stops at the end of its current frame, its jobs are waited for, its
+    /// modules go through steps 6 and 7, and its loop thread ends. Then the
+    /// notice <see cref="IntegratedServerNoticeKind.Stopped"/> reaches the
+    /// module that created it.
+    /// </summary>
+    /// <remarks>
+    /// Calling it while the server context is stopping, or once it is gone,
+    /// does nothing: a server context that stopped by itself or on an error
+    /// leaves on its own, before its notice arrives.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The module of the lever is disabled, or the lever does not belong to the main context.</exception>
+    public void DestroyIntegratedServer()
+    {
+        RequireActive();
+        if (_context != _engine.MainContext)
+        {
+            throw new InvalidOperationException($"Module '{_module.Info.Id}' runs in the {_context.Name} context; only the main context destroys the integrated server.");
+        }
+
+        _engine.DestroyIntegratedServer();
+    }
+
+    private void RequireActive()
+    {
+        if (_module.Disabled)
+        {
+            throw new InvalidOperationException($"Module '{_module.Info.Id}' is disabled; it cannot create or destroy contexts.");
+        }
+    }
 }
 
 /// <summary>
