@@ -12,6 +12,7 @@
 
   <Dependencies>
     <Module id="nobara.game" version="^1.0" />
+    <Module id="nobara.network" version="^1.0" optional="true" />
   </Dependencies>
 
   <Settings>

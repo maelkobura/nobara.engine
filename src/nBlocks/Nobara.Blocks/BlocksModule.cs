@@ -60,6 +60,20 @@ public sealed class BlocksModule : IModule
             context.Resources.GetTags(ResourceType),
             context.Settings.GetInt(MaxStatesPerTypeKey));
         context.Logger.Info($"The block registry holds {_registry.Types.Count} types, {_registry.StateCount} states, and {_registry.Tags.Count} tags.");
+        if (context.IsModuleActive("nobara.network"))
+        {
+            BlockRegistry registry = _registry;
+            NetworkTable.Register(context, () =>
+            {
+                string[] states = new string[registry.StateCount];
+                for (int state = 0; state < states.Length; state++)
+                {
+                    states[state] = registry.Describe((uint)state);
+                }
+
+                return states;
+            });
+        }
     }
 
     /// <inheritdoc/>

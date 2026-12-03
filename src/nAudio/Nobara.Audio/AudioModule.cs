@@ -71,6 +71,12 @@ public sealed class AudioModule : IModule
         _registry!.Freeze(context.Resources.GetAll<BusDefinition>(BusType), context.Resources.GetAll<SoundDefinition>(SoundType));
         context.Logger.Info($"The sound registry holds {_registry.Sounds.Count} sounds and {_registry.Buses.Count} buses.");
         _mixer!.Initialize(context.IsModuleActive(GamePause.GameModuleId) ? CreatePause(context) : null);
+        if (context.IsModuleActive("nobara.network"))
+        {
+            SoundRegistry registry = _registry;
+            NetworkTable.Register(context, () => registry.Sounds.Select(sound => sound.ObjectId).ToArray());
+        }
+
         if (context.Side == Side.Client)
         {
             _settings = context.Settings.Subscribe(_mixer.SettingChanged);

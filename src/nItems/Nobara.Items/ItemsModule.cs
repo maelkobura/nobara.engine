@@ -56,6 +56,12 @@ public sealed class ItemsModule : IModule
             TickStages.Schedule,
             new ProlongedUseTimer(_usage),
             new TickSystemOptions { After = [TickStages.SchedulerSystem] });
+        if (context.IsModuleActive("nobara.network"))
+        {
+            // The registry freezes when the module starts; the table is read at each handshake, later.
+            ItemRegistry registry = _registry!;
+            NetworkTable.Register(context, () => registry.Items.Select(item => item.ObjectId).ToArray());
+        }
     }
 
     /// <inheritdoc/>

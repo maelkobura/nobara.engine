@@ -29,6 +29,7 @@ Platform module, on the client and on the server.
 | Module | Versions | Kind |
 | --- | --- | --- |
 | `nobara.game` | `^1.0` | Required |
+| `nobara.network` | `^1.0` | Optional |
 <!-- nobara:generated:end -->
 
 nGame times the prolonged uses: they follow the dimension clock of their
@@ -180,6 +181,11 @@ suspend it: its clock does not move.
 Item tags are resolved by the core and turned into sets of indices.
 `TryGetTag` takes `#example.meat` or `#item:example.meat`;
 `ItemType.HasTag` and `ItemTag.Contains` allocate nothing.
+
+### Network
+
+When nNetwork is present (an optional dependency), nItems registers the
+[session index table](../nNetwork/README.md#session-index-tables) `items.types`: every item type, by its index, written as its object`nidentifier. A server sends it at each connection, and a client decodes the item`nindices of the server with it.
 
 ## Events
 

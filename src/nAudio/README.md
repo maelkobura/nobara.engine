@@ -65,6 +65,7 @@ nAudio:
 | `nobara.debug` | `^1.0` | Optional |
 | `nobara.game` | `^1.0` | Optional |
 | `nobara.graphics` | `^1.0` | Optional |
+| `nobara.network` | `^1.0` | Optional |
 | `nobara.renderer` | `^1.0` | Optional |
 
 Third-party libraries: `NVorbis` 0.10.5.
@@ -364,6 +365,11 @@ with one context and maps what nAudio asks for onto OpenAL:
 - When the library cannot be loaded, or finds no output, opening fails with a
   `NotSupportedException` that says why; nAudio logs it as an error and the
   game runs without sound.
+
+### Network
+
+When nNetwork is present (an optional dependency), nAudio registers the
+[session index table](../nNetwork/README.md#session-index-tables) `audio.sounds`: every sound event, by its numeric identifier, written`nas its object identifier. A server sends it at each connection, and a client`ndecodes the sound identifiers of the server with it.
 
 ## Events
 
