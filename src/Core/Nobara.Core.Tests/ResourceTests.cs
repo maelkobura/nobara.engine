@@ -378,6 +378,37 @@ public sealed class ResourceTests : IDisposable
     }
 
     [Fact]
+    public void Gives_the_content_hashes_of_every_resource_to_any_module_from_initialization_on()
+    {
+        IReadOnlyList<ResourceContentHash>? hashes = null;
+        Exception? tooEarly = null;
+        ResourceData? dirt = null;
+        ResourceData? pebble = null;
+        WithBlocks(Dirt, initialize: c =>
+        {
+            dirt = c.Resources.Find("block:example.blocks.dirt");
+            pebble = c.Resources.Find("block:example.blocks.pebble");
+        });
+        Mod("example.mod", "<Block><Name>Pebble</Name><Content><DisplayName>Pebble</DisplayName></Content></Block>");
+        _distribution.Module("example.other", behavior: m =>
+        {
+            m.OnRegister = c => tooEarly = Record.Exception(() => c.Resources.GetContentHashes());
+            m.OnInitialize = c => hashes = c.Resources.GetContentHashes();
+        });
+
+        using Engine engine = _distribution.Load();
+        engine.MainContext.Start();
+
+        Assert.Equal(
+            [("block:example.blocks.dirt", Blocks), ("block:example.blocks.stone", Blocks), ("block:example.blocks.pebble", "example.mod")],
+            hashes!.Select(h => (h.ObjectId, h.ModuleId)));
+        Assert.Equal(dirt!.ContentHash.ToArray(), hashes![0].Hash.ToArray());
+        Assert.Equal(pebble!.ContentHash.ToArray(), hashes[2].Hash.ToArray());
+        Assert.Equal(32, hashes[1].Hash.Length);
+        Assert.StartsWith("Module 'example.other' cannot do this during registration.", Assert.IsType<InvalidOperationException>(tooEarly).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Opens_the_binary_files_of_a_resource()
     {
         string? picture = null;

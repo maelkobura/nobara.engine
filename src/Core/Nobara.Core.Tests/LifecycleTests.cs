@@ -80,6 +80,22 @@ public sealed class LifecycleTests : IDisposable
     }
 
     [Fact]
+    public void Lists_the_modules_of_the_context_in_load_order()
+    {
+        IReadOnlyList<ModuleInfo>? seen = null;
+        _distribution
+            .Module("example.mobs", m => m.Requires("example.creatures"), m => m.OnInitialize = c => seen = c.ContextModules)
+            .Module("example.creatures", m => m.Requires("example.time"))
+            .Module("example.time", m => m.Level = F.Level.Platform)
+            .Module("example.console", m => m.Side = F.Side.Server);
+        using Engine engine = _distribution.Load();
+
+        engine.MainContext.Start();
+
+        Assert.Equal(["example.time", "example.creatures", "example.mobs"], seen!.Select(m => m.Id));
+    }
+
+    [Fact]
     public void Gives_each_module_the_side_of_its_context()
     {
         Side seen = Side.None;

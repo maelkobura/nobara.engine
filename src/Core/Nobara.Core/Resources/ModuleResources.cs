@@ -184,6 +184,26 @@ public sealed class ModuleResources
         return data;
     }
 
+    /// <summary>
+    /// Gets the identity and the content hash of every loaded resource, in the
+    /// order the modules define them, whatever their type: the resources of
+    /// modules that are not declared dependencies included.
+    /// </summary>
+    /// <returns>One entry per resource; empty when no module defines any.</returns>
+    /// <remarks>
+    /// Neither the content nor the decoded objects are exposed, so the rule
+    /// that limits a module to the types of its dependencies does not apply. A
+    /// module uses it to tell whether two processes load the same resources,
+    /// overrides included. After a reload of the resources, the list describes
+    /// the new ones.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The step is <see cref="LifecycleStep.Registration"/>.</exception>
+    public IReadOnlyList<ResourceContentHash> GetContentHashes()
+    {
+        RequireStep(registration: false, "Resources are read from initialization on");
+        return _resources.ContentHashes();
+    }
+
     /// <summary>Gets the resolved tags of a registry, sorted by identifier.</summary>
     /// <param name="registry">The type of the members: <c>block</c>.</param>
     /// <returns>The tags; empty when the registry has none.</returns>
@@ -472,6 +492,8 @@ internal sealed class ContextResources
     private readonly Dictionary<string, (ModuleRuntime Owner, Type Result, IDecoder Decoder)> _decoders = new(StringComparer.Ordinal);
     private readonly List<(ModuleRuntime Module, FreeProperty Property)> _properties = [];
     private readonly Dictionary<string, (ModuleRuntime Owner, Action<ResourceReload> Handler)> _reloadHandlers = new(StringComparer.Ordinal);
+    private ResourceCatalog? _hashedCatalog;
+    private ResourceContentHash[] _contentHashes = [];
 
     public ContextResources(ResourceCatalog catalog, ProtectedNamespaces protection)
     {
@@ -503,6 +525,19 @@ internal sealed class ContextResources
         {
             throw new InvalidOperationException($"Module '{owner.Info.Id}' registers a second reload handler for '{type}'.");
         }
+    }
+
+    /// <summary>Gets the content hashes of the resources of <see cref="Catalog"/>, computed once per catalog.</summary>
+    public ResourceContentHash[] ContentHashes()
+    {
+        ResourceCatalog catalog = Catalog;
+        if (!ReferenceEquals(_hashedCatalog, catalog))
+        {
+            _contentHashes = catalog.All.Select(r => new ResourceContentHash(r.ObjectId, r.ModuleId, r.ContentHash)).ToArray();
+            _hashedCatalog = catalog;
+        }
+
+        return _contentHashes;
     }
 
     /// <summary>Gets the handler of a type, or <see langword="null"/>.</summary>

@@ -159,6 +159,12 @@ public sealed class ResourceTag
     public override string ToString() => Id;
 }
 
+/// <summary>The identity and the content hash of a loaded resource, without its content.</summary>
+/// <param name="ObjectId">The object identifier: <c>block:example.blocks.dirt</c>.</param>
+/// <param name="ModuleId">The identifier of the module that defines the resource.</param>
+/// <param name="Hash">The SHA-256 of the content, overrides included, as <see cref="ResourceData.ContentHash"/> gives it.</param>
+public readonly record struct ResourceContentHash(string ObjectId, string ModuleId, ReadOnlyMemory<byte> Hash);
+
 /// <summary>Why the core refuses the resources of a distribution.</summary>
 public enum ResourceProblemKind
 {
