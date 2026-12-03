@@ -8,14 +8,20 @@ using Nobara.Core;
 namespace Nobara.Entity;
 
 /// <summary>
-/// Identifies an entity of an <see cref="EntityWorld"/>: an index in the
-/// world and a generation. The default value is <see cref="Null"/>.
+/// Identifies an entity of an entity world (<c>EntityWorld</c>): an index in
+/// the world and a generation. The default value is <see cref="Null"/>.
 /// </summary>
 /// <remarks>
+/// <para>
 /// The identifier of an entity does not change while the entity lives, even
 /// when it gains or loses components. Once the entity is destroyed, its index
 /// is reused with a new generation, so an old identifier never names a new
 /// entity. An identifier means something in its own world only.
+/// </para>
+/// <para>
+/// The type lives in the contract assembly of nEntity, so that the events of
+/// other modules carry an entity without depending on nEntity.
+/// </para>
 /// </remarks>
 public readonly struct EntityId : IEquatable<EntityId>
 {
