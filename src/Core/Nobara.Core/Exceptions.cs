@@ -53,6 +53,37 @@ public sealed class EngineStopException : Exception
     internal static string Describe(Side side) => side == Side.Server ? "server" : "client";
 }
 
+/// <summary>
+/// Thrown by a module that finds the state of its context corrupted, such as
+/// a broken invariant of the world it cannot repair: the core stops the
+/// context, whatever the error policy of the module, after the emergency
+/// hooks and the crash report.
+/// </summary>
+/// <remarks>
+/// The core treats <see cref="OutOfMemoryException"/> and
+/// <see cref="InsufficientExecutionStackException"/> the same way: after
+/// them, the state of the context is not known. This exception is unrelated
+/// to the corrupted state exceptions of the runtime, such as an access
+/// violation, which .NET does not let any code catch.
+/// </remarks>
+public sealed class CorruptedStateException : Exception
+{
+    /// <summary>Initializes the exception.</summary>
+    /// <param name="message">What is corrupted, for the logs and the crash report.</param>
+    public CorruptedStateException(string message)
+        : base(message)
+    {
+    }
+
+    /// <summary>Initializes the exception with its cause.</summary>
+    /// <param name="message">What is corrupted, for the logs and the crash report.</param>
+    /// <param name="innerException">The exception that revealed the corruption.</param>
+    public CorruptedStateException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+}
+
 /// <summary>Why a service cannot be resolved.</summary>
 public enum ServiceFailure
 {

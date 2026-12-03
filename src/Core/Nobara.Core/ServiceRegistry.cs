@@ -43,6 +43,8 @@ internal sealed class ModuleRuntime
 
     public Profiling.ProfilerMarker SynchronizationMarker { get; set; } = null!;
 
+    public Loop.ContextControl? ContextControl { get; set; }
+
     public bool DependsOn(string moduleId, bool requiredOnly) =>
         Info.Dependencies.Any(d => string.Equals(d.ModuleId, moduleId, StringComparison.Ordinal) && (!requiredOnly || !d.Optional));
 }

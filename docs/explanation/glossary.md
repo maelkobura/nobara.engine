@@ -777,6 +777,13 @@ core, and the entry assembly; `system/` and `game/` for the modules; `lib/`
 for their libraries and contract assemblies; the executable at the root. See [the command-line
 reference](../reference/cli.md#the-installed-game).
 
+### Integrated server context
+
+The server context that a client creates in its own process, for a solo game
+or a listen server, and destroys when the game ends. It runs on its own loop
+thread and talks to the client only through a transport. See [the core module
+sheet](../../src/Core/README.md#integrated-server).
+
 ### Interaction kind
 
 A way of using an item that handlers are attached to, such as `Use`,
@@ -899,7 +906,9 @@ core page](../../src/Core/README.md#declared-accesses).
 
 ### Loop thread
 
-The thread that runs the loop of a context. There is one per context.
+The thread that runs the loop of a context. There is one per context: the
+main thread of the process for the main context, and a second thread, owned
+by the core, for the server context of an integrated server.
 
 ### Manifest
 
