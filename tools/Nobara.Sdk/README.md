@@ -28,6 +28,8 @@ the project file, and sets what the project file leaves out:
   when it has one;
 - `net10.0` as the target framework, unless the project file sets one;
 - the [engine analyzers](#engine-analyzers);
+- the [source generators](#source-generators) of the module and of its
+  dependencies;
 - the compilation of the [schemas and resources](#schemas-and-resources) of the
   module, embedded in its assembly.
 
@@ -207,6 +209,22 @@ folder. The `NobaraAttachEngineAnalyzers` target, which runs through the
 
 The diagnostics are listed in [the analyzer reference](../../docs/reference/analyzers.md).
 
+## Source generators
+
+The source generator of a module is the project `Nobara.X.Generators` in the
+folder of the module `Nobara.X`, next to its project. When it exists, the SDK
+adds it to the compilation of the module itself and of every module that
+depends on it directly, as an analyzer: a project reference that does not
+reference its assembly, so the generator is built first and is never copied
+to the output of the module. The serialization generator of
+[nNetwork](../../src/nNetwork/README.md) reaches the modules that depend on
+`nobara.network` this way.
+
+A generator project is an ordinary Roslyn component that targets
+`netstandard2.0`; it has no `module.nobara`. A module that only depends on a
+module that depends on `X` does not get the generator of `X`: it declares the
+dependency on `X` itself.
+
 ## Schemas and resources
 
 A module may hold `.proto` schemas in `Schemas/` and resources in
@@ -282,7 +300,8 @@ restoring the solution puts them.
 
 - The version range of a dependency is not checked against the version of a
   local project.
-- Plugins of dependencies restored as packages are not found.
+- Plugins and source generators of dependencies restored as packages are not
+  found.
 - The resource compiler runs in a .NET task host: an MSBuild that cannot start
   one cannot build modules.
 - The SDK is not published as a package.

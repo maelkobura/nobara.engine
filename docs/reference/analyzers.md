@@ -497,6 +497,135 @@ module class.
 
 **Correction.** Move the attribute to the module project.
 
+## Network serialization
+
+These diagnostics come from the serialization generator of
+[nNetwork](../../src/nNetwork/README.md), `Nobara.Network.Generators`, which
+the SDK attaches to nNetwork and to the modules that depend on it. They apply
+to the structs marked `[NetSerializable]`; a struct with one of them gets no
+generated code.
+
+### NOB601
+
+**Rule.** A serializable struct is `partial`, not generic, and not a
+`ref struct`; every type that contains it is `partial` and not generic.
+
+**Example.**
+
+```csharp
+[NetSerializable]
+public struct SiloState // NOB601: it is not partial
+{
+    public int Grain;
+}
+```
+
+**Correction.** Declare the struct, and the types that contain it,
+`partial`.
+
+### NOB602
+
+**Rule.** Every serialized field has a supported type: `bool`, an integer
+type, an enumeration, `float`, `double`, `Vector2`, `Vector3`, `Quaternion`,
+`WorldPosition`, or another serializable struct.
+
+**Example.**
+
+```csharp
+[NetSerializable]
+public partial struct SiloState
+{
+    public decimal Price; // NOB602: the field 'Price' of type 'decimal' cannot be serialized
+}
+```
+
+**Correction.** Use a supported type, such as an integer number of cents,
+or mark the field `[NetIgnore]` when the other side does not need it.
+
+### NOB603
+
+**Rule.** The arguments of an encoding attribute are valid: bounds are
+finite, ordered, and within the type; a precision is finite and positive; a
+number of bits fits the type (1 to its width for an unsigned integer, 2 to 20
+for a quaternion); a quantized value takes at most 32 bits; a float or a
+vector gives both bounds, and a world position gives only the precision.
+
+**Example.**
+
+```csharp
+[NetSerializable]
+public partial struct SiloState
+{
+    [NetRange(0, 300)]
+    public byte Fill; // NOB603: the bounds are out of the values of the type
+}
+```
+
+**Correction.** Fix the arguments, or widen the type of the field.
+
+### NOB604
+
+**Rule.** An encoding attribute applies to its field types only, and a field
+takes at most one of `[NetBits]`, `[NetRange]`, `[NetVarInt]`, and
+`[NetQuantize]`. `[NetBits]` applies to unsigned integers and quaternions,
+`[NetRange]` and `[NetVarInt]` to integers, and `[NetQuantize]` to floats,
+vectors, and world positions. Enumerations, booleans, doubles, and nested
+structs take none.
+
+**Example.**
+
+```csharp
+[NetSerializable]
+public partial struct SiloState
+{
+    [NetBits(4)]
+    public int Doors; // NOB604: the field 'Doors' of type 'int' cannot use [NetBits]
+}
+```
+
+**Correction.** Use the attribute that fits the type: here `[NetRange(0, 15)]`,
+or a `byte` with `[NetBits(4)]`.
+
+### NOB605
+
+**Rule.** A serializable struct is unmanaged: it holds no reference, not even
+in an ignored field, so that writing and reading it allocate nothing.
+
+**Example.**
+
+```csharp
+[NetSerializable]
+public partial struct SiloState // NOB605
+{
+    public int Grain;
+
+    [NetIgnore]
+    public string Label;
+}
+```
+
+**Correction.** Keep references out of the struct, for example in a table
+indexed by a field of the struct.
+
+### NOB606
+
+**Rule.** The generated code assigns every serialized field: a serializable
+struct has no `readonly` serialized field and no auto-implemented instance
+property.
+
+**Example.**
+
+```csharp
+[NetSerializable]
+public partial struct SiloState
+{
+    public int Grain { get; set; } // NOB606: it is an auto-implemented property
+}
+```
+
+**Correction.** Declare a field. A `readonly` field that the other side does
+not need may stay, marked `[NetIgnore]`.
+
 ## Known limitations
 
 - The attributes are defined by the core (`Nobara.Core`), which every module

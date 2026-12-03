@@ -410,6 +410,51 @@ public sealed class SdkBuildTests : IDisposable
     }
 
     [Fact]
+    public void Runs_the_source_generator_of_a_module_in_the_module_and_in_its_dependents()
+    {
+        _workspace.Write("Sample.Net.Generators/Sample.Net.Generators.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>netstandard2.0</TargetFramework>
+                <LangVersion>latest</LangVersion>
+                <IsRoslynComponent>true</IsRoslynComponent>
+              </PropertyGroup>
+              <ItemGroup>
+                <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" PrivateAssets="all" />
+              </ItemGroup>
+            </Project>
+            """);
+        _workspace.Write("Sample.Net.Generators/MarkerGenerator.cs", """
+            using Microsoft.CodeAnalysis;
+
+            namespace Sample.Net.Generators;
+
+            [Generator]
+            public sealed class MarkerGenerator : IIncrementalGenerator
+            {
+                public void Initialize(IncrementalGeneratorInitializationContext context) =>
+                    context.RegisterPostInitializationOutput(output => output.AddSource(
+                        "Marker.g.cs",
+                        "namespace Sample.Generated { internal static class Marker { public const int Value = 1; } }"));
+            }
+            """);
+        string net = _workspace.WriteModule(
+            "Sample.Net",
+            "<Id>sample.net</Id><Version>1.0.0</Version>",
+            "namespace Sample.Net; public static class Probe { public static int Value => Sample.Generated.Marker.Value; }");
+        string farm = _workspace.WriteModule(
+            "Sample.Farm",
+            """<Id>sample.farm</Id><Version>1.0.0</Version><Level>game</Level><Dependencies><Module id="sample.net" version="^1.0" /></Dependencies>""",
+            "namespace Sample.Farm; public static class Probe { public static int Value => Sample.Generated.Marker.Value; }");
+        _workspace.MapModules(("sample.net", net));
+
+        DotnetResult result = _workspace.Build(farm);
+
+        Assert.True(result.ExitCode == 0, result.Output);
+        Assert.DoesNotContain("Sample.Net.Generators.dll", Directory.GetFiles(Path.Combine(_workspace.Root, "Sample.Farm", "bin"), "*.dll", SearchOption.AllDirectories).Select(Path.GetFileName));
+    }
+
+    [Fact]
     public void Reports_a_manifest_that_is_not_well_formed()
     {
         string project = _workspace.WriteModule("Nobara.Sample", "<Id>nobara.sample</Id><Version>1.0.0");
