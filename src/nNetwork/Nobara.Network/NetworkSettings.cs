@@ -34,4 +34,25 @@ public static class NetworkSettings
     /// at initialization.
     /// </summary>
     public const string RejectionLimit = "network.rejectionLimit";
+
+    /// <summary>
+    /// Whether connections are encrypted, <see langword="true"/> by default.
+    /// Scope <c>distribution</c>, so a player cannot turn it off; client and
+    /// server must agree. Read at initialization.
+    /// </summary>
+    public const string Encryption = "network.encryption";
+
+    /// <summary>The time, in milliseconds, that each step of the handshake may take, 10 000 by default. Scope <c>distribution</c>; read at initialization.</summary>
+    public const string HandshakeTimeout = "network.handshakeTimeout";
+
+    /// <summary>
+    /// The file of the identity key of a server, relative to the configuration
+    /// folder; empty for <c>network-identity.pem</c> there. Scope
+    /// <c>user</c>, server only; read when a transport that encrypts starts
+    /// listening.
+    /// </summary>
+    public const string IdentityKey = "network.identityKey";
+
+    /// <summary>The name a client declares to a server without an authentication module, <c>Player</c> by default. Scope <c>user</c>, client only; read at initialization.</summary>
+    public const string PlayerName = "network.playerName";
 }

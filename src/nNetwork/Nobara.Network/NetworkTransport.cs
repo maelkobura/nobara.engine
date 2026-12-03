@@ -57,6 +57,14 @@ public abstract class NetworkTransport : IDisposable
     /// <summary>Gets whether the transport listens.</summary>
     public abstract bool IsListening { get; }
 
+    /// <summary>
+    /// Gets whether nobody else can read or change the packets of the
+    /// transport, as between two contexts of one process. nNetwork then skips
+    /// the key exchange, the identity of the server, and the encryption.
+    /// <see langword="false"/> by default.
+    /// </summary>
+    public virtual bool IsSecure => false;
+
     /// <summary>Starts accepting connections.</summary>
     /// <param name="address">Where to listen, in the syntax of the transport, such as <c>0.0.0.0:24600</c> for UDP; port 0 takes any free port.</param>
     /// <param name="options">The limits of the connections.</param>
@@ -185,28 +193,3 @@ public readonly record struct TransportStatistics(
     long BytesReceived,
     long PacketsLost,
     TimeSpan RoundTripTime);
-
-/// <summary>Why a connection closed.</summary>
-public enum DisconnectReason
-{
-    /// <summary>This side closed it: <see cref="INetwork.Disconnect"/>, or <see cref="INetwork.Stop"/>.</summary>
-    Closed,
-
-    /// <summary>The other side closed it.</summary>
-    ClosedByPeer,
-
-    /// <summary>Nothing arrived from the peer for longer than <c>network.timeout</c>.</summary>
-    Timeout,
-
-    /// <summary>The connection could not be made: no server answered.</summary>
-    ConnectionFailed,
-
-    /// <summary>The server refused the connection, for example because it is full.</summary>
-    Rejected,
-
-    /// <summary>The server closed it because the client sent too many rejected messages.</summary>
-    TooManyRejectedMessages,
-
-    /// <summary>The transport failed, for example a network that became unreachable.</summary>
-    TransportError,
-}

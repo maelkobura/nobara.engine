@@ -44,6 +44,12 @@ internal sealed class LinkTransport(LinkHub hub, string name = "link") : Network
     /// <summary>Gets or sets which packets of unreliable channels are lost, from the second argument, their number on this transport.</summary>
     public Func<NetworkChannel, int, bool>? Drop { get; set; }
 
+    /// <summary>Gets or sets whether the transport keeps a copy of each packet it sends, in <see cref="Captured"/>.</summary>
+    public bool Capture { get; set; }
+
+    /// <summary>Gets the packets sent while <see cref="Capture"/> was set, as they left: encrypted once the keys are exchanged.</summary>
+    public List<(NetworkChannel Channel, byte[] Packet)> Captured { get; } = [];
+
     /// <summary>Gets the packets this transport sent, by channel.</summary>
     public int[] Sent { get; } = new int[NetworkChannels.Count];
 
@@ -78,6 +84,11 @@ internal sealed class LinkTransport(LinkHub hub, string name = "link") : Network
         }
 
         byte[] copy = payload.ToArray();
+        if (Capture)
+        {
+            Captured.Add((channel, copy));
+        }
+
         link.Remote._events.Enqueue(e => e.OnReceived(link.RemotePeer, channel, copy));
         return true;
     }

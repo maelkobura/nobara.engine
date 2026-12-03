@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+using Nobara.Context;
 using Nobara.Core;
 using Nobara.Core.Loop;
 
@@ -29,6 +30,7 @@ public sealed class NetworkModule : IModule
     private UdpTransport? _udp;
     private LoopSubscription? _receive;
     private LoopSubscription? _send;
+    private SessionBinding? _sessions;
 
     /// <inheritdoc/>
     public void Register(ModuleContext context)
@@ -51,7 +53,15 @@ public sealed class NetworkModule : IModule
     }
 
     /// <inheritdoc/>
-    public void Initialize(ModuleContext context) => _service!.Configure();
+    public void Initialize(ModuleContext context)
+    {
+        _service!.Configure();
+        _sessions = new SessionBinding(context, _service, context.Resolve<IWorldSessions>());
+        if (context.Side == Side.Server && context.IsModuleActive("nobara.event"))
+        {
+            _service.PlayerLeft = EventNotifications.Create(context);
+        }
+    }
 
     /// <inheritdoc/>
     /// <remarks>Closes every connection and stops every transport, without calling the handlers of connections: the modules that depend on nNetwork have stopped already.</remarks>
@@ -60,9 +70,11 @@ public sealed class NetworkModule : IModule
     /// <inheritdoc/>
     public void Release(ModuleContext context)
     {
+        _sessions?.Dispose();
         _send?.Dispose();
         _receive?.Dispose();
         _udp?.Dispose();
+        _service?.Release();
     }
 
     private sealed class Receiver(NetworkService service, bool flushAfter) : IPhaseHandler

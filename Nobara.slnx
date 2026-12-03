@@ -79,6 +79,7 @@
   </Folder>
   <Folder Name="/src/nNetwork/">
     <Project Path="src/nNetwork/Nobara.Network/Nobara.Network.csproj" />
+    <Project Path="src/nNetwork/Nobara.Network.Contracts/Nobara.Network.Contracts.csproj" />
     <Project Path="src/nNetwork/Nobara.Network.Generators/Nobara.Network.Generators.csproj" />
     <Project Path="src/nNetwork/Nobara.Network.Generators.Tests/Nobara.Network.Generators.Tests.csproj" />
     <Project Path="src/nNetwork/Nobara.Network.Tests/Nobara.Network.Tests.csproj" />
