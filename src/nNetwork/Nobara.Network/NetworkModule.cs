@@ -3,16 +3,82 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using Nobara.Core;
+using Nobara.Core.Loop;
 
 [assembly: ModuleEntry(typeof(Nobara.Network.NetworkModule))]
 
 namespace Nobara.Network;
 
 /// <summary>
-/// The entry of the network module. It registers nothing yet: the module
-/// provides the bit serialization types and the source generator that other
-/// modules use directly.
+/// The entry of the network module. It publishes <see cref="INetwork"/> and
+/// <see cref="INetworkTransports"/>, registers the UDP transport, receives in
+/// the phase <c>Input</c>, and sends in the phase <c>PostSimulation</c>.
 /// </summary>
 public sealed class NetworkModule : IModule
 {
+    /// <summary>The identifier of the module.</summary>
+    public const string ModuleId = "nobara.network";
+
+    /// <summary>The phase where nNetwork receives and hands messages to their handlers.</summary>
+    public const string ReceivePhase = "Input";
+
+    /// <summary>The phase where nNetwork hands the queued messages to the transports.</summary>
+    public const string SendPhase = "PostSimulation";
+
+    private NetworkService? _service;
+    private UdpTransport? _udp;
+    private LoopSubscription? _receive;
+    private LoopSubscription? _send;
+
+    /// <inheritdoc/>
+    public void Register(ModuleContext context)
+    {
+        _service = new NetworkService(context);
+        context.Publish<INetwork>(_service);
+        context.Publish<INetworkTransports>(_service);
+        _udp = new UdpTransport();
+        _service.Register(context, _udp);
+
+        bool sends = context.Loop.FindPhase(SendPhase) is not null;
+        var receiver = new Receiver(_service, flushAfter: !sends);
+        _receive = context.Loop.FindPhase(ReceivePhase) is not null
+            ? context.Loop.Subscribe(ReceivePhase, receiver)
+            : context.Loop.SubscribeFrameStart(receiver);
+        if (sends)
+        {
+            _send = context.Loop.Subscribe(SendPhase, new Sender(_service));
+        }
+    }
+
+    /// <inheritdoc/>
+    public void Initialize(ModuleContext context) => _service!.Configure();
+
+    /// <inheritdoc/>
+    /// <remarks>Closes every connection and stops every transport, without calling the handlers of connections: the modules that depend on nNetwork have stopped already.</remarks>
+    public void Stop(ModuleContext context) => _service?.Shutdown(notify: false);
+
+    /// <inheritdoc/>
+    public void Release(ModuleContext context)
+    {
+        _send?.Dispose();
+        _receive?.Dispose();
+        _udp?.Dispose();
+    }
+
+    private sealed class Receiver(NetworkService service, bool flushAfter) : IPhaseHandler
+    {
+        public void Run(in PhaseTime time)
+        {
+            service.Receive(time.Delta);
+            if (flushAfter)
+            {
+                service.Flush();
+            }
+        }
+    }
+
+    private sealed class Sender(NetworkService service) : IPhaseHandler
+    {
+        public void Run(in PhaseTime time) => service.Flush();
+    }
 }

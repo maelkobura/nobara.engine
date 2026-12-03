@@ -38,6 +38,11 @@ player is described in [the core page](../../src/Core/README.md#configuration-ke
 | `items.defaultMaxStack` | distribution | [nItems](../../src/nItems/README.md#configuration) |
 | `lighting.color` | distribution | [nLighting](../../src/nLighting/README.md#configuration) |
 | `lighting.operationsPerTick` | distribution | [nLighting](../../src/nLighting/README.md#configuration) |
+| `network.address` | user | [nNetwork](../../src/nNetwork/README.md#configuration) |
+| `network.maxConnections` | user | [nNetwork](../../src/nNetwork/README.md#configuration) |
+| `network.port` | user | [nNetwork](../../src/nNetwork/README.md#configuration) |
+| `network.rejectionLimit` | distribution | [nNetwork](../../src/nNetwork/README.md#configuration) |
+| `network.timeout` | distribution | [nNetwork](../../src/nNetwork/README.md#configuration) |
 | `physics.backend` | distribution | [nPhysics](../../src/nPhysics/README.md#configuration) |
 | `physics.substeps` | distribution | [nPhysics](../../src/nPhysics/README.md#configuration) |
 | `physics.velocityIterations` | distribution | [nPhysics](../../src/nPhysics/README.md#configuration) |
