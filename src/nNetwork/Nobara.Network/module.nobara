@@ -10,6 +10,12 @@
   <Level>platform</Level>
   <Side>both</Side>
 
+  <Dependencies>
+    <Module id="nobara.context" version="^1.0" />
+    <Module id="nobara.game" version="^1.0" optional="true" />
+    <Module id="nobara.event" version="^1.0" optional="true" />
+  </Dependencies>
+
   <Libraries>
     <Package id="LiteNetLib" version="2.1.5" />
   </Libraries>
@@ -20,5 +26,9 @@
     <Setting key="network.maxConnections" scope="user" type="int" min="1" max="4096" default="256" side="server" />
     <Setting key="network.timeout" scope="distribution" type="int" min="1000" max="120000" default="10000" />
     <Setting key="network.rejectionLimit" scope="distribution" type="int" min="0" max="100000" default="20" side="server" />
+    <Setting key="network.encryption" scope="distribution" type="bool" default="true" />
+    <Setting key="network.handshakeTimeout" scope="distribution" type="int" min="1000" max="300000" default="10000" />
+    <Setting key="network.identityKey" scope="user" type="string" default="" side="server" />
+    <Setting key="network.playerName" scope="user" type="string" default="Player" side="client" />
   </Settings>
 </NobaraModule>

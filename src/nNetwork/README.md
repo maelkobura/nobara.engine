@@ -8,8 +8,10 @@ are defined in [the glossary](../../docs/explanation/glossary.md).
 
 nNetwork carries data between a client and a server. It listens and connects
 through transports, UDP on LiteNetLib by default and others in extensions,
-opens the channels of the protocol, and lets modules exchange typed
-messages, validated and rate-limited on the server. It also writes and reads
+opens the channels of the protocol, runs the connection handshake (keys and
+encryption, identity of the server, authentication, compatibility of modules
+and resources, session index tables, entry into the world), and lets modules
+exchange typed messages, validated and rate-limited on the server. It also writes and reads
 that data: bit packing in pooled buffers, quantization declared on fields,
 and a source generator that writes the serialization of the structs that
 modules mark, in full or as a difference from a baseline.
@@ -27,7 +29,11 @@ Platform module, on the client and on the server.
 ## Dependencies
 
 <!-- nobara:generated:begin dependencies -->
-No module.
+| Module | Versions | Kind |
+| --- | --- | --- |
+| `nobara.context` | `^1.0` | Required |
+| `nobara.event` | `^1.0` | Optional |
+| `nobara.game` | `^1.0` | Optional |
 
 Third-party libraries: `LiteNetLib` 2.1.5.
 <!-- nobara:generated:end -->
@@ -35,6 +41,12 @@ Third-party libraries: `LiteNetLib` 2.1.5.
 nNetwork uses LiteNetLib (MIT), a reliable UDP library, for its UDP
 transport. LiteNetLib stays inside the module: no type of it appears in the
 API, and its threads never run code of nNetwork or of other modules.
+
+nNetwork needs nContext: a client ties its connection to its world session,
+and a server lets players in while its session is active. The event bus is
+optional: with it, nNetwork tells when a player leaves (see [Events](#events)).
+The dimension of an entry into the world is a `DimensionId` of the contract
+assembly of nGame, an optional dependency that need not be present.
 
 The source generator `Nobara.Network.Generators` is not a module and is
 never shipped with a game: the SDK attaches it to the compilation of
@@ -50,13 +62,23 @@ nNetwork publishes two services in each context:
 | `INetwork` | Listen or connect, follow the connections, declare message types, subscribe handlers, and send messages. The guide [Send a message between client and server](../../docs/guides/send-a-message.md) shows it. |
 | `INetworkTransports` | Where a transport extension registers its transport. |
 
+`INetwork.Players` (`INetworkPlayers`) gives the players in the world and
+the hooks of the handshake; `INetwork.SessionTables` (`ISessionTables`) is
+where modules register their session index tables.
+
 The types used with them:
 
 | Member | Use |
 | --- | --- |
 | `NetworkTransport`, `ITransportEvents` | What a transport implements, and what it tells nNetwork. |
 | `NetworkChannel`, `NetworkChannels` | The channels and their guarantees. |
-| `NetworkConnection` | One connection, its state, and its counters. |
+| `NetworkConnection` | One connection, its state, its player, its refusal, and its counters. |
+| `NetworkPlayer`, `PlayerIdentity`, `WorldEntry` | A player in the world, who they are, and where they entered. |
+| `IPlayerAuthenticator`, `AuthenticationResult`, `ICredentialsProvider` | The authentication module: checking credentials on the server, giving them on the client. The guide [Plug in an authentication module](../../docs/guides/plug-in-an-authentication-module.md) shows it. |
+| `IServerIdentityVerifier`, `ServerIdentity` | Whether a client trusts the identity key of a server. |
+| `IWorldEntryProvider` | Where a player enters the world. |
+| `ConnectionRefusal`, `RefusalReason` | Why the handshake refused a connection. |
+| `SessionTableRegistration`, `SessionTable` | A registered session index table, and the table agreed on a connection. |
 | `MessageType<T>`, `MessageDirection`, `MessageRate` | A declared message type, which side sends it, and the rate a server accepts. |
 | `MessageHandler<T>`, `ConnectionHandler`, `NetworkSubscription` | The handlers of messages and of connections, and the handle that removes them. |
 | `[NetSerializable]` | Marks a partial struct that the generator serializes. The guide [Make a type serializable](../../docs/guides/make-a-type-serializable.md) shows it. |
@@ -126,15 +148,172 @@ the messages. A sequenced packet that arrives after a later one is dropped.
 
 A `NetworkConnection` stands for the other side: on a server, one per
 client; on a client, the one to the server. It is `Connecting` on a client
-until the server answers, then `Connected`, then `Disconnected` for good,
-with a `DisconnectReason`: `Closed` by this side, `ClosedByPeer`, `Timeout`
-after `network.timeout` with nothing received, `ConnectionFailed`,
-`Rejected` by a full server, `TooManyRejectedMessages`, or `TransportError`.
-The handlers of `SubscribeConnections` run when a connection opens or
-closes, on the loop thread; `Disconnect` and `Stop` call them before they
-return.
+until the transport of the server answers, then `Handshaking` on both sides
+while the [handshake](#handshake) runs, then `Connected` once the player
+entered the world, then `Disconnected` for good, with a `DisconnectReason`:
+`Closed` by this side, `ClosedByPeer`, `Timeout` after `network.timeout` with
+nothing received, `ConnectionFailed`, `Rejected` by the transport of a full
+server, `TooManyRejectedMessages`, `TransportError`, `Refused` by the
+handshake, or `Replaced` when the same player connected again. The handlers
+of `SubscribeConnections` run when a connection becomes `Connected` and when
+a connected one closes, on the loop thread; `Disconnect` and `Stop` call them
+before they return. A connection refused during the handshake never opened
+for them.
 
-There is no handshake yet: a connection is open as soon as its transport is.
+Messages of modules flow only between `Connected` sides: `Send` returns
+`false` before, and a server rejects a message of a module that arrives
+before the end of the handshake.
+
+### Handshake
+
+Each connection follows these steps; each must end within
+`network.handshakeTimeout`, counted again at each step:
+
+1. The transport connects.
+2. Keys are exchanged, the server proves its identity, and encryption starts
+   (skipped without encryption).
+3. The client sends its credentials and the list of its modules; the server
+   authenticates the player.
+4. The server compares the modules and the resources of both sides.
+5. The server sends its session index tables, and the client accepts them.
+6. Once the world session of the server is active, the server sends where
+   the player enters the world, and both sides are `Connected`.
+
+Any step may refuse the connection. The side that refuses sends the reason,
+then closes after a second, so that the other side reads it; both end with
+`DisconnectReason.Refused`, and `NetworkConnection.Refusal` holds a
+`ConnectionRefusal`: a `RefusalReason`, what it concerns (`Subject`: a
+module, a resource, a table, or a step), a text, and whether the other side
+refused (`ByPeer`).
+
+| `RefusalReason` | When |
+| --- | --- |
+| `ProtocolMismatch` | The two sides speak different versions of the handshake. |
+| `EncryptionMismatch` | One side encrypts and the other does not. |
+| `ServerIdentityRejected` | The server could not prove its identity, or the client does not trust it. |
+| `AuthenticationFailed` | The authentication module refused the player, with its own text. |
+| `ModuleMissing` | A module that runs on both sides is on one side only. |
+| `ModuleVersionMismatch` | A module has different versions on the two sides. |
+| `ContentMismatch` | The resources of a module differ; the subject names the resource when known. |
+| `TableMismatch` | A session index table differs between the two sides. |
+| `Timeout` | A step took longer than `network.handshakeTimeout`. |
+| `Malformed` | A record of the handshake could not be read, or came at the wrong step. |
+| `HookFailed` | A module that takes part in the handshake threw, gave an invalid answer, or is disabled. |
+
+When a player connects again while a previous connection of the same
+identity is open, the previous connection closes with `Replaced`: a player
+back from a network cut does not wait for the old connection to time out.
+
+The handshake allocates; the exchange of messages that follows does not.
+
+### Encryption
+
+Connections are encrypted by default. The two sides exchange ephemeral
+P-256 keys (ECDH), derive one AES-256 key per direction (HKDF-SHA256), and
+encrypt every packet with AES-GCM, which also authenticates it. A packet
+carries a counter per channel: a packet received twice, or too late for a
+window of 1,024 packets, is dropped and counted as replayed; a packet that
+does not decrypt is dropped, counted as forged, and counts as a rejection
+toward `network.rejectionLimit`. A packet moved to another channel does not
+decrypt. Encryption adds 24 bytes to each packet, taken from the room of
+unreliable channels. Encrypting and decrypting allocate nothing.
+
+The distribution may disable encryption with `network.encryption`, for
+development or a local network; the player cannot, and both sides must
+agree. A transport whose packets nobody else can read, such as one between
+two contexts of a process, declares it with `NetworkTransport.IsSecure`, and
+skips the key exchange, the identity of the server, and encryption.
+
+### Identity of the server
+
+A server has a persistent ECDSA P-256 key, created at its first start in
+`network-identity.pem` of its configuration folder (PKCS#8 PEM, readable by
+OpenSSL, readable by its owner only on Unix), or in the file that
+`network.identityKey` names. It signs the key exchange, so a client knows
+that the server holds the key; `NetworkConnection.ServerIdentity` gives the
+public key and its SHA-256 fingerprint.
+
+Whether the client trusts that key is the choice of the game: a module sets
+an `IServerIdentityVerifier` (trust on first use, a key signed by an account
+service, a list of known servers).
+
+> **Warning.** Without such a module, the connection is encrypted, but
+> nothing proves that the server is the one the player meant to join: an
+> attacker in the middle could read the credentials the client sends.
+> nNetwork logs a warning once per context.
+
+### Authentication
+
+A game module authenticates players with an `IPlayerAuthenticator` on the
+server and an `ICredentialsProvider` on the client: the client sends at most
+4,096 bytes, and the server answers with a `PlayerIdentity` (a stable
+identifier of 1 to 64 characters, the key of the data kept for the player,
+and a name) or a refusal. An `IWorldEntryProvider` chooses where each player
+enters the world. Each hook takes one module, runs on the loop thread, and
+may complete later (`ValueTask`): an `await` resumes on the loop thread, and
+the token is canceled when the connection closes or the step times out.
+
+Without an authentication module, the client sends `network.playerName`, and
+the server accepts it as the identity `dev:` followed by the name, with a
+warning at each connection: anyone may take any name, so this is for
+development and local networks only. Without an entry provider, players
+enter dimension 0 at the origin.
+
+### Compatibility
+
+The client sends, for each module of its context, its identifier, its
+version, its sides, and a fingerprint of the resources it defines: the
+SHA-256 of the identifiers and content hashes of those resources, overrides
+included. The server refuses a module that runs on both sides but is present
+on one side only, or whose versions differ: client and server must run the
+same build of each module, since the serialization has no version. Modules
+of one side only are left out.
+
+When the fingerprints of a module differ, the server asks the client for the
+list of its resources, and names the first resource that differs, or that is
+on one side only. This costs nothing when everything matches.
+
+### Session index tables
+
+Identifiers such as `block:example.dirt` do not travel as strings. A module
+registers a session index table on both sides, during its initialization,
+with `SessionTables.Register`: a name prefixed with its short name, and a
+function that gives its identifiers in the order of the indices of the
+context, read at each handshake. The server sends its tables, in records of
+at most 60 KiB, each identifier written as the prefix it shares with the
+previous one and the rest. The client matches them against its own and keeps
+a `SessionTable` per connection: `ToLocal` turns an index of the server into
+the index of the same entry in the client, and `ToServer` the reverse, both
+without allocating. A table of one side only, or an entry of the server that
+the client does not have, refuses the connection. Indices are never saved.
+
+A table has at most 1,048,576 entries, each at most 256 bytes long.
+
+### World sessions
+
+On a client, the state that connects also starts the world session. When the
+session starts while a connection runs its handshake, nNetwork adds two
+loading tasks, `network.connection` (done once `Connected`) and
+`network.tables` (done once the tables arrived), which fail with the reason
+of a refusal or a closing; the session then fails, and the state reads the
+reason on the connection. A session that starts without a connection loads
+without the network. When the connection is lost during a session, nNetwork
+ends the session.
+
+On a server, players enter the world only while the world session is
+active: a client whose handshake is done waits for it, within the timeout of
+the step. When the session ends, every connection closes with `Closed`.
+
+### Players and disconnection
+
+`Players.Players` lists the players in the world: on a server, one per
+connected client; on a client, the local player. `NetworkConnection.Player`
+gives the player of a connection once it is `Connected`.
+
+A connection closes when one side disconnects, or when nothing arrives for
+`network.timeout`: the transport keeps an idle but live connection open with
+its own packets, so only a lost peer times out. A player who leaves does not
+take an entity away by themselves: nNetwork knows players, not entities.
 
 ### Typed messages
 
@@ -279,8 +458,21 @@ in use.
 
 ## Events
 
-None on the event bus. The handlers of `INetwork.SubscribeConnections` hear
-the opening and the closing of connections.
+Emitted synchronously on the event bus, on a server, when the bus is present
+and the event has handlers:
+
+| Event | When |
+| --- | --- |
+| `PlayerDisconnected` | A player who had entered the world left: the connection closed, for the `DisconnectReason` it carries. It also carries the `PlayerIdentity` and the number of the connection. |
+
+The event, `PlayerIdentity`, and `DisconnectReason` are declared in the
+contract assembly `Nobara.Network.Contracts`, in the namespace
+`Nobara.Network`: a module that only listens to them may reference that
+assembly without depending on nNetwork. See [contract
+assemblies](../../tools/Nobara.Sdk/README.md#contract-assemblies).
+
+The handlers of `INetwork.SubscribeConnections` hear the opening and the
+closing of connections, on both sides.
 
 ## Configuration
 
@@ -288,7 +480,11 @@ the opening and the closing of connections.
 | Key | Scope | Type | Default | Values | Side |
 | --- | --- | --- | --- | --- | --- |
 | `network.address` | user | string | `` |  | server |
+| `network.encryption` | distribution | bool | `true` |  | both |
+| `network.handshakeTimeout` | distribution | int | `10000` | 1000 to 300000 | both |
+| `network.identityKey` | user | string | `` |  | server |
 | `network.maxConnections` | user | int | `256` | 1 to 4096 | server |
+| `network.playerName` | user | string | `Player` |  | client |
 | `network.port` | user | int | `24600` | 1 to 65535 | server |
 | `network.rejectionLimit` | distribution | int | `20` | 0 to 100000 | server |
 | `network.timeout` | distribution | int | `10000` | 1000 to 120000 | both |
@@ -301,6 +497,10 @@ the opening and the closing of connections.
 | `network.maxConnections` | The most connections a server accepts on each transport. Read when a transport starts listening. |
 | `network.timeout` | The time, in milliseconds, after which a connection that receives nothing closes with `Timeout`. Read at initialization. |
 | `network.rejectionLimit` | The size of the bucket of rejected messages of a connection, emptied by one each second; when it overflows, the server closes the connection. 0 never closes. Read at initialization. |
+| `network.encryption` | Whether connections are encrypted. Client and server must agree. Read at initialization. |
+| `network.handshakeTimeout` | The time, in milliseconds, that each step of the handshake may take. Read at initialization. |
+| `network.identityKey` | The file of the identity key of a server; empty for `network-identity.pem` in the configuration folder. Read when a transport that encrypts starts listening. |
+| `network.playerName` | The name a client declares without an authentication module. Read at initialization. |
 
 ## Resources
 
@@ -340,12 +540,25 @@ None.
 
 ## Known limitations
 
-- No handshake, encryption, authentication, or check of the versions of
-  modules yet: any client that speaks the protocol connects, and the
-  identifiers of message types are hashes of their names rather than numbers
-  agreed for the session.
+- The identifiers of message types remain hashes of their names; the session
+  index tables do not replace them.
 - No transport in memory yet: a server in the same process as its client
   still connects through UDP.
+- The content of a module is compared over the resources loaded in each
+  context: an override applied by a module of one side only to a resource of
+  a common module makes the fingerprints differ, and refuses the client.
+- The handshake allocates and runs on the loop thread: a flood of handshakes
+  costs the server time. Each step is bounded in size and time, and a record
+  at the wrong step refuses the connection.
+- The reason of a refusal is sent while the connection stays open for a
+  second; a transport that loses it leaves the other side with
+  `ClosedByPeer`.
+- Without an authentication module, the identity is the name the client
+  declares; without a module that verifies servers, nothing proves the
+  identity of the server to the client.
+- A server whose transport refuses a connection, for example because it is
+  full, gives no reason: the client sees `DisconnectReason.Rejected`.
+- Players who leave are announced on the event bus only when it is present.
 - Messages go to one connection or to all; sending to the clients that see a
   position or an entity waits for the area of interest.
 - The UDP transport listens on every interface or on one IPv4 address; it

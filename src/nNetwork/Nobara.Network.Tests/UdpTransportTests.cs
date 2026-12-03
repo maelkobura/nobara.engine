@@ -135,7 +135,7 @@ public sealed class UdpTransportTests
     public void Rejects_malformed_packets_and_counts_them()
     {
         var accepted = new List<int>();
-        using Pair pair = Pair.Udp(server: p => p.Network.Subscribe(p.Context, p.Protocol.Bulk, (NetworkConnection _, in Chat m) => accepted.Add(m.Number)));
+        using Pair pair = Pair.Udp(server: p => p.Network.Subscribe(p.Context, p.Protocol.Bulk, (NetworkConnection _, in Chat m) => accepted.Add(m.Number)), encrypt: false);
         NetworkConnection toServer = pair.ClientConnection!;
         NetworkTransport udp = pair.Client.Service.GetTransport("udp");
 
@@ -279,6 +279,7 @@ public sealed class UdpTransportTests
         }
 
         Assert.Equal(0, allocated);
+        Assert.True(pair.ServerConnection.IsEncrypted);
         Assert.Equal(0, pair.ServerConnection.RejectedMessages);
     }
 

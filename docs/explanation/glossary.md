@@ -715,6 +715,15 @@ client uses the null backend of [nFrames](#nframes), which paces its frames
 and takes the events of its window from a test or a script. See
 [nFrames.Null](../../src/nFrames/README.md#nframesnull).
 
+### Handshake
+
+The steps a connection follows before the player enters the world: keys and
+encryption, proof of the identity of the server, authentication of the
+player, comparison of the modules and resources of both sides, the
+[session index tables](#session-index-table), and the entry into the world.
+Each step may refuse the connection with a named reason. See [the nNetwork
+module sheet](../../src/nNetwork/README.md#handshake).
+
 ### Hot path
 
 Code that runs often enough for allocations or slow constructs to matter,
@@ -1095,8 +1104,8 @@ sheet](../../src/nLighting/README.md).
 ### nNetwork
 
 The platform module of the network: the [transports](#transport), the
-connections, the [network channels](#network-channel), the [typed
-messages](#typed-message), and their serialization (bit packing,
+connections and their [handshake](#handshake), the [network
+channels](#network-channel), the [typed messages](#typed-message), and their serialization (bit packing,
 quantization, pooled buffers, and the source generator that serializes the
 structs that modules mark). See [its module
 sheet](../../src/nNetwork/README.md).
@@ -1174,6 +1183,13 @@ A sound that a place or an object of the world keeps playing, in a loop or at
 random intervals, such as a machine or a waterfall: created once, changed
 while it lives, suspended and resumed with what holds it. See [the module
 sheet of nAudio](../../src/nAudio/README.md#emitters).
+
+### Player identity
+
+Who a player is, as the server authenticated them: a stable identifier, the
+key of the data kept for the player, and a name to show. An authentication
+module gives it during the [handshake](#handshake). See [the nNetwork module
+sheet](../../src/nNetwork/README.md#authentication).
 
 ### Phase
 
@@ -1332,6 +1348,14 @@ interpolate between ticks. See [the nRenderer module sheet](../../src/nRenderer/
 
 A dependency without which a module cannot load. A missing required
 dependency is always an error.
+
+### Session index table
+
+A list of identifiers, such as the block states or the items, that the
+server sends during the [handshake](#handshake), so that both sides name each
+entry by its index for the rest of the session. The client maps the indices
+of the server to its own. Indices are never saved. See [the nNetwork module
+sheet](../../src/nNetwork/README.md#session-index-tables).
 
 ### Reservation
 

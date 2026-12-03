@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using System.Numerics;
+using Nobara.Core;
 using Nobara.Core.Mathematics;
 using Nobara.Network.Tests.Samples;
 using Nobara.Network.Tests.Support;
@@ -94,5 +95,55 @@ public sealed class SampleTests
         NetSerializer.WriteDelta(ref writer, acknowledged, current);
 
         Assert.Equal(6 + 10, writer.BitPosition);
+    }
+
+    [Fact]
+    public void The_cooperative_of_the_guide_lets_an_invited_farmer_in_at_the_farm()
+    {
+        var known = new List<string>();
+        var invitations = new Dictionary<string, string> { ["oak-17"] = "Ada" };
+        using Pair pair = Pair.Udp(server: p => Cooperative.PlugServer(p.Context, invitations), client: p => Cooperative.PlugClient(p.Context, "oak-17", known));
+
+        NetworkPlayer player = pair.ServerConnection.Player!;
+        Assert.Equal(new PlayerIdentity("invite:oak-17", "Ada"), player.Identity);
+        Assert.Equal(new WorldPosition(0, 2, 0, new Vector3(8.5f, 1f, 8.5f)), pair.ClientConnection!.Player!.Entry.Position);
+        Assert.Equal([pair.ClientConnection.RemoteAddress + " " + pair.ClientConnection.ServerIdentity!.Fingerprint], known);
+    }
+
+    [Fact]
+    public void The_cooperative_of_the_guide_refuses_an_unknown_invitation()
+    {
+        var pair = new Pair(
+            new NetworkHarness(Side.Server) { Setup = p => Cooperative.PlugServer(p.Context, new Dictionary<string, string>()) },
+            new NetworkHarness(Side.Client) { Setup = p => Cooperative.PlugClient(p.Context, "birch-3", new List<string>()) });
+        using (pair)
+        {
+            pair.Server.Start();
+            pair.Client.Start();
+            NetworkConnection connection = pair.Client.Network.Connect(pair.Server.Network.Listen(INetworkTransports.UdpName, "127.0.0.1:0"));
+            pair.PumpUntil(() => connection.State == ConnectionState.Disconnected);
+
+            Assert.Equal(RefusalReason.AuthenticationFailed, connection.Refusal!.Reason);
+            Assert.Equal("This invitation is unknown to the cooperative.", connection.Refusal.Message);
+        }
+    }
+
+    [Fact]
+    public void The_cooperative_of_the_guide_refuses_another_key_for_a_known_server()
+    {
+        var known = new List<string> { "127.0.0.1:1 0000" };
+        var verifier = new KnownServers(known);
+        var pair = new Pair(new NetworkHarness(Side.Server), new NetworkHarness(Side.Client) { Setup = p => p.Network.Players.SetServerIdentityVerifier(p.Context, verifier) });
+        using (pair)
+        {
+            pair.Server.Start();
+            pair.Client.Start();
+            string address = pair.Server.Network.Listen(INetworkTransports.UdpName, "127.0.0.1:0");
+            NetworkConnection connection = pair.Client.Network.Connect(address);
+            known[0] = connection.RemoteAddress + " 0000";
+            pair.PumpUntil(() => connection.State == ConnectionState.Disconnected);
+
+            Assert.Equal(RefusalReason.ServerIdentityRejected, connection.Refusal!.Reason);
+        }
     }
 }

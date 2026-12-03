@@ -3,9 +3,11 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using Google.Protobuf;
+using Nobara.Context;
 using Nobara.Core;
 using Nobara.Core.Loading;
 using Nobara.Core.Logging;
+using Nobara.Event;
 using F = Nobara.Formats;
 
 namespace Nobara.Network.Tests.Support;
@@ -18,6 +20,12 @@ namespace Nobara.Network.Tests.Support;
 internal sealed class NetworkHarness : IDisposable
 {
     public const string GameId = "example.game";
+
+    /// <summary>The state of a server: it opens the world session when it enters.</summary>
+    public const string PlayState = "state:example.play";
+
+    /// <summary>The state of a client: it does nothing; a test starts the session when it needs one.</summary>
+    public const string IdleState = "state:example.idle";
 
     private readonly List<F.SettingValue> _settings = [];
 
@@ -41,6 +49,18 @@ internal sealed class NetworkHarness : IDisposable
     /// <summary>Gets or sets the error policy of the game module.</summary>
     public F.Policy GamePolicy { get; set; } = F.Policy.Stop;
 
+    /// <summary>Gets or sets the version of the game module.</summary>
+    public string GameVersion { get; set; } = "1.0.0";
+
+    /// <summary>Gets the other game modules of the engine, which do nothing, with their sides.</summary>
+    public List<(string Id, F.Side Side)> ExtraModules { get; } = [];
+
+    /// <summary>Gets or sets whether the engine runs the event module.</summary>
+    public bool WithEvents { get; set; }
+
+    /// <summary>Gets or sets whether a server opens its world session as it starts.</summary>
+    public bool OpenWorld { get; set; } = true;
+
     /// <summary>Gets or sets whether the loop has the phase <c>PostSimulation</c>.</summary>
     public bool WithSendPhase { get; set; } = true;
 
@@ -62,7 +82,7 @@ internal sealed class NetworkHarness : IDisposable
     /// <summary>Sets a configuration key of nNetwork, as the distribution would.</summary>
     public NetworkHarness Setting(string key, string value)
     {
-        bool distribution = key is NetworkSettings.Timeout or NetworkSettings.RejectionLimit;
+        bool distribution = key is NetworkSettings.Timeout or NetworkSettings.RejectionLimit or NetworkSettings.Encryption or NetworkSettings.HandshakeTimeout;
         _settings.Add(new F.SettingValue { Key = key, Operation = distribution ? F.SettingValue.Types.Operation.Set : F.SettingValue.Types.Operation.Default, Value = value });
         return this;
     }
@@ -87,12 +107,13 @@ internal sealed class NetworkHarness : IDisposable
             Version = "0.1.0",
             ErrorPolicy = new F.ErrorPolicy { DefaultPolicy = F.Policy.Stop },
             Loop = loop,
+            States = new F.InitialStates { Client = IdleState, Server = PlayState },
         };
         distribution.ErrorPolicy.Modules.Add(new F.ModulePolicy { Module = GameId, Policy = GamePolicy });
         distribution.Settings.AddRange(_settings);
-        foreach (string id in new[] { NetworkModule.ModuleId, GameId })
+        foreach (string id in Modules)
         {
-            distribution.Modules.Add(new F.DistributionModule { Id = id, Version = "1.0.0", Hash = ByteString.CopyFrom(new byte[32]) });
+            distribution.Modules.Add(new F.DistributionModule { Id = id, Version = id == GameId ? GameVersion : "1.0.0", Hash = ByteString.CopyFrom(new byte[32]) });
         }
 
         Engine = Engine.Load(new EngineOptions
@@ -144,6 +165,9 @@ internal sealed class NetworkHarness : IDisposable
         }
     }
 
+    private IEnumerable<string> Modules =>
+        (WithEvents ? new[] { "nobara.event" } : []).Concat(["nobara.context", NetworkModule.ModuleId, GameId]).Concat(ExtraModules.Select(m => m.Id));
+
     private static byte[] Embedded(Type module)
     {
         using Stream stream = module.Assembly.GetManifestResourceStream(AssemblyModuleSource.ManifestResource)!;
@@ -152,36 +176,60 @@ internal sealed class NetworkHarness : IDisposable
         return copy.ToArray();
     }
 
-    private static byte[] GameManifest()
+    private byte[] ExtraManifest(string id)
     {
-        var manifest = new F.ModuleManifest { Format = 1, Id = GameId, Version = "1.0.0", Level = F.Level.Game, Side = F.Side.Both };
+        var manifest = new F.ModuleManifest { Format = 1, Id = id, Version = "1.0.0", Level = F.Level.Game, Side = ExtraModules.Single(m => m.Id == id).Side };
+        return manifest.ToByteArray();
+    }
+
+    private byte[] GameManifest()
+    {
+        var manifest = new F.ModuleManifest { Format = 1, Id = GameId, Version = GameVersion, Level = F.Level.Game, Side = F.Side.Both };
         manifest.Dependencies.Add(new F.Dependency { Id = NetworkModule.ModuleId, Range = "^1.0" });
+        manifest.Dependencies.Add(new F.Dependency { Id = "nobara.context", Range = "^1.0" });
+        manifest.Dependencies.Add(new F.Dependency { Id = "nobara.event", Range = "^1.0", Optional = true });
+        manifest.States.Add(new F.StateDeclaration { Id = PlayState });
+        manifest.States.Add(new F.StateDeclaration { Id = IdleState });
         return manifest.ToByteArray();
     }
 
     private sealed class Source(NetworkHarness harness) : IModuleSource
     {
-        public ModuleImage Discover(ExpectedModule module) =>
-            new(module.Id, "memory:" + module.Id, module.Id == NetworkModule.ModuleId ? Embedded(typeof(NetworkModule)) : GameManifest());
+        public ModuleImage Discover(ExpectedModule module) => new(module.Id, "memory:" + module.Id, module.Id switch
+        {
+            NetworkModule.ModuleId => Embedded(typeof(NetworkModule)),
+            "nobara.context" => Embedded(typeof(ContextModule)),
+            "nobara.event" => Embedded(typeof(EventModule)),
+            GameId => harness.GameManifest(),
+            _ => harness.ExtraManifest(module.Id),
+        });
 
-        public LoadedModule Load(ModuleImage image) => image.Id == NetworkModule.ModuleId
-            ? new LoadedModule(typeof(NetworkModule).Assembly, () => new NetworkModule())
+        public LoadedModule Load(ModuleImage image) => image.Id switch
+        {
+            NetworkModule.ModuleId => new LoadedModule(typeof(NetworkModule).Assembly, () => new NetworkModule()),
+            "nobara.context" => new LoadedModule(typeof(ContextModule).Assembly, () => new ContextModule()),
+            "nobara.event" => new LoadedModule(typeof(EventModule).Assembly, () => new EventModule()),
+            not GameId => new LoadedModule(typeof(Probe).Assembly, () => new EmptyModule()),
+
             // The code of the tests is the code of the game module: an exception it throws is charged to it.
-            : new LoadedModule(typeof(Probe).Assembly, () =>
+            _ => new LoadedModule(typeof(Probe).Assembly, () =>
             {
-                var probe = new Probe(harness.Setup);
+                var probe = new Probe(harness.Setup, harness.OpenWorld);
                 harness.Probe = probe;
                 return probe;
-            });
+            }),
+        };
     }
 }
 
 /// <summary>The game module of a harness: it declares the protocol of the tests, and runs the code a test gives it.</summary>
-internal sealed class Probe(Action<Probe>? setup) : IModule
+internal sealed class Probe(Action<Probe>? setup, bool openWorld) : IModule
 {
     public ModuleContext Context { get; private set; } = null!;
 
     public INetwork Network { get; private set; } = null!;
+
+    public IWorldSessions Sessions { get; private set; } = null!;
 
     public Protocol Protocol { get; private set; } = null!;
 
@@ -189,9 +237,35 @@ internal sealed class Probe(Action<Probe>? setup) : IModule
     {
         Context = context;
         Network = context.Resolve<INetwork>();
+        Sessions = context.Resolve<IWorldSessions>();
+        IStateStack states = context.Resolve<IStateStack>();
+        states.Register(context, NetworkHarness.PlayState, () => new OpenState(Sessions, openWorld));
+        states.Register(context, NetworkHarness.IdleState, () => new IdleState());
         Protocol = Protocol.Declare(Network);
         setup?.Invoke(this);
     }
+}
+
+/// <summary>A game module that does nothing.</summary>
+internal sealed class EmptyModule : IModule
+{
+}
+
+/// <summary>The state of a server: it opens the world session, unless a test opens it later.</summary>
+internal sealed class OpenState(IWorldSessions sessions, bool open) : ApplicationState
+{
+    public override void Enter()
+    {
+        if (open)
+        {
+            sessions.Start();
+        }
+    }
+}
+
+/// <summary>The state of a client, which does nothing.</summary>
+internal sealed class IdleState : ApplicationState
+{
 }
 
 /// <summary>The message types of the tests, declared the same way on both sides.</summary>
@@ -299,12 +373,20 @@ internal sealed class Pair : IDisposable
     public NetworkHarness Client { get; }
 
     /// <summary>Starts a server that listens with UDP on the loopback interface, and a client that connects to it.</summary>
-    public static Pair Udp(Action<Probe>? server = null, Action<Probe>? client = null, Action<NetworkHarness>? configure = null)
+    public static Pair Udp(Action<Probe>? server = null, Action<Probe>? client = null, Action<NetworkHarness>? configure = null, bool encrypt = true, Action<NetworkHarness>? configureClient = null)
     {
         var pair = new Pair(new NetworkHarness(Side.Server) { Setup = server }, new NetworkHarness(Side.Client) { Setup = client });
         try
         {
+            if (!encrypt)
+            {
+                // Raw packets of the tests are not encrypted.
+                pair.Server.Setting(NetworkSettings.Encryption, "false");
+                pair.Client.Setting(NetworkSettings.Encryption, "false");
+            }
+
             configure?.Invoke(pair.Server);
+            configureClient?.Invoke(pair.Client);
             pair.Server.Start();
             pair.Client.Start();
             pair.Address = pair.Server.Network.Listen(INetworkTransports.UdpName, "127.0.0.1:0");

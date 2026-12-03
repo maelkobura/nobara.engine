@@ -29,10 +29,16 @@ internal enum Rejection
 
     /// <summary>More frequent than the rate of its type.</summary>
     TooFrequent,
+
+    /// <summary>A message of a module before the handshake ended, or a record of the handshake after it.</summary>
+    OutOfHandshake,
+
+    /// <summary>An encrypted packet that did not decrypt.</summary>
+    Forged,
 }
 
 /// <summary>The network of one context: <see cref="INetwork"/> and <see cref="INetworkTransports"/>.</summary>
-internal sealed class NetworkService : INetwork, INetworkTransports
+internal sealed partial class NetworkService : INetwork, INetworkTransports
 {
     private readonly ModuleContext _context;
     private readonly Logger _logger;
@@ -57,6 +63,7 @@ internal sealed class NetworkService : INetwork, INetworkTransports
         _context = context;
         _logger = context.Logger;
         _isServer = context.Side == Side.Server;
+        _handshakeReceiver = ReceiveDuringHandshake;
     }
 
     public NetworkRole Role { get; private set; }
@@ -76,6 +83,7 @@ internal sealed class NetworkService : INetwork, INetworkTransports
     {
         _timeout = TimeSpan.FromMilliseconds(_context.Settings.GetInt(NetworkSettings.Timeout));
         _rejectionLimit = _isServer ? _context.Settings.GetInt(NetworkSettings.RejectionLimit) : 0;
+        ConfigureHandshake();
     }
 
     public void Register(ModuleContext module, NetworkTransport transport)
@@ -109,10 +117,15 @@ internal sealed class NetworkService : INetwork, INetworkTransports
             throw new InvalidOperationException("A client context does not listen; it connects to a server.");
         }
 
-        TransportBinding binding = Find(transport);
+        TransportBinding binding = FindTransport(transport);
         if (binding.Transport.IsListening)
         {
             throw new InvalidOperationException($"The transport '{transport}' listens already.");
+        }
+
+        if (_encryption && !binding.Transport.IsSecure)
+        {
+            LoadIdentityKey();
         }
 
         var options = new TransportOptions(_context.Settings.GetInt(NetworkSettings.MaxConnections), _timeout);
@@ -136,7 +149,7 @@ internal sealed class NetworkService : INetwork, INetworkTransports
             throw new InvalidOperationException($"The client is connected to a server already ({_connections[0]}); disconnect first.");
         }
 
-        TransportBinding binding = Find(transport);
+        TransportBinding binding = FindTransport(transport);
         int peer = binding.Transport.Connect(address, new TransportOptions(1, _timeout));
         var connection = new NetworkConnection(++_nextConnectionId, binding, peer, address, ConnectionState.Connecting);
         binding.Peers[peer] = connection;
@@ -293,6 +306,7 @@ internal sealed class NetworkService : INetwork, INetworkTransports
     {
         _now += elapsed.TotalSeconds;
         Poll();
+        AdvanceHandshakes();
         ProcessCuts();
     }
 
@@ -323,7 +337,7 @@ internal sealed class NetworkService : INetwork, INetworkTransports
                 for (int p = 0; p < packets; p++)
                 {
                     ReadOnlySpan<byte> packet = outbox.GetPacket(p);
-                    if (transport.Send(connection.Peer, channel, packet))
+                    if (SendPacket(connection, channel, packet))
                     {
                         statistics.PacketsSent++;
                         statistics.BytesSent += packet.Length;
@@ -334,10 +348,32 @@ internal sealed class NetworkService : INetwork, INetworkTransports
             }
         }
 
+        FlushTransports();
+    }
+
+    /// <summary>Asks every transport to send what it queued.</summary>
+    [HotPath]
+    private void FlushTransports()
+    {
         for (int i = 0; i < _bindings.Count; i++)
         {
             _bindings[i].Transport.Flush();
         }
+    }
+
+    /// <summary>Hands a packet to the transport of a connection, encrypted once the keys are exchanged.</summary>
+    [HotPath]
+    private static bool SendPacket(NetworkConnection connection, NetworkChannel channel, ReadOnlySpan<byte> packet)
+    {
+        NetworkTransport transport = connection.Binding.Transport;
+        if (connection.Cipher is not { } cipher)
+        {
+            return transport.Send(connection.Peer, channel, packet);
+        }
+
+        Span<byte> sealedPacket = connection.Buffer(sending: true, packet.Length + PacketCipher.Overhead);
+        int length = cipher.Seal((byte)channel, packet, sealedPacket);
+        return transport.Send(connection.Peer, channel, sealedPacket[..length]);
     }
 
     /// <summary>A transport connected a peer: a new client, or the server a client waited for.</summary>
@@ -347,9 +383,9 @@ internal sealed class NetworkService : INetwork, INetworkTransports
         {
             if (waiting.State == ConnectionState.Connecting)
             {
-                waiting.State = ConnectionState.Connected;
-                _logger.Info($"Connected to the server at {remoteAddress} ({waiting}).");
-                RaiseConnectionChanged(waiting);
+                waiting.State = ConnectionState.Handshaking;
+                _logger.Info($"Reached the server at {remoteAddress} ({waiting}); the handshake starts.");
+                StartClientHandshake(waiting);
             }
 
             return;
@@ -362,15 +398,15 @@ internal sealed class NetworkService : INetwork, INetworkTransports
             return;
         }
 
-        var connection = new NetworkConnection(++_nextConnectionId, binding, peer, remoteAddress, ConnectionState.Connected)
+        var connection = new NetworkConnection(++_nextConnectionId, binding, peer, remoteAddress, ConnectionState.Handshaking)
         {
             RejectionTokens = _rejectionLimit,
             RejectionTime = _now,
         };
         binding.Peers[peer] = connection;
         _connections.Add(connection);
-        _logger.Info($"Client connected: {connection}.");
-        RaiseConnectionChanged(connection);
+        _logger.Info($"Client reached the server: {connection}; the handshake starts.");
+        StartServerHandshake(connection);
     }
 
     /// <summary>A transport lost a peer.</summary>
@@ -378,7 +414,33 @@ internal sealed class NetworkService : INetwork, INetworkTransports
     {
         if (binding.Peers.Remove(peer, out NetworkConnection? connection))
         {
-            Close(connection, reason, notify: true);
+            // A side that refused closes after a grace period; the other side may close first.
+            Close(connection, connection.Refusal is null ? reason : DisconnectReason.Refused, notify: true);
+        }
+    }
+
+    /// <summary>Opens a received packet of an encrypted connection, then reads it.</summary>
+    [HotPath]
+    internal void ReceiveSealed(NetworkConnection connection, NetworkChannel channel, ReadOnlySpan<byte> packet)
+    {
+        PacketCipher cipher = connection.Cipher!;
+        Span<byte> plain = connection.Buffer(sending: false, packet.Length);
+        switch (cipher.Open((byte)channel, packet, plain, out int length))
+        {
+            case OpenResult.Opened:
+                Receive(connection, channel, plain[..length]);
+                break;
+            case OpenResult.Replayed:
+                connection.Channel(channel).PacketsReplayed++;
+                break;
+            default:
+                connection.Channel(channel).PacketsForged++;
+                if (connection.State != ConnectionState.Disconnected && !connection.Closing)
+                {
+                    Reject(connection, channel, null, 0, Rejection.Forged);
+                }
+
+                break;
         }
     }
 
@@ -386,7 +448,7 @@ internal sealed class NetworkService : INetwork, INetworkTransports
     [HotPath]
     internal void Receive(NetworkConnection connection, NetworkChannel channel, ReadOnlySpan<byte> packet)
     {
-        if (connection.State != ConnectionState.Connected || connection.CutPending)
+        if (!IsReceiving(connection))
         {
             return;
         }
@@ -395,13 +457,28 @@ internal sealed class NetworkService : INetwork, INetworkTransports
         statistics.PacketsReceived++;
         statistics.BytesReceived += packet.Length;
         var reader = new PacketReader(packet);
-        while (!reader.AtEnd && connection.State == ConnectionState.Connected && !connection.CutPending)
+        while (!reader.AtEnd && IsReceiving(connection))
         {
             if (!reader.TryRead(out uint id, out ReadOnlySpan<byte> payload))
             {
                 // The rest of the packet cannot be read.
-                Reject(connection, channel, null, id, Rejection.Malformed);
+                if (connection.State == ConnectionState.Handshaking)
+                {
+                    _handshakeReceiver(connection, channel, id, default, malformed: true);
+                }
+                else
+                {
+                    Reject(connection, channel, null, id, Rejection.Malformed);
+                }
+
                 return;
+            }
+
+            if (Handshake.IsReserved(id) || connection.State != ConnectionState.Connected)
+            {
+                // The handshake runs once per connection: its code is not on the hot path, and is called through a delegate.
+                _handshakeReceiver(connection, channel, id, payload, malformed: false);
+                continue;
             }
 
             if (!_typesById.TryGetValue(id, out MessageType? type))
@@ -517,7 +594,8 @@ internal sealed class NetworkService : INetwork, INetworkTransports
         int limit = NetworkChannels.TargetPacketSize;
         if (!NetworkChannels.IsReliable(channel))
         {
-            limit = Math.Min(limit, connection.Binding.Transport.GetMaxPacketSize(connection.Peer, channel));
+            int overhead = connection.Cipher is null ? 0 : PacketCipher.Overhead;
+            limit = Math.Min(limit, connection.Binding.Transport.GetMaxPacketSize(connection.Peer, channel) - overhead);
             if (Outbox.RecordSize(payload.Length) > limit)
             {
                 // An unreliable message that does not fit in one packet is lost, as a lost packet would be.
@@ -570,6 +648,7 @@ internal sealed class NetworkService : INetwork, INetworkTransports
 
     private void Close(NetworkConnection connection, DisconnectReason reason, bool notify)
     {
+        bool wasConnected = connection.State == ConnectionState.Connected;
         connection.Close(reason);
         _connections.Remove(connection);
         if (_connections.Count == 0 && !_isServer)
@@ -577,10 +656,32 @@ internal sealed class NetworkService : INetwork, INetworkTransports
             Role = NetworkRole.None;
         }
 
-        _logger.Info($"Connection closed: {connection}, {reason}.");
-        if (notify)
+        NetworkPlayer? player = connection.Player;
+        if (player is not null)
+        {
+            _players.Remove(player);
+        }
+
+        _logger.Info(connection.Refusal is { } refusal
+            ? $"Connection closed: {connection}, {reason}: {refusal}."
+            : $"Connection closed: {connection}, {reason}.");
+        if (!notify)
+        {
+            return;
+        }
+
+        if (wasConnected)
         {
             RaiseConnectionChanged(connection);
+        }
+
+        if (!_isServer)
+        {
+            ClientClosed?.Invoke(connection);
+        }
+        else if (player is not null)
+        {
+            PlayerLeft?.Invoke(player, reason);
         }
     }
 
@@ -606,9 +707,9 @@ internal sealed class NetworkService : INetwork, INetworkTransports
     }
 
     /// <summary>Gets a registered transport, for the tests that send raw packets.</summary>
-    internal NetworkTransport GetTransport(string name) => Find(name).Transport;
+    internal NetworkTransport GetTransport(string name) => FindTransport(name).Transport;
 
-    private TransportBinding Find(string transport)
+    private TransportBinding FindTransport(string transport)
     {
         foreach (TransportBinding binding in _bindings)
         {
@@ -674,7 +775,16 @@ internal sealed class TransportBinding(NetworkService service, NetworkTransport 
     [HotPath]
     public void OnReceived(int peer, NetworkChannel channel, ReadOnlySpan<byte> payload)
     {
-        if (Peers.TryGetValue(peer, out NetworkConnection? connection))
+        if (!Peers.TryGetValue(peer, out NetworkConnection? connection))
+        {
+            return;
+        }
+
+        if (connection.Cipher is not null)
+        {
+            service.ReceiveSealed(connection, channel, payload);
+        }
+        else
         {
             service.Receive(connection, channel, payload);
         }

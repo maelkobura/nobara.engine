@@ -9,10 +9,13 @@ namespace Nobara.Network;
 /// <summary>Where a connection is in its life.</summary>
 public enum ConnectionState
 {
-    /// <summary>A client waits for the server to answer.</summary>
+    /// <summary>A client waits for the transport of the server to answer.</summary>
     Connecting,
 
-    /// <summary>Messages flow both ways.</summary>
+    /// <summary>The two sides run the handshake: keys, authentication, compatibility, tables, and the entry into the world. Messages of modules do not flow yet.</summary>
+    Handshaking,
+
+    /// <summary>The player entered the world: messages flow both ways.</summary>
     Connected,
 
     /// <summary>The connection is closed for good; <see cref="NetworkConnection.DisconnectReason"/> says why.</summary>
@@ -30,6 +33,8 @@ public sealed class NetworkConnection
     private readonly ChannelStatistics[] _channels = new ChannelStatistics[NetworkChannels.Count];
     private readonly Outbox[] _outboxes = new Outbox[NetworkChannels.Count];
     private RateBucket[] _rates = [];
+    private byte[] _sendBuffer = new byte[NetworkChannels.TargetPacketSize + PacketCipher.Overhead];
+    private byte[] _receiveBuffer = new byte[NetworkChannels.TargetPacketSize + PacketCipher.Overhead];
     private TransportStatistics _lastTransportStatistics;
 
     internal NetworkConnection(int id, TransportBinding transport, int peer, string remoteAddress, ConnectionState state)
@@ -84,9 +89,36 @@ public sealed class NetworkConnection
         }
     }
 
+    /// <summary>Gets the player of the connection, once it is <see cref="ConnectionState.Connected"/>: the client on a server, the local player on a client.</summary>
+    public NetworkPlayer? Player { get; internal set; }
+
+    /// <summary>Gets why the handshake was refused, when <see cref="DisconnectReason"/> is <see cref="Network.DisconnectReason.Refused"/>.</summary>
+    public ConnectionRefusal? Refusal { get; internal set; }
+
+    /// <summary>Gets whether the packets of the connection are encrypted.</summary>
+    public bool IsEncrypted => Cipher is not null;
+
+    /// <summary>Gets the identity key the server proved it holds, on a client, once the keys are exchanged; <see langword="null"/> without encryption.</summary>
+    public ServerIdentity? ServerIdentity { get; internal set; }
+
     internal TransportBinding Binding { get; }
 
     internal int Peer { get; }
+
+    /// <summary>Gets the handshake in progress, or <see langword="null"/> before and after it.</summary>
+    internal HandshakeState? Handshake { get; set; }
+
+    /// <summary>Gets the encryption of the packets, once the keys are exchanged.</summary>
+    internal PacketCipher? Cipher { get; set; }
+
+    /// <summary>Gets the session index tables, by registration, once received.</summary>
+    internal SessionTable?[] Tables { get; set; } = [];
+
+    /// <summary>Gets whether the connection waits for the other side to read a refusal before it closes.</summary>
+    internal bool Closing { get; set; }
+
+    /// <summary>Gets when a closing connection closes, in seconds of the clock of the network.</summary>
+    internal double CloseTime { get; set; }
 
     /// <summary>Gets the level of the bucket of rejections: a server closes the connection when it runs out.</summary>
     internal double RejectionTokens { get; set; }
@@ -123,6 +155,23 @@ public sealed class NetworkConnection
         return ref _rates[typeIndex];
     }
 
+    /// <summary>Gets the table of a registration, or <see langword="null"/>.</summary>
+    [HotPath]
+    internal SessionTable? GetTable(int index) => (uint)index < (uint)Tables.Length ? Tables[index] : null;
+
+    /// <summary>Gets a buffer of at least a length, kept for the packets of the connection: one to encrypt, another to decrypt.</summary>
+    [HotPath]
+    internal Span<byte> Buffer(bool sending, int length)
+    {
+        ref byte[] buffer = ref sending ? ref _sendBuffer : ref _receiveBuffer;
+        if (buffer.Length < length)
+        {
+            buffer = GC.AllocateUninitializedArray<byte>(Math.Max(length, buffer.Length * 2));
+        }
+
+        return buffer;
+    }
+
     internal void Close(DisconnectReason reason)
     {
         _lastTransportStatistics = Binding.Transport.GetStatistics(Peer);
@@ -132,6 +181,12 @@ public sealed class NetworkConnection
         {
             outbox.Clear();
         }
+
+        Handshake?.Dispose();
+        Handshake = null;
+        Cipher?.Dispose();
+        Cipher = null;
+        Closing = false;
     }
 }
 
@@ -162,6 +217,12 @@ public struct ChannelStatistics
 
     /// <summary>Gets the messages that could not be queued: too large for one packet of an unreliable channel.</summary>
     public long MessagesDropped { get; internal set; }
+
+    /// <summary>Gets the encrypted packets received a second time, or too late for the window against replays, and dropped.</summary>
+    public long PacketsReplayed { get; internal set; }
+
+    /// <summary>Gets the encrypted packets that did not decrypt, altered or forged, and dropped as rejections.</summary>
+    public long PacketsForged { get; internal set; }
 }
 
 /// <summary>The bucket that limits the rate of one message type on one connection.</summary>

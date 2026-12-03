@@ -1,0 +1,260 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+using Nobara.Core;
+using Nobara.Core.Mathematics;
+using Nobara.Game;
+
+namespace Nobara.Network;
+
+/// <summary>Where a player enters the world: a dimension and a position in it.</summary>
+/// <param name="Dimension">The dimension.</param>
+/// <param name="Position">The position, exact at any distance from the origin.</param>
+public readonly record struct WorldEntry(DimensionId Dimension, WorldPosition Position);
+
+/// <summary>
+/// A player who entered the world through a connection: on a server, one per
+/// client that finished its handshake; on a client, the local player.
+/// </summary>
+public sealed class NetworkPlayer
+{
+    internal NetworkPlayer(PlayerIdentity identity, NetworkConnection connection, WorldEntry entry)
+    {
+        Identity = identity;
+        Connection = connection;
+        Entry = entry;
+    }
+
+    /// <summary>Gets who the player is, as the server authenticated them.</summary>
+    public PlayerIdentity Identity { get; }
+
+    /// <summary>Gets the connection of the player; it stays readable once closed.</summary>
+    public NetworkConnection Connection { get; }
+
+    /// <summary>Gets where the player entered the world.</summary>
+    public WorldEntry Entry { get; }
+
+    /// <inheritdoc/>
+    public override string ToString() => $"player '{Identity.Id}' ({Connection})";
+}
+
+/// <summary>Why one side refused a connection during the handshake. Each value is stable: a game may show its own text for it.</summary>
+public enum RefusalReason
+{
+    /// <summary>The two sides speak different versions of the handshake.</summary>
+    ProtocolMismatch,
+
+    /// <summary>One side encrypts and the other does not: their distributions set <c>network.encryption</c> differently.</summary>
+    EncryptionMismatch,
+
+    /// <summary>The client did not accept the identity of the server, or the server could not prove it.</summary>
+    ServerIdentityRejected,
+
+    /// <summary>The authentication module of the server refused the player; the message is its own.</summary>
+    AuthenticationFailed,
+
+    /// <summary>A module that runs on both sides is on one side only; the subject names it.</summary>
+    ModuleMissing,
+
+    /// <summary>A module has different versions on the two sides; the subject names it.</summary>
+    ModuleVersionMismatch,
+
+    /// <summary>The resources of a module differ; the subject names the module, and the resource when it is known.</summary>
+    ContentMismatch,
+
+    /// <summary>A session index table of the server does not match the one of the client; the subject names the table.</summary>
+    TableMismatch,
+
+    /// <summary>A step of the handshake took longer than <c>network.handshakeTimeout</c>; the subject names the step.</summary>
+    Timeout,
+
+    /// <summary>A message of the handshake could not be read.</summary>
+    Malformed,
+
+    /// <summary>A module that takes part in the handshake failed: an exception, or an invalid answer.</summary>
+    HookFailed,
+}
+
+/// <summary>A refusal of a connection: its reason, what it concerns, and a text for logs and screens.</summary>
+public sealed class ConnectionRefusal
+{
+    internal ConnectionRefusal(RefusalReason reason, string subject, string message, bool byPeer)
+    {
+        Reason = reason;
+        Subject = subject;
+        Message = message;
+        ByPeer = byPeer;
+    }
+
+    /// <summary>Gets why the connection was refused.</summary>
+    public RefusalReason Reason { get; }
+
+    /// <summary>Gets what the refusal concerns, such as a module, a resource, a table, or a step; empty when nothing in particular.</summary>
+    public string Subject { get; }
+
+    /// <summary>Gets a text that explains the refusal, in English, for logs.</summary>
+    public string Message { get; }
+
+    /// <summary>Gets whether the other side refused; <see langword="false"/> when this side did.</summary>
+    public bool ByPeer { get; }
+
+    /// <inheritdoc/>
+    public override string ToString() => Subject.Length > 0 ? $"{Reason} ({Subject}): {Message}" : $"{Reason}: {Message}";
+}
+
+/// <summary>The identity key of a server, as a client sees it during the handshake.</summary>
+public sealed class ServerIdentity
+{
+    internal ServerIdentity(byte[] publicKey, string fingerprint)
+    {
+        PublicKey = publicKey;
+        Fingerprint = fingerprint;
+    }
+
+    /// <summary>Gets the public key of the server: an ECDSA P-256 key, in the SubjectPublicKeyInfo DER format.</summary>
+    public ReadOnlyMemory<byte> PublicKey { get; }
+
+    /// <summary>Gets the SHA-256 of <see cref="PublicKey"/>, in lowercase hexadecimal, to show or to compare.</summary>
+    public string Fingerprint { get; }
+
+    /// <inheritdoc/>
+    public override string ToString() => Fingerprint;
+}
+
+/// <summary>What an authentication module answers: an identity, or a refusal.</summary>
+public readonly struct AuthenticationResult
+{
+    private AuthenticationResult(bool accepted, PlayerIdentity identity, string message)
+    {
+        IsAccepted = accepted;
+        Identity = identity;
+        Message = message;
+    }
+
+    /// <summary>Gets whether the player is accepted.</summary>
+    public bool IsAccepted { get; }
+
+    /// <summary>Gets who the player is, when accepted.</summary>
+    public PlayerIdentity Identity { get; }
+
+    /// <summary>Gets why the player is refused, when refused; it is sent to the client.</summary>
+    public string Message { get; }
+
+    /// <summary>Accepts the player.</summary>
+    /// <param name="identity">Who the player is: a stable identifier and a name.</param>
+    /// <returns>The answer.</returns>
+    public static AuthenticationResult Accept(PlayerIdentity identity) => new(true, identity, string.Empty);
+
+    /// <summary>Refuses the player.</summary>
+    /// <param name="message">Why, sent to the client, such as <c>The token expired.</c>.</param>
+    /// <returns>The answer.</returns>
+    public static AuthenticationResult Refuse(string message) => new(false, default, message ?? string.Empty);
+}
+
+/// <summary>
+/// Checks the credentials of a client on a server, and tells who the player
+/// is. Implemented by an authentication module.
+/// </summary>
+public interface IPlayerAuthenticator
+{
+    /// <summary>Checks credentials. Called on the loop thread; an <see langword="await"/> resumes on it.</summary>
+    /// <param name="connection">The connection of the client, in the handshake.</param>
+    /// <param name="credentials">What the client sent, at most <see cref="INetworkPlayers.MaxCredentialsSize"/> bytes, valid until the task completes.</param>
+    /// <param name="cancellation">Canceled when the connection closes or the step times out.</param>
+    /// <returns>The identity of the player, or a refusal.</returns>
+    ValueTask<AuthenticationResult> AuthenticateAsync(NetworkConnection connection, ReadOnlyMemory<byte> credentials, CancellationToken cancellation);
+}
+
+/// <summary>Tells where a player enters the world, on a server. Implemented by a game module.</summary>
+public interface IWorldEntryProvider
+{
+    /// <summary>Chooses where a player enters. Called on the loop thread, once the world session of the server is active.</summary>
+    /// <param name="connection">The connection of the client, in the handshake.</param>
+    /// <param name="player">Who the player is.</param>
+    /// <param name="cancellation">Canceled when the connection closes or the step times out.</param>
+    /// <returns>The dimension and the position.</returns>
+    ValueTask<WorldEntry> GetEntryAsync(NetworkConnection connection, PlayerIdentity player, CancellationToken cancellation);
+}
+
+/// <summary>Gives the credentials a client sends to the server. Implemented by an authentication module.</summary>
+public interface ICredentialsProvider
+{
+    /// <summary>Gets the credentials. Called on the loop thread, once the connection is encrypted.</summary>
+    /// <param name="connection">The connection to the server: its address, and <see cref="NetworkConnection.ServerIdentity"/>.</param>
+    /// <param name="cancellation">Canceled when the connection closes or the step times out.</param>
+    /// <returns>At most <see cref="INetworkPlayers.MaxCredentialsSize"/> bytes, such as a signed token.</returns>
+    ValueTask<ReadOnlyMemory<byte>> GetCredentialsAsync(NetworkConnection connection, CancellationToken cancellation);
+}
+
+/// <summary>
+/// Decides whether a client trusts the identity of a server, against an
+/// attacker in the middle. Implemented by a module of the game: trust on first
+/// use, keys signed by an account service, a list of known servers.
+/// </summary>
+public interface IServerIdentityVerifier
+{
+    /// <summary>Accepts or refuses the key of a server. Called on the loop thread, once the server proved that it holds the key.</summary>
+    /// <param name="connection">The connection to the server.</param>
+    /// <param name="identity">The key of the server.</param>
+    /// <param name="cancellation">Canceled when the connection closes or the step times out.</param>
+    /// <returns><see langword="true"/> to go on; <see langword="false"/> refuses the connection.</returns>
+    ValueTask<bool> VerifyAsync(NetworkConnection connection, ServerIdentity identity, CancellationToken cancellation);
+}
+
+/// <summary>
+/// The players of a context, and the modules that take part in the
+/// handshake. Each hook has at most one module; without one, nNetwork has a
+/// default, documented on each method.
+/// </summary>
+public interface INetworkPlayers
+{
+    /// <summary>The largest credentials, in bytes.</summary>
+    const int MaxCredentialsSize = 4096;
+
+    /// <summary>Gets the players who entered the world: on a server, one per connected client; on a client, the local player once connected.</summary>
+    IReadOnlyList<NetworkPlayer> Players { get; }
+
+    /// <summary>Finds a player in the world by the identifier of their identity.</summary>
+    /// <param name="identityId">The identifier.</param>
+    /// <returns>The player, or <see langword="null"/>.</returns>
+    NetworkPlayer? Find(string identityId);
+
+    /// <summary>
+    /// Sets the module that authenticates players, on a server. Without one,
+    /// a client declares its name (<c>network.playerName</c>) and the server
+    /// accepts it as the identity <c>dev:</c> followed by the name, with a
+    /// warning: for development and local networks only.
+    /// </summary>
+    /// <param name="module">The module; an exception of the authenticator is charged to it, and refuses the connection.</param>
+    /// <param name="authenticator">The authenticator.</param>
+    /// <returns>The registration; dispose it to remove the authenticator.</returns>
+    /// <exception cref="InvalidOperationException">The context is not a server, or another module authenticates already.</exception>
+    NetworkSubscription SetAuthenticator(ModuleContext module, IPlayerAuthenticator authenticator);
+
+    /// <summary>Sets the module that chooses where players enter the world, on a server. Without one, they enter dimension 0 at the origin.</summary>
+    /// <param name="module">The module.</param>
+    /// <param name="provider">The provider.</param>
+    /// <returns>The registration; dispose it to remove the provider.</returns>
+    /// <exception cref="InvalidOperationException">The context is not a server, or another module provides already.</exception>
+    NetworkSubscription SetWorldEntryProvider(ModuleContext module, IWorldEntryProvider provider);
+
+    /// <summary>Sets the module that gives the credentials of the client. Without one, the client sends <c>network.playerName</c>.</summary>
+    /// <param name="module">The module.</param>
+    /// <param name="provider">The provider.</param>
+    /// <returns>The registration; dispose it to remove the provider.</returns>
+    /// <exception cref="InvalidOperationException">The context is not a client, or another module provides already.</exception>
+    NetworkSubscription SetCredentialsProvider(ModuleContext module, ICredentialsProvider provider);
+
+    /// <summary>
+    /// Sets the module that verifies the identity of servers, on a client.
+    /// Without one, the connection is encrypted, but nothing proves that the
+    /// server is the one the player meant to join: an attacker in the middle
+    /// could read the credentials. A warning is logged at each connection.
+    /// </summary>
+    /// <param name="module">The module.</param>
+    /// <param name="verifier">The verifier.</param>
+    /// <returns>The registration; dispose it to remove the verifier.</returns>
+    /// <exception cref="InvalidOperationException">The context is not a client, or another module verifies already.</exception>
+    NetworkSubscription SetServerIdentityVerifier(ModuleContext module, IServerIdentityVerifier verifier);
+}

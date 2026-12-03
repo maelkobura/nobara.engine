@@ -51,6 +51,12 @@ public interface INetwork
     /// <summary>Gets the pool of buffers of the context, shared by the modules that serialize.</summary>
     NetworkBufferPool Buffers { get; }
 
+    /// <summary>Gets the players who entered the world, and the modules that take part in the handshake: authentication, identity of servers, entry into the world.</summary>
+    INetworkPlayers Players { get; }
+
+    /// <summary>Gets the session index tables that the server sends during the handshake.</summary>
+    ISessionTables SessionTables { get; }
+
     /// <summary>Gets the open connections, connecting ones included, in the order they began.</summary>
     IReadOnlyList<NetworkConnection> Connections { get; }
 

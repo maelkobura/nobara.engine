@@ -39,7 +39,11 @@ player is described in [the core page](../../src/Core/README.md#configuration-ke
 | `lighting.color` | distribution | [nLighting](../../src/nLighting/README.md#configuration) |
 | `lighting.operationsPerTick` | distribution | [nLighting](../../src/nLighting/README.md#configuration) |
 | `network.address` | user | [nNetwork](../../src/nNetwork/README.md#configuration) |
+| `network.encryption` | distribution | [nNetwork](../../src/nNetwork/README.md#configuration) |
+| `network.handshakeTimeout` | distribution | [nNetwork](../../src/nNetwork/README.md#configuration) |
+| `network.identityKey` | user | [nNetwork](../../src/nNetwork/README.md#configuration) |
 | `network.maxConnections` | user | [nNetwork](../../src/nNetwork/README.md#configuration) |
+| `network.playerName` | user | [nNetwork](../../src/nNetwork/README.md#configuration) |
 | `network.port` | user | [nNetwork](../../src/nNetwork/README.md#configuration) |
 | `network.rejectionLimit` | distribution | [nNetwork](../../src/nNetwork/README.md#configuration) |
 | `network.timeout` | distribution | [nNetwork](../../src/nNetwork/README.md#configuration) |

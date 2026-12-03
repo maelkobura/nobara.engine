@@ -180,6 +180,16 @@ internal sealed class UdpTransport : NetworkTransport, INetEventListener
         manager?.Stop(sendDisconnectMessages: true);
     }
 
+    /// <summary>Stops at once without telling the peers, as a process that dies would: they time out. For the tests.</summary>
+    internal void Abort()
+    {
+        NetManager? manager = _manager;
+        _manager = null;
+        _listening = false;
+        _peers.Clear();
+        manager?.Stop(sendDisconnectMessages: false);
+    }
+
     void INetEventListener.OnPeerConnected(NetPeer peer)
     {
         _peers[peer.Id] = peer;

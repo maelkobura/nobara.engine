@@ -46,7 +46,7 @@ public sealed class MessageTests
                 p.Network.Subscribe(p.Context, p.Protocol.Ping, (NetworkConnection _, in Ping m) => pings.Add(m.Sequence));
                 p.Network.Subscribe(p.Context, p.Protocol.Bulk, (NetworkConnection _, in Chat m) => chats.Add(m.Number));
             },
-            onClientLink: link => clientLink = link);
+            onClientLink: link => clientLink = link, encrypt: false);
 
         // Every other packet of an unreliable channel is lost; reliable channels lose nothing.
         clientLink!.Drop = (_, number) => number % 2 == 0;
@@ -79,7 +79,7 @@ public sealed class MessageTests
             },
         }.Start();
         using var host = new NetworkHarness(Side.Client) { Setup = p => p.Context.Resolve<INetworkTransports>().Register(p.Context, new LinkTransport(hub)) }.Start();
-        using var remote = new NetworkHarness(Side.Client).Start();
+        using var remote = new NetworkHarness(Side.Client).Setting(NetworkSettings.PlayerName, "Remote").Start();
         server.Network.Listen("link", "host");
         string udp = server.Network.Listen("udp", "127.0.0.1:0");
         host.Network.Connect("host", "link");
@@ -115,7 +115,7 @@ public sealed class MessageTests
         var hub = new LinkHub();
         int accepted = 0;
         LinkTransport? clientLink = null;
-        using Pair pair = Link(hub, server: p => p.Network.Subscribe(p.Context, p.Protocol.Bulk, (NetworkConnection _, in Chat _) => accepted++), onClientLink: link => clientLink = link);
+        using Pair pair = Link(hub, server: p => p.Network.Subscribe(p.Context, p.Protocol.Bulk, (NetworkConnection _, in Chat _) => accepted++), onClientLink: link => clientLink = link, encrypt: false);
         uint bulk = MessageType.Hash("example.bulk");
         (NetworkChannel channel, byte[] packet) = fault switch
         {
@@ -142,7 +142,7 @@ public sealed class MessageTests
         var hub = new LinkHub();
         var accepted = new List<int>();
         LinkTransport? clientLink = null;
-        using Pair pair = Link(hub, server: p => p.Network.Subscribe(p.Context, p.Protocol.Bulk, (NetworkConnection _, in Chat m) => accepted.Add(m.Number)), onClientLink: link => clientLink = link);
+        using Pair pair = Link(hub, server: p => p.Network.Subscribe(p.Context, p.Protocol.Bulk, (NetworkConnection _, in Chat m) => accepted.Add(m.Number)), onClientLink: link => clientLink = link, encrypt: false);
         uint bulk = MessageType.Hash("example.bulk");
 
         // Message 1, then an unknown type, then message 2, in one packet.
@@ -275,7 +275,8 @@ public sealed class MessageTests
         Action<Probe>? client = null,
         Action<LinkTransport>? onClientLink = null,
         Action<NetworkHarness>? configure = null,
-        Action<NetworkHarness>? configureClient = null)
+        Action<NetworkHarness>? configureClient = null,
+        bool encrypt = true)
     {
         var pair = new Pair(
             new NetworkHarness(Side.Server)
@@ -296,15 +297,27 @@ public sealed class MessageTests
                     client?.Invoke(p);
                 },
             });
+        if (!encrypt)
+        {
+            // Raw packets of the tests are not encrypted.
+            pair.Server.Setting(NetworkSettings.Encryption, "false");
+            pair.Client.Setting(NetworkSettings.Encryption, "false");
+        }
+
         configure?.Invoke(pair.Server);
         configureClient?.Invoke(pair.Client);
         pair.Server.Start();
         pair.Client.Start();
         pair.Server.Network.Listen("link", "server");
         pair.Client.Network.Connect("server", "link");
-        pair.Frame();
-        pair.Frame();
+        // The handshake takes a few frames: keys, credentials and modules, tables, entry into the world.
+        for (int i = 0; i < 10 && pair.ClientConnection?.State != ConnectionState.Connected; i++)
+        {
+            pair.Frame();
+        }
+
         Assert.Equal(ConnectionState.Connected, pair.ClientConnection!.State);
+        Assert.Equal(ConnectionState.Connected, pair.ServerConnection.State);
         return pair;
     }
 
