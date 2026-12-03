@@ -67,7 +67,9 @@ accepts 30 messages per second with bursts of 60.
 ## 3. Subscribe the handlers
 
 Each side subscribes the handlers of the messages it receives. They run on
-the loop thread, in the phase `Input`:
+the loop thread, in the phase `Input`. `Subscribe` returns a handle; dispose
+it to remove the handler before the end of the context, which the market
+does not need:
 
 ```csharp
 if (context.Side == Side.Server)

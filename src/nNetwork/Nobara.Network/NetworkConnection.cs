@@ -139,7 +139,7 @@ public sealed class NetworkConnection
 /// <remarks>Bytes count the messages with their headers, not the headers of the transport.</remarks>
 public struct ChannelStatistics
 {
-    /// <summary>Gets the messages handed to the transport.</summary>
+    /// <summary>Gets the messages queued for the transport.</summary>
     public long MessagesSent { get; internal set; }
 
     /// <summary>Gets the messages received and accepted.</summary>
@@ -160,7 +160,7 @@ public struct ChannelStatistics
     /// <summary>Gets the messages rejected on receipt.</summary>
     public long MessagesRejected { get; internal set; }
 
-    /// <summary>Gets the messages that could not be sent: too large for one packet of an unreliable channel, or refused by the transport.</summary>
+    /// <summary>Gets the messages that could not be queued: too large for one packet of an unreliable channel.</summary>
     public long MessagesDropped { get; internal set; }
 }
 

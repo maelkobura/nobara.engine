@@ -23,7 +23,7 @@ public static class NetworkSettings
     /// <summary>
     /// The time, in milliseconds, after which a connection that receives
     /// nothing is closed, 10 000 by default. Scope <c>distribution</c>; read
-    /// when a transport starts.
+    /// at initialization.
     /// </summary>
     public const string Timeout = "network.timeout";
 

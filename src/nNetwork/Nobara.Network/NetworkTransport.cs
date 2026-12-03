@@ -23,6 +23,7 @@ public interface INetworkTransports
     /// <summary>Registers a transport of this context.</summary>
     /// <param name="module">The module of the transport.</param>
     /// <param name="transport">The transport. Its module keeps it and disposes it when it is released; nNetwork stops it when nNetwork stops.</param>
+    /// <remarks>There is no handle: the transport stays registered for the life of the context, as a published service does.</remarks>
     /// <exception cref="InvalidOperationException">A transport of the same name is registered.</exception>
     void Register(ModuleContext module, NetworkTransport transport);
 }

@@ -353,6 +353,15 @@ None.
 - The MTU of a UDP connection starts small and grows while LiteNetLib
   discovers the path: early unreliable messages larger than about 500 bytes
   may be dropped.
+- A transport stays registered for the life of its context: a transport
+  extension disabled by its error policy is still polled. An exception
+  thrown by the `Poll` of a transport is charged to nNetwork, whose policy
+  stops the context.
+- LiteNetLib puts a split reliable packet back together before nNetwork
+  checks it: the size of a received packet is not bounded yet, only the size
+  of each message in it.
+- Connecting to a host name resolves it on the loop thread, which waits for
+  the answer; an IP address does not wait.
 - The profiler of the core has no counters: the counters of the network are
   read on the connections, not in the reports of the profiler.
 - Strings are meant for the connection handshake: a serializable struct has no
