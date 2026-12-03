@@ -134,8 +134,11 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
         string path = _context.Settings.GetString(NetworkSettings.IdentityKey);
         if (path.Length == 0)
         {
-            path = Path.Combine(_context.Paths.Config, "network-identity.pem");
+            path = "network-identity.pem";
         }
+
+        // A relative path is relative to the configuration folder, not to the working directory.
+        path = Path.Combine(_context.Paths.Config, path);
 
         _identityKey = ServerIdentityKey.LoadOrCreate(path, message => _logger.Info(message));
         _logger.Info($"Identity key of the server: {_identityKey.Fingerprint}.");
@@ -413,7 +416,12 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
 
         using ECDiffieHellman ephemeral = PacketCipher.CreateEphemeral();
         byte[]? secret = PacketCipher.DeriveSecret(ephemeral, clientKey);
-        if (secret is null || _identityKey is null)
+        if (_identityKey is null)
+        {
+            throw new InvalidOperationException("The identity key of the server is loaded when a transport that encrypts listens.");
+        }
+
+        if (secret is null)
         {
             Refuse(connection, RefusalReason.Malformed, string.Empty, "The key of the client is not a valid P-256 key.");
             return;
@@ -596,13 +604,6 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
             return;
         }
 
-        byte[] transcript = Handshake.Transcript(state.ClientHello, serverKey, serverRandom, identityKey);
-        if (!ServerIdentityKey.Verify(identityKey, transcript, signature))
-        {
-            Refuse(connection, RefusalReason.ServerIdentityRejected, string.Empty, "The server could not prove that it holds its identity key.");
-            return;
-        }
-
         byte[]? secret = PacketCipher.DeriveSecret(state.Ephemeral!, serverKey);
         state.Ephemeral!.Dispose();
         state.Ephemeral = null;
@@ -612,8 +613,16 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
             return;
         }
 
+        // The server encrypts from now on: a refusal of the client must be encrypted too, or the server drops it as forged.
         connection.Cipher = PacketCipher.Create(secret, state.ClientRandom, serverRandom, isServer: false);
         CryptographicOperations.ZeroMemory(secret);
+        byte[] transcript = Handshake.Transcript(state.ClientHello, serverKey, serverRandom, identityKey);
+        if (!ServerIdentityKey.Verify(identityKey, transcript, signature))
+        {
+            Refuse(connection, RefusalReason.ServerIdentityRejected, string.Empty, "The server could not prove that it holds its identity key.");
+            return;
+        }
+
         var identity = new ServerIdentity(identityKey, ServerIdentityKey.ComputeFingerprint(identityKey));
         connection.ServerIdentity = identity;
         if (Active(_identityVerifier) is not { } hook)
@@ -711,7 +720,14 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
                 return;
             }
 
-            SessionTable table = SessionTable.ForClient(registration.Name, receipt.Identifiers, local, out string? unknown);
+            string[] identifiers = receipt.Identifiers.ToArray();
+            if (identifiers.Distinct(StringComparer.Ordinal).Count() != identifiers.Length)
+            {
+                Refuse(connection, RefusalReason.TableMismatch, registration.Name, $"The session table '{registration.Name}' of the server has an entry twice.");
+                return;
+            }
+
+            SessionTable table = SessionTable.ForClient(registration.Name, identifiers, local, out string? unknown);
             if (unknown is not null)
             {
                 Refuse(connection, RefusalReason.TableMismatch, registration.Name, $"The entry '{unknown}' of the session table '{registration.Name}' of the server is unknown to the client.");

@@ -229,7 +229,7 @@ skips the key exchange, the identity of the server, and encryption.
 A server has a persistent ECDSA P-256 key, created at its first start in
 `network-identity.pem` of its configuration folder (PKCS#8 PEM, readable by
 OpenSSL, readable by its owner only on Unix), or in the file that
-`network.identityKey` names. It signs the key exchange, so a client knows
+`network.identityKey` names, relative to the configuration folder. It signs the key exchange, so a client knows
 that the server holds the key; `NetworkConnection.ServerIdentity` gives the
 public key and its SHA-256 fingerprint.
 
@@ -499,7 +499,7 @@ closing of connections, on both sides.
 | `network.rejectionLimit` | The size of the bucket of rejected messages of a connection, emptied by one each second; when it overflows, the server closes the connection. 0 never closes. Read at initialization. |
 | `network.encryption` | Whether connections are encrypted. Client and server must agree. Read at initialization. |
 | `network.handshakeTimeout` | The time, in milliseconds, that each step of the handshake may take. Read at initialization. |
-| `network.identityKey` | The file of the identity key of a server; empty for `network-identity.pem` in the configuration folder. Read when a transport that encrypts starts listening. |
+| `network.identityKey` | The file of the identity key of a server, relative to the configuration folder; empty for `network-identity.pem` there. Read when a transport that encrypts starts listening. |
 | `network.playerName` | The name a client declares without an authentication module. Read at initialization. |
 
 ## Resources
@@ -559,6 +559,11 @@ None.
 - A server whose transport refuses a connection, for example because it is
   full, gives no reason: the client sees `DisconnectReason.Rejected`.
 - Players who leave are announced on the event bus only when it is present.
+- Without an authentication module, the newest connection of a name wins:
+  anyone may disconnect a player by taking their name.
+- A client that cannot read the key of the server refuses it in clear text;
+  the server, which encrypts already, drops that refusal and sees
+  `ClosedByPeer`.
 - Messages go to one connection or to all; sending to the clients that see a
   position or an entity waits for the area of interest.
 - The UDP transport listens on every interface or on one IPv4 address; it

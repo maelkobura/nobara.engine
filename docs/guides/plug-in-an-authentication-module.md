@@ -77,7 +77,8 @@ internal sealed class Invitation(string code) : ICredentialsProvider
 > **Warning.** Encryption alone does not tell the client which server it
 > talks to. Without a module that verifies the identity of servers, an
 > attacker in the middle could pose as the server and read the credentials
-> the client sends. nNetwork logs a warning for such a connection.
+> the client sends. nNetwork logs a warning the first time a client connects
+> without one.
 
 Each server has a persistent identity key, and proves during the handshake
 that it holds it. A verifier decides whether the client trusts that key.

@@ -412,6 +412,59 @@ public sealed class HandshakeTests
     }
 
     [Fact]
+    public void Names_the_resource_whose_content_differs()
+    {
+        var hub = new LinkHub();
+        using var server = new NetworkHarness(Side.Server)
+        {
+            Setup = p => p.Context.Resolve<INetworkTransports>().Register(p.Context, new LinkTransport(hub)),
+        }.Setting(NetworkSettings.Encryption, "false").Start();
+        server.Network.Listen("link", "server");
+        using var raw = new RawPeer(hub, "server");
+        server.Frame();
+
+        // A client whose game module defines a resource the server does not have: its fingerprint differs.
+        List<ModuleFingerprint> modules = Compatibility.Describe(server.Probe.Context);
+        int game = modules.FindIndex(m => m.Id == NetworkHarness.GameId);
+        modules[game] = modules[game] with { Content = new byte[32] };
+        raw.Send(NetworkChannel.Messages, Handshake.Hello, Handshake.WriteHello(false, [], []));
+        raw.Send(NetworkChannel.Messages, Handshake.Authenticate, Handshake.WriteAuthenticate("Raw"u8.ToArray()));
+        raw.Send(NetworkChannel.Messages, Handshake.Manifest, Handshake.WriteManifest(modules));
+        server.Frame();
+        raw.Poll();
+        Assert.Contains(raw.Records, r => r.Id == Handshake.ContentQuery);
+
+        raw.Send(NetworkChannel.Messages, Handshake.ContentList, Handshake.WriteContentList(NetworkHarness.GameId, [new ResourceFingerprint("thing:example.extra", 1)])[0]);
+        server.Frame();
+        raw.Poll();
+
+        (_, byte[] refusal) = raw.Records.Single(r => r.Id == Handshake.Refused);
+        Assert.True(Handshake.ReadRefused(refusal, out RefusalReason reason, out string subject, out string message));
+        Assert.Equal(RefusalReason.ContentMismatch, reason);
+        Assert.Equal("thing:example.extra", subject);
+        Assert.Contains("on the client but not on the server", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Rejects_a_packet_larger_than_the_protocol_allows()
+    {
+        var hub = new LinkHub();
+        using var server = new NetworkHarness(Side.Server)
+        {
+            Setup = p => p.Context.Resolve<INetworkTransports>().Register(p.Context, new LinkTransport(hub)),
+        }.Start();
+        server.Network.Listen("link", "server");
+        using var raw = new RawPeer(hub, "server");
+        server.Frame();
+
+        raw.SendRaw(NetworkChannel.Messages, new byte[NetworkService.MaxReceivedPacketSize + 1]);
+        server.Frame();
+
+        Assert.Equal(1, server.Network.Connections[0].RejectedMessages);
+        Assert.Equal(ConnectionState.Handshaking, server.Network.Connections[0].State);
+    }
+
+    [Fact]
     public void Starts_the_session_of_the_client_once_connected()
     {
         using Pair pair = Start();
@@ -609,6 +662,8 @@ public sealed class HandshakeTests
             outbox.Append(id, payload, packet.Length);
             _transport.SendRaw(_peer, channel, outbox.GetPacket(0).ToArray());
         }
+
+        public void SendRaw(NetworkChannel channel, byte[] packet) => _transport.SendRaw(_peer, channel, packet);
 
         public void Poll() => _transport.Poll(this);
 

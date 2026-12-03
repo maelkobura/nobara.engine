@@ -39,41 +39,41 @@ public sealed class NetworkPlayer
     public override string ToString() => $"player '{Identity.Id}' ({Connection})";
 }
 
-/// <summary>Why one side refused a connection during the handshake. Each value is stable: a game may show its own text for it.</summary>
+/// <summary>Why one side refused a connection during the handshake. Each value is stable, on the wire too: a game may show its own text for it.</summary>
 public enum RefusalReason
 {
     /// <summary>The two sides speak different versions of the handshake.</summary>
-    ProtocolMismatch,
+    ProtocolMismatch = 0,
 
     /// <summary>One side encrypts and the other does not: their distributions set <c>network.encryption</c> differently.</summary>
-    EncryptionMismatch,
+    EncryptionMismatch = 1,
 
     /// <summary>The client did not accept the identity of the server, or the server could not prove it.</summary>
-    ServerIdentityRejected,
+    ServerIdentityRejected = 2,
 
     /// <summary>The authentication module of the server refused the player; the message is its own.</summary>
-    AuthenticationFailed,
+    AuthenticationFailed = 3,
 
     /// <summary>A module that runs on both sides is on one side only; the subject names it.</summary>
-    ModuleMissing,
+    ModuleMissing = 4,
 
     /// <summary>A module has different versions on the two sides; the subject names it.</summary>
-    ModuleVersionMismatch,
+    ModuleVersionMismatch = 5,
 
     /// <summary>The resources of a module differ; the subject names the module, and the resource when it is known.</summary>
-    ContentMismatch,
+    ContentMismatch = 6,
 
     /// <summary>A session index table of the server does not match the one of the client; the subject names the table.</summary>
-    TableMismatch,
+    TableMismatch = 7,
 
     /// <summary>A step of the handshake took longer than <c>network.handshakeTimeout</c>; the subject names the step.</summary>
-    Timeout,
+    Timeout = 8,
 
     /// <summary>A message of the handshake could not be read.</summary>
-    Malformed,
+    Malformed = 9,
 
     /// <summary>A module that takes part in the handshake failed: an exception, or an invalid answer.</summary>
-    HookFailed,
+    HookFailed = 10,
 }
 
 /// <summary>A refusal of a connection: its reason, what it concerns, and a text for logs and screens.</summary>
@@ -250,7 +250,8 @@ public interface INetworkPlayers
     /// Sets the module that verifies the identity of servers, on a client.
     /// Without one, the connection is encrypted, but nothing proves that the
     /// server is the one the player meant to join: an attacker in the middle
-    /// could read the credentials. A warning is logged at each connection.
+    /// could read the credentials. A warning is logged once per context, and
+    /// the fingerprint of each unverified server at the information level.
     /// </summary>
     /// <param name="module">The module.</param>
     /// <param name="verifier">The verifier.</param>

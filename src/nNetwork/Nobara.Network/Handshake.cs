@@ -390,11 +390,12 @@ internal static class Handshake
                 return false;
             }
 
-            receipt = new TableReceipt(new string[total]);
+            // The list grows with what arrives: a server cannot make the client allocate a table it never sends.
+            receipt = new TableReceipt((int)total);
             tables.Add(name, receipt);
         }
 
-        if (receipt.Identifiers.Length != total || start != receipt.Received)
+        if (receipt.Total != total || start != receipt.Received)
         {
             return false;
         }
@@ -415,11 +416,10 @@ internal static class Handshake
                 return false;
             }
 
-            receipt.Identifiers[start + i] = identifier;
+            receipt.Identifiers.Add(identifier);
             previous = identifier;
         }
 
-        receipt.Received += (int)count;
         return End(ref reader);
     }
 
@@ -488,13 +488,17 @@ internal static class Handshake
     }
 
     /// <summary>A table that the client is receiving.</summary>
-    internal sealed class TableReceipt(string[] identifiers)
+    internal sealed class TableReceipt(int total)
     {
-        public string[] Identifiers { get; } = identifiers;
+        /// <summary>Gets the number of entries the server announced.</summary>
+        public int Total { get; } = total;
 
-        public int Received { get; set; }
+        /// <summary>Gets the entries received so far, in order.</summary>
+        public List<string> Identifiers { get; } = [];
 
-        public bool IsComplete => Received == Identifiers.Length;
+        public int Received => Identifiers.Count;
+
+        public bool IsComplete => Received == Total;
     }
 
     /// <summary>A buffer and a writer on it, for one record.</summary>

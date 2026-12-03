@@ -1105,9 +1105,9 @@ sheet](../../src/nLighting/README.md).
 
 The platform module of the network: the [transports](#transport), the
 connections and their [handshake](#handshake), the [network
-channels](#network-channel), the [typed messages](#typed-message), and their serialization (bit packing,
-quantization, pooled buffers, and the source generator that serializes the
-structs that modules mark). See [its module
+channels](#network-channel), the [typed messages](#typed-message), and their
+serialization (bit packing, quantization, pooled buffers, and the source
+generator that serializes the structs that modules mark). See [its module
 sheet](../../src/nNetwork/README.md).
 
 ### Network channel
@@ -1184,13 +1184,6 @@ random intervals, such as a machine or a waterfall: created once, changed
 while it lives, suspended and resumed with what holds it. See [the module
 sheet of nAudio](../../src/nAudio/README.md#emitters).
 
-### Player identity
-
-Who a player is, as the server authenticated them: a stable identifier, the
-key of the data kept for the player, and a name to show. An authentication
-module gives it during the [handshake](#handshake). See [the nNetwork module
-sheet](../../src/nNetwork/README.md#authentication).
-
 ### Phase
 
 A named part of the loop of a context, such as input, simulation, or
@@ -1233,6 +1226,13 @@ sheet](../../src/nGraphics/README.md#pipelines-and-resource-sets).
 A module that provides a reusable foundation for other modules, such as
 rendering, voxel storage, or physics. A platform module never depends on a
 game module.
+
+### Player identity
+
+Who a player is, as the server authenticated them: a stable identifier, the
+key of the data kept for the player, and a name to show. An authentication
+module gives it during the [handshake](#handshake). See [the nNetwork module
+sheet](../../src/nNetwork/README.md#authentication).
 
 ### Profiler
 
@@ -1349,14 +1349,6 @@ interpolate between ticks. See [the nRenderer module sheet](../../src/nRenderer/
 A dependency without which a module cannot load. A missing required
 dependency is always an error.
 
-### Session index table
-
-A list of identifiers, such as the block states or the items, that the
-server sends during the [handshake](#handshake), so that both sides name each
-entry by its index for the rest of the session. The client maps the indices
-of the server to its own. Indices are never saved. See [the nNetwork module
-sheet](../../src/nNetwork/README.md#session-index-tables).
-
 ### Reservation
 
 The declaration by a module that it holds an exclusive resource, identified
@@ -1423,6 +1415,14 @@ after a delay, periodically, or after real time. Tasks are not saved. See
 A partial struct marked `[NetSerializable]`, whose fields the source
 generator of nNetwork writes and reads, in full or as a difference from a
 baseline. See [Make a type serializable](../guides/make-a-type-serializable.md).
+
+### Session index table
+
+A list of identifiers, such as the block states or the items, that the
+server sends during the [handshake](#handshake), so that both sides name each
+entry by its index for the rest of the session. The client maps the indices
+of the server to its own. Indices are never saved. See [the nNetwork module
+sheet](../../src/nNetwork/README.md#session-index-tables).
 
 ### Service
 

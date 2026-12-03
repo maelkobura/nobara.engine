@@ -46,8 +46,8 @@ public static class NetworkSettings
     public const string HandshakeTimeout = "network.handshakeTimeout";
 
     /// <summary>
-    /// The file of the identity key of a server; empty for
-    /// <c>network-identity.pem</c> in the configuration folder. Scope
+    /// The file of the identity key of a server, relative to the configuration
+    /// folder; empty for <c>network-identity.pem</c> there. Scope
     /// <c>user</c>, server only; read when a transport that encrypts starts
     /// listening.
     /// </summary>

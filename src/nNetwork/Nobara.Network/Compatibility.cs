@@ -98,16 +98,17 @@ internal static class Compatibility
 
         foreach (ModuleFingerprint remote in client)
         {
-            if ((remote.Side & Side.Server) == 0)
-            {
-                continue;
-            }
-
             if (!serverById.TryGetValue(remote.Id, out ModuleFingerprint? local))
             {
+                if ((remote.Side & Side.Server) == 0)
+                {
+                    continue;
+                }
+
                 return new Refusal(RefusalReason.ModuleMissing, remote.Id, $"The module '{remote.Id}' {remote.Version} of the client is not on the server.");
             }
 
+            // A module on both sides is compared whatever side the client claims for it.
             if (local.Version != remote.Version)
             {
                 return new Refusal(RefusalReason.ModuleVersionMismatch, remote.Id, $"The module '{remote.Id}' is {local.Version} on the server and {remote.Version} on the client.");

@@ -419,6 +419,19 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
         }
     }
 
+    /// <summary>The largest packet nNetwork reads: one message of the largest size, its header, and the encryption.</summary>
+    internal const int MaxReceivedPacketSize = NetworkChannels.MaxReliableMessageSize + NetworkChannels.MessageHeaderMaxSize + PacketCipher.Overhead;
+
+    /// <summary>Counts a received packet larger than any packet of the protocol, as a rejection.</summary>
+    [HotPath]
+    internal void RejectOversized(NetworkConnection connection, NetworkChannel channel)
+    {
+        if (IsReceiving(connection))
+        {
+            Reject(connection, channel, null, 0, Rejection.TooLarge);
+        }
+    }
+
     /// <summary>Opens a received packet of an encrypted connection, then reads it.</summary>
     [HotPath]
     internal void ReceiveSealed(NetworkConnection connection, NetworkChannel channel, ReadOnlySpan<byte> packet)
@@ -777,6 +790,13 @@ internal sealed class TransportBinding(NetworkService service, NetworkTransport 
     {
         if (!Peers.TryGetValue(peer, out NetworkConnection? connection))
         {
+            return;
+        }
+
+        if (payload.Length > NetworkService.MaxReceivedPacketSize)
+        {
+            // No packet of the protocol is that large: one message at most of the largest size, with its header and encryption.
+            service.RejectOversized(connection, channel);
             return;
         }
 
