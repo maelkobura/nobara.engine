@@ -37,6 +37,22 @@
   </Target>
 
   <!--
+    The source generator of a module is the .Generators project next to its
+    project: src/nX/Nobara.X.Generators/ for src/nX/Nobara.X/. It runs in the
+    compilation of the module itself and of every module that depends on it
+    directly, as an analyzer whose assembly is not referenced. Generators of
+    dependencies restored as packages are not found.
+  -->
+  <Target Name="NobaraAddGeneratorReferences" AfterTargets="NobaraReadModule" Condition="'$(NobaraProjectKind)' == 'Module'">
+    <ItemGroup>
+      <_NobaraGeneratorCandidate Include="@(_NobaraModuleProjectReference->'%(RootDir)%(Directory)../%(Filename).Generators/%(Filename).Generators.csproj')" />
+      <_NobaraGeneratorCandidate Include="$(MSBuildProjectDirectory)/../$(MSBuildProjectName).Generators/$(MSBuildProjectName).Generators.csproj" />
+      <_NobaraGeneratorProject Include="@(_NobaraGeneratorCandidate->'%(FullPath)')" Condition="Exists('%(FullPath)')" />
+      <ProjectReference Include="@(_NobaraGeneratorProject)" ReferenceOutputAssembly="false" OutputItemType="Analyzer" PrivateAssets="all" />
+    </ItemGroup>
+  </Target>
+
+  <!--
     A contract assembly lives next to the project of its module, in the same
     folder of the repository, and is versioned with it: it reads the version
     from the module.nobara of that module. It takes none of the references of

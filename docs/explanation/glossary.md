@@ -33,6 +33,20 @@ a specific third-party library or platform API, such as a graphics API. The
 base module selects a backend at run time. See [Technical
 variants](architecture.md#technical-variants).
 
+### Baseline
+
+The last state of a serialized struct that the receiver is known to hold,
+from which a difference is written: only the fields that changed since the
+baseline are sent. See [the nNetwork module
+sheet](../../src/nNetwork/README.md#serializable-structs).
+
+### Bit packing
+
+Writing values on just the bits they need, one after the other with no
+alignment to bytes, such as a boolean on one bit and a value from 0 to 15 on
+four. nNetwork writes all network data this way. See [the nNetwork module
+sheet](../../src/nNetwork/README.md#wire-format).
+
 ### Block hook
 
 What happens to blocks, such as a block being broken or used, that modules
@@ -1069,6 +1083,13 @@ propagation within a budget per tick, the light of the terrain around the
 other grids, and the brightness query. See [its module
 sheet](../../src/nLighting/README.md).
 
+### nNetwork
+
+The platform module of the network. It provides the bit packing, the
+quantization, the pooled buffers, and the source generator that serializes
+the structs that modules mark. See [its module
+sheet](../../src/nNetwork/README.md).
+
 ### nPhysics
 
 The physics module: the neutral physics API, the registry of physics
@@ -1217,6 +1238,13 @@ such as a mod, can neither define nor override a resource in it.
 A free property prefixed by the short name of a module, such as
 `Motion.Weight`, which replaces the plain property for that module only.
 
+### Quantization
+
+Writing a value as a whole number of steps between two bounds instead of in
+full, which takes fewer bits for a known error: a speed from -20 to 20 to
+1/20 takes 10 bits instead of 32. See [the nNetwork module
+sheet](../../src/nNetwork/README.md#wire-format).
+
 ### Raw input event
 
 A key, mouse button, mouse movement, wheel movement, or typed text, as the
@@ -1346,6 +1374,12 @@ the layout.
 Code that the scheduler of nGame runs later: at a tick of a dimension clock,
 after a delay, periodically, or after real time. Tasks are not saved. See
 [the nGame module sheet](../../src/nGame/README.md#scheduler).
+
+### Serializable struct
+
+A partial struct marked `[NetSerializable]`, whose fields the source
+generator of nNetwork writes and reads, in full or as a difference from a
+baseline. See [Make a type serializable](../guides/make-a-type-serializable.md).
 
 ### Service
 
