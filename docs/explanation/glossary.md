@@ -1094,10 +1094,20 @@ sheet](../../src/nLighting/README.md).
 
 ### nNetwork
 
-The platform module of the network. It provides the bit packing, the
-quantization, the pooled buffers, and the source generator that serializes
-the structs that modules mark. See [its module
+The platform module of the network: the [transports](#transport), the
+connections, the [network channels](#network-channel), the [typed
+messages](#typed-message), and their serialization (bit packing,
+quantization, pooled buffers, and the source generator that serializes the
+structs that modules mark). See [its module
 sheet](../../src/nNetwork/README.md).
+
+### Network channel
+
+One of the channels between a client and a server, each with its own
+guarantee: snapshots and inputs are unreliable and sequenced, chunks and
+reliable messages are reliable and ordered, unreliable messages may be lost.
+A channel never waits for another. See [the nNetwork module
+sheet](../../src/nNetwork/README.md#channels).
 
 ### nPhysics
 
@@ -1599,6 +1609,21 @@ A texture or a buffer of a [render graph](#render-graph) that lives during
 one frame only. The graph creates it, and shares one GPU object between
 transient resources that no pass uses at the same time. See [the nRenderer
 module sheet](../../src/nRenderer/README.md#render-graph).
+
+### Transport
+
+The way packets travel between a client and a server, behind one interface of
+[nNetwork](#nnetwork): UDP on LiteNetLib in nNetwork itself, memory or a relay
+in a transport extension. A server may listen with several transports at
+once. See [the nNetwork module sheet](../../src/nNetwork/README.md#transports).
+
+### Typed message
+
+A [serializable struct](#serializable-struct) that a module declares to
+[nNetwork](#nnetwork) with a name, a [network channel](#network-channel),
+and a direction, then sends to a connection and receives in a handler. A
+server checks its size and its rate before decoding it. See [Send a message
+between client and server](../guides/send-a-message.md).
 
 ### UNGP
 

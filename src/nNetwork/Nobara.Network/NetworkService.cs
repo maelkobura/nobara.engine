@@ -1,0 +1,682 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+using System.Globalization;
+using Nobara.Core;
+using Nobara.Core.Logging;
+using Nobara.Core.Loop;
+
+namespace Nobara.Network;
+
+/// <summary>Why a server, or a client, rejected a received message.</summary>
+internal enum Rejection
+{
+    /// <summary>The bytes are not a message: a truncated header, or bytes its type cannot decode.</summary>
+    Malformed,
+
+    /// <summary>No type of the context has that identifier.</summary>
+    UnknownType,
+
+    /// <summary>The type travels on another channel.</summary>
+    WrongChannel,
+
+    /// <summary>This side does not receive the type.</summary>
+    WrongDirection,
+
+    /// <summary>Longer than the largest message of its type.</summary>
+    TooLarge,
+
+    /// <summary>More frequent than the rate of its type.</summary>
+    TooFrequent,
+}
+
+/// <summary>The network of one context: <see cref="INetwork"/> and <see cref="INetworkTransports"/>.</summary>
+internal sealed class NetworkService : INetwork, INetworkTransports
+{
+    private readonly ModuleContext _context;
+    private readonly Logger _logger;
+    private readonly bool _isServer;
+    private readonly List<TransportBinding> _bindings = [];
+    private readonly List<string> _transportNames = [];
+    private readonly List<NetworkConnection> _connections = [];
+    private readonly List<NetworkConnection> _pendingCuts = [];
+    private readonly List<MessageType> _types = [];
+    private readonly Dictionary<uint, MessageType> _typesById = [];
+    private readonly Dictionary<string, MessageType> _typesByName = new(StringComparer.Ordinal);
+    private readonly Lock _gate = new();
+    private ConnectionSubscription[] _connectionHandlers = [];
+    private byte[] _scratch = new byte[NetworkChannels.TargetPacketSize];
+    private double _now;
+    private int _nextConnectionId;
+    private int _rejectionLimit;
+    private TimeSpan _timeout = TimeSpan.FromSeconds(10);
+
+    public NetworkService(ModuleContext context)
+    {
+        _context = context;
+        _logger = context.Logger;
+        _isServer = context.Side == Side.Server;
+    }
+
+    public NetworkRole Role { get; private set; }
+
+    public INetworkTransports Transports => this;
+
+    public NetworkBufferPool Buffers { get; } = new();
+
+    public IReadOnlyList<NetworkConnection> Connections => _connections;
+
+    public IReadOnlyList<MessageType> MessageTypes => _types;
+
+    IReadOnlyList<string> INetworkTransports.Names => _transportNames;
+
+    /// <summary>Reads the configuration, at initialization.</summary>
+    public void Configure()
+    {
+        _timeout = TimeSpan.FromMilliseconds(_context.Settings.GetInt(NetworkSettings.Timeout));
+        _rejectionLimit = _isServer ? _context.Settings.GetInt(NetworkSettings.RejectionLimit) : 0;
+    }
+
+    public void Register(ModuleContext module, NetworkTransport transport)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(transport);
+        string name = transport.Name;
+        if (_transportNames.Contains(name))
+        {
+            throw new InvalidOperationException($"Module '{module.Module.Id}' cannot register the transport '{name}': a transport of that name is registered already.");
+        }
+
+        _bindings.Add(new TransportBinding(this, transport));
+        _transportNames.Add(name);
+        _logger.Debug($"Transport '{name}' registered by module '{module.Module.Id}'.");
+    }
+
+    public string Listen()
+    {
+        string address = _isServer ? _context.Settings.GetString(NetworkSettings.Address) : string.Empty;
+        int port = _isServer ? _context.Settings.GetInt(NetworkSettings.Port) : 0;
+        return Listen(INetworkTransports.UdpName, address + ":" + port.ToString(CultureInfo.InvariantCulture));
+    }
+
+    public string Listen(string transport, string address)
+    {
+        ArgumentNullException.ThrowIfNull(transport);
+        ArgumentNullException.ThrowIfNull(address);
+        if (!_isServer)
+        {
+            throw new InvalidOperationException("A client context does not listen; it connects to a server.");
+        }
+
+        TransportBinding binding = Find(transport);
+        if (binding.Transport.IsListening)
+        {
+            throw new InvalidOperationException($"The transport '{transport}' listens already.");
+        }
+
+        var options = new TransportOptions(_context.Settings.GetInt(NetworkSettings.MaxConnections), _timeout);
+        string bound = binding.Transport.Listen(address, options);
+        Role = NetworkRole.Server;
+        _logger.Info($"Listening with transport '{transport}' on {bound}.");
+        return bound;
+    }
+
+    public NetworkConnection Connect(string address, string transport = INetworkTransports.UdpName)
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        ArgumentNullException.ThrowIfNull(transport);
+        if (_isServer)
+        {
+            throw new InvalidOperationException("A server context does not connect; it listens.");
+        }
+
+        if (_connections.Count > 0)
+        {
+            throw new InvalidOperationException($"The client is connected to a server already ({_connections[0]}); disconnect first.");
+        }
+
+        TransportBinding binding = Find(transport);
+        int peer = binding.Transport.Connect(address, new TransportOptions(1, _timeout));
+        var connection = new NetworkConnection(++_nextConnectionId, binding, peer, address, ConnectionState.Connecting);
+        binding.Peers[peer] = connection;
+        _connections.Add(connection);
+        Role = NetworkRole.Client;
+        _logger.Info($"Connecting to {address} with transport '{transport}'.");
+        return connection;
+    }
+
+    public void Disconnect(NetworkConnection connection)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        Disconnect(connection, DisconnectReason.Closed);
+    }
+
+    public void Stop() => Shutdown(notify: true);
+
+    /// <summary>Closes every connection and stops every transport.</summary>
+    /// <param name="notify">Whether the handlers of connections hear the closings; not while modules stop.</param>
+    public void Shutdown(bool notify)
+    {
+        foreach (NetworkConnection connection in _connections.ToArray())
+        {
+            connection.Binding.Peers.Remove(connection.Peer);
+            Close(connection, DisconnectReason.Closed, notify);
+        }
+
+        foreach (TransportBinding binding in _bindings)
+        {
+            binding.Peers.Clear();
+            binding.Transport.Stop();
+        }
+
+        _pendingCuts.Clear();
+        Role = NetworkRole.None;
+    }
+
+    public MessageType<TMessage> Declare<TMessage>(string name, NetworkChannel channel, MessageDirection direction, MessageRate? rate = null)
+        where TMessage : unmanaged, INetSerializable<TMessage>
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (!NetworkChannels.IsDefined(channel))
+        {
+            throw new ArgumentOutOfRangeException(nameof(channel), channel, "Unknown channel.");
+        }
+
+        if (direction is not (MessageDirection.ClientToServer or MessageDirection.ServerToClient or MessageDirection.Both))
+        {
+            throw new ArgumentOutOfRangeException(nameof(direction), direction, "Unknown direction.");
+        }
+
+        MessageRate limit = rate ?? MessageRate.Default;
+        if (!(limit.PerSecond > 0) || limit.Burst < 1)
+        {
+            throw new ArgumentException($"The rate of the message '{name}' accepts at least one message: a positive number per second and a burst of at least 1.", nameof(rate));
+        }
+
+        var type = new MessageType<TMessage>(name, channel, direction, limit, _types.Count);
+        int largest = NetworkChannels.IsReliable(channel) ? NetworkChannels.MaxReliableMessageSize : NetworkChannels.MaxUnreliableMessageSize;
+        if (type.MaxSize > largest)
+        {
+            throw new ArgumentException($"The message '{name}' takes up to {type.MaxSize} bytes, more than the {largest} bytes that the channel {channel} carries.", nameof(TMessage));
+        }
+
+        if (_typesByName.ContainsKey(name))
+        {
+            throw new InvalidOperationException($"The message type '{name}' is declared already.");
+        }
+
+        if (_typesById.TryGetValue(type.Id, out MessageType? clash))
+        {
+            throw new InvalidOperationException($"The message types '{name}' and '{clash.Name}' have the same hash; rename one of them.");
+        }
+
+        _types.Add(type);
+        _typesById.Add(type.Id, type);
+        _typesByName.Add(name, type);
+        if (type.MaxSize > _scratch.Length)
+        {
+            _scratch = new byte[type.MaxSize];
+        }
+
+        return type;
+    }
+
+    public NetworkSubscription Subscribe<TMessage>(ModuleContext module, MessageType<TMessage> type, MessageHandler<TMessage> handler)
+        where TMessage : unmanaged, INetSerializable<TMessage>
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(handler);
+        RequireOwn(type);
+        return type.Add(module, handler);
+    }
+
+    public NetworkSubscription SubscribeConnections(ModuleContext module, ConnectionHandler handler)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(handler);
+        var subscription = new ConnectionSubscription(this, module, handler);
+        lock (_gate)
+        {
+            _connectionHandlers = [.. _connectionHandlers, subscription];
+        }
+
+        return subscription;
+    }
+
+    [HotPath]
+    public bool Send<TMessage>(NetworkConnection connection, MessageType<TMessage> type, in TMessage message)
+        where TMessage : unmanaged, INetSerializable<TMessage>
+    {
+        RequireOwn(type);
+        RequireSender(type);
+        if (connection.State != ConnectionState.Connected)
+        {
+            return false;
+        }
+
+        int length = type.Write(_scratch, in message);
+        Enqueue(connection, type, _scratch.AsSpan(0, length));
+        return true;
+    }
+
+    [HotPath]
+    public int SendToAll<TMessage>(MessageType<TMessage> type, in TMessage message)
+        where TMessage : unmanaged, INetSerializable<TMessage>
+    {
+        RequireOwn(type);
+        if (!_isServer)
+        {
+            throw new InvalidOperationException("Only a server sends to all its clients; a client sends to its server.");
+        }
+
+        RequireSender(type);
+        int length = type.Write(_scratch, in message);
+        ReadOnlySpan<byte> payload = _scratch.AsSpan(0, length);
+        int count = 0;
+        for (int i = 0; i < _connections.Count; i++)
+        {
+            NetworkConnection connection = _connections[i];
+            if (connection.State == ConnectionState.Connected)
+            {
+                Enqueue(connection, type, payload);
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    /// <summary>Receives what every transport has, and hands the messages to their handlers.</summary>
+    /// <param name="elapsed">The real time since the previous frame.</param>
+    public void Receive(TimeSpan elapsed)
+    {
+        _now += elapsed.TotalSeconds;
+        Poll();
+        ProcessCuts();
+    }
+
+    /// <summary>Hands the queued packets to the transports.</summary>
+    [HotPath]
+    public void Flush()
+    {
+        for (int i = 0; i < _connections.Count; i++)
+        {
+            NetworkConnection connection = _connections[i];
+            if (connection.State != ConnectionState.Connected)
+            {
+                continue;
+            }
+
+            NetworkTransport transport = connection.Binding.Transport;
+            for (int c = 0; c < NetworkChannels.Count; c++)
+            {
+                var channel = (NetworkChannel)c;
+                Outbox outbox = connection.GetOutbox(channel);
+                if (outbox.IsEmpty)
+                {
+                    continue;
+                }
+
+                ref ChannelStatistics statistics = ref connection.Channel(channel);
+                int packets = outbox.PacketCount;
+                for (int p = 0; p < packets; p++)
+                {
+                    ReadOnlySpan<byte> packet = outbox.GetPacket(p);
+                    if (transport.Send(connection.Peer, channel, packet))
+                    {
+                        statistics.PacketsSent++;
+                        statistics.BytesSent += packet.Length;
+                    }
+                }
+
+                outbox.Clear();
+            }
+        }
+
+        for (int i = 0; i < _bindings.Count; i++)
+        {
+            _bindings[i].Transport.Flush();
+        }
+    }
+
+    /// <summary>A transport connected a peer: a new client, or the server a client waited for.</summary>
+    internal void OnConnected(TransportBinding binding, int peer, string remoteAddress)
+    {
+        if (binding.Peers.TryGetValue(peer, out NetworkConnection? waiting))
+        {
+            if (waiting.State == ConnectionState.Connecting)
+            {
+                waiting.State = ConnectionState.Connected;
+                _logger.Info($"Connected to the server at {remoteAddress} ({waiting}).");
+                RaiseConnectionChanged(waiting);
+            }
+
+            return;
+        }
+
+        if (!_isServer)
+        {
+            // A client keeps no connection it did not ask for.
+            binding.Transport.Disconnect(peer);
+            return;
+        }
+
+        var connection = new NetworkConnection(++_nextConnectionId, binding, peer, remoteAddress, ConnectionState.Connected)
+        {
+            RejectionTokens = _rejectionLimit,
+            RejectionTime = _now,
+        };
+        binding.Peers[peer] = connection;
+        _connections.Add(connection);
+        _logger.Info($"Client connected: {connection}.");
+        RaiseConnectionChanged(connection);
+    }
+
+    /// <summary>A transport lost a peer.</summary>
+    internal void OnDisconnected(TransportBinding binding, int peer, DisconnectReason reason)
+    {
+        if (binding.Peers.Remove(peer, out NetworkConnection? connection))
+        {
+            Close(connection, reason, notify: true);
+        }
+    }
+
+    /// <summary>Reads the messages of a packet, validates them, and hands them to their handlers.</summary>
+    [HotPath]
+    internal void Receive(NetworkConnection connection, NetworkChannel channel, ReadOnlySpan<byte> packet)
+    {
+        if (connection.State != ConnectionState.Connected || connection.CutPending)
+        {
+            return;
+        }
+
+        ref ChannelStatistics statistics = ref connection.Channel(channel);
+        statistics.PacketsReceived++;
+        statistics.BytesReceived += packet.Length;
+        var reader = new PacketReader(packet);
+        while (!reader.AtEnd && connection.State == ConnectionState.Connected && !connection.CutPending)
+        {
+            if (!reader.TryRead(out uint id, out ReadOnlySpan<byte> payload))
+            {
+                // The rest of the packet cannot be read.
+                Reject(connection, channel, null, id, Rejection.Malformed);
+                return;
+            }
+
+            if (!_typesById.TryGetValue(id, out MessageType? type))
+            {
+                Reject(connection, channel, null, id, Rejection.UnknownType);
+                continue;
+            }
+
+            Rejection? rejection = Validate(connection, channel, type, payload.Length);
+            if (rejection is { } reason)
+            {
+                Reject(connection, channel, type, id, reason);
+                continue;
+            }
+
+            if (!type.Dispatch(connection, payload))
+            {
+                Reject(connection, channel, type, id, Rejection.Malformed);
+                continue;
+            }
+
+            statistics.MessagesReceived++;
+        }
+    }
+
+    [HotPath]
+    private Rejection? Validate(NetworkConnection connection, NetworkChannel channel, MessageType type, int length)
+    {
+        if (type.Channel != channel)
+        {
+            return Rejection.WrongChannel;
+        }
+
+        if (type.Direction == (_isServer ? MessageDirection.ServerToClient : MessageDirection.ClientToServer))
+        {
+            return Rejection.WrongDirection;
+        }
+
+        if (length > type.MaxSize)
+        {
+            return Rejection.TooLarge;
+        }
+
+        if (_isServer && !type.Rate.IsUnlimited && !TakeToken(ref connection.Rate(type.Index), type.Rate))
+        {
+            return Rejection.TooFrequent;
+        }
+
+        return null;
+    }
+
+    [HotPath]
+    private bool TakeToken(ref RateBucket bucket, MessageRate rate)
+    {
+        if (!bucket.Started)
+        {
+            bucket.Started = true;
+            bucket.Tokens = rate.Burst;
+            bucket.Time = _now;
+        }
+        else
+        {
+            bucket.Tokens = Math.Min(rate.Burst, bucket.Tokens + ((_now - bucket.Time) * rate.PerSecond));
+            bucket.Time = _now;
+        }
+
+        if (bucket.Tokens < 1)
+        {
+            return false;
+        }
+
+        bucket.Tokens -= 1;
+        return true;
+    }
+
+    /// <summary>Counts and logs a rejected message, and closes the connection that sends too many on a server.</summary>
+    [HotPath]
+    private void Reject(NetworkConnection connection, NetworkChannel channel, MessageType? type, uint id, Rejection reason)
+    {
+        connection.RejectedMessages++;
+        connection.Channel(channel).MessagesRejected++;
+        string name = type?.Name ?? "?";
+        if (connection.RejectedMessages == 1)
+        {
+            _logger.Warning($"Rejected a message from {connection} on channel {channel}: {reason}, type '{name}' ({id:x8}). Later rejections of this connection are logged at the debug level.");
+        }
+        else
+        {
+            _logger.Debug($"Rejected a message from {connection} on channel {channel}: {reason}, type '{name}' ({id:x8}).");
+        }
+
+        if (!_isServer || _rejectionLimit <= 0)
+        {
+            return;
+        }
+
+        // A bucket of rejections, refilled by one each second: a burst of mistakes is forgiven, a flood is not.
+        connection.RejectionTokens = Math.Min(_rejectionLimit, connection.RejectionTokens + (_now - connection.RejectionTime));
+        connection.RejectionTime = _now;
+        connection.RejectionTokens -= 1;
+        if (connection.RejectionTokens < 0 && !connection.CutPending)
+        {
+            connection.CutPending = true;
+            _pendingCuts.Add(connection);
+        }
+    }
+
+    [HotPath]
+    private void Enqueue(NetworkConnection connection, MessageType type, ReadOnlySpan<byte> payload)
+    {
+        NetworkChannel channel = type.Channel;
+        ref ChannelStatistics statistics = ref connection.Channel(channel);
+        int limit = NetworkChannels.TargetPacketSize;
+        if (!NetworkChannels.IsReliable(channel))
+        {
+            limit = Math.Min(limit, connection.Binding.Transport.GetMaxPacketSize(connection.Peer, channel));
+            if (Outbox.RecordSize(payload.Length) > limit)
+            {
+                // An unreliable message that does not fit in one packet is lost, as a lost packet would be.
+                statistics.MessagesDropped++;
+                return;
+            }
+        }
+
+        connection.GetOutbox(channel).Append(type.Id, payload, limit);
+        statistics.MessagesSent++;
+    }
+
+    [HotPath]
+    private void Poll()
+    {
+        for (int i = 0; i < _bindings.Count; i++)
+        {
+            TransportBinding binding = _bindings[i];
+            binding.Transport.Poll(binding);
+        }
+    }
+
+    private void ProcessCuts()
+    {
+        if (_pendingCuts.Count == 0)
+        {
+            return;
+        }
+
+        foreach (NetworkConnection connection in _pendingCuts)
+        {
+            _logger.Warning($"Closing {connection}: it sent {connection.RejectedMessages} rejected messages, more than network.rejectionLimit allows.");
+            Disconnect(connection, DisconnectReason.TooManyRejectedMessages);
+        }
+
+        _pendingCuts.Clear();
+    }
+
+    private void Disconnect(NetworkConnection connection, DisconnectReason reason)
+    {
+        if (connection.State == ConnectionState.Disconnected)
+        {
+            return;
+        }
+
+        connection.Binding.Peers.Remove(connection.Peer);
+        connection.Binding.Transport.Disconnect(connection.Peer);
+        Close(connection, reason, notify: true);
+    }
+
+    private void Close(NetworkConnection connection, DisconnectReason reason, bool notify)
+    {
+        connection.Close(reason);
+        _connections.Remove(connection);
+        if (_connections.Count == 0 && !_isServer)
+        {
+            Role = NetworkRole.None;
+        }
+
+        _logger.Info($"Connection closed: {connection}, {reason}.");
+        if (notify)
+        {
+            RaiseConnectionChanged(connection);
+        }
+    }
+
+    private void RaiseConnectionChanged(NetworkConnection connection)
+    {
+        ConnectionSubscription[] handlers = Volatile.Read(ref _connectionHandlers);
+        foreach (ConnectionSubscription handler in handlers)
+        {
+            if (handler.IsRevoked || !handler.Module.IsModuleActive(handler.Module.Module.Id))
+            {
+                continue;
+            }
+
+            try
+            {
+                handler.Handler(connection);
+            }
+            catch (Exception exception)
+            {
+                handler.Module.ReportFault(exception);
+            }
+        }
+    }
+
+    /// <summary>Gets a registered transport, for the tests that send raw packets.</summary>
+    internal NetworkTransport GetTransport(string name) => Find(name).Transport;
+
+    private TransportBinding Find(string transport)
+    {
+        foreach (TransportBinding binding in _bindings)
+        {
+            if (binding.Transport.Name == transport)
+            {
+                return binding;
+            }
+        }
+
+        throw new InvalidOperationException($"No transport is named '{transport}'. Registered transports: {string.Join(", ", _transportNames)}.");
+    }
+
+    [HotPath]
+    private void RequireOwn(MessageType type)
+    {
+        if (type.Index >= _types.Count || !ReferenceEquals(_types[type.Index], type))
+        {
+            throw new ArgumentException($"The message type '{type.Name}' was declared in another context.", nameof(type));
+        }
+    }
+
+    [HotPath]
+    private void RequireSender(MessageType type)
+    {
+        if (type.Direction == (_isServer ? MessageDirection.ClientToServer : MessageDirection.ServerToClient))
+        {
+            throw new InvalidOperationException(_isServer
+                ? $"The message '{type.Name}' goes from clients to the server; the server does not send it."
+                : $"The message '{type.Name}' goes from the server to clients; a client does not send it.");
+        }
+    }
+
+    private void RemoveConnectionHandler(ConnectionSubscription subscription)
+    {
+        lock (_gate)
+        {
+            _connectionHandlers = Array.FindAll(_connectionHandlers, s => !ReferenceEquals(s, subscription));
+        }
+    }
+
+    private sealed class ConnectionSubscription(NetworkService service, ModuleContext module, ConnectionHandler handler) : NetworkSubscription
+    {
+        public ModuleContext Module { get; } = module;
+
+        public ConnectionHandler Handler { get; } = handler;
+
+        private protected override void OnRevoke() => service.RemoveConnectionHandler(this);
+    }
+}
+
+/// <summary>A transport as nNetwork holds it: its peers, and the events it hands over.</summary>
+internal sealed class TransportBinding(NetworkService service, NetworkTransport transport) : ITransportEvents
+{
+    public NetworkTransport Transport { get; } = transport;
+
+    /// <summary>Gets the connections by peer of the transport.</summary>
+    public Dictionary<int, NetworkConnection> Peers { get; } = [];
+
+    public void OnConnected(int peer, string remoteAddress) => service.OnConnected(this, peer, remoteAddress);
+
+    public void OnDisconnected(int peer, DisconnectReason reason) => service.OnDisconnected(this, peer, reason);
+
+    [HotPath]
+    public void OnReceived(int peer, NetworkChannel channel, ReadOnlySpan<byte> payload)
+    {
+        if (Peers.TryGetValue(peer, out NetworkConnection? connection))
+        {
+            service.Receive(connection, channel, payload);
+        }
+    }
+}

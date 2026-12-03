@@ -9,4 +9,16 @@
   <Version>1.0.0</Version>
   <Level>platform</Level>
   <Side>both</Side>
+
+  <Libraries>
+    <Package id="LiteNetLib" version="2.1.5" />
+  </Libraries>
+
+  <Settings>
+    <Setting key="network.address" scope="user" type="string" default="" side="server" />
+    <Setting key="network.port" scope="user" type="int" min="1" max="65535" default="24600" side="server" />
+    <Setting key="network.maxConnections" scope="user" type="int" min="1" max="4096" default="256" side="server" />
+    <Setting key="network.timeout" scope="distribution" type="int" min="1000" max="120000" default="10000" />
+    <Setting key="network.rejectionLimit" scope="distribution" type="int" min="0" max="100000" default="20" side="server" />
+  </Settings>
 </NobaraModule>

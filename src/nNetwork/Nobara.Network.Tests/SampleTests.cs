@@ -5,6 +5,7 @@
 using System.Numerics;
 using Nobara.Core.Mathematics;
 using Nobara.Network.Tests.Samples;
+using Nobara.Network.Tests.Support;
 
 namespace Nobara.Network.Tests;
 
@@ -47,6 +48,39 @@ public sealed class SampleTests
         Assert.Equal(700, received.Grain);
         Assert.Equal(acknowledged.Position, received.Position);
         Assert.Equal(1.5f, received.ReelAngle);
+    }
+
+    [Fact]
+    public void The_market_of_the_guide_tells_every_farmer_the_new_price()
+    {
+        Market? atServer = null;
+        Market? atClient = null;
+        using Pair pair = Pair.Udp(server: p => atServer = new Market(p.Context), client: p => atClient = new Market(p.Context));
+
+        Assert.True(atClient!.Sell(Crop.Barley, 500));
+        pair.PumpUntil(() => atClient.Prices[(int)Crop.Barley] != 3f);
+
+        Assert.Equal(2.5f, atServer!.Prices[(int)Crop.Barley], 0.001f);
+        Assert.Equal(2.5f, atClient.Prices[(int)Crop.Barley], 0.006f);
+    }
+
+    [Fact]
+    public void The_market_of_the_guide_turns_away_a_flood_of_requests()
+    {
+        Market? atClient = null;
+        using Pair pair = Pair.Udp(server: p => _ = new Market(p.Context), client: p => atClient = new Market(p.Context));
+
+        for (int i = 0; i < 10; i++)
+        {
+            atClient!.Sell(Crop.Wheat, 1);
+        }
+
+        pair.Frame();
+        pair.PumpUntil(() => pair.ServerConnection.RejectedMessages >= 5);
+
+        // The burst of 5 passes; the next requests find the bucket empty.
+        Assert.Equal(5, pair.ServerConnection.RejectedMessages);
+        Assert.Equal(5, pair.ServerConnection.GetChannelStatistics(NetworkChannel.Messages).MessagesReceived);
     }
 
     [Fact]
