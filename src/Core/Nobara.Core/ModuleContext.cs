@@ -57,6 +57,18 @@ public sealed class ModuleContext
     /// </remarks>
     public int LoadOrder => _runtime.Order;
 
+    /// <summary>
+    /// Gets the modules of this context, that is of its side, in load order,
+    /// disabled ones included: the rank of a module in the list is its
+    /// <see cref="LoadOrder"/>.
+    /// </summary>
+    /// <remarks>
+    /// A module uses it to compare the modules of two contexts, such as a
+    /// client and the server it joins. Test whether a module of the list runs
+    /// with <see cref="IsModuleActive(string)"/>.
+    /// </remarks>
+    public IReadOnlyList<ModuleInfo> ContextModules => _context.Modules;
+
     /// <summary>Gets the side of the context: <see cref="Side.Client"/> or <see cref="Side.Server"/>.</summary>
     public Side Side => _context.Side;
 

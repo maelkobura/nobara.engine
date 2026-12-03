@@ -45,7 +45,7 @@ manifests, resources, and schemas.
 | `EngineContext.RunFrame()`, `EngineContext.Run()`, `EngineContext.RequestStop()` | Run one frame of the loop, run frames until a stop is requested, and request that stop. |
 | `IModule` | The code of a module, instantiated once per context. Each lifecycle step is a method that does nothing by default. |
 | `[assembly: ModuleEntry(typeof(...))]` | Names the class that implements `IModule` in the assembly of a module. |
-| `ModuleContext` | What a module receives at each step: `Publish`, `Resolve`, `TryResolve`, `IsModuleActive`, `AddEmergencyHook`, `VerifyStates`, `Post`, `SynchronizationContext`, `RequestStop`, `ForwardStopRequest`, `InterceptStopRequests`, `GetContextControl`, `ReportFault`, its rank in the load order (`LoadOrder`), whether the engine runs in development mode (`DevelopmentMode`), its logger, the identity of the game, its initial states, and its modules (`Distribution`), the loop, its settings, its resources, its module configuration, its jobs, its profiler, and the data folders. |
+| `ModuleContext` | What a module receives at each step: `Publish`, `Resolve`, `TryResolve`, `IsModuleActive`, `AddEmergencyHook`, `VerifyStates`, `Post`, `SynchronizationContext`, `RequestStop`, `ForwardStopRequest`, `InterceptStopRequests`, `GetContextControl`, `ReportFault`, its rank in the load order (`LoadOrder`), the modules of its context in load order, disabled ones included (`ContextModules`), whether the engine runs in development mode (`DevelopmentMode`), its logger, the identity of the game, its initial states, and its modules (`Distribution`), the loop, its settings, its resources, its module configuration, its jobs, its profiler, and the data folders. |
 | `ModuleSettings`, `SettingSubscription` | `context.Settings`: the configuration keys of the module and of its dependencies, typed reads, the values the player chooses, the changes of values, and the settings file. |
 | `ModuleResources`, `ResourceData`, `ResourceTag`, `FreeProperty` | `context.Resources`: decoders, decoded objects, loaded resources, tags, free properties, and binary files. |
 | `ModuleContext.ModuleConfig`, `GenericElement` | The `<ModuleConfig>` block of `engine.nobara` that targets the module, in the generic representation. |
@@ -563,6 +563,13 @@ for decoded objects, `GetData` and `Find` for the loaded resources, `GetTags`
 and `TryGetTag` for tags, and `OpenFile` for the binary files that a
 resource names. A decoder that throws follows the error policy of its
 module.
+
+`GetContentHashes` is the exception to that rule: from initialization on, any
+module gets the object identifier, the defining module, and the content hash
+of every loaded resource, in definition order, whatever its type. It exposes
+neither the content nor the decoded objects, and serves to tell whether two
+processes load the same resources, overrides included. After a reload, it
+describes the new resources.
 
 A field of a schema marked `(nobara.generic)`, such as a component, is a
 `bytes` field that holds an element in the generic representation.
