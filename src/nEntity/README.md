@@ -52,6 +52,13 @@ Platform module, on the client and on the server.
 The service is resolved with `context.Resolve<IEntityWorlds>()`. There is one
 per context, client and server, and nothing is shared between contexts.
 
+`EntityId` is declared in the contract assembly `Nobara.Entity.Contracts`, in
+the namespace `Nobara.Entity`: the events of other modules carry an entity,
+and a module that only listens to them may reference that assembly without
+depending on nEntity. See [contract
+assemblies](../../tools/Nobara.Sdk/README.md#contract-assemblies). Only nEntity
+creates identifiers.
+
 <!-- nobara:generated:begin states -->
 States provided: none.
 <!-- nobara:generated:end -->
