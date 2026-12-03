@@ -7,7 +7,10 @@ using Nobara.Context;
 using Nobara.Core;
 using Nobara.Core.Loading;
 using Nobara.Core.Logging;
+using Nobara.Entity;
 using Nobara.Event;
+using Nobara.Game;
+using Nobara.Network.Entities;
 using F = Nobara.Formats;
 
 namespace Nobara.Network.Tests.Support;
@@ -54,6 +57,9 @@ internal sealed class NetworkHarness : IDisposable
 
     /// <summary>Gets the other game modules of the engine, which do nothing, with their sides.</summary>
     public List<(string Id, F.Side Side)> ExtraModules { get; } = [];
+
+    /// <summary>Gets or sets whether the engine runs the game time, the entities, and the extension that links players to entities.</summary>
+    public bool WithEntities { get; set; }
 
     /// <summary>Gets or sets whether the engine runs the event module.</summary>
     public bool WithEvents { get; set; }
@@ -166,7 +172,12 @@ internal sealed class NetworkHarness : IDisposable
     }
 
     private IEnumerable<string> Modules =>
-        (WithEvents ? new[] { "nobara.event" } : []).Concat(["nobara.context", NetworkModule.ModuleId, GameId]).Concat(ExtraModules.Select(m => m.Id));
+        (WithEvents ? new[] { "nobara.event" } : [])
+            .Concat(WithEntities ? new[] { "nobara.game", "nobara.entity" } : [])
+            .Concat(["nobara.context", NetworkModule.ModuleId])
+            .Concat(WithEntities ? new[] { NetworkEntitiesModule.ModuleId } : [])
+            .Concat([GameId])
+            .Concat(ExtraModules.Select(m => m.Id));
 
     private static byte[] Embedded(Type module)
     {
@@ -188,6 +199,8 @@ internal sealed class NetworkHarness : IDisposable
         manifest.Dependencies.Add(new F.Dependency { Id = NetworkModule.ModuleId, Range = "^1.0" });
         manifest.Dependencies.Add(new F.Dependency { Id = "nobara.context", Range = "^1.0" });
         manifest.Dependencies.Add(new F.Dependency { Id = "nobara.event", Range = "^1.0", Optional = true });
+        manifest.Dependencies.Add(new F.Dependency { Id = "nobara.entity", Range = "^1.0", Optional = true });
+        manifest.Dependencies.Add(new F.Dependency { Id = NetworkEntitiesModule.ModuleId, Range = "^1.0", Optional = true });
         manifest.States.Add(new F.StateDeclaration { Id = PlayState });
         manifest.States.Add(new F.StateDeclaration { Id = IdleState });
         return manifest.ToByteArray();
@@ -200,6 +213,9 @@ internal sealed class NetworkHarness : IDisposable
             NetworkModule.ModuleId => Embedded(typeof(NetworkModule)),
             "nobara.context" => Embedded(typeof(ContextModule)),
             "nobara.event" => Embedded(typeof(EventModule)),
+            "nobara.game" => Embedded(typeof(GameModule)),
+            "nobara.entity" => Embedded(typeof(EntityModule)),
+            NetworkEntitiesModule.ModuleId => Embedded(typeof(NetworkEntitiesModule)),
             GameId => harness.GameManifest(),
             _ => harness.ExtraManifest(module.Id),
         });
@@ -209,6 +225,9 @@ internal sealed class NetworkHarness : IDisposable
             NetworkModule.ModuleId => new LoadedModule(typeof(NetworkModule).Assembly, () => new NetworkModule()),
             "nobara.context" => new LoadedModule(typeof(ContextModule).Assembly, () => new ContextModule()),
             "nobara.event" => new LoadedModule(typeof(EventModule).Assembly, () => new EventModule()),
+            "nobara.game" => new LoadedModule(typeof(GameModule).Assembly, () => new GameModule()),
+            "nobara.entity" => new LoadedModule(typeof(EntityModule).Assembly, () => new EntityModule()),
+            NetworkEntitiesModule.ModuleId => new LoadedModule(typeof(NetworkEntitiesModule).Assembly, () => new NetworkEntitiesModule()),
             not GameId => new LoadedModule(typeof(Probe).Assembly, () => new EmptyModule()),
 
             // The code of the tests is the code of the game module: an exception it throws is charged to it.
