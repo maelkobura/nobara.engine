@@ -1,0 +1,146 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+using Nobara.Context;
+using Nobara.Core;
+using Nobara.Core.Logging;
+using Nobara.Entity;
+using Nobara.Game;
+
+namespace Nobara.Network.Entities;
+
+/// <summary>The links between players and entities of one context.</summary>
+internal sealed class PlayerEntities : IPlayerEntities, IDisposable
+{
+    private readonly ModuleContext _context;
+    private readonly Logger _logger;
+    private readonly IEntityWorlds _worlds;
+    private readonly bool _isServer;
+    private readonly Dictionary<NetworkPlayer, (DimensionId Dimension, EntityId Entity)> _bound = [];
+    private readonly Dictionary<string, (DimensionId Dimension, EntityId Entity)> _kept = new(StringComparer.Ordinal);
+    private readonly List<IDisposable> _subscriptions = [];
+
+    public PlayerEntities(ModuleContext context, INetwork network, IEntityWorlds worlds, IWorldSessions sessions)
+    {
+        _context = context;
+        _logger = context.Logger;
+        _worlds = worlds;
+        _isServer = context.Side == Side.Server;
+        Definitions = network.SessionTables.Register(context, IPlayerEntities.DefinitionsTable, ReadDefinitions);
+        _subscriptions.Add(Definitions);
+        if (_isServer)
+        {
+            _subscriptions.Add(network.SubscribeConnections(context, OnConnectionChanged));
+            _subscriptions.Add(sessions.SubscribeEnded(context, _ => Clear()));
+            _subscriptions.Add(sessions.RegisterWorldStateCounter(context, "player entities", () => _bound.Count + _kept.Count));
+        }
+    }
+
+    /// <summary>Gets or sets what emits <see cref="PlayerEntityReleasing"/>, when the event bus is present.</summary>
+    public Func<PlayerEntityReleasing, bool>? Releasing { get; set; }
+
+    public int KeptCount => _kept.Count;
+
+    public SessionTableRegistration Definitions { get; }
+
+    public void Bind(NetworkPlayer player, DimensionId dimension, EntityId entity)
+    {
+        ArgumentNullException.ThrowIfNull(player);
+        if (!_isServer)
+        {
+            throw new InvalidOperationException("Players are linked to entities on the server only.");
+        }
+
+        if (player.Connection.State != ConnectionState.Connected)
+        {
+            throw new InvalidOperationException($"{player} cannot be linked to an entity: its connection is {player.Connection.State}.");
+        }
+
+        _bound[player] = (dimension, entity);
+    }
+
+    public bool TryGetEntity(NetworkPlayer player, out DimensionId dimension, out EntityId entity)
+    {
+        ArgumentNullException.ThrowIfNull(player);
+        bool found = _bound.TryGetValue(player, out (DimensionId Dimension, EntityId Entity) link);
+        dimension = link.Dimension;
+        entity = link.Entity;
+        return found;
+    }
+
+    public void Dispose()
+    {
+        foreach (IDisposable subscription in _subscriptions)
+        {
+            subscription.Dispose();
+        }
+    }
+
+    private IReadOnlyList<string> ReadDefinitions()
+    {
+        IReadOnlyList<Core.Resources.ResourceData> definitions = _context.Resources.GetData(EntityResourceType);
+        string[] identifiers = new string[definitions.Count];
+        for (int i = 0; i < identifiers.Length; i++)
+        {
+            identifiers[i] = definitions[i].ObjectId;
+        }
+
+        return identifiers;
+    }
+
+    private void OnConnectionChanged(NetworkConnection connection)
+    {
+        if (connection.Player is not { } player)
+        {
+            return;
+        }
+
+        if (connection.State == ConnectionState.Connected)
+        {
+            // The handlers of modules that depend on this extension run after this one: they see the entity taken back.
+            if (_kept.Remove(player.Identity.Id, out (DimensionId Dimension, EntityId Entity) kept))
+            {
+                _bound[player] = kept;
+                _logger.Info($"{player} takes back {kept.Entity} in {kept.Dimension}.");
+            }
+
+            return;
+        }
+
+        if (!_bound.Remove(player, out (DimensionId Dimension, EntityId Entity) link))
+        {
+            return;
+        }
+
+        if (connection.DisconnectReason == DisconnectReason.Replaced)
+        {
+            // The same player is connected again: the new connection takes the entity once it enters the world.
+            _kept[player.Identity.Id] = link;
+            return;
+        }
+
+        var e = new PlayerEntityReleasing(player.Identity, link.Dimension, link.Entity, connection.DisconnectReason ?? DisconnectReason.Closed);
+        bool keep = Releasing?.Invoke(e) ?? false;
+        if (keep)
+        {
+            _kept[player.Identity.Id] = link;
+            _logger.Info($"{player} left; a module keeps {link.Entity} in {link.Dimension} until they come back.");
+            return;
+        }
+
+        if (_worlds.TryGet(link.Dimension, out EntityWorld? world) && world.IsAlive(link.Entity))
+        {
+            world.Destroy(link.Entity);
+        }
+    }
+
+    private void Clear()
+    {
+        _bound.Clear();
+        _kept.Clear();
+    }
+
+    /// <summary>The type of the resources of entity definitions.</summary>
+    private const string EntityResourceType = "entity";
+}

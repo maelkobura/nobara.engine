@@ -32,6 +32,8 @@
     <ProjectReference Include="..\..\nContext\Nobara.Context\Nobara.Context.csproj" />
     <ProjectReference Include="..\..\nEvent\Nobara.Event\Nobara.Event.csproj" />
     <ProjectReference Include="..\..\nGame\Nobara.Game\Nobara.Game.csproj" />
+    <ProjectReference Include="..\..\nEntity\Nobara.Entity\Nobara.Entity.csproj" />
+    <ProjectReference Include="..\Nobara.Network.Entities\Nobara.Network.Entities.csproj" />
     <!-- The resource compiler gives the tests the compiled manifest formats, to load engines whose modules live in memory. -->
     <ProjectReference Include="..\..\..\tools\Nobara.ResourceCompiler\Nobara.ResourceCompiler.csproj" />
     <ProjectReference Include="..\Nobara.Network.Generators\Nobara.Network.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
