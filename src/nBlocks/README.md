@@ -29,6 +29,7 @@ Platform module, on the client and on the server.
 | Module | Versions | Kind |
 | --- | --- | --- |
 | `nobara.items` | `^1.0` | Required |
+| `nobara.network` | `^1.0` | Optional |
 <!-- nobara:generated:end -->
 
 nItems keeps the item that `<CreateItem>` generates for a block, and nBlocks
@@ -178,6 +179,11 @@ Block tags are resolved by the core and turned into sets of type indices.
 `TryGetTag` takes `#example.wood` or `#block:example.wood`;
 `BlockType.HasTag`, `BlockTag.Contains`, and `IBlockRegistry.HasTag`
 allocate nothing.
+
+### Network
+
+When nNetwork is present (an optional dependency), nBlocks registers the
+[session index table](../nNetwork/README.md#session-index-tables) `blocks.states`: every block state, by its state index, written as`nits block and the values of its properties (`Describe`). A server sends it at`neach connection, and a client decodes the state indices of the server with it.
 
 ## Events
 

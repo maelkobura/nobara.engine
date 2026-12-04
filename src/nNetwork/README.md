@@ -306,7 +306,8 @@ the index of the same entry in the client, and `ToServer` the reverse, both
 without allocating. A table of one side only, or an entry of the server that
 the client does not have, refuses the connection. Indices are never saved.
 
-A table has at most 1,048,576 entries, each at most 256 bytes long.
+A table has at most 1,048,576 entries, each at most 256 bytes long. The engine
+registers `blocks.states` (nBlocks), `items.types` (nItems), and`n`audio.sounds` (nAudio) when nNetwork is present.
 
 ### World sessions
 

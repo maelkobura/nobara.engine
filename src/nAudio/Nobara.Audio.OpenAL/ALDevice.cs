@@ -35,7 +35,8 @@ internal sealed unsafe partial class ALDevice : AudioDevice
     private readonly bool _loopback;
     private readonly string _description;
     private Device* _device;
-    private Context* _context;
+    // Qualified: the namespace Nobara.Context, which the modules of the context bring, would hide the type of OpenAL.
+    private Silk.NET.OpenAL.Context* _context;
     private AudioCapabilities _capabilities = new() { Features = AudioFeatures.None, MaxVoices = 1, MaxReverbSlots = 0 };
     private int _errorsLogged;
     private long _nextConnectionCheck;

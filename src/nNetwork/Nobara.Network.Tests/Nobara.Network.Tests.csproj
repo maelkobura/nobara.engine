@@ -34,6 +34,9 @@
     <ProjectReference Include="..\..\nGame\Nobara.Game\Nobara.Game.csproj" />
     <ProjectReference Include="..\..\nEntity\Nobara.Entity\Nobara.Entity.csproj" />
     <ProjectReference Include="..\Nobara.Network.Entities\Nobara.Network.Entities.csproj" />
+    <!-- Modules that register session index tables. -->
+    <ProjectReference Include="..\..\nItems\Nobara.Items\Nobara.Items.csproj" />
+    <ProjectReference Include="..\..\nBlocks\Nobara.Blocks\Nobara.Blocks.csproj" />
     <!-- The resource compiler gives the tests the compiled manifest formats, to load engines whose modules live in memory. -->
     <ProjectReference Include="..\..\..\tools\Nobara.ResourceCompiler\Nobara.ResourceCompiler.csproj" />
     <ProjectReference Include="..\Nobara.Network.Generators\Nobara.Network.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
