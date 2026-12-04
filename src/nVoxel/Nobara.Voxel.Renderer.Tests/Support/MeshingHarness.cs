@@ -183,19 +183,33 @@ internal sealed class MeshingHarness : IDisposable
 
     /// <summary>
     /// Runs frames until a condition holds. Frames take no time on the clock
-    /// of the test, but the remeshes run in jobs: the harness waits a little
-    /// between frames, for 30 seconds at most.
+    /// of the test, but the loading and the remeshes run in jobs: the harness
+    /// waits a little between frames. It fails once nothing moved for 30
+    /// seconds: no chunk loaded and no remesh applied. A slow machine that
+    /// keeps working gets the time it needs, up to 5 minutes; a stalled one
+    /// fails as soon.
     /// </summary>
     public void RunUntil(Func<bool> condition, Func<string>? describe = null)
     {
-        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var total = System.Diagnostics.Stopwatch.StartNew();
+        var stalled = System.Diagnostics.Stopwatch.StartNew();
+        long progress = Progress();
         while (!condition())
         {
-            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30), describe?.Invoke() ?? "The condition did not hold after 30 seconds.");
+            Assert.True(stalled.Elapsed < TimeSpan.FromSeconds(30) && total.Elapsed < TimeSpan.FromMinutes(5), describe?.Invoke() ?? "The condition did not hold: nothing moved for 30 seconds, or 5 minutes passed.");
             Frame();
             Thread.Sleep(1);
+            long now = Progress();
+            if (now != progress)
+            {
+                progress = now;
+                stalled.Restart();
+            }
         }
     }
+
+    /// <summary>Gets a number that grows while the harness works: chunks loaded, remeshes applied.</summary>
+    private long Progress() => Engine is null ? 0 : Probe.Loading.LoadedChunks + Meshing.Statistics.Applied;
 
     /// <summary>Runs frames until the session is active and every loaded chunk is meshed.</summary>
     public void Settle() => RunUntil(
