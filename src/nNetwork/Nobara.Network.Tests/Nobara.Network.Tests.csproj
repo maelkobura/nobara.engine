@@ -32,6 +32,8 @@
     <ProjectReference Include="..\..\nContext\Nobara.Context\Nobara.Context.csproj" />
     <ProjectReference Include="..\..\nEvent\Nobara.Event\Nobara.Event.csproj" />
     <ProjectReference Include="..\..\nGame\Nobara.Game\Nobara.Game.csproj" />
+    <ProjectReference Include="..\..\nEntity\Nobara.Entity\Nobara.Entity.csproj" />
+    <ProjectReference Include="..\Nobara.Network.Entities\Nobara.Network.Entities.csproj" />
     <!-- Modules that register session index tables. -->
     <ProjectReference Include="..\..\nItems\Nobara.Items\Nobara.Items.csproj" />
     <ProjectReference Include="..\..\nBlocks\Nobara.Blocks\Nobara.Blocks.csproj" />

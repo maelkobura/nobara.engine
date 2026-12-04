@@ -26,6 +26,12 @@ modules mark, in full or as a difference from a baseline.
 Platform module, on the client and on the server.
 <!-- nobara:generated:end -->
 
+nNetwork.Entities:
+
+<!-- nobara:generated:begin level nobara.network.entities -->
+Platform module, on the client and on the server.
+<!-- nobara:generated:end -->
+
 ## Dependencies
 
 <!-- nobara:generated:begin dependencies -->
@@ -36,6 +42,18 @@ Platform module, on the client and on the server.
 | `nobara.game` | `^1.0` | Optional |
 
 Third-party libraries: `LiteNetLib` 2.1.5.
+<!-- nobara:generated:end -->
+
+nNetwork.Entities:
+
+<!-- nobara:generated:begin dependencies nobara.network.entities -->
+| Module | Versions | Kind |
+| --- | --- | --- |
+| `nobara.context` | `^1.0` | Required |
+| `nobara.entity` | `^1.0` | Required |
+| `nobara.game` | `^1.0` | Required |
+| `nobara.network` | `^1.0` | Required |
+| `nobara.event` | `^1.0` | Optional |
 <!-- nobara:generated:end -->
 
 nNetwork uses LiteNetLib (MIT), a reliable UDP library, for its UDP
@@ -79,6 +97,7 @@ The types used with them:
 | `IWorldEntryProvider` | Where a player enters the world. |
 | `ConnectionRefusal`, `RefusalReason` | Why the handshake refused a connection. |
 | `SessionTableRegistration`, `SessionTable` | A registered session index table, and the table agreed on a connection. |
+| `IPlayerEntities` (nNetwork.Entities) | Links the players of a server to their entities; see [Players and their entities](#players-and-their-entities). |
 | `MessageType<T>`, `MessageDirection`, `MessageRate` | A declared message type, which side sends it, and the rate a server accepts. |
 | `MessageHandler<T>`, `ConnectionHandler`, `NetworkSubscription` | The handlers of messages and of connections, and the handle that removes them. |
 | `[NetSerializable]` | Marks a partial struct that the generator serializes. The guide [Make a type serializable](../../docs/guides/make-a-type-serializable.md) shows it. |
@@ -305,6 +324,27 @@ On a server, players enter the world only while the world session is
 active: a client whose handshake is done waits for it, within the timeout of
 the step. When the session ends, every connection closes with `Closed`.
 
+### Players and their entities
+
+The extension nNetwork.Entities (`nobara.network.entities`) links the players
+of a server to entities of nEntity. A game that gives each player an entity
+links it with `IPlayerEntities.Bind`; a game without player entities, such
+as a city builder, leaves the extension out or does not link anything.
+
+When a linked player leaves, the extension emits `PlayerEntityReleasing`
+(identity, dimension, entity, reason) on the event bus. A handler that sets
+`KeepEntity` keeps the entity in the world, linked to no connection, such as a
+sleeping player who stays vulnerable; otherwise the entity is removed from
+its world. Without the event bus, the entity is removed. When the player
+connects again, they take the kept entity back: `TryGetEntity` gives it from
+their entry into the world, before the handlers of connections of the
+modules that depend on the extension run. A connection replaced by a new one
+of the same player hands its entity over without the event. Kept entities
+are forgotten when the world session of the server ends.
+
+The extension also registers the session index table of the entity
+definitions, `networkEntities.definitions`, on both sides.
+
 ### Players and disconnection
 
 `Players.Players` lists the players in the world: on a server, one per
@@ -314,7 +354,8 @@ gives the player of a connection once it is `Connected`.
 A connection closes when one side disconnects, or when nothing arrives for
 `network.timeout`: the transport keeps an idle but live connection open with
 its own packets, so only a lost peer times out. A player who leaves does not
-take an entity away by themselves: nNetwork knows players, not entities.
+take an entity away by themselves: nNetwork knows players, not entities; the
+extension above links them.
 
 ### Typed messages
 
@@ -472,6 +513,12 @@ contract assembly `Nobara.Network.Contracts`, in the namespace
 assembly without depending on nNetwork. See [contract
 assemblies](../../tools/Nobara.Sdk/README.md#contract-assemblies).
 
+The extension nNetwork.Entities emits, on a server, in the same way:
+
+| Event | When |
+| --- | --- |
+| `PlayerEntityReleasing` | A player linked to an entity left; a handler sets `KeepEntity` to keep the entity in the world. Declared in `Nobara.Network.Entities.Contracts`, namespace `Nobara.Network.Entities`. |
+
 The handlers of `INetwork.SubscribeConnections` hear the opening and the
 closing of connections, on both sides.
 
@@ -489,6 +536,12 @@ closing of connections, on both sides.
 | `network.port` | user | int | `24600` | 1 to 65535 | server |
 | `network.rejectionLimit` | distribution | int | `20` | 0 to 100000 | server |
 | `network.timeout` | distribution | int | `10000` | 1000 to 120000 | both |
+<!-- nobara:generated:end -->
+
+nNetwork.Entities:
+
+<!-- nobara:generated:begin configuration nobara.network.entities -->
+None.
 <!-- nobara:generated:end -->
 
 | Key | Effect |
