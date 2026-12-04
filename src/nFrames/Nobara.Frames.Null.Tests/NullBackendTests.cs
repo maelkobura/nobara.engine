@@ -215,8 +215,10 @@ public sealed class NullBackendTests : IDisposable
             _harness.Frame(engine);
         }
 
-        // Ten frames at 50 per second take at least 200 ms; the timer of the operating system may make them longer.
-        Assert.True(watch.Elapsed >= TimeSpan.FromMilliseconds(190), $"Ten frames took {watch.Elapsed.TotalMilliseconds} ms.");
+        // Ten frames at 50 per second follow a schedule of 200 ms. The frame before the watch may have
+        // ended late, by up to the 50 ms that the backend catches up on: ten frames take at least 150 ms,
+        // far more than without a limit.
+        Assert.True(watch.Elapsed >= TimeSpan.FromMilliseconds(145), $"Ten frames took {watch.Elapsed.TotalMilliseconds} ms.");
 
         _harness.Probe.Context.Settings.Set(NullSettings.FrameRate, 0);
         _harness.Frame(engine); // the change reaches the backend at the end of the frame
