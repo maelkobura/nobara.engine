@@ -151,6 +151,11 @@ public sealed class Engine : IDisposable
     private IntegratedServerHost? _integrated;
     private bool _disposed;
 
+    // The process bridge, shared by the contexts; created on first use, disposed after every context stops.
+    private readonly Lock _bridgeGate = new();
+    private object? _bridge;
+    private bool _bridgeClosed;
+
     // Hot reload: the inputs of the catalog, the bundles that replaced those
     // of the assemblies, the bundles waiting for the next synchronization
     // point, and the catalogs built since start-up.
@@ -473,6 +478,7 @@ public sealed class Engine : IDisposable
             context.Stop();
         }
 
+        CloseProcessBridge();
         Jobs?.Dispose();
         Resources?.Release();
         foreach (ResourceGeneration generation in _generations)
@@ -503,6 +509,54 @@ public sealed class Engine : IDisposable
     }
 
     internal Logger CreateLogger(string context, string source, PhaseTracker? phase) => new(_logs, context, source, phase);
+
+    /// <summary>Gets the process bridge, created on the first call; see <see cref="ModuleContext.GetProcessBridge{TBridge}"/>.</summary>
+    internal TBridge GetProcessBridge<TBridge>()
+        where TBridge : class, new()
+    {
+        lock (_bridgeGate)
+        {
+            ObjectDisposedException.ThrowIf(_bridgeClosed, this);
+            if (_bridge is null)
+            {
+                var created = new TBridge();
+                _bridge = created;
+                return created;
+            }
+
+            if (_bridge.GetType() != typeof(TBridge))
+            {
+                throw new InvalidOperationException(
+                    $"The process bridge is a '{_bridge.GetType().FullName}'; it cannot be used as a '{typeof(TBridge).FullName}'.");
+            }
+
+            return (TBridge)_bridge;
+        }
+    }
+
+    // Once every context has stopped: no module uses the bridge any more.
+    private void CloseProcessBridge()
+    {
+        object? bridge;
+        lock (_bridgeGate)
+        {
+            bridge = _bridge;
+            _bridge = null;
+            _bridgeClosed = true;
+        }
+
+        if (bridge is IDisposable disposable)
+        {
+            try
+            {
+                disposable.Dispose();
+            }
+            catch (Exception exception)
+            {
+                Logger.Error($"The process bridge '{bridge.GetType().FullName}' threw while it was disposed.", exception);
+            }
+        }
+    }
 
     /// <summary>
     /// Builds a catalog from the bundles that wait, if any, and returns the
