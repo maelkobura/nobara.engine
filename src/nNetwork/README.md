@@ -32,6 +32,12 @@ nNetwork.Entities:
 Platform module, on the client and on the server.
 <!-- nobara:generated:end -->
 
+nNetwork.MemoryTransport:
+
+<!-- nobara:generated:begin level nobara.network.memorytransport -->
+Platform module, on the client and on the server.
+<!-- nobara:generated:end -->
+
 ## Dependencies
 
 <!-- nobara:generated:begin dependencies -->
@@ -54,6 +60,14 @@ nNetwork.Entities:
 | `nobara.game` | `^1.0` | Required |
 | `nobara.network` | `^1.0` | Required |
 | `nobara.event` | `^1.0` | Optional |
+<!-- nobara:generated:end -->
+
+nNetwork.MemoryTransport:
+
+<!-- nobara:generated:begin dependencies nobara.network.memorytransport -->
+| Module | Versions | Kind |
+| --- | --- | --- |
+| `nobara.network` | `^1.0` | Required |
 <!-- nobara:generated:end -->
 
 nNetwork uses LiteNetLib (MIT), a reliable UDP library, for its UDP
@@ -98,6 +112,7 @@ The types used with them:
 | `ConnectionRefusal`, `RefusalReason` | Why the handshake refused a connection. |
 | `SessionTableRegistration`, `SessionTable` | A registered session index table, and the table agreed on a connection. |
 | `IPlayerEntities` (nNetwork.Entities) | Links the players of a server to their entities; see [Players and their entities](#players-and-their-entities). |
+| `MemoryTransportModule`, `MemoryTransportSettings` (nNetwork.MemoryTransport) | The name of the memory transport, its conventional address, and its configuration keys; see [Transport in memory](#transport-in-memory). |
 | `MessageType<T>`, `MessageDirection`, `MessageRate` | A declared message type, which side sends it, and the rate a server accepts. |
 | `MessageHandler<T>`, `ConnectionHandler`, `NetworkSubscription` | The handlers of messages and of connections, and the handle that removes them. |
 | `[NetSerializable]` | Marks a partial struct that the generator serializes. The guide [Make a type serializable](../../docs/guides/make-a-type-serializable.md) shows it. |
@@ -148,6 +163,56 @@ path, starting from a small packet.
 A server may listen with several transports at once: a listen server uses
 memory for the player who hosts the game and UDP for the others. A client
 has one connection.
+
+### Transport in memory
+
+The extension nNetwork.MemoryTransport (`nobara.network.memorytransport`)
+carries packets between the two contexts of one process: a client and the
+integrated server it hosts. A solo game thus takes exactly the path of a
+multiplayer game, handshake and messages included, and a replication bug
+shows in solo already. A distribution that offers a solo game ships the
+extension; a dedicated server can do without it. Being of both sides, the
+extension is in every process of the distribution, as nNetwork is.
+
+The transport is named `memory`. The server context listens on a name, and
+the client context of the same process connects to that name; `local`
+(`MemoryTransportModule.DefaultAddress`) is the convention. Creating the
+integrated server and connecting its client is the job of the module that
+drives contexts, not of the extension.
+
+```csharp
+// In the integrated server:
+network.Listen(MemoryTransportModule.TransportName, MemoryTransportModule.DefaultAddress);
+
+// In the client of the same process:
+network.Connect(MemoryTransportModule.DefaultAddress, MemoryTransportModule.TransportName);
+```
+
+- The two contexts meet on the process bridge of the core, which the
+  extension holds through its reservation of `core.bridge` (see [the core
+  module sheet](../Core/README.md#process-bridge)). There is one listener per
+  process: a second one throws `InvalidOperationException`. Connecting to a
+  name where nothing listens fails with `ConnectionFailed`, and the listener
+  rejects a client beyond `network.maxConnections` with `Rejected`.
+- Each connection has one queue each way, guarded by a short lock. A packet
+  is copied into a buffer of the shared array pool, which the receiving
+  context returns once its handlers have seen the packet. Sending and
+  receiving allocate nothing once the queues have grown to the traffic.
+- Packets arrive whole and in order, and none is lost: every channel gets
+  its guarantee, unreliable ones included. Reliable packets are never split.
+  An unreliable packet is at most 1 200 bytes, as over UDP.
+- The transport is secure (`NetworkTransport.IsSecure`): the handshake skips
+  the key exchange, the identity of the server, and the encryption, and runs
+  every other step. `network.encryption` does not apply to it.
+- Closing a connection reaches the other side after the packets sent
+  before, as `ClosedByPeer`. When the server context is destroyed, nNetwork
+  stops its transports, and the client sees `ClosedByPeer`; the bridge then
+  keeps no reference to the connection or its queues.
+- In development mode, `memorytransport.latency` holds each packet back and
+  `memorytransport.loss` drops a share of the packets of unreliable channels,
+  each way, to exercise prediction and interpolation in solo and in tests.
+  A change applies to the packets sent from then on. Outside development
+  mode, both keys are ignored, with a warning.
 
 ### Channels
 
@@ -544,6 +609,15 @@ nNetwork.Entities:
 None.
 <!-- nobara:generated:end -->
 
+nNetwork.MemoryTransport:
+
+<!-- nobara:generated:begin configuration nobara.network.memorytransport -->
+| Key | Scope | Type | Default | Values | Side |
+| --- | --- | --- | --- | --- | --- |
+| `memorytransport.latency` | user | int | `0` | 0 to 5000 | both |
+| `memorytransport.loss` | user | int | `0` | 0 to 100 | both |
+<!-- nobara:generated:end -->
+
 | Key | Effect |
 | --- | --- |
 | `network.address` | The address the UDP transport of a server listens on with `Listen()`: empty for every interface, or one IPv4 address. |
@@ -555,6 +629,8 @@ None.
 | `network.handshakeTimeout` | The time, in milliseconds, that each step of the handshake may take. Read at initialization. |
 | `network.identityKey` | The file of the identity key of a server, relative to the configuration folder; empty for `network-identity.pem` there. Read when a transport that encrypts starts listening. |
 | `network.playerName` | The name a client declares without an authentication module. Read at initialization. |
+| `memorytransport.latency` | The time, in milliseconds, that the memory transport holds each packet back, each way. Development mode only. |
+| `memorytransport.loss` | The percentage of the packets of unreliable channels that the memory transport drops, each way. Development mode only. |
 
 ## Resources
 
@@ -567,8 +643,10 @@ None.
   wait in its queue until the loop thread polls them, so no code of nNetwork
   or of a handler runs elsewhere. A `NetworkBufferPool` may be used from any
   thread; a `BitWriter`, a `BitReader`, and a `NetworkBuffer` belong to one
-  thread at a time. Each context has its own network and its own pool;
-  nothing is shared between contexts.
+  thread at a time. Each context has its own network and its own pool. The
+  only thing shared between contexts is the process bridge of the memory
+  transport, with its queues; each transport instance is called on the loop
+  thread of its own context.
 - No allocation: sending and receiving messages, grouping them, and
   dispatching them to handlers allocate nothing once the buffers of the
   connections have grown to the traffic. So do writing and reading, full or
@@ -596,8 +674,16 @@ None.
 
 - The identifiers of message types remain hashes of their names; the session
   index tables do not replace them.
-- No transport in memory yet: a server in the same process as its client
-  still connects through UDP.
+- One integrated server per process: the memory transport has one listener
+  per process.
+- The round trip that the memory transport reports is twice its own
+  simulated latency, whatever the other side simulates.
+- The memory transport never splits a reliable packet nor delays it beyond
+  the simulated latency: it does not reproduce the congestion of a real
+  network.
+- The queues of the memory transport have no bound: a context that stops
+  polling, such as one held at a breakpoint, lets the other side queue
+  packets in memory until it polls again.
 - The content of a module is compared over the resources loaded in each
   context: an override applied by a module of one side only to a resource of
   a common module makes the fingerprints differ, and refuses the client.
