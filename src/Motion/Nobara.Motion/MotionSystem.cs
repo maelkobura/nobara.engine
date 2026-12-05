@@ -55,6 +55,7 @@ internal sealed partial class MotionSystem : IMotionSystem, ITickSystem, IDispos
     private readonly List<Chunk> _chunks = [];
     private readonly Dictionary<Vector3, PhysicsShape> _boxes = [];
     private readonly List<CompoundChild> _children = [];
+    private readonly List<(Vector3 Minimum, Vector3 Maximum)> _boxesOfCompound = [];
     private List<PhysicsShape> _retired = [];
     private List<PhysicsShape> _retiring = [];
     private IPhysicsSystem? _physics;
@@ -575,13 +576,66 @@ internal sealed partial class MotionSystem : IMotionSystem, ITickSystem, IDispos
                         continue;
                     }
 
-                    _children.Add(new CompoundChild(Box(size), corner + ((box.Minimum + box.Maximum) / 2) - center, Quaternion.Identity));
+                    _boxesOfCompound.Add((corner + box.Minimum, corner + box.Maximum));
                 }
             }
         }
 
         _chunks.Clear();
+        MergeBoxes(_boxesOfCompound);
+        foreach ((Vector3 minimum, Vector3 maximum) in _boxesOfCompound)
+        {
+            _children.Add(new CompoundChild(Box(maximum - minimum), ((minimum + maximum) / 2) - center, Quaternion.Identity));
+        }
+
+        _boxesOfCompound.Clear();
         return _children.Count == 0 ? null : _physics!.CreateCompound(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_children));
+    }
+
+    /// <summary>
+    /// Merges the boxes of a small grid whose union is a box: the same bounds on
+    /// two axes, touching on the third. A grid of two blocks becomes one box.
+    /// The faces between the blocks of a grid would otherwise give contacts on
+    /// the joints of its face, which compete with its corners when the contacts
+    /// are reduced, and a grid that rests flat could rock from one set of
+    /// contacts to another without ever sleeping.
+    /// </summary>
+    /// <param name="boxes">The boxes, from their lowest to their highest corner; merged in place.</param>
+    [HotPath]
+    internal static void MergeBoxes(List<(Vector3 Minimum, Vector3 Maximum)> boxes)
+    {
+        bool merged = true;
+        while (merged)
+        {
+            merged = false;
+            for (int i = 0; i < boxes.Count && !merged; i++)
+            {
+                for (int j = i + 1; j < boxes.Count; j++)
+                {
+                    if (TryMerge(boxes[i], boxes[j], out (Vector3, Vector3) union))
+                    {
+                        boxes[i] = union;
+                        boxes.RemoveAt(j);
+                        merged = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>Merges two boxes when their union is a box.</summary>
+    [HotPath]
+    private static bool TryMerge((Vector3 Minimum, Vector3 Maximum) a, (Vector3 Minimum, Vector3 Maximum) b, out (Vector3 Minimum, Vector3 Maximum) union)
+    {
+        union = (Vector3.Min(a.Minimum, b.Minimum), Vector3.Max(a.Maximum, b.Maximum));
+        bool sameX = a.Minimum.X == b.Minimum.X && a.Maximum.X == b.Maximum.X;
+        bool sameY = a.Minimum.Y == b.Minimum.Y && a.Maximum.Y == b.Maximum.Y;
+        bool sameZ = a.Minimum.Z == b.Minimum.Z && a.Maximum.Z == b.Maximum.Z;
+        bool touchX = a.Maximum.X == b.Minimum.X || b.Maximum.X == a.Minimum.X;
+        bool touchY = a.Maximum.Y == b.Minimum.Y || b.Maximum.Y == a.Minimum.Y;
+        bool touchZ = a.Maximum.Z == b.Minimum.Z || b.Maximum.Z == a.Minimum.Z;
+        return (sameY && sameZ && touchX) || (sameX && sameZ && touchY) || (sameX && sameY && touchZ);
     }
 
     /// <summary>Gets the box of a size, created once and kept for the compounds of the small grids.</summary>

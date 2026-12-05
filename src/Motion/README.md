@@ -99,6 +99,10 @@ GridMotionState state = motion.GetState(airship);            // mass, center of 
 - A grid of `SmallGridBlocks` blocks or fewer is a
   [small grid](../../docs/explanation/glossary.md#small-grid): its shape is a
   compound of the collision boxes of its blocks, built again at each change.
+  Boxes whose union is a box are merged first: a grid of two blocks is one
+  box. The faces between its blocks would otherwise add contacts on the
+  joints of its face, which compete with its corners when the contacts are
+  reduced, and the grid could rock on the ground without ever sleeping.
   It stops being one past twice that number, and becomes one again at that
   number or fewer, so that a grid on the threshold does not switch at each
   block. A larger grid has the
