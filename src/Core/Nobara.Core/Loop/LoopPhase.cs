@@ -113,6 +113,12 @@ public static class LoopReservations
     /// <summary>The exclusive resource that grants the lever on contexts: <c>core.contexts</c>.</summary>
     public const string Contexts = "core.contexts";
 
+    /// <summary>
+    /// The exclusive resource that grants the process bridge, the object that
+    /// the contexts of a process share: <c>core.bridge</c>.
+    /// </summary>
+    public const string Bridge = "core.bridge";
+
     /// <summary>Gets the exclusive resource that reserves a phase: <c>loop.</c> and the name of the phase in lower case.</summary>
     /// <param name="phase">The name of a phase, such as <c>Simulation</c>.</param>
     /// <returns>The name of the resource, such as <c>loop.simulation</c>.</returns>

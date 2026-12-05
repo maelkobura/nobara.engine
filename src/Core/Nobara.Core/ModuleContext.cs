@@ -272,6 +272,52 @@ public sealed class ModuleContext
         return _runtime.ContextControl ??= new ContextControl(_context.Engine, _context, _runtime);
     }
 
+    /// <summary>
+    /// Gets the process bridge: one object per process, created on the first
+    /// call with <c>new TBridge()</c>, then shared by the instances of this
+    /// module in every context of the process, the main context and the
+    /// server context of an integrated server alike.
+    /// </summary>
+    /// <typeparam name="TBridge">The type of the bridge; every call of the process names the same type.</typeparam>
+    /// <returns>The bridge of the process.</returns>
+    /// <remarks>
+    /// <para>
+    /// Contexts are isolated: apart from this bridge, two contexts of a
+    /// process never reach each other, and a service is resolved in its own
+    /// context only. The bridge is meant for an in-memory transport between a
+    /// client and the integrated server it hosts.
+    /// </para>
+    /// <para>
+    /// The loop threads of both contexts use the bridge at the same time, so
+    /// it must be thread-safe. The bridge outlives the server contexts: when
+    /// it implements <see cref="IDisposable"/>, <see cref="Engine.Dispose"/>
+    /// disposes it once every context has stopped. As an exclusive resource,
+    /// it goes to one module per distribution. It can be called from
+    /// registration on, from any thread.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// The module does not reserve <see cref="LoopReservations.Bridge"/>, is
+    /// disabled, or an earlier call created the bridge with another type.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    public TBridge GetProcessBridge<TBridge>()
+        where TBridge : class, new()
+    {
+        if (_runtime.Disabled)
+        {
+            throw new InvalidOperationException($"Module '{Module.Id}' is disabled; it cannot use the process bridge.");
+        }
+
+        if (!Module.Reservations.Contains(LoopReservations.Bridge, StringComparer.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"Module '{Module.Id}' cannot use the process bridge: only the module that reserves '{LoopReservations.Bridge}' can.");
+        }
+
+        return _context.Engine.GetProcessBridge<TBridge>();
+    }
+
     /// <summary>Publishes a service of the module in this context.</summary>
     /// <typeparam name="TService">The type under which other modules resolve the service, usually an interface.</typeparam>
     /// <param name="service">The instance.</param>

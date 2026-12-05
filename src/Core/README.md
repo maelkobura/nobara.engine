@@ -172,6 +172,7 @@ The levers of the core go to the modules that hold the matching reservation:
 | `context.Loop.GetTickControl()` | a fixed phase, such as `loop.simulation` | `Paused` suspends the fixed phases; `TimeScale` changes how fast time accumulates, so the number of ticks per second, and not the duration of a tick; `TickRate` changes the duration of a tick. The time scale goes up to 100 and the tick rate up to 1000 ticks per second. Changes take effect at the next frame. |
 | `context.GetContextControl()` | `core.contexts` | Creates and destroys the server context of an integrated server, from the main client context; see [Integrated server](#integrated-server). |
 | `context.InterceptStopRequests(handler)` | `core.contexts` | Hands the stop requests of the context to the module instead of stopping it: Ctrl+C, the cancellation of `Run`, `EngineContext.RequestStop`, and `ModuleContext.ForwardStopRequest`. The handler runs on the loop thread at the start of the next frame; requests made before it runs are merged. The module stops the context with `ModuleContext.RequestStop`, which is never intercepted. Called during registration. |
+| `context.GetProcessBridge<TBridge>()` | `core.bridge` | Gives the one object of type `TBridge` that the instances of the module share across every context of the process, created on the first call; see [Process bridge](#process-bridge). |
 
 A module that relays a stop request from outside the game, such as the
 player closing the window, calls `context.ForwardStopRequest()`: the request
@@ -226,6 +227,22 @@ The rules:
   the client stop.
 - Logs, crash reports, and profiler markers name the context, `client` or
   `server`.
+
+### Process bridge
+
+Contexts are isolated: a service resolves in its own context only. The one
+way for two contexts of a process to reach each other is the process bridge,
+meant for an in-memory transport between a client and the integrated server
+it hosts. The module that reserves `core.bridge` calls
+`context.GetProcessBridge<TBridge>()` from registration on, in any context:
+the first call creates the bridge with `new TBridge()`, and every later call,
+in the main context or in any server context, gets that same object, which
+outlives the integrated servers destroyed and created again. Asking for
+another type throws `InvalidOperationException`. The loop threads of both
+contexts use the bridge at the same time, so it must be thread-safe. When it
+implements `IDisposable`, `Engine.Dispose` disposes it once every context has
+stopped. Like every exclusive resource, `core.bridge` goes to one module per
+distribution.
 
 ### Synchronization point
 
@@ -761,7 +778,8 @@ It provides no resource type.
   modules` that shares the core and every assembly of the default context.
 - No mutable static state: two contexts of one process each have their own
   instance of every module. The engine analyzers check the core and the
-  modules.
+  modules. What the contexts of a process share goes through the
+  [process bridge](#process-bridge).
 - A message logged with an interpolated string at a disabled level is neither
   formatted nor allocated.
 - Jobs run on the worker threads, and on a loop thread that waits for them.

@@ -1234,6 +1234,14 @@ key of the data kept for the player, and a name to show. An authentication
 module gives it during the [handshake](#handshake). See [the nNetwork module
 sheet](../../src/nNetwork/README.md#authentication).
 
+### Process bridge
+
+The one object that the contexts of a process share, such as a client and
+the integrated server it hosts, for an in-memory transport between them. The
+core creates it on first use and gives it to the module that reserves
+`core.bridge` alone. See [the core module
+sheet](../../src/Core/README.md#process-bridge).
+
 ### Profiler
 
 The part of the core that measures, for each context, module, phase, and
