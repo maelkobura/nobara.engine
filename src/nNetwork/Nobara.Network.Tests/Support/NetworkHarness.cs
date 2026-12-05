@@ -6,6 +6,7 @@ using Google.Protobuf;
 using Nobara.Context;
 using Nobara.Core;
 using Nobara.Core.Loading;
+using Nobara.Core.Loop;
 using Nobara.Core.Logging;
 using Nobara.Blocks;
 using Nobara.Entity;
@@ -13,6 +14,7 @@ using Nobara.Event;
 using Nobara.Game;
 using Nobara.Items;
 using Nobara.Network.Entities;
+using Nobara.Network.MemoryTransport;
 using F = Nobara.Formats;
 
 namespace Nobara.Network.Tests.Support;
@@ -33,6 +35,7 @@ internal sealed class NetworkHarness : IDisposable
     public const string IdleState = "state:example.idle";
 
     private readonly List<F.SettingValue> _settings = [];
+    private ContextHost? _contextHost;
 
     public NetworkHarness(Side side)
     {
@@ -69,6 +72,20 @@ internal sealed class NetworkHarness : IDisposable
     /// <summary>Gets or sets whether the engine runs the event module.</summary>
     public bool WithEvents { get; set; }
 
+    /// <summary>Gets or sets whether the engine runs the extension that carries packets in memory between the contexts of the process.</summary>
+    public bool WithMemoryTransport { get; set; }
+
+    /// <summary>
+    /// Gets or sets whether the engine runs on the system clock, as it must
+    /// when a client hosts an integrated server: the server context is paced
+    /// by its own ticks. <see cref="Frame"/> then runs a frame without moving
+    /// any clock.
+    /// </summary>
+    public bool RealTime { get; set; }
+
+    /// <summary>Gets or sets whether the engine runs in development mode.</summary>
+    public bool DevelopmentMode { get; set; }
+
     /// <summary>Gets or sets whether a server opens its world session as it starts.</summary>
     public bool OpenWorld { get; set; } = true;
 
@@ -83,6 +100,12 @@ internal sealed class NetworkHarness : IDisposable
 
     /// <summary>Gets the game module of the main context, once started.</summary>
     public Probe Probe { get; private set; } = null!;
+
+    /// <summary>Gets the game module of the integrated server, once it initialized; it runs on the loop thread of the server.</summary>
+    public Probe? ServerProbe { get; private set; }
+
+    /// <summary>Gets the lever on contexts of the main context, held by the context module.</summary>
+    public ContextControl ContextControl => _contextHost?.Control ?? throw new InvalidOperationException("The context module of the main context has not registered yet.");
 
     /// <summary>Gets the network of the main context, once started.</summary>
     public INetwork Network => Probe.Network;
@@ -133,7 +156,8 @@ internal sealed class NetworkHarness : IDisposable
             DistributionManifest = distribution.ToByteArray(),
             ModuleSource = new Source(this),
             Paths = EnginePaths.At(Root),
-            TimeProvider = Clock,
+            TimeProvider = RealTime ? null : Clock,
+            DevelopmentMode = DevelopmentMode,
             FramePacing = FramePacing.Free,
             LogToConsole = false,
             LogToFile = false,
@@ -156,7 +180,11 @@ internal sealed class NetworkHarness : IDisposable
     /// <summary>Runs one frame that lasts one tick.</summary>
     public void Frame()
     {
-        Clock.Advance(TimeSpan.FromSeconds(1.0 / 30));
+        if (!RealTime)
+        {
+            Clock.Advance(TimeSpan.FromSeconds(1.0 / 30));
+        }
+
         Engine.MainContext.RunFrame();
     }
 
@@ -181,6 +209,7 @@ internal sealed class NetworkHarness : IDisposable
             .Concat(WithEntities || WithRegistries ? new[] { "nobara.game" } : [])
             .Concat(WithEntities ? new[] { "nobara.entity" } : [])
             .Concat(["nobara.context", NetworkModule.ModuleId])
+            .Concat(WithMemoryTransport ? new[] { MemoryTransportModule.ModuleId } : [])
             .Concat(WithEntities ? new[] { NetworkEntitiesModule.ModuleId } : [])
             .Concat(WithRegistries ? new[] { "nobara.items", "nobara.blocks" } : [])
             .Concat([GameId])
@@ -211,6 +240,7 @@ internal sealed class NetworkHarness : IDisposable
 
         manifest.Dependencies.Add(new F.Dependency { Id = "nobara.entity", Range = "^1.0", Optional = true });
         manifest.Dependencies.Add(new F.Dependency { Id = NetworkEntitiesModule.ModuleId, Range = "^1.0", Optional = true });
+        manifest.Dependencies.Add(new F.Dependency { Id = MemoryTransportModule.ModuleId, Range = "^1.0", Optional = true });
         manifest.States.Add(new F.StateDeclaration { Id = PlayState });
         manifest.States.Add(new F.StateDeclaration { Id = IdleState });
         return manifest.ToByteArray();
@@ -229,6 +259,7 @@ internal sealed class NetworkHarness : IDisposable
 
             "nobara.entity" => Embedded(typeof(EntityModule)),
             NetworkEntitiesModule.ModuleId => Embedded(typeof(NetworkEntitiesModule)),
+            MemoryTransportModule.ModuleId => Embedded(typeof(MemoryTransportModule)),
             GameId => harness.GameManifest(),
             _ => harness.ExtraManifest(module.Id),
         });
@@ -236,7 +267,7 @@ internal sealed class NetworkHarness : IDisposable
         public LoadedModule Load(ModuleImage image) => image.Id switch
         {
             NetworkModule.ModuleId => new LoadedModule(typeof(NetworkModule).Assembly, () => new NetworkModule()),
-            "nobara.context" => new LoadedModule(typeof(ContextModule).Assembly, () => new ContextModule()),
+            "nobara.context" => new LoadedModule(typeof(ContextModule).Assembly, () => new ContextHost(harness)),
             "nobara.event" => new LoadedModule(typeof(EventModule).Assembly, () => new EventModule()),
             "nobara.game" => new LoadedModule(typeof(GameModule).Assembly, () => new GameModule()),
             "nobara.items" => new LoadedModule(typeof(ItemsModule).Assembly, () => new ItemsModule()),
@@ -244,21 +275,65 @@ internal sealed class NetworkHarness : IDisposable
 
             "nobara.entity" => new LoadedModule(typeof(EntityModule).Assembly, () => new EntityModule()),
             NetworkEntitiesModule.ModuleId => new LoadedModule(typeof(NetworkEntitiesModule).Assembly, () => new NetworkEntitiesModule()),
+            MemoryTransportModule.ModuleId => new LoadedModule(typeof(MemoryTransportModule).Assembly, () => new MemoryTransportModule()),
             not GameId => new LoadedModule(typeof(Probe).Assembly, () => new EmptyModule()),
 
             // The code of the tests is the code of the game module: an exception it throws is charged to it.
-            _ => new LoadedModule(typeof(Probe).Assembly, () =>
-            {
-                var probe = new Probe(harness.Setup, harness.OpenWorld);
-                harness.Probe = probe;
-                return probe;
-            }),
+            _ => new LoadedModule(typeof(Probe).Assembly, () => new Probe(harness.Setup, harness.OpenWorld, harness.Initialized)),
         };
+    }
+
+    /// <summary>
+    /// The context module, wrapped so that the test reaches the lever on
+    /// contexts that the context module holds through its reservation of
+    /// <c>core.contexts</c>: in the engines of these tests, nothing else
+    /// creates the integrated server.
+    /// </summary>
+    private sealed class ContextHost(NetworkHarness harness) : IModule
+    {
+        private readonly IModule _inner = new ContextModule();
+        private ModuleContext? _context;
+
+        public ContextControl Control => _context!.GetContextControl();
+
+        public void Register(ModuleContext context)
+        {
+            _context = context;
+            if (context.Side == harness.Side)
+            {
+                harness._contextHost = this;
+            }
+
+            _inner.Register(context);
+        }
+
+        public void Initialize(ModuleContext context) => _inner.Initialize(context);
+
+        public void Start(ModuleContext context) => _inner.Start(context);
+
+        public void Stop(ModuleContext context) => _inner.Stop(context);
+
+        public void Release(ModuleContext context) => _inner.Release(context);
+
+        public void OnDependencyDisabled(ModuleContext context, ModuleInfo dependency) => _inner.OnDependencyDisabled(context, dependency);
+    }
+
+    /// <summary>Keeps the game module of each context: the main one, and the integrated server.</summary>
+    private void Initialized(Probe probe)
+    {
+        if (probe.Context.Side == Side)
+        {
+            Probe = probe;
+        }
+        else
+        {
+            ServerProbe = probe;
+        }
     }
 }
 
 /// <summary>The game module of a harness: it declares the protocol of the tests, and runs the code a test gives it.</summary>
-internal sealed class Probe(Action<Probe>? setup, bool openWorld) : IModule
+internal sealed class Probe(Action<Probe>? setup, bool openWorld, Action<Probe>? initialized = null) : IModule
 {
     public ModuleContext Context { get; private set; } = null!;
 
@@ -277,6 +352,7 @@ internal sealed class Probe(Action<Probe>? setup, bool openWorld) : IModule
         states.Register(context, NetworkHarness.PlayState, () => new OpenState(Sessions, openWorld));
         states.Register(context, NetworkHarness.IdleState, () => new IdleState());
         Protocol = Protocol.Declare(Network);
+        initialized?.Invoke(this);
         setup?.Invoke(this);
     }
 }

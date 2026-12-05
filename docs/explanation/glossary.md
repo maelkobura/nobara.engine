@@ -953,6 +953,14 @@ A part of a [mesh](#mesh) drawn with one material, named after the material
 of the glTF file. The `Mesh` resource gives a material to each slot. See [the
 `Mesh` reference](../reference/formats/mesh.md#material-slots).
 
+### Memory transport
+
+The [transport](#transport) named `memory`, from the extension
+nNetwork.MemoryTransport, that carries packets between a client and the
+integrated server it hosts in one process, through queues in memory and the
+[process bridge](#process-bridge), with no socket nor encryption. See [the
+nNetwork module sheet](../../src/nNetwork/README.md#transport-in-memory).
+
 ### Mesh
 
 A resource of type `Mesh` that wraps a glTF binary file: static triangles in
