@@ -28,6 +28,9 @@ internal sealed class StateStack : IStateStack
     private bool _started;
     private bool _stopping;
 
+    /// <summary>Gets or sets what runs once the stack became empty, just before the context is asked to stop.</summary>
+    internal Action? Emptied { get; set; }
+
     public StateStack(ModuleContext context, WorldSessions sessions)
     {
         _context = context;
@@ -267,6 +270,7 @@ internal sealed class StateStack : IStateStack
         {
             _sessions.EndForStop();
             _stopping = true;
+            Emptied?.Invoke();
             _context.Logger.Info("The state stack is empty: the context stops.");
             _context.RequestStop();
         }

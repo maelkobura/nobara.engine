@@ -207,6 +207,12 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
         }
 
         HandshakeState? state = connection.Handshake;
+        if (connection.State == ConnectionState.Connected && Handshake.IsAfterHandshake(id))
+        {
+            ReceiveOpening(connection, channel, id, payload);
+            return;
+        }
+
         if (state is null || connection.State == ConnectionState.Connected)
         {
             // After the handshake, its records are not expected; before it ends, messages of modules are not.

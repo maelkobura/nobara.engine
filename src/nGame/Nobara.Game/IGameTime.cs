@@ -49,15 +49,28 @@ public interface IGameTime
     }
 
     /// <summary>Gets or sets whether the simulation is paused: no tick runs, and no clock moves. Real time goes on.</summary>
-    /// <exception cref="InvalidOperationException">On set to <see langword="true"/>: <see cref="CanPause"/> is <see langword="false"/>.</exception>
+    /// <exception cref="InvalidOperationException">On set to <see langword="true"/>: <see cref="CanPause"/> is <see langword="false"/>. The message gives the reason of the first active block.</exception>
     /// <remarks>A change emits <see cref="GamePauseChanged"/> when the event bus is present.</remarks>
     bool Paused { get; set; }
 
     /// <summary>
-    /// Gets whether the simulation may be paused. A game open to other players
-    /// cannot pause; this version has no network, so it can always pause.
+    /// Gets whether the simulation may be paused: <see langword="false"/> while
+    /// at least one <see cref="PauseBlock"/> taken with <see cref="BlockPause"/>
+    /// is held, such as by a server open to the network, whose players cannot
+    /// all be stopped.
     /// </summary>
     bool CanPause { get; }
+
+    /// <summary>
+    /// Keeps the simulation from pausing until the returned block is disposed.
+    /// When the simulation is paused, taking a block resumes it, as setting
+    /// <see cref="Paused"/> to <see langword="false"/> does, and logs the reason.
+    /// </summary>
+    /// <param name="reason">Why the simulation must not pause, for the log and for the error of a refused pause.</param>
+    /// <returns>The block; dispose it to release the hold.</returns>
+    /// <exception cref="ArgumentException"><paramref name="reason"/> is empty or white space.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="reason"/> is <see langword="null"/>.</exception>
+    PauseBlock BlockPause(string reason);
 
     /// <summary>
     /// Gets or sets how many ticks run per second of real time, as a factor of

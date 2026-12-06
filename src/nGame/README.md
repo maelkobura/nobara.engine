@@ -40,6 +40,7 @@ nGame works without the event module: the levers then emit no event.
 | `TickSystemOptions`, `TickSystemHandle` | The constraints, declared accesses, and sides of a system; the handle that removes it. |
 | `TickStages` | The names of the six standard stages, and of the system of the scheduler. |
 | `IGameTime`, `DimensionId` | The tick number, real time, the levers (pause, time scale, tick rate), and the clocks of the dimensions. |
+| `PauseBlock` | A hold taken with `IGameTime.BlockPause` that keeps the simulation from pausing until it is disposed. |
 | `IScheduler`, `IScheduledTask`, `TaskRun`, `TaskHandle` | Tasks of game time and of real time. |
 | `TickScheduleException` | Why the order of the tick cannot be resolved. |
 
@@ -181,12 +182,33 @@ ulong now = time.GetClock(DimensionId.Default);
 | --- | --- |
 | `Tick` | The number of the tick of the context, from 1. It counts the ticks that ran. |
 | `RealTime` | The real time since the context started. It goes on during a pause and ignores the time scale. |
-| `Paused` | Suspends the simulation: no tick runs and no clock moves. |
+| `Paused` | Suspends the simulation: no tick runs and no clock moves. Refused while `CanPause` is false. |
+| `CanPause` | Whether the simulation may pause: false while a pause block is held. |
+| `BlockPause` | Keeps the simulation from pausing until the returned `PauseBlock` is disposed. |
 | `TimeScale` | Runs more or fewer ticks per second of real time, from above 0 to 100. The duration of a tick does not change. |
 | `TickRate` | Changes the duration of a tick, from above 0 to 1000 ticks per second. |
 
 The changes of pause, scale, and rate take effect at the next frame. They act
 through the levers of the core on the fixed tick.
+
+Some states must not pause the simulation, such as a server open to the
+network, whose players cannot all be stopped. The code that owns such a state
+takes a block and disposes it when the state ends:
+
+```csharp
+PauseBlock block = time.BlockPause("The server listens on the network.");
+// ...
+block.Dispose();
+```
+
+- While at least one block is held, `CanPause` is false, and setting `Paused`
+  to true throws `InvalidOperationException`, whose message gives the reason
+  of the first active block.
+- Taking a block while the simulation is paused resumes it, as setting
+  `Paused` to false does (with `GamePauseChanged` when the event bus is
+  present), and logs the reason at the information level.
+- The reason must not be empty or white space. Disposing a block twice does
+  nothing more.
 
 Each dimension has a clock: a raw count of game ticks on 64 bits, with no
 notion of day or season. At the start of each tick, before the first stage,
@@ -315,8 +337,8 @@ None.
   they touch.
 - A system cannot run once every few ticks.
 - Game time is not sent to clients, and the clocks are not saved.
-- Every context has authority over game time, and pausing is always allowed:
-  the version has a single context and no network.
+- Every context has authority over game time. Pausing is allowed unless code
+  holds a pause block; nGame itself never takes one.
 - No policy freezes a dimension on its own; frozen clocks are set by code.
 - Tasks of game time cannot be scheduled on the tick number of the context,
   only on a dimension clock.

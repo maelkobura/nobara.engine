@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using Nobara.Core;
+using Nobara.Core.Logging;
 using Nobara.Core.Loop;
 
 namespace Nobara.Game;
@@ -25,10 +26,13 @@ internal sealed class GameTime : IGameTime
     private readonly TickControl _control;
     private readonly List<DimensionClock> _clocks = [];
     private readonly List<DimensionId> _ids = [];
+    private readonly List<PauseBlock> _pauseBlocks = [];
+    private readonly Logger _logger;
 
-    public GameTime(TickControl control)
+    public GameTime(TickControl control, Logger logger)
     {
         _control = control;
+        _logger = logger;
         AddDimension(DimensionId.Default);
     }
 
@@ -54,7 +58,7 @@ internal sealed class GameTime : IGameTime
 
             if (value && !CanPause)
             {
-                throw new InvalidOperationException("The simulation cannot pause while the game is open to other players.");
+                throw new InvalidOperationException($"The simulation cannot pause: {_pauseBlocks[0].Reason}");
             }
 
             _control.Paused = value;
@@ -62,9 +66,25 @@ internal sealed class GameTime : IGameTime
         }
     }
 
-    // Pausing will depend on whether the game is open to the network; no
-    // network exists in this version.
-    public bool CanPause => true;
+    public bool CanPause => _pauseBlocks.Count == 0;
+
+    public PauseBlock BlockPause(string reason)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+
+        var block = new PauseBlock(this, reason);
+        _pauseBlocks.Add(block);
+        if (_control.Paused)
+        {
+            _logger.Info($"The simulation resumes and can no longer pause: {reason}");
+            Paused = false;
+        }
+
+        return block;
+    }
+
+    /// <summary>Releases a block taken with <see cref="BlockPause"/>.</summary>
+    internal void Release(PauseBlock block) => _pauseBlocks.Remove(block);
 
     public double TimeScale
     {

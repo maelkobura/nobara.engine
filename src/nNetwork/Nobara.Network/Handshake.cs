@@ -58,13 +58,21 @@ internal static class Handshake
     public static readonly uint WorldEntry = MessageType.Hash("network.worldEntry");
     public static readonly uint Refused = MessageType.Hash("network.refused");
 
+    // Records of the protocol after the handshake: the host asks its integrated server to open to the network.
+    public static readonly uint Open = MessageType.Hash("network.open");
+    public static readonly uint Opened = MessageType.Hash("network.opened");
+
     private static ReadOnlySpan<byte> TranscriptLabel => "nobara.network/1 handshake"u8;
 
-    /// <summary>Gets whether a type identifier belongs to the handshake.</summary>
+    /// <summary>Gets whether a type identifier belongs to the protocol: the handshake, or the opening to the network.</summary>
     [HotPath]
     public static bool IsReserved(uint id) =>
         id == Hello || id == ServerHello || id == Authenticate || id == Manifest || id == ContentQuery
-        || id == ContentList || id == TableChunk || id == TablesDone || id == Ready || id == WorldEntry || id == Refused;
+        || id == ContentList || id == TableChunk || id == TablesDone || id == Ready || id == WorldEntry || id == Refused
+        || id == Open || id == Opened;
+
+    /// <summary>Gets whether a type identifier belongs to the records exchanged after the handshake.</summary>
+    public static bool IsAfterHandshake(uint id) => id == Open || id == Opened;
 
     /// <summary>Computes what the server signs: the hello of the client, and the key exchange of the server.</summary>
     public static byte[] Transcript(ReadOnlySpan<byte> clientHello, ReadOnlySpan<byte> serverKey, ReadOnlySpan<byte> serverRandom, ReadOnlySpan<byte> identityKey)
@@ -246,7 +254,26 @@ internal static class Handshake
         return writer.ToArray();
     }
 
+    public static byte[] WriteOpened(bool opened, string text)
+    {
+        var writer = new RecordWriter(8 + MaxMessageBytes);
+        writer.Bits.WriteBool(opened);
+        writer.Bits.WriteString(Truncate(text, MaxMessageBytes), MaxMessageBytes);
+        return writer.ToArray();
+    }
+
     // ---- Reading: each returns false for bytes that are not a record of its kind ----
+
+    /// <summary>Reads the request of the host to open to the network, which carries nothing.</summary>
+    public static bool ReadOpen(ReadOnlySpan<byte> payload) => payload.IsEmpty;
+
+    public static bool ReadOpened(ReadOnlySpan<byte> payload, out bool opened, out string text)
+    {
+        var reader = new BitReader(payload);
+        opened = reader.ReadBool();
+        text = reader.ReadString(MaxMessageBytes);
+        return End(ref reader);
+    }
 
     public static bool ReadHello(ReadOnlySpan<byte> payload, out byte version, out bool encrypt, out byte[] key, out byte[] random)
     {

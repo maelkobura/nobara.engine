@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using System.Numerics;
+using Nobara.Context;
 using Nobara.Core;
 using Nobara.Core.Mathematics;
 using Nobara.Network.Tests.Samples;
@@ -144,6 +145,85 @@ public sealed class SampleTests
             pair.PumpUntil(() => connection.State == ConnectionState.Disconnected);
 
             Assert.Equal(RefusalReason.ServerIdentityRejected, connection.Refusal!.Reason);
+        }
+    }
+
+    [Fact]
+    public void The_valley_of_the_guide_plays_solo_opens_to_others_and_returns_to_the_menu()
+    {
+        ValleyFlow? flow = null;
+        using NetworkHarness client = Valley(p => flow = ValleyStates.Register(p.Context), h => h.Setting(NetworkSettings.Address, "127.0.0.1").Setting(NetworkSettings.Port, NetworkHarness.FreeUdpPort()));
+        flow!.States.Replace(ValleyStates.Menu);
+        Run(client, () => flow.States.Active == ValleyStates.Menu);
+
+        flow.States.Replace(ValleyStates.SoloLoading);
+        Run(client, () => flow.States.Active is ValleyStates.Game or ValleyStates.Disconnected);
+        Assert.Equal(ValleyStates.Game, flow.States.Active);
+
+        flow.Game!.OpenToOthers();
+        Run(client, () => flow.Opening!.State != NetworkOpeningState.Pending);
+        Assert.Equal(NetworkOpeningState.Opened, flow.Opening!.State);
+
+        flow.Game.ReturnToMenu();
+        Run(client, () => flow.States.Active == ValleyStates.Menu && flow.Server.State == IntegratedServerState.None);
+
+        // A second game, as from the menu again.
+        flow.States.Replace(ValleyStates.SoloLoading);
+        Run(client, () => flow.States.Active == ValleyStates.Game);
+        flow.Game!.ReturnToMenu();
+        Run(client, () => flow.Server.State == IntegratedServerState.None);
+    }
+
+    [Fact]
+    public void The_valley_of_the_guide_shows_why_a_server_refused_to_be_joined()
+    {
+        using NetworkHarness server = new NetworkHarness(Side.Server) { WithMemoryTransport = true, WithGameTime = true, GameVersion = "2.0.0" }.Start();
+        string address = server.Network.Listen(INetworkTransports.UdpName, "127.0.0.1:0");
+        ValleyFlow? flow = null;
+        using NetworkHarness client = Valley(p => flow = ValleyStates.Register(p.Context));
+
+        flow!.JoinAddress = address;
+        flow.States.Replace(ValleyStates.JoinLoading);
+        Run(client, () => flow.States.Active == ValleyStates.Disconnected, server);
+
+        Assert.Contains("refused", flow.LastReason, StringComparison.Ordinal);
+        Assert.Equal(IntegratedServerState.None, flow.Server.State);
+    }
+
+    private static NetworkHarness Valley(Action<Probe> setupClient, Action<NetworkHarness>? configure = null)
+    {
+        var harness = new NetworkHarness(Side.Client)
+        {
+            WithMemoryTransport = true,
+            WithGameTime = true,
+            RealTime = true,
+            Setup = p =>
+            {
+                if (p.Context.Side == Side.Client)
+                {
+                    setupClient(p);
+                }
+                else
+                {
+                    ValleyStates.RegisterServer(p.Context);
+                }
+            },
+        };
+        harness.ClientStates.AddRange(ValleyStates.All);
+        harness.ServerState = ValleyStates.Server;
+        configure?.Invoke(harness);
+        return harness.Start();
+    }
+
+    private static void Run(NetworkHarness client, Func<bool> condition, NetworkHarness? other = null)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (!condition())
+        {
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(20), "The valley did not reach the expected state.");
+            client.Frame();
+            other?.Frame();
+            Thread.Sleep(1);
         }
     }
 }

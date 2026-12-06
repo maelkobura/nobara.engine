@@ -35,6 +35,9 @@ internal enum Rejection
 
     /// <summary>An encrypted packet that did not decrypt.</summary>
     Forged,
+
+    /// <summary>A request that only the client of the same process, the host, may make.</summary>
+    NotHost,
 }
 
 /// <summary>The network of one context: <see cref="INetwork"/> and <see cref="INetworkTransports"/>.</summary>
@@ -132,6 +135,11 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
         string bound = binding.Transport.Listen(address, options);
         Role = NetworkRole.Server;
         _logger.Info($"Listening with transport '{transport}' on {bound}.");
+        if (!binding.Transport.IsInProcess)
+        {
+            OpenedToNetwork(transport, bound);
+        }
+
         return bound;
     }
 
@@ -151,6 +159,7 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
 
         TransportBinding binding = FindTransport(transport);
         int peer = binding.Transport.Connect(address, new TransportOptions(1, _timeout));
+        _opening = null;
         var connection = new NetworkConnection(++_nextConnectionId, binding, peer, address, ConnectionState.Connecting);
         binding.Peers[peer] = connection;
         _connections.Add(connection);
@@ -184,6 +193,7 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
         }
 
         _pendingCuts.Clear();
+        ClosedToNetwork();
         Role = NetworkRole.None;
     }
 
@@ -664,6 +674,7 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
         bool wasConnected = connection.State == ConnectionState.Connected;
         connection.Close(reason);
         _connections.Remove(connection);
+        FailOpening(connection);
         if (_connections.Count == 0 && !_isServer)
         {
             Role = NetworkRole.None;

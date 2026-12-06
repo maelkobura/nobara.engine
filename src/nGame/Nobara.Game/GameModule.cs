@@ -32,7 +32,7 @@ public sealed class GameModule : IModule
             ?? throw new InvalidOperationException(
                 $"Module '{context.Module.Id}' runs the simulation phase, and the loop has none; declare a fixed phase named 'Simulation' in <Loop>.");
 
-        _time = new GameTime(context.Loop.GetTickControl());
+        _time = new GameTime(context.Loop.GetTickControl(), context.Logger);
         _scheduler = new Scheduler(_time);
         _schedule = new TickSchedule(context);
         _schedule.AddBuiltIn(TickStages.SchedulerSystem, TickStages.Schedule, new SchedulerSystem(_scheduler));

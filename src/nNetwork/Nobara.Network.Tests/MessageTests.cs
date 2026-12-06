@@ -136,6 +136,26 @@ public sealed class MessageTests
         Assert.Equal(ConnectionState.Connected, pair.ServerConnection.State);
     }
 
+    [Theory]
+    [InlineData("from another process")]
+    [InlineData("malformed")]
+    public void Rejects_a_request_to_open_to_the_network_that_is_not_from_the_host(string fault)
+    {
+        var hub = new LinkHub();
+        LinkTransport? clientLink = null;
+        using Pair pair = Link(hub, onClientLink: link => clientLink = link, encrypt: false);
+
+        // The link joins two processes: only the client of the same process may ask.
+        byte[] packet = Record(MessageType.Hash("network.open"), fault == "malformed" ? [1] : []);
+        clientLink!.SendRaw(pair.ClientConnection!.Peer, NetworkChannel.Messages, packet);
+        pair.Frame();
+
+        Assert.Equal(1, pair.ServerConnection.RejectedMessages);
+        Assert.False(pair.Server.Service.GetTransport(INetworkTransports.UdpName).IsListening);
+        Assert.Equal(ConnectionState.Connected, pair.ServerConnection.State);
+        Assert.Throws<InvalidOperationException>(() => pair.Client.Network.OpenToNetwork());
+    }
+
     [Fact]
     public void Keeps_reading_a_packet_after_a_rejected_message()
     {

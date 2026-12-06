@@ -67,6 +67,7 @@ nNetwork.MemoryTransport:
 <!-- nobara:generated:begin dependencies nobara.network.memorytransport -->
 | Module | Versions | Kind |
 | --- | --- | --- |
+| `nobara.context` | `^1.0` | Required |
 | `nobara.network` | `^1.0` | Required |
 <!-- nobara:generated:end -->
 
@@ -105,6 +106,7 @@ The types used with them:
 | `NetworkTransport`, `ITransportEvents` | What a transport implements, and what it tells nNetwork. |
 | `NetworkChannel`, `NetworkChannels` | The channels and their guarantees. |
 | `NetworkConnection` | One connection, its state, its player, its refusal, and its counters. |
+| `NetworkOpening`, `NetworkOpeningState` | A request of a client to open the integrated server of its process to the network, and its answer; see [Opening to the network](#opening-to-the-network). The guide [Host a solo game](../../docs/guides/host-a-solo-game.md) shows it. |
 | `NetworkPlayer`, `PlayerIdentity`, `WorldEntry` | A player in the world, who they are, and where they entered. |
 | `IPlayerAuthenticator`, `AuthenticationResult`, `ICredentialsProvider` | The authentication module: checking credentials on the server, giving them on the client. The guide [Plug in an authentication module](../../docs/guides/plug-in-an-authentication-module.md) shows it. |
 | `IServerIdentityVerifier`, `ServerIdentity` | Whether a client trusts the identity key of a server. |
@@ -164,6 +166,45 @@ A server may listen with several transports at once: a listen server uses
 memory for the player who hosts the game and UDP for the others. A client
 has one connection.
 
+### Opening to the network
+
+A server is open to the network once it listens on a transport that reaches
+other processes, such as UDP: `INetwork.NetworkAddress` is then the address
+where it first listened that way. A transport that only joins the contexts
+of one process, such as the memory transport, declares it with
+`NetworkTransport.IsInProcess`; listening on it alone keeps the server
+closed.
+
+From then on, the game time of the server cannot pause: when nGame is
+present, nNetwork holds a pause block (`IGameTime.BlockPause`) until its
+transports stop, and a pause under way is lifted. Players other than the
+host cannot all be stopped. A dedicated server that listens with UDP never
+pauses either.
+
+The host of a solo game opens it to other players from its own context,
+since the server runs in another one:
+
+```csharp
+// In the client, connected to its integrated server with the memory transport:
+NetworkOpening opening = network.OpenToNetwork();
+
+// In a later frame:
+if (opening.State == NetworkOpeningState.Opened)
+{
+    // Show opening.Address to the player.
+}
+```
+
+- The request is a record of the protocol, `network.open`, sent on the
+  connection to the server; the server answers with `network.opened`. The
+  server listens with UDP as `Listen()` does, on `network.address` and
+  `network.port` of the server, without reloading its world.
+- Only the host may ask: the server rejects the request from a connection
+  whose transport is not in process, as a malformed request, and counts it.
+- When the server cannot listen, such as on a port taken by another
+  program, the request fails with the reason. A second call while a request
+  runs, or once it succeeded, returns the same request.
+
 ### Transport in memory
 
 The extension nNetwork.MemoryTransport (`nobara.network.memorytransport`)
@@ -176,17 +217,20 @@ extension is in every process of the distribution, as nNetwork is.
 
 The transport is named `memory`. The server context listens on a name, and
 the client context of the same process connects to that name; `local`
-(`MemoryTransportModule.DefaultAddress`) is the convention. Creating the
-integrated server and connecting its client is the job of the module that
-drives contexts, not of the extension.
+(`MemoryTransportModule.DefaultAddress`) is the convention. In the server
+context of an integrated server, the extension listens on `local` as it
+starts, unless a module listened with it already: the listening is up before
+the client learns that the server started. Creating the integrated server is
+the job of nContext (`IIntegratedServer`); a state of the client connects
+once it runs:
 
 ```csharp
-// In the integrated server:
-network.Listen(MemoryTransportModule.TransportName, MemoryTransportModule.DefaultAddress);
-
-// In the client of the same process:
+// In the client, once IIntegratedServer.State is Running:
 network.Connect(MemoryTransportModule.DefaultAddress, MemoryTransportModule.TransportName);
 ```
+
+The extension depends on nContext to know whether its server context is an
+integrated server.
 
 - The two contexts meet on the process bridge of the core, which the
   extension holds through its reservation of `core.bridge` (see [the core
@@ -204,6 +248,8 @@ network.Connect(MemoryTransportModule.DefaultAddress, MemoryTransportModule.Tran
 - The transport is secure (`NetworkTransport.IsSecure`): the handshake skips
   the key exchange, the identity of the server, and the encryption, and runs
   every other step. `network.encryption` does not apply to it.
+- The transport is in process (`NetworkTransport.IsInProcess`): a server that
+  listens on it alone is not open to the network.
 - Closing a connection reaches the other side after the packets sent
   before, as `ClosedByPeer`. When the server context is destroyed, nNetwork
   stops its transports, and the client sees `ClosedByPeer`; the bridge then
@@ -679,6 +725,9 @@ None.
   index tables do not replace them.
 - One integrated server per process: the memory transport has one listener
   per process.
+- An integrated server open to the network does not close to it again: its
+  UDP transport stops with the server. The client of a server cannot ask it
+  to change its port.
 - The round trip that the memory transport reports is twice its own
   simulated latency, whatever the other side simulates.
 - The memory transport never splits a reliable packet nor delays it beyond

@@ -69,6 +69,9 @@ internal sealed class NetworkHarness : IDisposable
     /// <summary>Gets or sets whether the engine runs the game time, the entities, and the extension that links players to entities.</summary>
     public bool WithEntities { get; set; }
 
+    /// <summary>Gets or sets whether the engine runs the game time.</summary>
+    public bool WithGameTime { get; set; }
+
     /// <summary>Gets or sets whether the engine runs the event module.</summary>
     public bool WithEvents { get; set; }
 
@@ -94,6 +97,12 @@ internal sealed class NetworkHarness : IDisposable
 
     /// <summary>Gets or sets whether the loop has the phase <c>PostSimulation</c>.</summary>
     public bool WithSendPhase { get; set; } = true;
+
+    /// <summary>Gets or sets the initial state of the server side, which the code of the test registers; <see cref="PlayState"/> when <see langword="null"/>.</summary>
+    public string? ServerState { get; set; }
+
+    /// <summary>Gets the other states of the game module on the client side, which the code of the test registers.</summary>
+    public List<string> ClientStates { get; } = [];
 
     /// <summary>Gets or sets the code each instance of the game module runs when it initializes.</summary>
     public Action<Probe>? Setup { get; set; }
@@ -124,6 +133,13 @@ internal sealed class NetworkHarness : IDisposable
         return this;
     }
 
+    /// <summary>Finds a UDP port of the loopback interface that no program uses now, for a server that listens with <see cref="INetwork.Listen()"/>.</summary>
+    public static string FreeUdpPort()
+    {
+        using var socket = new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 0));
+        return ((System.Net.IPEndPoint)socket.Client.LocalEndPoint!).Port.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
     /// <summary>Loads and starts the engine.</summary>
     public NetworkHarness Start()
     {
@@ -144,7 +160,7 @@ internal sealed class NetworkHarness : IDisposable
             Version = "0.1.0",
             ErrorPolicy = new F.ErrorPolicy { DefaultPolicy = F.Policy.Stop },
             Loop = loop,
-            States = new F.InitialStates { Client = IdleState, Server = PlayState },
+            States = new F.InitialStates { Client = IdleState, Server = ServerState ?? PlayState },
         };
         distribution.ErrorPolicy.Modules.Add(new F.ModulePolicy { Module = GameId, Policy = GamePolicy });
         distribution.Settings.AddRange(_settings);
@@ -209,7 +225,7 @@ internal sealed class NetworkHarness : IDisposable
 
     private IEnumerable<string> Modules =>
         (WithEvents ? new[] { "nobara.event" } : [])
-            .Concat(WithEntities || WithRegistries ? new[] { "nobara.game" } : [])
+            .Concat(WithEntities || WithRegistries || WithGameTime ? new[] { "nobara.game" } : [])
             .Concat(WithEntities ? new[] { "nobara.entity" } : [])
             .Concat(["nobara.context", NetworkModule.ModuleId])
             .Concat(WithMemoryTransport ? new[] { MemoryTransportModule.ModuleId } : [])
@@ -239,6 +255,7 @@ internal sealed class NetworkHarness : IDisposable
         manifest.Dependencies.Add(new F.Dependency { Id = NetworkModule.ModuleId, Range = "^1.0" });
         manifest.Dependencies.Add(new F.Dependency { Id = "nobara.context", Range = "^1.0" });
         manifest.Dependencies.Add(new F.Dependency { Id = "nobara.event", Range = "^1.0", Optional = true });
+        manifest.Dependencies.Add(new F.Dependency { Id = "nobara.game", Range = "^1.0", Optional = true });
         manifest.Dependencies.Add(new F.Dependency { Id = "nobara.blocks", Range = "^1.0", Optional = true });
         manifest.Dependencies.Add(new F.Dependency { Id = "nobara.items", Range = "^1.0", Optional = true });
 
@@ -253,6 +270,15 @@ internal sealed class NetworkHarness : IDisposable
 
         manifest.States.Add(new F.StateDeclaration { Id = PlayState });
         manifest.States.Add(new F.StateDeclaration { Id = IdleState });
+        foreach (string state in ClientStates)
+        {
+            manifest.States.Add(new F.StateDeclaration { Id = state, Side = F.Side.Client });
+        }
+
+        if (ServerState is not null)
+        {
+            manifest.States.Add(new F.StateDeclaration { Id = ServerState, Side = F.Side.Server });
+        }
         return manifest.ToByteArray();
     }
 
