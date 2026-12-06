@@ -62,6 +62,7 @@ public sealed class EngineContext
     private volatile ModuleRuntime? _stopInterceptor;
     private Action? _stopHandler;
     private int _stopRequestPending;
+    private string? _stopReason;
     private bool _inFrame;
 
     internal EngineContext(Engine engine, Side side, FramePacing pacing, ResourceCatalog catalog, int resourceVersion)
@@ -322,6 +323,13 @@ public sealed class EngineContext
 
     /// <summary>Stops the context after the frame that runs, whoever intercepts stop requests.</summary>
     internal void StopAfterFrame() => _stopRequested = true;
+
+    /// <summary>Gets or sets why the context stops by itself, as the module that reserves <c>core.contexts</c> explains it; <see langword="null"/> when it gave no reason.</summary>
+    internal string? StopReason
+    {
+        get => Volatile.Read(ref _stopReason);
+        set => Volatile.Write(ref _stopReason, value);
+    }
 
     internal void InterceptStopRequests(ModuleRuntime module, Action handler)
     {
