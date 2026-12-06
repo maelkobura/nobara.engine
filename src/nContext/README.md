@@ -13,7 +13,8 @@ stack of each context, applies the transitions between two frames, and lets
 the active state decide what a stop request does. It also runs the world
 sessions of each context: it enters a world, waits for the loading tasks of
 the modules, leaves the world, and enters another one, without restarting
-the modules.
+the modules. On a client, it creates and destroys the integrated server of a
+solo game.
 
 ## Status
 
@@ -43,9 +44,12 @@ None.
 | `WorldSession` | A session: its number, its state, its loading tasks, and why it ended or failed. |
 | `LoadingTasks`, `LoadingTask` | What a session waits for before it is active, and the aggregated progress for a loading screen. |
 | `SessionSubscription` | A handler of the session events or a world state counter; dispose it to remove it. |
+| `IIntegratedServer` | Starts and stops the integrated server of a client (`Start`, `Stop`), and tells where it is (`State`) and why it ended on its own (`UnexpectedStop`). |
+| `IntegratedServerLost` | The global event of an integrated server that failed to start, crashed, or stopped by itself. |
 
-The services are resolved with `context.Resolve<IStateStack>()` and
-`context.Resolve<IWorldSessions>()`; there is one of each per context. The engine provides no state: the modules of a game provide
+The services are resolved with `context.Resolve<IStateStack>()`,
+`context.Resolve<IWorldSessions>()`, and `context.Resolve<IIntegratedServer>()`;
+there is one of each per context. The engine provides no state: the modules of a game provide
 them. nContext reserves `core.contexts`, which gives it the levers of the
 core on contexts and on stop requests.
 
@@ -178,7 +182,9 @@ start of the next frame, the active state receives it in `OnGlobalEvent`; when
 it returns `false`, or when the stack is empty, the default action of the
 event applies.
 
-The only global event of this version is `StopRequested`: Ctrl+C in the
+The global events of this version are `StopRequested` and
+`IntegratedServerLost` (see [Integrated server](#integrated-server)).
+`StopRequested` is Ctrl+C in the
 console, the cancellation of `EngineContext.Run`,
 `EngineContext.RequestStop` by the host, or a request that a module relays
 with `ModuleContext.ForwardStopRequest`, such as nFrames when the player
@@ -356,6 +362,73 @@ Since the check runs as soon as `SessionEnded` ends, a module waits for its
 background jobs in its handler. Outside development mode, the counters are
 never read.
 
+### Integrated server
+
+A client plays solo through an integrated server: a server context in the
+same process, with its own modules, states, and world session, on a loop
+thread of its own. The client reaches it through the network only, with the
+memory transport, exactly as it would reach a remote server.
+`IIntegratedServer` drives it from the states of the client, on the main
+client context; nContext creates and destroys the server context through the
+lever of the core, which it holds by its reservation of `core.contexts`.
+
+| Member | Use |
+| --- | --- |
+| `Start()` | Creates the server context. It returns at once; the modules of the server side start on their own loop thread. |
+| `State` | `Starting`, then `Running` once the server context started, `Stopping` after `Stop`, and `None` once it is gone. |
+| `Stop()` | Destroys the server context. It returns at once; `State` is `Stopping` until the server context is gone. |
+| `UnexpectedStop` | Why the last server ended without a call to `Stop`: its start failed, it crashed, or it stopped by itself. Cleared by the next `Start`. |
+| `CanStart` | Whether `Start` would succeed now. |
+| `IsIntegratedServer` | On a server context, whether it is the integrated server of a client process, rather than a dedicated server. |
+
+The path of a solo game, step by step:
+
+1. A loading state of the client calls `Start`.
+2. The server context starts: its modules go through their steps, and the
+   memory transport listens for the client of its process. Its initial state
+   enters at its first frame and opens its world session.
+3. Once `State` is `Running`, the loading state connects with the memory
+   transport and starts the world session of the client. The handshake waits
+   for the world of the server to be open.
+4. Once the session of the client is active, the loading state enters the
+   game.
+
+Back to the menu, the state of the client ends its session and calls `Stop`.
+The server context receives a stop request, as a dedicated server receives
+Ctrl+C: its world session ends first, which is where the server saves, then
+its active state decides, and the server context stops once its state stack
+is empty. The client is then ready for another game. Joining a remote server
+creates no server context: the state connects and starts its session; a
+refusal of the server reaches it through the failure of its session.
+
+When the server ends without a call to `Stop`, nContext keeps the notice of
+the core in `UnexpectedStop` and raises `IntegratedServerLost`, whose
+`Reason` is a sentence for the player:
+
+- the server failed to start: a module threw while it started;
+- the server stopped on an error: a module whose error policy is `stop`
+  threw; its emergency hooks ran and its crash report is written;
+- the server stopped by itself, such as when its state stack became empty
+  because its world could not open. On the server context, nContext gives
+  the client the reason of its last failed world session.
+
+The active state receives the event first, and usually shows the reason on a
+disconnected screen. The default action ends the world session of the
+client, if any. The process goes on, and the next `Start` creates a new
+server context.
+
+When the process stops during a solo game, the client ends its session and
+stops; the core destroys the integrated server through the same stop request
+and waits for it, so the server ends its world before the modules of the
+client stop.
+
+Opening the game to other players is asked by the client from the network
+module (`INetwork.OpenToNetwork`); the server then listens with UDP next to
+the memory transport, without reloading its world, and its simulation no
+longer pauses. The guide [Host a solo
+game](../../docs/guides/host-a-solo-game.md) shows the states of a client,
+from the menu to the game and back.
+
 ### Errors in states
 
 nContext catches an exception thrown by a method of a state, and hands it to
@@ -366,9 +439,9 @@ module are no longer called, and its states stay in the stack.
 
 ## Events
 
-None. nContext uses no event bus: the stop request reaches the active state as
-a global event, and the events of world sessions go to the handlers
-subscribed through `IWorldSessions`.
+None. nContext uses no event bus: the stop request and the loss of the
+integrated server reach the active state as global events, and the events of
+world sessions go to the handlers subscribed through `IWorldSessions`.
 
 ## Configuration
 
@@ -405,8 +478,10 @@ None.
   ignores what the task does afterwards.
 - The world state check runs once the `SessionEnded` handlers ran, not
   later: a counter that a background job lowers afterwards is reported.
-- The integrated server is never created: each context of this version is
-  the main context of its process.
-- Closing the window, losing the focus, and disconnecting are not global
-  events yet: the only one is the stop request.
+- An integrated server opened to the network does not close to it again
+  before it stops.
+- `IntegratedServerLost` is the only global event of a lost server: a
+  disconnection from a remote server is not a global event yet, and reaches
+  the state through the end of its session.
+- Closing the window and losing the focus are not global events yet.
 - A state can be in the stack only once.

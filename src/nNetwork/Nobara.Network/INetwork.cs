@@ -63,6 +63,26 @@ public interface INetwork
     /// <summary>Gets the message types declared in the context, in the order of their declaration.</summary>
     IReadOnlyList<MessageType> MessageTypes { get; }
 
+    /// <summary>
+    /// Gets, on a server, the address where it first listened on a transport
+    /// that reaches other processes, such as UDP: the server is open to the
+    /// network, and the game time of its context cannot pause while it is.
+    /// <see langword="null"/> on a client, and on a server that listens in
+    /// process only (<see cref="NetworkTransport.IsInProcess"/>).
+    /// </summary>
+    string? NetworkAddress { get; }
+
+    /// <summary>
+    /// Asks the integrated server that this client is connected to through an
+    /// in-process transport to open to the network: it starts listening with
+    /// UDP, on <c>network.address</c> and <c>network.port</c> of the server,
+    /// without reloading its world. Other players can then join, and the game
+    /// time of the server no longer pauses; a pause under way is lifted.
+    /// </summary>
+    /// <returns>The request, which the server answers a few frames later; a request under way, or one that succeeded, is returned again.</returns>
+    /// <exception cref="InvalidOperationException">The context is a server, or it is not connected to a server through an in-process transport.</exception>
+    NetworkOpening OpenToNetwork();
+
     /// <summary>Starts listening with the UDP transport, on <c>network.address</c> and <c>network.port</c>.</summary>
     /// <returns>The address where the transport listens.</returns>
     /// <exception cref="InvalidOperationException">The context is not a server, or the UDP transport listens already.</exception>

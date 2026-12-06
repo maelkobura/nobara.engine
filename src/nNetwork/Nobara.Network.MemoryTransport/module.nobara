@@ -12,6 +12,7 @@
 
   <Dependencies>
     <Module id="nobara.network" version="^1.0" />
+    <Module id="nobara.context" version="^1.0" />
   </Dependencies>
 
   <Reserves>

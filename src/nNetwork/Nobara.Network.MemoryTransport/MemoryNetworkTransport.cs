@@ -60,6 +60,9 @@ internal sealed class MemoryNetworkTransport : NetworkTransport
     /// <summary>Gets <see langword="true"/>: nobody outside the process sees the packets, so nNetwork does not encrypt them.</summary>
     public override bool IsSecure => true;
 
+    /// <summary>Gets <see langword="true"/>: the transport joins the contexts of one process, and a server that listens on it alone is not open to the network.</summary>
+    public override bool IsInProcess => true;
+
     /// <summary>Gets the bridge of the process.</summary>
     internal MemoryBridge Bridge => _bridge;
 

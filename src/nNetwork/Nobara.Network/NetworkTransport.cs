@@ -65,6 +65,16 @@ public abstract class NetworkTransport : IDisposable
     /// </summary>
     public virtual bool IsSecure => false;
 
+    /// <summary>
+    /// Gets whether the transport only joins the contexts of one process, such
+    /// as a client and the integrated server it hosts. A server that listens on
+    /// such a transport is not open to the network: it may still pause, and
+    /// only the client of its own process, the host, may ask it to open to the
+    /// network (<see cref="INetwork.OpenToNetwork"/>). <see langword="false"/>
+    /// by default.
+    /// </summary>
+    public virtual bool IsInProcess => false;
+
     /// <summary>Starts accepting connections.</summary>
     /// <param name="address">Where to listen, in the syntax of the transport, such as <c>0.0.0.0:24600</c> for UDP; port 0 takes any free port.</param>
     /// <param name="options">The limits of the connections.</param>

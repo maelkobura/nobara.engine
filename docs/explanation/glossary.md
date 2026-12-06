@@ -805,7 +805,9 @@ reference](../reference/cli.md#the-installed-game).
 The server context that a client creates in its own process, for a solo game
 or a listen server, and destroys when the game ends. It runs on its own loop
 thread and talks to the client only through a transport. See [the core module
-sheet](../../src/Core/README.md#integrated-server).
+sheet](../../src/Core/README.md#integrated-server), and [the nContext module
+sheet](../../src/nContext/README.md#integrated-server) for the states that
+drive it.
 
 ### Interaction kind
 
@@ -903,6 +905,12 @@ lighting](voxel-lighting.md#a-budget-per-tick).
 The ears of the player in nAudio: one per client, claimed and moved at every
 tick by the module that owns the camera. Every position is heard relative to
 it. See [the voices of nAudio](audio-voices.md#the-listener).
+
+### Listen server
+
+An integrated server open to the network: the player who hosts the game
+plays through the memory transport, and other players join over UDP. See
+[the nNetwork module sheet](../../src/nNetwork/README.md#opening-to-the-network).
 
 ### Loading task
 
@@ -1160,6 +1168,12 @@ previous frame and the [visibility graph](#visibility-graph); [UNGP](#ungp)
 turns both on or off with `IUngp.OcclusionCulling`. See [GPU-driven chunk
 geometry](chunk-geometry.md#occlusion-culling).
 
+### Open to the network
+
+Said of a server that listens on a transport that reaches other processes,
+such as UDP, and not only in process. Its game time no longer pauses. See
+[the nNetwork module sheet](../../src/nNetwork/README.md#opening-to-the-network).
+
 ### Optional component
 
 A component of a definition marked `optional="true"`: it is ignored, without
@@ -1184,6 +1198,12 @@ The component of a child entity that names its parent, its depth in the
 hierarchy, and what happens to it when the parent is destroyed. The child is
 placed relative to its parent, and its world transform follows. See [the
 nEntity module sheet](../../src/nEntity/README.md#hierarchy).
+
+### Pause block
+
+A hold that keeps the simulation of a context from pausing until it is
+disposed, taken with `IGameTime.BlockPause`, such as by a server open to the
+network. See [the nGame module sheet](../../src/nGame/README.md).
 
 ### Persistent emitter
 

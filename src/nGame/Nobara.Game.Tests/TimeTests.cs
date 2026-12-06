@@ -130,6 +130,93 @@ public sealed class TimeTests : IDisposable
     }
 
     [Fact]
+    public void A_pause_block_forbids_pausing_until_every_block_is_disposed()
+    {
+        (Engine engine, IGameTime time, _) = Counting();
+        using (engine)
+        {
+            PauseBlock network = time.BlockPause("The server listens on the network.");
+            PauseBlock other = time.BlockPause("Another hold.");
+            Assert.Equal("The server listens on the network.", network.Reason);
+            Assert.False(time.CanPause);
+
+            network.Dispose();
+            Assert.False(time.CanPause);
+
+            other.Dispose();
+            Assert.True(time.CanPause);
+            time.Paused = true;
+            Assert.True(time.Paused);
+        }
+    }
+
+    [Fact]
+    public void A_refused_pause_names_the_reason_of_the_first_active_block()
+    {
+        (Engine engine, IGameTime time, _) = Counting();
+        using (engine)
+        {
+            using PauseBlock first = time.BlockPause("The server listens on the network.");
+            using PauseBlock second = time.BlockPause("Another hold.");
+
+            InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => time.Paused = true);
+            Assert.Contains("The server listens on the network.", error.Message);
+            Assert.False(time.Paused);
+        }
+    }
+
+    [Fact]
+    public void Disposing_a_pause_block_twice_does_nothing_more()
+    {
+        (Engine engine, IGameTime time, _) = Counting();
+        using (engine)
+        {
+            PauseBlock first = time.BlockPause("first");
+            PauseBlock second = time.BlockPause("second");
+
+            first.Dispose();
+            first.Dispose();
+            Assert.False(time.CanPause);
+
+            second.Dispose();
+            Assert.True(time.CanPause);
+        }
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void A_pause_block_needs_a_reason(string reason)
+    {
+        (Engine engine, IGameTime time, _) = Counting();
+        using (engine)
+        {
+            Assert.Throws<ArgumentException>(() => time.BlockPause(reason));
+            Assert.True(time.CanPause);
+        }
+    }
+
+    [Fact]
+    public void Taking_a_pause_block_resumes_a_paused_simulation_and_emits_the_event()
+    {
+        _harness.WithEvents = true;
+        var events = new List<bool>();
+        IGameTime? time = null;
+        _harness.Module("example.farm", m => m.OnInitialize = p =>
+        {
+            time = p.Time;
+            p.Context.Resolve<IEventBus>().Subscribe(p.Context, (ref GamePauseChanged e) => events.Add(e.Paused));
+        });
+        using Engine engine = _harness.Start();
+
+        time!.Paused = true;
+        using PauseBlock block = time.BlockPause("The server listens on the network.");
+
+        Assert.False(time.Paused);
+        Assert.Equal([true, false], events);
+    }
+
+    [Fact]
     public void Without_the_event_module_the_game_starts_and_runs()
     {
         _harness.WithEvents = false;

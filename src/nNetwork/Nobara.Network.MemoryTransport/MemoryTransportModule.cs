@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+using Nobara.Context;
 using Nobara.Core;
 using Nobara.Core.Configuration;
 
@@ -12,15 +13,13 @@ namespace Nobara.Network.MemoryTransport;
 /// <summary>
 /// The entry of the extension that carries packets in memory between the two
 /// contexts of a process. In each context, it registers the transport
-/// <see cref="TransportName"/> with nNetwork; the server context listens with
-/// it, and the client context of the same process connects to it.
+/// <see cref="TransportName"/> with nNetwork. The server context of an
+/// integrated server listens with it on <see cref="DefaultAddress"/> as it
+/// starts, and the client context of the same process connects to it.
 /// </summary>
 /// <example>
 /// <code>
-/// // In the integrated server:
-/// network.Listen(MemoryTransportModule.TransportName, MemoryTransportModule.DefaultAddress);
-///
-/// // In the client of the same process:
+/// // In the client, once IIntegratedServer.State is Running:
 /// network.Connect(MemoryTransportModule.DefaultAddress, MemoryTransportModule.TransportName);
 /// </code>
 /// </example>
@@ -53,6 +52,21 @@ public sealed class MemoryTransportModule : IModule
                 ApplyConditions(context);
             }
         });
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// In the server context of an integrated server, listens on
+    /// <see cref="DefaultAddress"/>, unless a module listened with the
+    /// transport already: the listening is up before the client learns that
+    /// the server started, so the client never connects too early.
+    /// </remarks>
+    public void Start(ModuleContext context)
+    {
+        if (context.Resolve<IIntegratedServer>().IsIntegratedServer && !_transport!.IsListening)
+        {
+            context.Resolve<INetwork>().Listen(TransportName, DefaultAddress);
+        }
     }
 
     /// <inheritdoc/>
