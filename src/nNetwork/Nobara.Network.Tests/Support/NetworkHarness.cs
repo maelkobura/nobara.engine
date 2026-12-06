@@ -83,6 +83,9 @@ internal sealed class NetworkHarness : IDisposable
     /// </summary>
     public bool RealTime { get; set; }
 
+    /// <summary>Gets the modules of other assemblies the engine runs for real, by identifier, such as an authentication module.</summary>
+    public Dictionary<string, Type> RealModules { get; } = [];
+
     /// <summary>Gets or sets whether the engine runs in development mode.</summary>
     public bool DevelopmentMode { get; set; }
 
@@ -212,6 +215,7 @@ internal sealed class NetworkHarness : IDisposable
             .Concat(WithMemoryTransport ? new[] { MemoryTransportModule.ModuleId } : [])
             .Concat(WithEntities ? new[] { NetworkEntitiesModule.ModuleId } : [])
             .Concat(WithRegistries ? new[] { "nobara.items", "nobara.blocks" } : [])
+            .Concat(RealModules.Keys)
             .Concat([GameId])
             .Concat(ExtraModules.Select(m => m.Id));
 
@@ -241,6 +245,12 @@ internal sealed class NetworkHarness : IDisposable
         manifest.Dependencies.Add(new F.Dependency { Id = "nobara.entity", Range = "^1.0", Optional = true });
         manifest.Dependencies.Add(new F.Dependency { Id = NetworkEntitiesModule.ModuleId, Range = "^1.0", Optional = true });
         manifest.Dependencies.Add(new F.Dependency { Id = MemoryTransportModule.ModuleId, Range = "^1.0", Optional = true });
+        foreach (string id in RealModules.Keys)
+        {
+            // The game module reads and sets the keys of the modules it depends on.
+            manifest.Dependencies.Add(new F.Dependency { Id = id, Range = "^1.0", Optional = true });
+        }
+
         manifest.States.Add(new F.StateDeclaration { Id = PlayState });
         manifest.States.Add(new F.StateDeclaration { Id = IdleState });
         return manifest.ToByteArray();
@@ -261,6 +271,7 @@ internal sealed class NetworkHarness : IDisposable
             NetworkEntitiesModule.ModuleId => Embedded(typeof(NetworkEntitiesModule)),
             MemoryTransportModule.ModuleId => Embedded(typeof(MemoryTransportModule)),
             GameId => harness.GameManifest(),
+            _ when harness.RealModules.TryGetValue(module.Id, out Type? real) => Embedded(real),
             _ => harness.ExtraManifest(module.Id),
         });
 
@@ -276,6 +287,7 @@ internal sealed class NetworkHarness : IDisposable
             "nobara.entity" => new LoadedModule(typeof(EntityModule).Assembly, () => new EntityModule()),
             NetworkEntitiesModule.ModuleId => new LoadedModule(typeof(NetworkEntitiesModule).Assembly, () => new NetworkEntitiesModule()),
             MemoryTransportModule.ModuleId => new LoadedModule(typeof(MemoryTransportModule).Assembly, () => new MemoryTransportModule()),
+            _ when harness.RealModules.TryGetValue(image.Id, out Type? real) => new LoadedModule(real.Assembly, () => (IModule)Activator.CreateInstance(real)!),
             not GameId => new LoadedModule(typeof(Probe).Assembly, () => new EmptyModule()),
 
             // The code of the tests is the code of the game module: an exception it throws is charged to it.

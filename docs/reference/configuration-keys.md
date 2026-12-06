@@ -20,6 +20,9 @@ player is described in [the core page](../../src/Core/README.md#configuration-ke
 | `audio.hrtf` | user | [nAudio](../../src/nAudio/README.md#configuration) |
 | `audio.maxInstances` | distribution | [nAudio](../../src/nAudio/README.md#configuration) |
 | `audio.realVoices` | distribution | [nAudio](../../src/nAudio/README.md#configuration) |
+| `authentication.secretFile` | user | [Authentication](../../src/Authentication/README.md#configuration) |
+| `authentication.token` | user | [Authentication](../../src/Authentication/README.md#configuration) |
+| `authentication.tokenFile` | user | [Authentication](../../src/Authentication/README.md#configuration) |
 | `blocks.maxStatesPerType` | distribution | [nBlocks](../../src/nBlocks/README.md#configuration) |
 | `debug.tools` | distribution | [nDebug](../../src/nDebug/README.md#configuration) |
 | `frames.backend` | user | [nFrames](../../src/nFrames/README.md#configuration) |
