@@ -1,0 +1,25 @@
+<!--
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+-->
+<NobaraModule format="1">
+  <Id>nobara.network.memorytransport</Id>
+  <ShortName>MemoryTransport</ShortName>
+  <Version>1.0.0</Version>
+  <Level>platform</Level>
+  <Side>both</Side>
+
+  <Dependencies>
+    <Module id="nobara.network" version="^1.0" />
+  </Dependencies>
+
+  <Reserves>
+    <Resource name="core.bridge" />
+  </Reserves>
+
+  <Settings>
+    <Setting key="memorytransport.latency" scope="user" type="int" min="0" max="5000" default="0" />
+    <Setting key="memorytransport.loss" scope="user" type="int" min="0" max="100" default="0" />
+  </Settings>
+</NobaraModule>

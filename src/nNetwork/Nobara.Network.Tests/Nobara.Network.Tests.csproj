@@ -18,6 +18,11 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
+  <!-- The driver of an integrated server, shared with the tests of the core. -->
+  <ItemGroup>
+    <Compile Include="..\..\Core\Nobara.Core.Tests\Support\IntegratedServerDriver.cs" Link="Support\IntegratedServerDriver.cs" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
@@ -34,6 +39,7 @@
     <ProjectReference Include="..\..\nGame\Nobara.Game\Nobara.Game.csproj" />
     <ProjectReference Include="..\..\nEntity\Nobara.Entity\Nobara.Entity.csproj" />
     <ProjectReference Include="..\Nobara.Network.Entities\Nobara.Network.Entities.csproj" />
+    <ProjectReference Include="..\Nobara.Network.MemoryTransport\Nobara.Network.MemoryTransport.csproj" />
     <!-- Modules that register session index tables. -->
     <ProjectReference Include="..\..\nItems\Nobara.Items\Nobara.Items.csproj" />
     <ProjectReference Include="..\..\nBlocks\Nobara.Blocks\Nobara.Blocks.csproj" />
