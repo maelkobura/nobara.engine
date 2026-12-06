@@ -100,7 +100,6 @@ internal sealed class IntegratedServerHost
     private readonly EngineContext _owner;
     private readonly ModuleRuntime _module;
     private readonly Action<IntegratedServerNotice>? _onNotice;
-    private readonly CancellationTokenSource _stop = new();
     private readonly Thread _thread;
     private volatile bool _destroyRequested;
     private volatile IntegratedServerState _state = IntegratedServerState.Starting;
@@ -121,7 +120,9 @@ internal sealed class IntegratedServerHost
 
     public void Start() => _thread.Start();
 
-    // Any thread. The context stops after its current frame, or as soon as it has started.
+    // Any thread. A stop request reaches the module that intercepts the stop
+    // requests of the server context, which ends its world first; without one,
+    // the context stops after its current frame, or as soon as it has started.
     public void RequestDestroy()
     {
         _destroyRequested = true;
@@ -130,8 +131,7 @@ internal sealed class IntegratedServerHost
             _state = IntegratedServerState.Stopping;
         }
 
-        Context.StopAfterFrame();
-        _stop.Cancel();
+        Context.RequestStop();
     }
 
     public void Wait() => _thread.Join();
@@ -149,12 +149,15 @@ internal sealed class IntegratedServerHost
 
             try
             {
-                Context.Run(_stop.Token);
+                Context.Run();
                 bool requested = _destroyRequested;
+                string? reason = Context.StopReason;
                 last = new IntegratedServerNotice(
                     IntegratedServerNoticeKind.Stopped,
                     requested,
-                    requested ? "The integrated server was stopped." : "The integrated server stopped itself.",
+                    requested ? "The integrated server was stopped."
+                        : reason is null ? "The integrated server stopped itself."
+                        : $"The integrated server stopped itself: {reason}",
                     null);
             }
             catch (EngineStopException exception)

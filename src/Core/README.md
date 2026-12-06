@@ -195,17 +195,23 @@ own. Both calls return at once:
    resources are not loaded again: the decoded resources are shared by the
    process, and a context created after a reload starts from the reloaded
    resources.
-2. Destroying stops the server context at the end of its current frame. Its
-   jobs are waited for, its modules go through steps 6 and 7 in reverse
-   order, and its loop thread ends. Destroying, then creating again, leaves
-   nothing behind: module instances, threads, setting subscriptions.
+2. Destroying hands a stop request to the server context, as Ctrl+C does in
+   a dedicated server: the module that intercepts its stop requests, such as
+   nContext, ends its world, saves, and stops the context when it is ready;
+   without one, the context stops at the end of its current frame. Its jobs
+   are waited for, its modules go through steps 6 and 7 in reverse order, and
+   its loop thread ends. Destroying, then creating again, leaves nothing
+   behind: module instances, threads, setting subscriptions.
 
 The module learns what happens through the notices it passes to
 `CreateIntegratedServer(onNotice)`: `Started` once steps 2 to 4 are done,
 `StartFailed` with the module, the step, the reason, and the crash report, and
 `Stopped`, destroyed (`Requested`), stopped by itself, or stopped on an
 error. The server context leaves on its own after a stop: destroying it then
-does nothing. Each notice runs on
+does nothing. When it stops by itself, such as when its world cannot open,
+the module that reserves `core.contexts` in the server context explains why
+with `ContextControl.SetStopReason`, and `Stopped` gives that reason to the
+client. Each notice runs on
 the loop thread of the client at the synchronization point of a frame, and
 `ContextControl.IntegratedServerState` tells at any time whether the server
 context is `Starting`, `Running`, `Stopping`, or absent (`None`).
@@ -223,8 +229,8 @@ The rules:
   context stops the process as before.
 - Ctrl+C and the other stop requests go to the main context. The integrated
   server follows: when the main context stops, or the engine is disposed, the
-  core destroys the integrated server and waits for it before the modules of
-  the client stop.
+  core destroys the integrated server, through the same stop request, and
+  waits for it before the modules of the client stop.
 - Logs, crash reports, and profiler markers name the context, `client` or
   `server`.
 
@@ -800,8 +806,9 @@ It provides no resource type.
   its budget; the share will be measured again with a full game.
 - Stopping the main context, or disposing the engine, waits for the
   integrated server without a time limit: a module of the server context
-  that blocks in step 6 holds the stop of the client. A second Ctrl+C still
-  ends the process.
+  that blocks in step 6, or that intercepts the stop request and never stops
+  its context, holds the stop of the client. A second Ctrl+C still ends the
+  process.
 - `IntegratedServerState` is `Stopping` only after a destruction is asked; a
   server context that stops by itself or on an error goes from `Running` to
   `None` once its steps 6 and 7 are done.

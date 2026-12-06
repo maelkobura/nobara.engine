@@ -95,7 +95,8 @@ public sealed class TickControl
 /// <para>
 /// Only the main client context creates an integrated server. The module of
 /// the server context that reserves the same resource gets a lever too, which
-/// reads the state but cannot create nor destroy.
+/// reads the state and explains a stop (<see cref="SetStopReason"/>), but
+/// cannot create nor destroy.
 /// </para>
 /// </remarks>
 public sealed class ContextControl
@@ -170,11 +171,15 @@ public sealed class ContextControl
     }
 
     /// <summary>
-    /// Stops and destroys the server context of the integrated server: it
-    /// stops at the end of its current frame, its jobs are waited for, its
-    /// modules go through steps 6 and 7, and its loop thread ends. Then the
-    /// notice <see cref="IntegratedServerNoticeKind.Stopped"/> reaches the
-    /// module that created it.
+    /// Stops and destroys the server context of the integrated server. The
+    /// server context receives a stop request, like Ctrl+C in a dedicated
+    /// server: the module that intercepts its stop requests
+    /// (<see cref="ModuleContext.InterceptStopRequests"/>) ends its world and
+    /// stops the context; without one, the context stops at the end of its
+    /// current frame. Then its jobs are waited for, its modules go through
+    /// steps 6 and 7, and its loop thread ends, and the notice
+    /// <see cref="IntegratedServerNoticeKind.Stopped"/> reaches the module that
+    /// created it.
     /// </summary>
     /// <remarks>
     /// Calling it while the server context is stopping, or once it is gone,
@@ -191,6 +196,27 @@ public sealed class ContextControl
         }
 
         _engine.DestroyIntegratedServer();
+    }
+
+    /// <summary>
+    /// Explains why the server context of this lever stops by itself, such as
+    /// a world that cannot open: the notice
+    /// <see cref="IntegratedServerNoticeKind.Stopped"/> that reaches the client
+    /// gives the reason. The last reason set counts; a destruction asked by the
+    /// client ignores it.
+    /// </summary>
+    /// <param name="reason">A sentence for the logs and the player.</param>
+    /// <exception cref="InvalidOperationException">The module of the lever is disabled, or the lever does not belong to the server context of an integrated server.</exception>
+    public void SetStopReason(string reason)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        RequireActive();
+        if (_context == _engine.MainContext)
+        {
+            throw new InvalidOperationException($"Module '{_module.Info.Id}' runs in the main context; only the server context of an integrated server explains its stop to the client.");
+        }
+
+        _context.StopReason = reason;
     }
 
     private void RequireActive()

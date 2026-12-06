@@ -462,6 +462,118 @@ public sealed class IntegratedServerTests : IDisposable
         }
     }
 
+    // A module of the server side that intercepts the stop requests, as nContext
+    // does, and stops its context a few frames after it receives one, as it
+    // would once its world is saved.
+    private TestDistribution WithGracefulServer(List<string> steps, Action<ModuleContext>? onStart = null) => _distribution.Module(
+        "example.server_states",
+        m =>
+        {
+            m.Side = F.Side.Server;
+            m.Reserves.Add(LoopReservations.Contexts);
+        },
+        m =>
+        {
+            int countdown = -1;
+            m.OnRegister = c =>
+            {
+                c.InterceptStopRequests(() =>
+                {
+                    lock (steps)
+                    {
+                        steps.Add("stop request");
+                    }
+
+                    countdown = 3;
+                });
+                c.Loop.SubscribeFrameStart(new PhaseHandler(_ =>
+                {
+                    if (countdown > 0 && --countdown == 0)
+                    {
+                        lock (steps)
+                        {
+                            steps.Add("world saved");
+                        }
+
+                        c.RequestStop();
+                    }
+                }));
+            };
+            m.OnStart = c => onStart?.Invoke(c);
+            m.OnStop = _ =>
+            {
+                lock (steps)
+                {
+                    steps.Add("server stops");
+                }
+            };
+        });
+
+    [Fact]
+    public void Destroying_hands_a_stop_request_to_the_module_that_intercepts_them_in_the_server_context()
+    {
+        var steps = new List<string>();
+        WithHost();
+        WithGracefulServer(steps);
+        (Engine engine, IntegratedServerDriver driver) = Start();
+        using (engine)
+        {
+            driver.Create();
+            IntegratedServerNotice stopped = driver.Destroy();
+
+            Assert.True(stopped.Requested);
+            Assert.False(stopped.IsFailure);
+            Assert.Equal(["stop request", "world saved", "server stops"], steps);
+        }
+    }
+
+    [Fact]
+    public void Stopping_the_main_context_lets_the_server_context_end_its_world_first()
+    {
+        var steps = new List<string>();
+        WithHost().Module("example.client", m => m.Side = F.Side.Client, m => m.OnStop = _ =>
+        {
+            lock (steps)
+            {
+                steps.Add("client stops");
+            }
+        });
+        WithGracefulServer(steps);
+        (Engine engine, IntegratedServerDriver driver) = Start();
+        using (engine)
+        {
+            driver.Create();
+            engine.MainContext.Stop();
+
+            Assert.Equal(["stop request", "world saved", "server stops", "client stops"], steps);
+        }
+    }
+
+    [Fact]
+    public void A_server_context_that_stops_by_itself_gives_its_reason_to_the_client()
+    {
+        var steps = new List<string>();
+        ModuleContext? server = null;
+        WithHost();
+        WithGracefulServer(steps, c => server = c);
+        (Engine engine, IntegratedServerDriver driver) = Start();
+        using (engine)
+        {
+            int seen = driver.Notices.Count;
+            driver.Create();
+
+            // A client cannot explain the stop of its own context.
+            Assert.Throws<InvalidOperationException>(() => driver.Control.SetStopReason("no"));
+            server!.GetContextControl().SetStopReason("The world 'Valley' cannot be read.");
+            server.ForwardStopRequest();
+            IntegratedServerNotice stopped = driver.WaitForStop(seen);
+
+            Assert.False(stopped.Requested);
+            Assert.False(stopped.IsFailure);
+            Assert.Equal("The integrated server stopped itself: The world 'Valley' cannot be read.", stopped.Reason);
+        }
+    }
+
     [Fact]
     public void Disposing_the_engine_waits_for_the_integrated_server()
     {
