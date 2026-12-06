@@ -25,7 +25,7 @@ internal static class ValleyStates
     public const string Server = "state:valley.server";
 
     /// <summary>Gets the identifiers of the states, as <c>module.nobara</c> declares them on the client side.</summary>
-    public static string[] All { get; } = [Menu, SoloLoading, JoinLoading, Game, Disconnected];
+    public static IReadOnlyList<string> All { get; } = [Menu, SoloLoading, JoinLoading, Game, Disconnected];
 
     /// <summary>Registers the state of the server, dedicated or integrated; called when the module initializes on the server.</summary>
     public static void RegisterServer(ModuleContext context)

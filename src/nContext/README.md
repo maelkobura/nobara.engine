@@ -395,7 +395,8 @@ The path of a solo game, step by step:
 
 Back to the menu, the state of the client ends its session and calls `Stop`.
 The server context receives a stop request, as a dedicated server receives
-Ctrl+C: its world session ends first, which is where the server saves, then
+Ctrl+C: its world session ends first, which is where a module that saves the
+world would save, then
 its active state decides, and the server context stops once its state stack
 is empty. The client is then ready for another game. Joining a remote server
 creates no server context: the state connects and starts its session; a
@@ -410,7 +411,8 @@ the core in `UnexpectedStop` and raises `IntegratedServerLost`, whose
   threw; its emergency hooks ran and its crash report is written;
 - the server stopped by itself, such as when its state stack became empty
   because its world could not open. On the server context, nContext gives
-  the client the reason of its last failed world session.
+  the client the reason of its last failed world session, unless a later
+  session became active.
 
 The active state receives the event first, and usually shows the reason on a
 disconnected screen. The default action ends the world session of the

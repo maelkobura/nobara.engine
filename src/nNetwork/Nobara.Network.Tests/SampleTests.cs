@@ -147,6 +147,7 @@ public sealed class SampleTests
             Assert.Equal(RefusalReason.ServerIdentityRejected, connection.Refusal!.Reason);
         }
     }
+
     [Fact]
     public void The_valley_of_the_guide_plays_solo_opens_to_others_and_returns_to_the_menu()
     {

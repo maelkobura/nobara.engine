@@ -191,8 +191,9 @@ internal sealed class GameState(ValleyFlow flow) : ApplicationState
   no longer pauses, and a pause under way is lifted.
 - **Back to the menu.** The client ends its session and stops the
   integrated server. The server receives a stop request: its world session
-  ends first, which is where it saves, then it stops. `IIntegratedServer.State`
-  is `None` once it is gone, and the menu can start another game.
+  ends first, which is where a module that saves the world would save, then
+  it stops. `IIntegratedServer.State` is `None` once it is gone, and the menu
+  can start another game.
 - **A crash.** When the integrated server stops on an error, fails to start,
   or stops by itself, nContext raises `IntegratedServerLost` with the reason.
   The game shows it on the disconnected screen. The process goes on.

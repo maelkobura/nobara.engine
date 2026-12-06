@@ -21,6 +21,7 @@ internal sealed class IntegratedServer : IIntegratedServer
     private readonly WorldSessions _sessions;
     private readonly Action<IntegratedServerNotice> _onNotice;
     private bool _stopAsked;
+    private string? _worldFailure;
 
     public IntegratedServer(ModuleContext context, StateStack states, WorldSessions sessions)
     {
@@ -69,12 +70,24 @@ internal sealed class IntegratedServer : IIntegratedServer
         _control.DestroyIntegratedServer();
     }
 
-    /// <summary>On the server context of an integrated server: gives the client the reason of a world session that failed, should the server stop for it.</summary>
+    /// <summary>On the server context of an integrated server: remembers why the last world session failed; a session that becomes active forgets it.</summary>
     public void SessionEnded(WorldSession session)
     {
-        if (session.Failure is { } failure && IsIntegratedServer)
+        if (session.Failure is { } failure)
         {
-            _control.SetStopReason($"The world could not open: loading task '{failure.Task}' of module '{failure.Module}' failed: {failure.Reason}");
+            _worldFailure = $"The world could not open: loading task '{failure.Task}' of module '{failure.Module}' failed: {failure.Reason}";
+        }
+    }
+
+    /// <summary>On the server context of an integrated server: a world session became active.</summary>
+    public void SessionStarted(WorldSession session) => _worldFailure = null;
+
+    /// <summary>On the server context of an integrated server: the state stack became empty, and the context stops by itself; the client learns why.</summary>
+    public void StackEmptied()
+    {
+        if (_worldFailure is { } reason)
+        {
+            _control.SetStopReason(reason);
         }
     }
 

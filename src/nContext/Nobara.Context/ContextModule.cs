@@ -21,6 +21,7 @@ public sealed class ContextModule : IModule
     private StateStack? _states;
     private WorldSessions? _sessions;
     private SessionSubscription? _serverSessions;
+    private SessionSubscription? _serverStarted;
 
     /// <inheritdoc/>
     public void Register(ModuleContext context)
@@ -38,6 +39,8 @@ public sealed class ContextModule : IModule
         if (server.IsIntegratedServer)
         {
             _serverSessions = sessions.SubscribeEnded(context, server.SessionEnded);
+            _serverStarted = sessions.SubscribeStarted(context, server.SessionStarted);
+            states.Emptied = server.StackEmptied;
         }
     }
 
@@ -52,7 +55,11 @@ public sealed class ContextModule : IModule
     }
 
     /// <inheritdoc/>
-    public void Release(ModuleContext context) => _serverSessions?.Dispose();
+    public void Release(ModuleContext context)
+    {
+        _serverSessions?.Dispose();
+        _serverStarted?.Dispose();
+    }
 
     /// <summary>Delivers the global events, applies the transitions and the session requests, and updates the running states.</summary>
     private sealed class FrameStartHandler(StateStack states) : IPhaseHandler
