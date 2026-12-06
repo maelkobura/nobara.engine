@@ -8,6 +8,11 @@
     <Project Path="src/Motion/Nobara.Motion/Nobara.Motion.csproj" />
     <Project Path="src/Motion/Nobara.Motion.Tests/Nobara.Motion.Tests.csproj" />
   </Folder>
+  <Folder Name="/src/NobAuth/">
+    <Project Path="src/NobAuth/Nobara.NobAuth/Nobara.NobAuth.csproj" />
+    <Project Path="src/NobAuth/Nobara.NobAuth.Tests/Nobara.NobAuth.Tests.csproj" />
+    <Project Path="src/NobAuth/Nobara.NobAuth.Tool/Nobara.NobAuth.Tool.csproj" />
+  </Folder>
   <Folder Name="/src/UNGP/">
     <Project Path="src/UNGP/Nobara.Ungp/Nobara.Ungp.csproj" />
     <Project Path="src/UNGP/Nobara.Ungp.Tests/Nobara.Ungp.Tests.csproj" />
