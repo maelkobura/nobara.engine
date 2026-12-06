@@ -177,6 +177,9 @@ None.
 | `authentication.token` | The token a client sends. Read at each connection, so a menu may set it before connecting. Empty means the content of the token file. |
 | `authentication.tokenFile` | The file that holds the token of a client, relative to its configuration folder or absolute. Empty means `authentication-token.txt`. Read at each connection. |
 
+The debug window of nDebug shows the value of every key, so it shows
+`authentication.token` in clear text when that module is loaded.
+
 A client that finds no token logs a warning that names both ways to give one,
 sends nothing, and is refused by the server. The key `authentication.token`
 is saved with the other settings of the player when they are saved; a game

@@ -164,13 +164,25 @@ internal static class AuthenticationTool
         problem = null;
         for (int i = 0; i < args.Length; i++)
         {
+            if (args[i] is "-h")
+            {
+                problem = "run 'nobara-auth --help' for the usage";
+                return false;
+            }
+
             if (!args[i].StartsWith("--", StringComparison.Ordinal))
             {
                 positional.Add(args[i]);
                 continue;
             }
 
-            if (i + 1 >= args.Length)
+            if (args[i] is "-h" or "--help")
+            {
+                problem = "run 'nobara-auth --help' for the usage";
+                return false;
+            }
+
+            if (i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal))
             {
                 problem = $"{args[i]} needs a value";
                 return false;
