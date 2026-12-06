@@ -1,0 +1,220 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+using Nobara.Core;
+
+namespace Nobara.Voxel;
+
+/// <summary>
+/// Everything a chunk holds, apart from where it is: its block states, and
+/// optionally its version, natural flags, dense channels, block data,
+/// scheduled ticks, and the heights of its column. A content provider fills
+/// one (<see cref="IChunkContentProvider"/>), and
+/// <see cref="IChunkSerialization.TryRead"/> reads one.
+/// </summary>
+/// <remarks>
+/// A content is reused: <see cref="Clear"/> empties it and keeps its memory,
+/// so a provider that fills the same contents again allocates nothing more
+/// once they have grown. It belongs to one thread at a time.
+/// </remarks>
+public sealed class ChunkContent
+{
+    private readonly uint[] _states = new uint[Chunk.Volume];
+    private readonly List<ChannelValues> _channels = [];
+    private readonly List<ChannelValues> _spareChannels = [];
+    private readonly List<BlockDataValue> _blockData = [];
+    private readonly List<ScheduledTickValue> _ticks = [];
+    private readonly int[] _heights = new int[VoxelCoordinates.ChunkSize * VoxelCoordinates.ChunkSize];
+    private ulong[]? _natural;
+    private bool _hasNatural;
+
+    /// <summary>Gets the 32,768 block states, by local index (<see cref="VoxelCoordinates.ToIndex(LocalBlockCoordinate)"/>); all air after <see cref="Clear"/>.</summary>
+    public Span<uint> States
+    {
+        [HotPath]
+        get => _states;
+    }
+
+    /// <summary>
+    /// Gets or sets the version the chunk takes, such as the version of the
+    /// same chunk on a server, so that later changes can be checked against
+    /// it. <see langword="null"/>: nVoxel numbers the chunk itself.
+    /// </summary>
+    public uint? Version { get; set; }
+
+    /// <summary>Gets whether the content carries the heights of the column of the chunk (<see cref="SetColumnHeights"/>).</summary>
+    public bool HasColumnHeights { get; private set; }
+
+    /// <summary>Gets the heights of the column, when <see cref="HasColumnHeights"/> is set.</summary>
+    public ReadOnlySpan<int> ColumnHeights => HasColumnHeights ? _heights : default;
+
+    /// <summary>Gets the number of block data values.</summary>
+    public int BlockDataCount => _blockData.Count;
+
+    /// <summary>Gets the number of scheduled ticks.</summary>
+    public int ScheduledTickCount => _ticks.Count;
+
+    internal ReadOnlySpan<ulong> NaturalSpan => _hasNatural ? _natural : default;
+
+    internal ulong[]? Natural => _hasNatural ? _natural : null;
+
+    internal List<ChannelValues> ChannelList
+    {
+        [HotPath]
+        get => _channels;
+    }
+
+    internal List<BlockDataValue> BlockDataList
+    {
+        [HotPath]
+        get => _blockData;
+    }
+
+    internal List<ScheduledTickValue> TickList
+    {
+        [HotPath]
+        get => _ticks;
+    }
+
+    /// <summary>Empties the content: air everywhere, no version, no metadata, no heights. Its memory is kept.</summary>
+    [HotPath]
+    public void Clear()
+    {
+        Array.Clear(_states);
+        Version = null;
+        _hasNatural = false;
+        foreach (ChannelValues channel in _channels) _spareChannels.Add(channel);
+        _channels.Clear();
+        _blockData.Clear();
+        _ticks.Clear();
+        HasColumnHeights = false;
+    }
+
+    /// <summary>Marks a cell as changed since the generation of the world (not natural), or natural again. Every cell is natural after <see cref="Clear"/>.</summary>
+    /// <param name="localIndex">The local index of the cell.</param>
+    /// <param name="natural">Whether the cell is natural.</param>
+    public void SetNatural(int localIndex, bool natural)
+    {
+        RequireCell(localIndex);
+        if (!_hasNatural)
+        {
+            if (natural) return;
+            _natural ??= new ulong[Chunk.NaturalChannel.WordCount];
+            Array.Fill(_natural, ulong.MaxValue);
+            _hasNatural = true;
+        }
+
+        ulong bit = 1UL << (localIndex & 63);
+        if (natural) _natural![localIndex >> 6] |= bit;
+        else _natural![localIndex >> 6] &= ~bit;
+    }
+
+    /// <summary>Sets a value of a dense channel; the other cells keep the default of the channel.</summary>
+    /// <param name="channel">The channel.</param>
+    /// <param name="localIndex">The local index of the cell.</param>
+    /// <param name="value">The value, within the width of the channel.</param>
+    /// <exception cref="ArgumentException"><paramref name="channel"/> is the natural channel: use <see cref="SetNatural"/>.</exception>
+    public void SetChannel(DenseChannelDefinition channel, int localIndex, uint value)
+    {
+        ArgumentNullException.ThrowIfNull(channel);
+        RequireCell(localIndex);
+        if (ReferenceEquals(channel, Chunk.NaturalChannel)) throw new ArgumentException("The natural flags are set with SetNatural.", nameof(channel));
+        int bits = (int)channel.Bits;
+        uint max = bits == 32 ? uint.MaxValue : (1u << bits) - 1;
+        if (value > max) throw new ArgumentOutOfRangeException(nameof(value));
+        ulong[] words = GetChannelWords(channel);
+        int perWord = 64 / bits;
+        int shift = (localIndex % perWord) * bits;
+        ulong mask = (bits == 32 ? uint.MaxValue : (1UL << bits) - 1) << shift;
+        ref ulong word = ref words[localIndex / perWord];
+        word = (word & ~mask) | ((ulong)value << shift);
+    }
+
+    /// <summary>Attaches block data to a cell.</summary>
+    /// <param name="type">The type of the data.</param>
+    /// <param name="localIndex">The local index of the cell.</param>
+    /// <param name="value">The value, of the type of <paramref name="type"/>.</param>
+    public void AddBlockData(IBlockDataType type, int localIndex, object value)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        ArgumentNullException.ThrowIfNull(value);
+        RequireCell(localIndex);
+        if (!type.DataType.IsInstanceOfType(value)) throw new ArgumentException($"A value of block data '{type.Name}' is a {type.DataType.Name}.", nameof(value));
+        _blockData.Add(new BlockDataValue(type, localIndex, value));
+    }
+
+    /// <summary>Schedules a tick of a cell, on the clock of the dimension, as <see cref="IBlockTicks.Schedule"/> does once the chunk is loaded.</summary>
+    /// <param name="localIndex">The local index of the cell.</param>
+    /// <param name="target">The tick of the clock of the dimension when the cell ticks.</param>
+    public void AddScheduledTick(int localIndex, ulong target)
+    {
+        RequireCell(localIndex);
+        _ticks.Add(new ScheduledTickValue(localIndex, target));
+    }
+
+    /// <summary>
+    /// Gives the heights of the column of the chunk, as a server knows them
+    /// (<see cref="IHeightMaps.CopyColumn"/>): the map of the column keeps the
+    /// highest of these and of the blocks in memory, so the height stays known
+    /// where the chunks above are not loaded.
+    /// </summary>
+    /// <param name="heights">The 32 × 32 heights, X first, <see cref="int.MinValue"/> where none is known.</param>
+    public void SetColumnHeights(ReadOnlySpan<int> heights)
+    {
+        if (heights.Length != _heights.Length) throw new ArgumentException("A column has 32 × 32 heights.", nameof(heights));
+        heights.CopyTo(_heights);
+        HasColumnHeights = true;
+    }
+
+    /// <summary>Gets the words of a channel, all at its default, creating them at the first value.</summary>
+    internal ulong[] GetChannelWords(DenseChannelDefinition channel)
+    {
+        foreach (ChannelValues existing in _channels)
+        {
+            if (ReferenceEquals(existing.Definition, channel)) return existing.Words;
+        }
+
+        ulong[]? words = null;
+        for (int i = _spareChannels.Count - 1; i >= 0; i--)
+        {
+            if (_spareChannels[i].Words.Length != channel.WordCount) continue;
+            words = _spareChannels[i].Words;
+            _spareChannels.RemoveAt(i);
+            break;
+        }
+
+        words ??= new ulong[channel.WordCount];
+        ulong fill = 0;
+        int bits = (int)channel.Bits;
+        for (int shift = 0; shift < 64; shift += bits) fill |= (ulong)channel.DefaultValue << shift;
+        Array.Fill(words, fill);
+        _channels.Add(new ChannelValues(channel, words));
+        return words;
+    }
+
+    /// <summary>Gets the natural flags to fill, all natural, creating them if needed.</summary>
+    internal ulong[] GetNaturalWords()
+    {
+        _natural ??= new ulong[Chunk.NaturalChannel.WordCount];
+        if (!_hasNatural)
+        {
+            Array.Fill(_natural, ulong.MaxValue);
+            _hasNatural = true;
+        }
+
+        return _natural;
+    }
+
+    private static void RequireCell(int localIndex)
+    {
+        if ((uint)localIndex >= Chunk.Volume) throw new ArgumentOutOfRangeException(nameof(localIndex));
+    }
+
+    internal readonly record struct ChannelValues(DenseChannelDefinition Definition, ulong[] Words);
+
+    internal readonly record struct BlockDataValue(IBlockDataType Type, int LocalIndex, object Value);
+
+    [HotPath]
+    internal readonly record struct ScheduledTickValue(int LocalIndex, ulong Target);
+}

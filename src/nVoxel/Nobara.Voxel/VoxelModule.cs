@@ -22,6 +22,7 @@ public sealed class VoxelModule : IModule
     private HeightMaps? _heightMaps;
     private BlockTicks? _ticks;
     private VoxelQueries? _queries;
+    private ChunkSerialization? _serialization;
 
     /// <inheritdoc/>
     public void Register(ModuleContext context)
@@ -42,9 +43,12 @@ public sealed class VoxelModule : IModule
         _heightMaps = new HeightMaps();
         context.Publish<IHeightMaps>(_heightMaps);
         _ticks = new BlockTicks(_loader);
+        _loader.AttachTicks(_ticks);
         context.Publish<IBlockTicks>(_ticks);
         _queries = new VoxelQueries(_worlds, _loader);
         context.Publish<IVoxelQueries>(_queries);
+        _serialization = new ChunkSerialization(_loader);
+        context.Publish<IChunkSerialization>(_serialization);
     }
 
     /// <inheritdoc/>
@@ -74,6 +78,7 @@ public sealed class VoxelModule : IModule
         _multiBlocks!.Initialize(blocks);
         _heightMaps!.Start(_shapes, blocks);
         _queries!.Start(_shapes, _multiBlocks);
+        _serialization!.Start(blocks);
     }
 
     /// <inheritdoc/>

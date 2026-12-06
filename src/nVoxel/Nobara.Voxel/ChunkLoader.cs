@@ -43,6 +43,12 @@ internal sealed class ChunkEntry
     public bool IsCandidate;
     public bool IsRequested;
     public bool HoldsLinks;
+
+    // A chunk in memory asked of the providers again (IChunkLoading.Reload).
+    public bool Reload;
+
+    // The content provider that answered Later, until it wakes.
+    public ChunkProviderHandle? WaitingFor;
     public ProductionSlot? Slot;
     public Chunk? Chunk;
     public List<ChunkCoordinate>? Links;
@@ -58,7 +64,12 @@ internal sealed class ChunkEntry
 /// <summary>A buffer and a job that produce one chunk.</summary>
 internal sealed class ProductionSlot
 {
-    public uint[] States { get; } = new uint[Chunk.Volume];
+    public ChunkContent Content { get; } = new();
+
+    public ReadOnlySpan<uint> States => Content.States;
+
+    // Whether the result replaces a chunk in memory.
+    public bool IsReload;
 
     public ChunkEntry? Entry;
     public ChunkProviderHandle? Provider;
@@ -77,6 +88,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
     private readonly Dictionary<DimensionId, int> _activeByDimension = [];
     private readonly HashSet<DimensionId> _frozenByVoxel = [];
     private readonly List<ChunkEntry> _requests = [];
+    private readonly List<ChunkEntry> _waiting = [];
     private readonly List<ProductionSlot> _inFlight = [];
     private readonly Stack<ProductionSlot> _slots = new();
     private readonly List<ChunkEntry> _candidates = [];
@@ -94,6 +106,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
     private IBlockRegistry _blocks = null!;
     private IGameTime _time = null!;
     private IWorldSessions _sessions = null!;
+    private BlockTicks? _ticks;
     private LoadingTask? _loadingTask;
     private int _unloadDelay;
     private bool _freezeInactive;
@@ -123,7 +136,9 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         }
     }
 
-    public int PendingChunks => _requests.Count + _inFlight.Count;
+    public int PendingChunks => _requests.Count + _inFlight.Count + _waiting.Count;
+
+    public int ChunkLimit => _module.Settings.GetInt(VoxelSettings.ChunkLimit);
 
     public IReadOnlyList<AreaTicketView> AreaTickets => _areaView ??= new AreaTicketList(_areas);
 
@@ -189,7 +204,58 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
     {
         ArgumentNullException.ThrowIfNull(owner);
         ArgumentNullException.ThrowIfNull(provider);
-        var handle = new ChunkProviderHandle(this, owner, provider, priority, _providerSequence++);
+        return AddProvider(new ChunkProviderHandle(this, owner, provider, null, priority, _providerSequence++));
+    }
+
+    public ChunkProviderHandle AddProvider(ModuleContext owner, IChunkContentProvider provider, int priority = 0)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(provider);
+        return AddProvider(new ChunkProviderHandle(this, owner, null, provider, priority, _providerSequence++));
+    }
+
+    public bool Reload(Grid grid, ChunkCoordinate chunk)
+    {
+        ArgumentNullException.ThrowIfNull(grid);
+        if (grid.Residency != GridResidency.Tickets || !TryGetEntry(grid, chunk, out ChunkEntry? entry) || entry!.State != ChunkLoadState.Loaded) return false;
+        entry.Reload = true;
+
+        // A production under way, or a provider that keeps the chunk for later, asks again once it is done.
+        if (!entry.IsRequested && entry.Slot is null && entry.WaitingFor is null)
+        {
+            entry.IsRequested = true;
+            _requests.Add(entry);
+        }
+
+        return true;
+    }
+
+    internal void AttachTicks(BlockTicks ticks) => _ticks = ticks;
+
+    internal void Wake(ChunkProviderHandle provider)
+    {
+        for (int i = _waiting.Count - 1; i >= 0; i--)
+        {
+            ChunkEntry entry = _waiting[i];
+            if (entry.WaitingFor is not null && !ReferenceEquals(entry.WaitingFor, provider)) continue;
+            _waiting.RemoveAt(i);
+            bool asked = entry.WaitingFor is not null;
+            entry.WaitingFor = null;
+            if (!asked || entry.IsRequested || entry.Grid.IsDestroyed) continue;
+            if ((entry.State == ChunkLoadState.Loading && entry.Total > 0) || (entry.Reload && entry.State == ChunkLoadState.Loaded))
+            {
+                entry.IsRequested = true;
+                _requests.Add(entry);
+            }
+            else
+            {
+                Forget(entry);
+            }
+        }
+    }
+
+    private ChunkProviderHandle AddProvider(ChunkProviderHandle handle)
+    {
         _providers.Add(handle);
         _providers.Sort(static (a, b) =>
         {
@@ -225,6 +291,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         return grid.Residency == GridResidency.Kept;
     }
 
+    [HotPath]
     internal bool TryGetEntry(Grid grid, ChunkCoordinate chunk, out ChunkEntry? entry)
     {
         entry = null;
@@ -245,6 +312,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         {
             if (entry.State == ChunkLoadState.Loaded && entry.Chunk is not null) Raise(new ChunkResidencyChange(ChunkResidencyKind.Unloading, grid, entry.Coordinate));
             SetActive(entry, false);
+            StopWaiting(entry);
             entry.Scheduled = null;
             entry.Chunk = null;
             entry.State = ChunkLoadState.NotLoaded;
@@ -283,6 +351,12 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         entry.Slot = null;
         try
         {
+            if (slot.IsReload)
+            {
+                ApplyReload(slot, notify);
+                return;
+            }
+
             if (grid.IsDestroyed || !_grids.ContainsKey(grid) || grid.Storage.TryGetChunk(entry.Coordinate, out _))
             {
                 if (entry.State == ChunkLoadState.Loading) entry.State = entry.Chunk is null ? ChunkLoadState.NotLoaded : ChunkLoadState.Loaded;
@@ -291,7 +365,10 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
             }
 
             Chunk chunk = grid.Storage.AddChunkSilently(entry.Coordinate);
-            chunk.Fill(slot.States, changes);
+            ChunkContent content = slot.Content;
+            chunk.Fill(content.States, changes);
+            if (HasMetadata(content)) chunk.ReplaceMetadata(content);
+            ApplyExtras(entry, chunk, content);
             entry.Chunk = chunk;
             entry.State = ChunkLoadState.Loaded;
             _heightMaps.OnLoaded(grid, chunk);
@@ -304,6 +381,44 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         {
             Recycle(slot);
         }
+    }
+
+    // A new content for a chunk in memory: every cell, and the metadata, replaced at once.
+    private void ApplyReload(ProductionSlot slot, Action<Grid, Chunk, List<VoxelBlockChange>?> notify)
+    {
+        ChunkEntry entry = slot.Entry!;
+        Grid grid = entry.Grid;
+        if (grid.IsDestroyed || !_grids.ContainsKey(grid) || entry.State != ChunkLoadState.Loaded || !grid.Storage.TryGetChunk(entry.Coordinate, out Chunk? chunk))
+        {
+            return;
+        }
+
+        ChunkContent content = slot.Content;
+        var changes = new List<VoxelBlockChange>();
+        if (entry.HoldsLinks) SetLinks(entry, false);
+        chunk!.Fill(content.States, changes);
+        chunk.ReplaceMetadata(content);
+        ApplyExtras(entry, chunk, content);
+        _heightMaps.OnApplied(grid, chunk, changes);
+        notify(grid, chunk, changes);
+        Refresh(entry);
+        if (entry.Reload && !entry.IsRequested && entry.WaitingFor is null)
+        {
+            // Asked again while it was produced: the newer content follows.
+            entry.IsRequested = true;
+            _requests.Add(entry);
+        }
+    }
+
+    private static bool HasMetadata(ChunkContent content) =>
+        content.Natural is not null || content.ChannelList.Count > 0 || content.BlockDataList.Count > 0;
+
+    // What a content carries beside cells and metadata: the version, the scheduled ticks, the heights of the column.
+    private void ApplyExtras(ChunkEntry entry, Chunk chunk, ChunkContent content)
+    {
+        if (content.Version is { } version) chunk.SetVersion(version);
+        if (content.TickList.Count > 0 || entry.Scheduled is { Count: > 0 }) _ticks?.Restore(entry, content.TickList);
+        if (content.HasColumnHeights) _heightMaps.SetKnown(entry.Grid, chunk.Coordinate, content.ColumnHeights);
     }
 
     public void OnApplied(Grid grid, Chunk chunk, List<VoxelBlockChange> changes)
@@ -351,7 +466,13 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         ApplyArea(ticket.Grid, entries, ticket.Center, ticket.Area, ticket.Level, -1);
     }
 
-    internal void Release(ChunkProviderHandle handle) => _providers.Remove(handle);
+    internal void Release(ChunkProviderHandle handle)
+    {
+        _providers.Remove(handle);
+
+        // The chunks it kept for later are asked of the other providers.
+        Wake(handle);
+    }
 
     internal void Release(ChunkResidencySubscription subscription) => _subscriptions.Remove(subscription);
 
@@ -519,7 +640,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
             if (usesTickets && entry.State == ChunkLoadState.NotLoaded)
             {
                 entry.State = ChunkLoadState.Loading;
-                if (!entry.IsRequested)
+                if (!entry.IsRequested && entry.WaitingFor is null)
                 {
                     entry.IsRequested = true;
                     _requests.Add(entry);
@@ -530,7 +651,12 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         {
             entry.Priority = int.MaxValue;
             if (entry.State == ChunkLoadState.Loaded && usesTickets) MarkCandidate(entry);
-            if (entry.State == ChunkLoadState.Loading && entry.Slot is null) entry.State = ChunkLoadState.NotLoaded;
+            if (entry.State == ChunkLoadState.Loading && entry.Slot is null)
+            {
+                // No longer held: a provider that kept it for later no longer waits for it.
+                entry.State = ChunkLoadState.NotLoaded;
+                StopWaiting(entry);
+            }
 
             if (entry.State == ChunkLoadState.Failed) entry.State = ChunkLoadState.NotLoaded;
         }
@@ -682,7 +808,15 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
                 continue;
             }
 
-            if (entry.Total == 0 || entry.Grid.IsDestroyed || slot.Provider!.IsDisposed || entry.State != ChunkLoadState.Loading)
+            if (slot.IsReload)
+            {
+                if (entry.Grid.IsDestroyed || slot.Provider!.IsDisposed || entry.State != ChunkLoadState.Loaded)
+                {
+                    Recycle(slot);
+                    continue;
+                }
+            }
+            else if (entry.Total == 0 || entry.Grid.IsDestroyed || slot.Provider!.IsDisposed || entry.State != ChunkLoadState.Loading)
             {
                 if (entry.State == ChunkLoadState.Loading) entry.State = ChunkLoadState.NotLoaded;
                 if (entry.Total > 0 && !entry.Grid.IsDestroyed && entry.State == ChunkLoadState.NotLoaded) Refresh(entry);
@@ -703,6 +837,13 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         Exception error = slot.Error!;
         ChunkProviderHandle provider = slot.Provider!;
         provider.Owner.ReportFault(error);
+        if (slot.IsReload)
+        {
+            // The chunk keeps the content it had.
+            Recycle(slot);
+            return;
+        }
+
         entry.State = entry.Total > 0 ? ChunkLoadState.Failed : ChunkLoadState.NotLoaded;
         if (entry.Active > 0) _loadingTask?.Fail($"The chunk provider of module '{provider.OwnerId}' failed for chunk {entry.Coordinate}: {error.Message}", error);
         Forget(entry);
@@ -745,8 +886,17 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         entry.Scheduled = null;
         entry.Chunk = null;
         entry.State = ChunkLoadState.NotLoaded;
+        StopWaiting(entry);
         grid.Storage.RemoveChunk(entry.Coordinate);
         Forget(entry);
+    }
+
+    // A chunk that left memory, or that no ticket holds any longer, is no longer kept for later.
+    private void StopWaiting(ChunkEntry entry)
+    {
+        if (entry.WaitingFor is null) return;
+        entry.WaitingFor = null;
+        _waiting.Remove(entry);
     }
 
     private void Dispatch()
@@ -760,18 +910,27 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         {
             ChunkEntry entry = _requests[taken++];
             entry.IsRequested = false;
-            if (entry.State != ChunkLoadState.Loading || entry.Slot is not null || entry.Grid.IsDestroyed)
+            bool reload = entry.Reload && entry.State == ChunkLoadState.Loaded;
+            if ((!reload && entry.State != ChunkLoadState.Loading) || entry.Slot is not null || entry.WaitingFor is not null || entry.Grid.IsDestroyed)
             {
                 Forget(entry);
                 continue;
             }
 
             var request = new ChunkRequest(entry.Grid.Dimension, entry.Grid.Identifier, entry.Grid.IsTerrain, entry.Grid.Bounds, entry.Coordinate);
-            ChunkProviderHandle? provider = Choose(request);
+            ChunkProviderHandle? provider = Choose(request, out ChunkOffer offer);
             if (provider is null)
             {
-                // No provider produces the chunk: it is air.
-                entry.Grid.Storage.GetOrCreateChunk(entry.Coordinate);
+                // No provider produces the chunk: it is air; a chunk asked again keeps its content.
+                if (reload) entry.Reload = false;
+                else entry.Grid.Storage.GetOrCreateChunk(entry.Coordinate);
+                continue;
+            }
+
+            if (offer == ChunkOffer.Later)
+            {
+                entry.WaitingFor = provider;
+                _waiting.Add(entry);
                 continue;
             }
 
@@ -780,6 +939,8 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
             slot.Provider = provider;
             slot.Request = request;
             slot.Error = null;
+            slot.IsReload = reload;
+            entry.Reload = false;
             entry.Slot = slot;
             slot.Handle = _module.Jobs.Schedule(new ProduceJob(slot), default, JobPriority.Background);
             _inFlight.Add(slot);
@@ -789,13 +950,16 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         _requests.RemoveRange(0, taken);
     }
 
-    private ChunkProviderHandle? Choose(in ChunkRequest request)
+    private ChunkProviderHandle? Choose(in ChunkRequest request, out ChunkOffer offer)
     {
         foreach (ChunkProviderHandle provider in _providers)
         {
             try
             {
-                if (provider.Provider.Accepts(request)) return provider;
+                offer = provider.ContentProvider is { } content
+                    ? content.Offer(request)
+                    : provider.Provider!.Accepts(request) ? ChunkOffer.Accepted : ChunkOffer.Declined;
+                if (offer is ChunkOffer.Accepted or ChunkOffer.Later) return provider;
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
@@ -803,6 +967,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
             }
         }
 
+        offer = ChunkOffer.Declined;
         return null;
     }
 
@@ -811,6 +976,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         slot.Entry = null;
         slot.Provider = null;
         slot.Error = null;
+        slot.IsReload = false;
         slot.Handle = default;
         _slots.Push(slot);
     }
@@ -907,8 +1073,11 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         {
             try
             {
-                Array.Clear(_slot.States);
-                _slot.Provider!.Provider.Produce(_slot.Request, _slot.States);
+                ChunkContent content = _slot.Content;
+                content.Clear();
+                ChunkProviderHandle provider = _slot.Provider!;
+                if (provider.ContentProvider is { } contentProvider) contentProvider.Produce(_slot.Request, content);
+                else provider.Provider!.Produce(_slot.Request, content.States);
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {

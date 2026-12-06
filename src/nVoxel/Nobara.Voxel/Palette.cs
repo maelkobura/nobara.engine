@@ -150,6 +150,13 @@ public sealed class Palette : IDisposable
         _bits = bits;
     }
 
+    /// <summary>Gets the packed indices, <see cref="BitsPerIndex"/> bits each, lowest bits first; empty in uniform mode.</summary>
+    internal ReadOnlySpan<ulong> IndexWords
+    {
+        [HotPath]
+        get => _indices is null ? default : _indices.AsSpan();
+    }
+
     /// <summary>Releases the native palette and index memory.</summary>
     public void Dispose()
     {

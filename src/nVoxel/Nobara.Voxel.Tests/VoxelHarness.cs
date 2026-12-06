@@ -42,6 +42,9 @@ internal sealed class VoxelHarness : IDisposable
     /// <summary>Gets the defaults of nVoxel keys that a test changes, by key.</summary>
     public Dictionary<string, string> VoxelDefaults { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Gets or sets whether a fault of the test module is only logged, rather than stopping the engine.</summary>
+    public bool LogOwnerFaults { get; set; }
+
     public Engine Start()
     {
         var distribution = new F.DistributionManifest
@@ -67,6 +70,7 @@ internal sealed class VoxelHarness : IDisposable
         ownerManifest.Dependencies.Add(new F.Dependency { Id = "nobara.entity", Range = "^1.0" });
         ownerManifest.States.Add(new F.StateDeclaration { Id = PlayStateId });
         distribution.Modules.Add(new F.DistributionModule { Id = OwnerId, Version = "1.0.0", Hash = ByteString.CopyFrom(new byte[32]) });
+        if (LogOwnerFaults) distribution.ErrorPolicy.Modules.Add(new F.ModulePolicy { Module = OwnerId, Policy = F.Policy.Log });
 
         var engine = Engine.Load(new EngineOptions
         {
@@ -120,6 +124,7 @@ internal sealed class VoxelHarness : IDisposable
         (VoxelSettings.ReducedTickInterval, F.SettingDeclaration.Types.Scope.Distribution, F.SettingDeclaration.Types.Type.Int, "4"),
         (VoxelSettings.UnloadDelay, F.SettingDeclaration.Types.Scope.Distribution, F.SettingDeclaration.Types.Type.Int, "300"),
         (VoxelSettings.FreezeInactiveDimensions, F.SettingDeclaration.Types.Scope.Distribution, F.SettingDeclaration.Types.Type.Bool, "true"),
+        (VoxelSettings.ChunkLimit, F.SettingDeclaration.Types.Scope.Distribution, F.SettingDeclaration.Types.Type.Int, "250000"),
     ];
 
     private sealed class Source(VoxelHarness harness, F.ModuleManifest ownerManifest) : IModuleSource

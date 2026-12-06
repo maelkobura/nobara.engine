@@ -325,6 +325,83 @@ public sealed class Chunk : IDisposable
         if (changed) Version++;
     }
 
+    /// <summary>Gets the packed natural flags, or an empty span when every cell is natural.</summary>
+    internal ReadOnlySpan<ulong> NaturalWords
+    {
+        [HotPath]
+        get
+        {
+            RequireAlive();
+            _access?.CheckRead();
+            return _natural.Words;
+        }
+    }
+
+    /// <summary>Gets the dense channels that have been written at least once; some may hold only defaults.</summary>
+    internal Dictionary<DenseChannelDefinition, DenseChannel>.ValueCollection Channels
+    {
+        [HotPath]
+        get
+        {
+            RequireAlive();
+            _access?.CheckRead();
+            return _channels.Values;
+        }
+    }
+
+    /// <summary>Gets the block data of every cell.</summary>
+    internal Dictionary<BlockDataKey, object> BlockDataTable
+    {
+        [HotPath]
+        get
+        {
+            RequireAlive();
+            _access?.CheckRead();
+            return _blockData;
+        }
+    }
+
+    /// <summary>Takes the version of another copy of the chunk, such as the one of a server.</summary>
+    internal void SetVersion(uint version)
+    {
+        RequireAlive();
+        _access?.CheckWrite();
+        Version = version;
+    }
+
+    /// <summary>Replaces the natural flags, the dense channels, and the block data with those of a content.</summary>
+    /// <returns><see langword="true"/> when the chunk had metadata or the content brings some.</returns>
+    internal bool ReplaceMetadata(ChunkContent content)
+    {
+        RequireAlive();
+        _access?.CheckWrite();
+        bool changed = _blockData.Count > 0 || _channels.Count > 0 || _natural.IsAllocated;
+        _blockData.Clear();
+        foreach (DenseChannel channel in _channels.Values) channel.Dispose();
+        _channels.Clear();
+        _natural.Dispose();
+        if (content.Natural is { } natural)
+        {
+            _natural.Load(natural);
+            changed = true;
+        }
+
+        foreach (ChunkContent.ChannelValues channel in content.ChannelList)
+        {
+            GetChannelCore(channel.Definition).Load(channel.Words);
+            changed = true;
+        }
+
+        foreach (ChunkContent.BlockDataValue value in content.BlockDataList)
+        {
+            _blockData[new BlockDataKey(value.LocalIndex, value.Type)] = value.Value;
+            changed = true;
+        }
+
+        if (changed) Version++;
+        return changed;
+    }
+
     /// <summary>Compacts the palette in a background-friendly operation.</summary>
     public void CompactPalette()
     {
@@ -400,7 +477,7 @@ public sealed class Chunk : IDisposable
     [HotPath]
     private void RequireAlive() => ObjectDisposedException.ThrowIf(_disposed, this);
 
-    private readonly struct BlockDataKey : IEquatable<BlockDataKey>
+    internal readonly struct BlockDataKey : IEquatable<BlockDataKey>
     {
         [HotPath]
         public BlockDataKey(int localIndex, IBlockDataType type) => (LocalIndex, Type) = (localIndex, type);

@@ -51,6 +51,16 @@ public sealed class DenseChannelDefinition
 
     /// <summary>Gets the value returned before the channel is allocated.</summary>
     public uint DefaultValue { get; }
+
+    /// <summary>
+    /// Gets whether the channel travels with its chunks to the clients of a
+    /// server. <see langword="false"/> by default: a channel that only the
+    /// server reads, such as the natural flag, stays on the server.
+    /// </summary>
+    public bool IsReplicated { get; init; }
+
+    /// <summary>Gets the number of 64-bit words that hold the values of one chunk.</summary>
+    internal int WordCount => VoxelCoordinates.ChunkVolume / (64 / (int)Bits);
 }
 
 /// <summary>A lazily allocated dense array of values for one chunk.</summary>
@@ -63,7 +73,11 @@ public sealed class DenseChannel : IDisposable
     internal DenseChannel(DenseChannelDefinition definition) => (_definition, _valuesPerWord) = (definition, 64 / (int)definition.Bits);
 
     /// <summary>Gets the declaration of this channel.</summary>
-    public DenseChannelDefinition Definition => _definition;
+    public DenseChannelDefinition Definition
+    {
+        [HotPath]
+        get => _definition;
+    }
 
     /// <summary>Gets whether storage has been allocated because a value differs from the default.</summary>
     public bool IsAllocated => _words is not null;
@@ -128,6 +142,22 @@ public sealed class DenseChannel : IDisposable
         GC.SuppressFinalize(this);
     }
 
+    /// <summary>Gets the packed values, or an empty span when the channel is not allocated.</summary>
+    internal ReadOnlySpan<ulong> Words
+    {
+        [HotPath]
+        get => _words is null ? default : _words.AsSpan();
+    }
+
+    /// <summary>Replaces every value with packed words, as <see cref="Words"/> gives them.</summary>
+    /// <param name="words">The words: <see cref="DenseChannelDefinition.WordCount"/> of them.</param>
+    internal void Load(ReadOnlySpan<ulong> words)
+    {
+        if (words.Length != _definition.WordCount) throw new ArgumentException("A channel is loaded with all its words.", nameof(words));
+        _words ??= new NativeArray<ulong>(_definition.WordCount);
+        words.CopyTo(_words.AsSpan());
+    }
+
     private void SetAllocated(int index, uint value)
     {
         int bits = (int)_definition.Bits;
@@ -155,7 +185,9 @@ public interface IBlockDataType
     /// <summary>Gets the CLR type stored by the declaration.</summary>
     Type DataType { get; }
 
-    /// <summary>Serializes a value for a future persistence or network module.</summary>
+    /// <summary>Serializes a value, for a save or the network (<see cref="IChunkSerialization"/>).</summary>
+    /// <remarks>It runs while chunks are written, which may be in a job: an implementation checked by the analyzers is checked as hot path code.</remarks>
+    [HotPath]
     void Serialize(object value, IBufferWriter<byte> destination);
 
     /// <summary>Deserializes one value.</summary>
@@ -163,6 +195,13 @@ public interface IBlockDataType
 
     /// <summary>Rotates a value by one quarter turn around the vertical axis.</summary>
     object Rotate(object value);
+
+    /// <summary>
+    /// Gets whether the values travel with their chunks to the clients of a
+    /// server. <see langword="false"/> by default: data that only the server
+    /// reads, such as the inventory of a chest, stays on the server.
+    /// </summary>
+    bool IsReplicated => false;
 }
 
 /// <summary>Reads one typed block data value from serialized bytes.</summary>
@@ -198,6 +237,9 @@ public sealed class BlockDataType<T> : IBlockDataType
 
     /// <inheritdoc/>
     public Type DataType => typeof(T);
+
+    /// <inheritdoc/>
+    public bool IsReplicated { get; init; }
 
     /// <inheritdoc/>
     public void Serialize(object value, IBufferWriter<byte> destination) => _serialize((T)value, destination);
