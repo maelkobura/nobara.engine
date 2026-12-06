@@ -31,8 +31,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\Nobara.Authentication\Nobara.Authentication.csproj" />
-    <ProjectReference Include="..\Nobara.Authentication.Tool\Nobara.Authentication.Tool.csproj" />
+    <ProjectReference Include="..\Nobara.NobAuth\Nobara.NobAuth.csproj" />
+    <ProjectReference Include="..\Nobara.NobAuth.Tool\Nobara.NobAuth.Tool.csproj" />
     <ProjectReference Include="..\..\nNetwork\Nobara.Network\Nobara.Network.csproj" />
     <ProjectReference Include="..\..\Core\Nobara.Core\Nobara.Core.csproj" />
     <!-- The modules the engines of the tests run. -->

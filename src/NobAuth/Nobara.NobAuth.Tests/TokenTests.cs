@@ -4,7 +4,7 @@
 
 using Nobara.Network;
 
-namespace Nobara.Authentication.Tests;
+namespace Nobara.NobAuth.Tests;
 
 /// <summary>A clock that tells the date a test gives it.</summary>
 internal sealed class FakeTime(DateTimeOffset now) : TimeProvider
@@ -236,7 +236,7 @@ public sealed class TokenTests
     private static string Sign(TokenSecrets secrets, byte[] payload)
     {
         using var hmac = System.Security.Cryptography.IncrementalHash.CreateHMAC(System.Security.Cryptography.HashAlgorithmName.SHA256, secrets.Signing);
-        hmac.AppendData("nobara.authentication.token/1\0"u8);
+        hmac.AppendData("nobara.nobauth.token/1\0"u8);
         hmac.AppendData(payload);
         return "nbt1." + System.Buffers.Text.Base64Url.EncodeToString(payload) + "." + System.Buffers.Text.Base64Url.EncodeToString(hmac.GetHashAndReset());
     }

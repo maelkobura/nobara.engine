@@ -1481,7 +1481,7 @@ Text that a player presents to a server to prove who they are. It holds the
 [player identity](#player-identity), the date it was issued, an optional expiry
 date, and an HMAC-SHA256 signature made with a [token secret](#token-secret).
 Whoever holds a token is the player it names until it expires. See [the
-Authentication module sheet](../../src/Authentication/README.md#tokens).
+NobAuth module sheet](../../src/NobAuth/README.md#tokens).
 
 ### Sky light
 
@@ -1649,8 +1649,8 @@ sheet](../../src/nGame/README.md#tick-systems).
 A random value that only a server holds, and that signs and verifies the
 [signed tokens](#signed-token) of its players. A server may hold several: the
 first signs, and all of them verify, so that a secret can be replaced without
-refusing the tokens signed with the previous one. See [the Authentication
-module sheet](../../src/Authentication/README.md#secrets).
+refusing the tokens signed with the previous one. See [the NobAuth
+module sheet](../../src/NobAuth/README.md#secrets).
 
 ### Tonemapping
 

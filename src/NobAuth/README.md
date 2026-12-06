@@ -1,13 +1,13 @@
-# Authentication
+# NobAuth
 
-This page is the module sheet of Authentication, the game module that lets
+This page is the module sheet of NobAuth, the game module that lets
 players in with signed tokens. It describes what the module provides to other
 modules and the rules it enforces. Terms are defined in [the
 glossary](../../docs/explanation/glossary.md).
 
 ## Purpose
 
-Authentication plugs into the hooks of [nNetwork](../nNetwork/README.md#authentication):
+NobAuth plugs into the hooks of [nNetwork](../nNetwork/README.md#authentication):
 the client presents a [signed token](../../docs/explanation/glossary.md#signed-token)
 that carries its [player identity](../../docs/explanation/glossary.md#player-identity),
 and the server checks the signature with a [token
@@ -60,7 +60,7 @@ as in a test, a bot, or a service of accounts:
 | `TokenSecrets` | The secrets of a server: generate, load, save, and rotate them. |
 | `TokenIssuer` | Issues a token for a player identity, with an optional lifetime. |
 | `TokenVerifier`, `TokenCheck`, `TokenError` | Checks a token and gives the identity it carries, or the reason it is refused. |
-| `AuthenticationSettings` | The names of the configuration keys and the default file names. |
+| `NobAuthSettings` | The names of the configuration keys and the default file names. |
 
 <!-- nobara:generated:begin states -->
 States provided: none.
@@ -124,8 +124,8 @@ stay. When the tokens signed with a previous secret are all expired or
 replaced, rotate again without keeping it.
 
 The file is read when the server starts. It is in the configuration folder of
-the server as `authentication-secrets.txt`, or where
-`authentication.secretFile` points, relative to that folder or absolute. On
+the server as `nobauth-secrets.txt`, or where
+`nobauth.secretFile` points, relative to that folder or absolute. On
 Unix, the tool creates it readable by its owner only. Keep it out of the
 installed game, out of version control, and out of backups that other people
 read.
@@ -138,13 +138,13 @@ start reports the same message to the client that created it.
 
 ### Tool
 
-`nobara-auth` is a command-line tool, packed as a .NET tool, that runs on the
+`nobauth` is a command-line tool, packed as a .NET tool, that runs on the
 machine of the administrator:
 
 ```text
-nobara-auth init [--file <path>]
-nobara-auth rotate [--keep <n>] [--file <path>]
-nobara-auth issue --id <id> [--name <name>] [--lifetime <n>m|h|d] [--file <path>]
+nobauth init [--file <path>]
+nobauth rotate [--keep <n>] [--file <path>]
+nobauth issue --id <id> [--name <name>] [--lifetime <n>m|h|d] [--file <path>]
 ```
 
 | Command | Effect |
@@ -153,7 +153,7 @@ nobara-auth issue --id <id> [--name <name>] [--lifetime <n>m|h|d] [--file <path>
 | `rotate` | Puts a new secret first. `--keep` is the number of current secrets that stay for verification: 1 by default, 0 to cut off every token issued so far. |
 | `issue` | Prints a token on the standard output. The name is the identifier when omitted, and the token never expires when `--lifetime` is omitted. |
 
-`--file` defaults to `config/authentication-secrets.txt` in the current
+`--file` defaults to `config/nobauth-secrets.txt` in the current
 folder. The exit code is 0 on success, 1 when the command failed, and 2 when
 the command line cannot be understood.
 
@@ -166,22 +166,22 @@ None.
 <!-- nobara:generated:begin configuration -->
 | Key | Scope | Type | Default | Values | Side |
 | --- | --- | --- | --- | --- | --- |
-| `authentication.secretFile` | user | string | `` |  | server |
-| `authentication.token` | user | string | `` |  | client |
-| `authentication.tokenFile` | user | string | `` |  | client |
+| `nobauth.secretFile` | user | string | `` |  | server |
+| `nobauth.token` | user | string | `` |  | client |
+| `nobauth.tokenFile` | user | string | `` |  | client |
 <!-- nobara:generated:end -->
 
 | Key | Effect |
 | --- | --- |
-| `authentication.secretFile` | The file of the secrets of a server, relative to its configuration folder or absolute. Empty means `authentication-secrets.txt`. Read at start. |
-| `authentication.token` | The token a client sends. Read at each connection, so a menu may set it before connecting. Empty means the content of the token file. |
-| `authentication.tokenFile` | The file that holds the token of a client, relative to its configuration folder or absolute. Empty means `authentication-token.txt`. Read at each connection. |
+| `nobauth.secretFile` | The file of the secrets of a server, relative to its configuration folder or absolute. Empty means `nobauth-secrets.txt`. Read at start. |
+| `nobauth.token` | The token a client sends. Read at each connection, so a menu may set it before connecting. Empty means the content of the token file. |
+| `nobauth.tokenFile` | The file that holds the token of a client, relative to its configuration folder or absolute. Empty means `nobauth-token.txt`. Read at each connection. |
 
 The debug window of nDebug shows the value of every key, so it shows
-`authentication.token` in clear text when that module is loaded.
+`nobauth.token` in clear text when that module is loaded.
 
 A client that finds no token logs a warning that names both ways to give one,
-sends nothing, and is refused by the server. The key `authentication.token`
+sends nothing, and is refused by the server. The key `nobauth.token`
 is saved with the other settings of the player when they are saved; a game
 that does not want that keeps the token in the token file.
 

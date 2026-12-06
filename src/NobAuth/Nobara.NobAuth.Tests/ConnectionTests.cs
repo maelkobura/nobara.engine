@@ -3,14 +3,14 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using Nobara.Core;
-using Nobara.Authentication.Tests.Samples;
+using Nobara.NobAuth.Tests.Samples;
 using Nobara.Core.Logging;
 using Nobara.Core.Tests.Support;
 using Nobara.Network;
 using Nobara.Network.MemoryTransport;
 using Nobara.Network.Tests.Support;
 
-namespace Nobara.Authentication.Tests;
+namespace Nobara.NobAuth.Tests;
 
 /// <summary>
 /// The module in engines that load it for real: a server and a client that
@@ -20,7 +20,7 @@ public sealed class ConnectionTests : IDisposable
 {
     private static readonly PlayerIdentity Ada = new("account:ada", "Ada");
 
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "nobara-authentication-tests", Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "nobauthentication-tests", Guid.NewGuid().ToString("N"));
     private readonly List<IDisposable> _disposables = [];
 
     public void Dispose()
@@ -59,7 +59,7 @@ public sealed class ConnectionTests : IDisposable
         Pair pair = Start(secrets, token: null);
         string token = new TokenIssuer(secrets).Issue(Ada);
         Directory.CreateDirectory(Path.Combine(pair.Client.Root, "config"));
-        File.WriteAllText(Path.Combine(pair.Client.Root, "config", AuthenticationSettings.DefaultTokenFile), token + "\n");
+        File.WriteAllText(Path.Combine(pair.Client.Root, "config", NobAuthSettings.DefaultTokenFile), token + "\n");
 
         NetworkConnection client = Connect(pair);
 
@@ -127,7 +127,7 @@ public sealed class ConnectionTests : IDisposable
         NetworkConnection client = Connect(pair);
 
         AssertRefused(client, "The client sent no token.");
-        Assert.Contains(pair.Client.Log.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains(AuthenticationSettings.Token, StringComparison.Ordinal));
+        Assert.Contains(pair.Client.Log.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains(NobAuthSettings.Token, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -136,14 +136,14 @@ public sealed class ConnectionTests : IDisposable
         var server = new NetworkHarness(Side.Server);
         _disposables.Add(server);
         string path = Path.Combine(_folder, "missing-secrets.txt");
-        server.RealModules[AuthenticationModule.ModuleId] = typeof(AuthenticationModule);
-        server.Setting(AuthenticationSettings.SecretFile, path);
+        server.RealModules[NobAuthModule.ModuleId] = typeof(NobAuthModule);
+        server.Setting(NobAuthSettings.SecretFile, path);
 
         Exception error = Assert.ThrowsAny<Exception>(() => server.Start());
 
         string text = Flatten(error);
         Assert.Contains(path, text, StringComparison.Ordinal);
-        Assert.Contains("nobara-auth init", text, StringComparison.Ordinal);
+        Assert.Contains("nobauth init", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -154,8 +154,8 @@ public sealed class ConnectionTests : IDisposable
         Directory.CreateDirectory(_folder);
         string path = Path.Combine(_folder, "broken.txt");
         File.WriteAllText(path, "this-is-not-hexadecimal");
-        server.RealModules[AuthenticationModule.ModuleId] = typeof(AuthenticationModule);
-        server.Setting(AuthenticationSettings.SecretFile, path);
+        server.RealModules[NobAuthModule.ModuleId] = typeof(NobAuthModule);
+        server.Setting(NobAuthSettings.SecretFile, path);
 
         Exception error = Assert.ThrowsAny<Exception>(() => server.Start());
 
@@ -196,8 +196,8 @@ public sealed class ConnectionTests : IDisposable
             }
         }
 
-        Assert.Contains(accepted.Server.Log.Entries, e => e.Source == AuthenticationModule.ModuleId);
-        Assert.Contains(refused.Server.Log.Entries, e => e.Source == AuthenticationModule.ModuleId && e.Level == LogLevel.Warning);
+        Assert.Contains(accepted.Server.Log.Entries, e => e.Source == NobAuthModule.ModuleId);
+        Assert.Contains(refused.Server.Log.Entries, e => e.Source == NobAuthModule.ModuleId && e.Level == LogLevel.Warning);
     }
 
     [Fact]
@@ -226,7 +226,7 @@ public sealed class ConnectionTests : IDisposable
         IntegratedServerNotice notice = driver.Create();
 
         Assert.Equal(IntegratedServerNoticeKind.StartFailed, notice.Kind);
-        Assert.Contains("nobara-auth init", notice.Reason, StringComparison.Ordinal);
+        Assert.Contains("nobauth init", notice.Reason, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -283,12 +283,12 @@ public sealed class ConnectionTests : IDisposable
         string path = SaveSecrets(secrets);
         var server = new NetworkHarness(Side.Server);
         var client = new NetworkHarness(Side.Client);
-        server.RealModules[AuthenticationModule.ModuleId] = typeof(AuthenticationModule);
-        client.RealModules[AuthenticationModule.ModuleId] = typeof(AuthenticationModule);
-        server.Setting(AuthenticationSettings.SecretFile, path);
+        server.RealModules[NobAuthModule.ModuleId] = typeof(NobAuthModule);
+        client.RealModules[NobAuthModule.ModuleId] = typeof(NobAuthModule);
+        server.Setting(NobAuthSettings.SecretFile, path);
         if (token is not null)
         {
-            client.Setting(AuthenticationSettings.Token, token);
+            client.Setting(NobAuthSettings.Token, token);
         }
 
         var pair = new Pair(server, client);
@@ -322,11 +322,11 @@ public sealed class ConnectionTests : IDisposable
                 }
             },
         };
-        harness.RealModules[AuthenticationModule.ModuleId] = typeof(AuthenticationModule);
-        harness.Setting(AuthenticationSettings.SecretFile, secretFile);
+        harness.RealModules[NobAuthModule.ModuleId] = typeof(NobAuthModule);
+        harness.Setting(NobAuthSettings.SecretFile, secretFile);
         if (token is not null)
         {
-            harness.Setting(AuthenticationSettings.Token, token);
+            harness.Setting(NobAuthSettings.Token, token);
         }
 
         _disposables.Add(harness);

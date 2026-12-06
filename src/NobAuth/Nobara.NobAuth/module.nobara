@@ -4,8 +4,8 @@
   file, You can obtain one at https://mozilla.org/MPL/2.0/.
 -->
 <NobaraModule format="1">
-  <Id>nobara.authentication</Id>
-  <ShortName>Authentication</ShortName>
+  <Id>nobara.nobauth</Id>
+  <ShortName>NobAuth</ShortName>
   <Version>1.0.0</Version>
   <Level>game</Level>
   <Side>both</Side>
@@ -15,8 +15,8 @@
   </Dependencies>
 
   <Settings>
-    <Setting key="authentication.secretFile" scope="user" type="string" default="" side="server" />
-    <Setting key="authentication.token" scope="user" type="string" default="" side="client" />
-    <Setting key="authentication.tokenFile" scope="user" type="string" default="" side="client" />
+    <Setting key="nobauth.secretFile" scope="user" type="string" default="" side="server" />
+    <Setting key="nobauth.token" scope="user" type="string" default="" side="client" />
+    <Setting key="nobauth.tokenFile" scope="user" type="string" default="" side="client" />
   </Settings>
 </NobaraModule>

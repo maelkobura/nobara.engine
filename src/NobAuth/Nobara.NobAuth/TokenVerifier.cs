@@ -5,7 +5,7 @@
 using System.Text;
 using Nobara.Network;
 
-namespace Nobara.Authentication;
+namespace Nobara.NobAuth;
 
 /// <summary>Checks tokens against the secrets of a server.</summary>
 public sealed class TokenVerifier

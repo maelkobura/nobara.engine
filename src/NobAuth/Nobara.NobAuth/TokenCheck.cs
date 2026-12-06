@@ -4,7 +4,7 @@
 
 using Nobara.Network;
 
-namespace Nobara.Authentication;
+namespace Nobara.NobAuth;
 
 /// <summary>Why a token is refused.</summary>
 public enum TokenError

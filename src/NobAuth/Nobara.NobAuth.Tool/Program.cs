@@ -2,6 +2,6 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-using Nobara.Authentication.Tool;
+using Nobara.NobAuth.Tool;
 
-return AuthenticationTool.Run(args, Console.Out, Console.Error, TimeProvider.System);
+return NobAuthTool.Run(args, Console.Out, Console.Error, TimeProvider.System);

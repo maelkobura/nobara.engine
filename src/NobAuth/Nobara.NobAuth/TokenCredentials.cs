@@ -6,9 +6,9 @@ using System.Text;
 using Nobara.Core;
 using Nobara.Network;
 
-namespace Nobara.Authentication;
+namespace Nobara.NobAuth;
 
-/// <summary>Gives the token a client sends: the key <c>authentication.token</c>, or else the content of the token file.</summary>
+/// <summary>Gives the token a client sends: the key <c>nobauth.token</c>, or else the content of the token file.</summary>
 internal sealed class TokenCredentials(ModuleContext context) : ICredentialsProvider
 {
     public ValueTask<ReadOnlyMemory<byte>> GetCredentialsAsync(NetworkConnection connection, CancellationToken cancellation)
@@ -16,7 +16,7 @@ internal sealed class TokenCredentials(ModuleContext context) : ICredentialsProv
         string token = ReadToken();
         if (token.Length == 0)
         {
-            context.Logger.Warning($"No token to send to {connection.RemoteAddress}: set '{AuthenticationSettings.Token}' or put a token in the file '{TokenFilePath()}'. The server will refuse the connection.");
+            context.Logger.Warning($"No token to send to {connection.RemoteAddress}: set '{NobAuthSettings.Token}' or put a token in the file '{TokenFilePath()}'. The server will refuse the connection.");
             return ValueTask.FromResult(ReadOnlyMemory<byte>.Empty);
         }
 
@@ -32,7 +32,7 @@ internal sealed class TokenCredentials(ModuleContext context) : ICredentialsProv
 
     private string ReadToken()
     {
-        string token = context.Settings.GetString(AuthenticationSettings.Token).Trim();
+        string token = context.Settings.GetString(NobAuthSettings.Token).Trim();
         if (token.Length > 0)
         {
             return token;
@@ -52,7 +52,7 @@ internal sealed class TokenCredentials(ModuleContext context) : ICredentialsProv
 
     private string TokenFilePath()
     {
-        string path = context.Settings.GetString(AuthenticationSettings.TokenFile);
-        return Path.Combine(context.Paths.Config, path.Length > 0 ? path : AuthenticationSettings.DefaultTokenFile);
+        string path = context.Settings.GetString(NobAuthSettings.TokenFile);
+        return Path.Combine(context.Paths.Config, path.Length > 0 ? path : NobAuthSettings.DefaultTokenFile);
     }
 }

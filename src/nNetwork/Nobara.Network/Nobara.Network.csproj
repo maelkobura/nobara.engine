@@ -12,7 +12,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Nobara.Network.Tests" />
-    <InternalsVisibleTo Include="Nobara.Authentication.Tests" />
+    <InternalsVisibleTo Include="Nobara.NobAuth.Tests" />
   </ItemGroup>
 
 </Project>

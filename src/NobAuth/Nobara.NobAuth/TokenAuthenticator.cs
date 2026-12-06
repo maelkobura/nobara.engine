@@ -5,7 +5,7 @@
 using Nobara.Core.Logging;
 using Nobara.Network;
 
-namespace Nobara.Authentication;
+namespace Nobara.NobAuth;
 
 /// <summary>Lets in the clients whose token carries a valid signature, and tells the server who they are.</summary>
 internal sealed class TokenAuthenticator(TokenVerifier verifier, Logger logger) : IPlayerAuthenticator

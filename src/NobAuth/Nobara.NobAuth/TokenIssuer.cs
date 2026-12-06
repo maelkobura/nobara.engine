@@ -4,7 +4,7 @@
 
 using Nobara.Network;
 
-namespace Nobara.Authentication;
+namespace Nobara.NobAuth;
 
 /// <summary>Issues tokens that a server holding the same secrets accepts.</summary>
 /// <remarks>

@@ -1,21 +1,21 @@
 # Authenticate your players
 
 This guide lets only the staff and the test bots of a fictional orchard game
-into its server, with the Authentication module: the administrator creates the
+into its server, with the NobAuth module: the administrator creates the
 secret of the server and issues a token for each player, the player gives the
 token to their client, and the server tells who the player is from the token.
 The code excerpts come from
-`src/Authentication/Nobara.Authentication.Tests/Samples/Orchard.cs`, which the
-tests of Authentication compile and run with a server and a client on UDP.
+`src/NobAuth/Nobara.NobAuth.Tests/Samples/Orchard.cs`, which the
+tests of NobAuth compile and run with a server and a client on UDP.
 
 Prerequisites:
 
-- a distribution that loads the module `nobara.authentication`, on the server
+- a distribution that loads the module `nobara.nobauth`, on the server
   and on the clients;
-- a game module that depends on `nobara.authentication`, if it sets the token
+- a game module that depends on `nobara.nobauth`, if it sets the token
   itself (step 3);
-- the .NET tool `nobara-auth`, which the module sheet
-  [describes](../../src/Authentication/README.md#tool).
+- the .NET tool `nobauth`, which the module sheet
+  [describes](../../src/NobAuth/README.md#tool).
 
 ## 1. Create the secret of the server
 
@@ -23,7 +23,7 @@ The server needs a secret to sign and check tokens. Create the secret file in
 the folder of the server:
 
 ```text
-nobara-auth init --file config/authentication-secrets.txt
+nobauth init --file config/nobauth-secrets.txt
 ```
 
 The server reads that file when it starts, and does not start without it. Keep
@@ -36,7 +36,7 @@ Give each player a token that names them. The identifier is the key of the data
 the game keeps for the player: it stays the same in every token of that player.
 
 ```text
-nobara-auth issue --id picker:7 --name Rosa --lifetime 90d
+nobauth issue --id picker:7 --name Rosa --lifetime 90d
 ```
 
 The tool prints the token, which starts with `nbt1.`. Send it to the player
@@ -67,15 +67,15 @@ expires: give a lifetime to every token that a person holds.
 
 ## 3. Give the token to the client
 
-The client sends the content of the file `authentication-token.txt` in its
+The client sends the content of the file `nobauth-token.txt` in its
 configuration folder. A player pastes their token there, or the game does it.
-The key `authentication.token` takes precedence when it is not empty, and
+The key `nobauth.token` takes precedence when it is not empty, and
 the client reads it at each connection, so a menu may set it just before
 connecting:
 
 ```csharp
 /// <summary>Sets the token the client sends at its next connection, such as the one a player pasted in a menu.</summary>
-public static void UseToken(ModuleContext context, string token) => context.Settings.Set(AuthenticationSettings.Token, token);
+public static void UseToken(ModuleContext context, string token) => context.Settings.Set(NobAuthSettings.Token, token);
 ```
 
 A client without a token logs a warning that names the key and the file, and
@@ -109,7 +109,7 @@ puts a new secret first and keeps the previous one, so the tokens already
 issued still work while you issue new ones:
 
 ```text
-nobara-auth rotate --file config/authentication-secrets.txt
+nobauth rotate --file config/nobauth-secrets.txt
 ```
 
 Restart the server. When every token signed with the previous secret has
@@ -117,7 +117,7 @@ expired or been replaced, rotate again without keeping it, which refuses them
 all:
 
 ```text
-nobara-auth rotate --keep 0 --file config/authentication-secrets.txt
+nobauth rotate --keep 0 --file config/nobauth-secrets.txt
 ```
 
 ## 6. Verify the identity of the server
@@ -127,7 +127,7 @@ nobara-auth rotate --keep 0 --file config/authentication-secrets.txt
 > player until the token expires. Encryption alone does not prove which server
 > the client talks to.
 
-The Authentication module does not verify servers. A game that publishes
+The NobAuth module does not verify servers. A game that publishes
 tokens to players adds a module that sets an `IServerIdentityVerifier`, as the
 guide [Plug in an authentication module](plug-in-an-authentication-module.md#4-verify-the-identity-of-the-server)
 shows, and gives its tokens a short lifetime.

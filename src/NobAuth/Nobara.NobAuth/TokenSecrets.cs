@@ -5,7 +5,7 @@
 using System.Security.Cryptography;
 using System.Text;
 
-namespace Nobara.Authentication;
+namespace Nobara.NobAuth;
 
 /// <summary>
 /// The secrets a server signs and verifies tokens with. The first secret

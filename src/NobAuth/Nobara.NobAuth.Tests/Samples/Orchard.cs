@@ -5,7 +5,7 @@
 using Nobara.Core;
 using Nobara.Network;
 
-namespace Nobara.Authentication.Tests.Samples;
+namespace Nobara.NobAuth.Tests.Samples;
 
 /// <summary>
 /// The tokens of a fictional orchard game, as the guide "Authenticate your
@@ -33,7 +33,7 @@ internal static class Orchard
 
     // <region client>
     /// <summary>Sets the token the client sends at its next connection, such as the one a player pasted in a menu.</summary>
-    public static void UseToken(ModuleContext context, string token) => context.Settings.Set(AuthenticationSettings.Token, token);
+    public static void UseToken(ModuleContext context, string token) => context.Settings.Set(NobAuthSettings.Token, token);
 
     // </region>
 

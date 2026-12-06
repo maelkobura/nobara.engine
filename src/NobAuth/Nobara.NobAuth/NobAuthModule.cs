@@ -5,9 +5,9 @@
 using Nobara.Core;
 using Nobara.Network;
 
-[assembly: ModuleEntry(typeof(Nobara.Authentication.AuthenticationModule))]
+[assembly: ModuleEntry(typeof(Nobara.NobAuth.NobAuthModule))]
 
-namespace Nobara.Authentication;
+namespace Nobara.NobAuth;
 
 /// <summary>
 /// The entry of the authentication module. On a server, it lets in the
@@ -20,10 +20,10 @@ namespace Nobara.Authentication;
 /// a server whose identity is not verified can be read by an attacker in the
 /// middle: see the guide "Authenticate your players".
 /// </remarks>
-public sealed class AuthenticationModule : IModule
+public sealed class NobAuthModule : IModule
 {
     /// <summary>The identifier of the module.</summary>
-    public const string ModuleId = "nobara.authentication";
+    public const string ModuleId = "nobara.nobauth";
 
     private TokenSecrets? _secrets;
     private NetworkSubscription? _hook;
@@ -54,8 +54,8 @@ public sealed class AuthenticationModule : IModule
 
     private static TokenSecrets LoadSecrets(ModuleContext context)
     {
-        string setting = context.Settings.GetString(AuthenticationSettings.SecretFile);
-        string path = Path.Combine(context.Paths.Config, setting.Length > 0 ? setting : AuthenticationSettings.DefaultSecretFile);
+        string setting = context.Settings.GetString(NobAuthSettings.SecretFile);
+        string path = Path.Combine(context.Paths.Config, setting.Length > 0 ? setting : NobAuthSettings.DefaultSecretFile);
         try
         {
             return TokenSecrets.Load(path);
@@ -64,7 +64,7 @@ public sealed class AuthenticationModule : IModule
         {
             throw new InvalidOperationException(
                 $"The server has no secret to check tokens with: the file '{path}' does not exist. "
-                + $"Create it with 'nobara-auth init --file \"{path}\"', or set '{AuthenticationSettings.SecretFile}' to the file that holds the secrets.");
+                + $"Create it with 'nobauth init --file \"{path}\"', or set '{NobAuthSettings.SecretFile}' to the file that holds the secrets.");
         }
         catch (InvalidDataException e)
         {
@@ -74,7 +74,7 @@ public sealed class AuthenticationModule : IModule
 }
 
 /// <summary>The names of the configuration keys of the authentication module.</summary>
-public static class AuthenticationSettings
+public static class NobAuthSettings
 {
     /// <summary>
     /// The file that holds the secrets of a server, relative to its
@@ -82,25 +82,25 @@ public static class AuthenticationSettings
     /// empty. Scope <c>user</c>, server only. Keep it out of the installed game
     /// and out of version control.
     /// </summary>
-    public const string SecretFile = "authentication.secretFile";
+    public const string SecretFile = "nobauth.secretFile";
 
     /// <summary>
     /// The token a client sends, in the text <c>nbt1.</c>…; the content of
     /// <see cref="TokenFile"/> when empty. Scope <c>user</c>, client only. It
     /// is read at each connection: a menu may set it before connecting.
     /// </summary>
-    public const string Token = "authentication.token";
+    public const string Token = "nobauth.token";
 
     /// <summary>
     /// The file that holds the token of a client, relative to its
     /// configuration folder or absolute; <see cref="DefaultTokenFile"/> when
     /// empty. Scope <c>user</c>, client only.
     /// </summary>
-    public const string TokenFile = "authentication.tokenFile";
+    public const string TokenFile = "nobauth.tokenFile";
 
-    /// <summary>The name of the secret file when <see cref="SecretFile"/> is empty: <c>authentication-secrets.txt</c>.</summary>
-    public const string DefaultSecretFile = "authentication-secrets.txt";
+    /// <summary>The name of the secret file when <see cref="SecretFile"/> is empty: <c>nobauth-secrets.txt</c>.</summary>
+    public const string DefaultSecretFile = "nobauth-secrets.txt";
 
-    /// <summary>The name of the token file when <see cref="TokenFile"/> is empty: <c>authentication-token.txt</c>.</summary>
-    public const string DefaultTokenFile = "authentication-token.txt";
+    /// <summary>The name of the token file when <see cref="TokenFile"/> is empty: <c>nobauth-token.txt</c>.</summary>
+    public const string DefaultTokenFile = "nobauth-token.txt";
 }

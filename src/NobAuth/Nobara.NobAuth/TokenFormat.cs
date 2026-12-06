@@ -8,7 +8,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Nobara.Network;
 
-namespace Nobara.Authentication;
+namespace Nobara.NobAuth;
 
 /// <summary>
 /// The text format of a token: <c>nbt1.</c>, the payload, a dot, and the
@@ -29,7 +29,7 @@ internal static class TokenFormat
     private const int HeaderSize = 1 + 8 + 8;
 
     /// <summary>Mixed into every signature, so that a signature made for another purpose with the same secret never matches.</summary>
-    private static ReadOnlySpan<byte> Domain => "nobara.authentication.token/1\0"u8;
+    private static ReadOnlySpan<byte> Domain => "nobara.nobauth.token/1\0"u8;
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 

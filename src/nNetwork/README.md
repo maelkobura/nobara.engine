@@ -343,7 +343,7 @@ warning at each connection: anyone may take any name, so this is for
 development and local networks only. Without an entry provider, players
 enter dimension 0 at the origin.
 
-The [Authentication module](../Authentication/README.md) is a game module
+The [NobAuth module](../NobAuth/README.md) is a game module
 that fills these hooks with signed tokens.
 
 ### Compatibility

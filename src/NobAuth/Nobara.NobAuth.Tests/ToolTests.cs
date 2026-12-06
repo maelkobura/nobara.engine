@@ -2,13 +2,13 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-using Nobara.Authentication.Tool;
+using Nobara.NobAuth.Tool;
 
-namespace Nobara.Authentication.Tests;
+namespace Nobara.NobAuth.Tests;
 
 public sealed class ToolTests : IDisposable
 {
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "nobara-authentication-tests", Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "nobauthentication-tests", Guid.NewGuid().ToString("N"));
 
     private string File_ => Path.Combine(_folder, "config", "secrets.txt");
 
@@ -124,7 +124,7 @@ public sealed class ToolTests : IDisposable
 
         // "init extra" has two --file: the last wins, and the extra word is what is refused.
         Assert.Equal(2, code);
-        Assert.StartsWith("nobara-auth:", error.TrimStart(), StringComparison.Ordinal);
+        Assert.StartsWith("nobauth:", error.TrimStart(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -148,14 +148,14 @@ public sealed class ToolTests : IDisposable
         (int code, string output, _) = Run("--help");
 
         Assert.Equal(0, code);
-        Assert.Contains("Usage: nobara-auth", output, StringComparison.Ordinal);
+        Assert.Contains("Usage: nobauth", output, StringComparison.Ordinal);
     }
 
     private static (int Code, string Output, string Error) Run(params string[] args)
     {
         var output = new StringWriter();
         var error = new StringWriter();
-        int code = AuthenticationTool.Run(args, output, error, TimeProvider.System);
+        int code = NobAuthTool.Run(args, output, error, TimeProvider.System);
         return (code, output.ToString(), error.ToString());
     }
 }

@@ -6,7 +6,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    The command-line tool `nobara-auth`: creates and rotates the secret file of
+    The command-line tool `nobauth`: creates and rotates the secret file of
     a server, and issues the tokens that players and bots present to it. It
     runs on the machine of the administrator, never inside a game.
   -->
@@ -17,21 +17,21 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <Version>1.0.0</Version>
-    <AssemblyName>nobara-auth</AssemblyName>
-    <RootNamespace>Nobara.Authentication.Tool</RootNamespace>
-    <PackageId>Nobara.Authentication.Tool</PackageId>
+    <AssemblyName>nobauth</AssemblyName>
+    <RootNamespace>Nobara.NobAuth.Tool</RootNamespace>
+    <PackageId>Nobara.NobAuth.Tool</PackageId>
     <PackAsTool>true</PackAsTool>
-    <ToolCommandName>nobara-auth</ToolCommandName>
+    <ToolCommandName>nobauth</ToolCommandName>
     <Description>Creates the secrets of a Nobara server and issues the tokens of its players.</Description>
     <PackageLicenseExpression>MPL-2.0</PackageLicenseExpression>
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\Nobara.Authentication\Nobara.Authentication.csproj" />
+    <ProjectReference Include="..\Nobara.NobAuth\Nobara.NobAuth.csproj" />
   </ItemGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="Nobara.Authentication.Tests" />
+    <InternalsVisibleTo Include="Nobara.NobAuth.Tests" />
   </ItemGroup>
 
 </Project>

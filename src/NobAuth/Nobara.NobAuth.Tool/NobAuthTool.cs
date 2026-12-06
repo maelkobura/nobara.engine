@@ -5,15 +5,15 @@
 using System.Globalization;
 using Nobara.Network;
 
-namespace Nobara.Authentication.Tool;
+namespace Nobara.NobAuth.Tool;
 
-/// <summary>The commands of <c>nobara-auth</c>.</summary>
-internal static class AuthenticationTool
+/// <summary>The commands of <c>nobauth</c>.</summary>
+internal static class NobAuthTool
 {
-    private const string DefaultFile = "config/" + AuthenticationSettings.DefaultSecretFile;
+    private const string DefaultFile = "config/" + NobAuthSettings.DefaultSecretFile;
 
     private const string Usage = """
-        Usage: nobara-auth <command> [options]
+        Usage: nobauth <command> [options]
 
         Commands:
           init                     Create a secret file with one new secret.
@@ -25,7 +25,7 @@ internal static class AuthenticationTool
                                    a token with no lifetime never expires.
 
         Options:
-          --file <path>            The secret file (config/authentication-secrets.txt by default).
+          --file <path>            The secret file (config/nobauth-secrets.txt by default).
           -h, --help               Show this text.
 
         Keep the secret file and the tokens private: whoever holds a token is the player it names.
@@ -43,7 +43,7 @@ internal static class AuthenticationTool
 
         if (!TryParse(args.Skip(1).ToArray(), out Dictionary<string, string> options, out List<string> positional, out string? problem))
         {
-            error.WriteLine($"nobara-auth: {problem}");
+            error.WriteLine($"nobauth: {problem}");
             return 2;
         }
 
@@ -61,7 +61,7 @@ internal static class AuthenticationTool
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
         {
             // The messages of these exceptions never hold a secret or a token.
-            error.WriteLine($"nobara-auth: {e.Message}");
+            error.WriteLine($"nobauth: {e.Message}");
             return 1;
         }
     }
@@ -166,7 +166,7 @@ internal static class AuthenticationTool
         {
             if (args[i] is "-h")
             {
-                problem = "run 'nobara-auth --help' for the usage";
+                problem = "run 'nobauth --help' for the usage";
                 return false;
             }
 
@@ -178,7 +178,7 @@ internal static class AuthenticationTool
 
             if (args[i] is "-h" or "--help")
             {
-                problem = "run 'nobara-auth --help' for the usage";
+                problem = "run 'nobauth --help' for the usage";
                 return false;
             }
 
@@ -200,14 +200,14 @@ internal static class AuthenticationTool
         {
             if (!allowed.Contains(name))
             {
-                error.WriteLine($"nobara-auth: this command does not take --{name}");
+                error.WriteLine($"nobauth: this command does not take --{name}");
                 return false;
             }
         }
 
         if (positional.Count != 0)
         {
-            error.WriteLine($"nobara-auth: unexpected '{positional[0]}'");
+            error.WriteLine($"nobauth: unexpected '{positional[0]}'");
             return false;
         }
 
@@ -216,7 +216,7 @@ internal static class AuthenticationTool
 
     private static int Fail(TextWriter error, string message, int code)
     {
-        error.WriteLine($"nobara-auth: {message}");
+        error.WriteLine($"nobauth: {message}");
         return code;
     }
 }
