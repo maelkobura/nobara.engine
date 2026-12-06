@@ -52,8 +52,9 @@ public delegate void MessageHandler<TMessage>(NetworkConnection sender, in TMess
 public delegate void ConnectionHandler(NetworkConnection connection);
 
 /// <summary>
-/// A message type, declared by a module with <see cref="INetwork.Declare{TMessage}"/>:
-/// its name, its channel, its direction, and the limits a server applies to it.
+/// A message type, declared by a module with <see cref="INetwork.Declare{TMessage}"/>
+/// or <see cref="INetwork.DeclareBytes"/>: its name, its channel, its
+/// direction, and the limits a server applies to it.
 /// </summary>
 public abstract class MessageType
 {
@@ -83,7 +84,7 @@ public abstract class MessageType
     /// <summary>Gets the rate a server accepts from one connection.</summary>
     public MessageRate Rate { get; }
 
-    /// <summary>Gets the largest message of the type in bytes: what its serialization writes at most. A server rejects a longer one before decoding it.</summary>
+    /// <summary>Gets the largest message of the type in bytes: what its serialization writes at most, or the size declared for a byte message type. A server rejects a longer one before decoding it.</summary>
     public int MaxSize { get; }
 
     /// <summary>Gets the type of the messages.</summary>
@@ -123,8 +124,7 @@ public abstract class MessageType
 public sealed class MessageType<TMessage> : MessageType
     where TMessage : unmanaged, INetSerializable<TMessage>
 {
-    private readonly Lock _gate = new();
-    private Subscription[] _handlers = [];
+    private readonly HandlerList<MessageHandler<TMessage>> _handlers = new();
 
     internal MessageType(string name, NetworkChannel channel, MessageDirection direction, MessageRate rate, int index)
         : base(name, channel, direction, rate, (NetSerializer.MaxBitCount<TMessage>() + 7) / 8, index)
@@ -135,7 +135,7 @@ public sealed class MessageType<TMessage> : MessageType
     public override Type MessageClrType => typeof(TMessage);
 
     /// <summary>Gets whether at least one handler is subscribed.</summary>
-    public bool HasHandlers => Volatile.Read(ref _handlers).Length > 0;
+    public bool HasHandlers => _handlers.Current.Length > 0;
 
     /// <summary>Writes a message.</summary>
     /// <param name="destination">At least <see cref="MessageType.MaxSize"/> bytes.</param>
@@ -165,11 +165,11 @@ public sealed class MessageType<TMessage> : MessageType
             return false;
         }
 
-        Subscription[] handlers = Volatile.Read(ref _handlers);
+        HandlerList<MessageHandler<TMessage>>.Entry[] handlers = _handlers.Current;
         for (int i = 0; i < handlers.Length; i++)
         {
-            Subscription handler = handlers[i];
-            if (handler.IsRevoked || !handler.Module.IsModuleActive(handler.Module.Module.Id))
+            HandlerList<MessageHandler<TMessage>>.Entry handler = handlers[i];
+            if (!handler.IsCallable)
             {
                 continue;
             }
@@ -188,46 +188,139 @@ public sealed class MessageType<TMessage> : MessageType
         return true;
     }
 
-    internal NetworkSubscription Add(ModuleContext module, MessageHandler<TMessage> callback)
-    {
-        var subscription = new Subscription(this, module, callback);
-        lock (_gate)
-        {
-            Subscription[] old = _handlers;
-            var copy = new Subscription[old.Length + 1];
-            old.CopyTo(copy, 0);
-            copy[^1] = subscription;
-            Volatile.Write(ref _handlers, copy);
-        }
+    internal NetworkSubscription Add(ModuleContext module, MessageHandler<TMessage> callback) => _handlers.Add(module, callback);
+}
 
-        return subscription;
+/// <summary>A handler of a byte message type, run on the loop thread in the phase <c>Input</c>.</summary>
+/// <param name="sender">The connection the message came from: a client on a server, the server on a client.</param>
+/// <param name="payload">
+/// The bytes of the message, validated but not decoded; possibly empty. They
+/// are valid during the call only: copy what must outlive it.
+/// </param>
+public delegate void ByteMessageHandler(NetworkConnection sender, ReadOnlySpan<byte> payload);
+
+/// <summary>
+/// A message type whose messages are opaque blocks of bytes of a bounded
+/// length, declared with <see cref="INetwork.DeclareBytes"/>: for a payload
+/// whose size varies, such as a serialized chunk, that a
+/// <c>[NetSerializable]</c> struct cannot carry. The module reads and writes
+/// the bytes itself.
+/// </summary>
+public sealed class ByteMessageType : MessageType
+{
+    private readonly HandlerList<ByteMessageHandler> _handlers = new();
+
+    internal ByteMessageType(string name, NetworkChannel channel, MessageDirection direction, MessageRate rate, int maxSize, int index)
+        : base(name, channel, direction, rate, maxSize, index)
+    {
     }
 
-    private void Remove(Subscription subscription)
+    /// <inheritdoc/>
+    public override Type MessageClrType => typeof(byte[]);
+
+    /// <summary>Gets whether at least one handler is subscribed.</summary>
+    public bool HasHandlers => _handlers.Current.Length > 0;
+
+    /// <inheritdoc/>
+    [HotPath]
+    internal override bool Dispatch(NetworkConnection sender, ReadOnlySpan<byte> payload)
+    {
+        HandlerList<ByteMessageHandler>.Entry[] handlers = _handlers.Current;
+        for (int i = 0; i < handlers.Length; i++)
+        {
+            HandlerList<ByteMessageHandler>.Entry handler = handlers[i];
+            if (!handler.IsCallable)
+            {
+                continue;
+            }
+
+            try
+            {
+                handler.Callback(sender, payload);
+            }
+            catch (Exception exception)
+            {
+                // The policy of the module of the handler applies; stop lets EngineStopException through.
+                handler.Module.ReportFault(exception);
+            }
+        }
+
+        return true;
+    }
+
+    internal NetworkSubscription Add(ModuleContext module, ByteMessageHandler callback) => _handlers.Add(module, callback);
+}
+
+/// <summary>
+/// The handlers of one message type, copied on write: handing out messages
+/// reads the current array without a lock, while subscriptions replace it.
+/// </summary>
+/// <typeparam name="TCallback">The delegate of the handlers.</typeparam>
+internal sealed class HandlerList<TCallback>
+    where TCallback : Delegate
+{
+    private readonly Lock _gate = new();
+    private Entry[] _entries = [];
+
+    /// <summary>Gets the handlers, in the order they subscribed; the array never changes once read.</summary>
+    public Entry[] Current
+    {
+        [HotPath]
+        get => Volatile.Read(ref _entries);
+    }
+
+    /// <summary>Subscribes a handler.</summary>
+    /// <param name="module">The subscribing module.</param>
+    /// <param name="callback">The handler.</param>
+    /// <returns>The subscription, which removes the handler when disposed.</returns>
+    public NetworkSubscription Add(ModuleContext module, TCallback callback)
+    {
+        var entry = new Entry(this, module, callback);
+        lock (_gate)
+        {
+            Entry[] old = _entries;
+            var copy = new Entry[old.Length + 1];
+            old.CopyTo(copy, 0);
+            copy[^1] = entry;
+            Volatile.Write(ref _entries, copy);
+        }
+
+        return entry;
+    }
+
+    private void Remove(Entry entry)
     {
         lock (_gate)
         {
-            Subscription[] old = _handlers;
-            int index = Array.IndexOf(old, subscription);
+            Entry[] old = _entries;
+            int index = Array.IndexOf(old, entry);
             if (index < 0)
             {
                 return;
             }
 
-            var copy = new Subscription[old.Length - 1];
+            var copy = new Entry[old.Length - 1];
             Array.Copy(old, 0, copy, 0, index);
             Array.Copy(old, index + 1, copy, index, old.Length - index - 1);
-            Volatile.Write(ref _handlers, copy);
+            Volatile.Write(ref _entries, copy);
         }
     }
 
-    private sealed class Subscription(MessageType<TMessage> type, ModuleContext module, MessageHandler<TMessage> callback) : NetworkSubscription
+    /// <summary>A subscribed handler and its module.</summary>
+    internal sealed class Entry(HandlerList<TCallback> list, ModuleContext module, TCallback callback) : NetworkSubscription
     {
         public ModuleContext Module { get; } = module;
 
-        public MessageHandler<TMessage> Callback { get; } = callback;
+        public TCallback Callback { get; } = callback;
 
-        private protected override void OnRevoke() => type.Remove(this);
+        /// <summary>Gets whether the handler is still subscribed and its module active.</summary>
+        public bool IsCallable
+        {
+            [HotPath]
+            get => !IsRevoked && Module.IsModuleActive(Module.Module.Id);
+        }
+
+        private protected override void OnRevoke() => list.Remove(this);
     }
 }
 

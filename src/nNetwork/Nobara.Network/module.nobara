@@ -29,6 +29,7 @@
     <Setting key="network.encryption" scope="distribution" type="bool" default="true" />
     <Setting key="network.handshakeTimeout" scope="distribution" type="int" min="1000" max="300000" default="10000" />
     <Setting key="network.identityKey" scope="user" type="string" default="" side="server" />
+    <Setting key="network.areaMargin" scope="distribution" type="int" min="0" max="8" default="1" side="server" />
     <Setting key="network.playerName" scope="user" type="string" default="Player" side="client" />
   </Settings>
 </NobaraModule>

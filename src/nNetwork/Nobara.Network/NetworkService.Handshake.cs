@@ -774,6 +774,12 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
         _logger.Info(_isServer
             ? $"{player} entered the world in {entry.Dimension} at {entry.Position}."
             : $"Entered the world of {connection.RemoteAddress} as '{identity.Id}', in {entry.Dimension} at {entry.Position}.");
+        if (_isServer)
+        {
+            // Before the handlers of connections, so that they find the area of the player, its cells entered.
+            _areas.Create(player);
+        }
+
         RaiseConnectionChanged(connection);
         if (!_isServer)
         {

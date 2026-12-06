@@ -5,30 +5,49 @@
 using Nobara.Context;
 using Nobara.Core;
 using Nobara.Core.Logging;
+using Nobara.Core.Mathematics;
 using Nobara.Entity;
 using Nobara.Game;
 
 namespace Nobara.Network.Entities;
 
-/// <summary>The links between players and entities of one context.</summary>
-internal sealed class PlayerEntities : IPlayerEntities, IDisposable
+/// <summary>
+/// The links between players and entities of one context. On a server, its
+/// tick system moves the area of interest of each linked player to their entity.
+/// </summary>
+internal sealed class PlayerEntities : IPlayerEntities, ITickSystem, IDisposable
 {
+    /// <summary>The qualified name of the tick system that moves the areas of interest with the entities.</summary>
+    public const string AreasSystem = "nobara.network.entities.areas";
+
     private readonly ModuleContext _context;
     private readonly Logger _logger;
+    private readonly INetwork _network;
     private readonly IEntityWorlds _worlds;
     private readonly bool _isServer;
     private readonly Dictionary<NetworkPlayer, (DimensionId Dimension, EntityId Entity)> _bound = [];
     private readonly Dictionary<string, (DimensionId Dimension, EntityId Entity)> _kept = new(StringComparer.Ordinal);
     private readonly List<IDisposable> _subscriptions = [];
 
-    public PlayerEntities(ModuleContext context, INetwork network, IEntityWorlds worlds, IWorldSessions sessions)
+    /// <summary>The linked players of the running tick, copied so that a handler of the areas may link or release players.</summary>
+    private readonly List<NetworkPlayer> _ticking = [];
+
+    public PlayerEntities(ModuleContext context, INetwork network, IEntityWorlds worlds, IWorldSessions sessions, ITickSchedule schedule)
     {
         _context = context;
         _logger = context.Logger;
+        _network = network;
         _worlds = worlds;
         _isServer = context.Side == Side.Server;
         Definitions = network.SessionTables.Register(context, IPlayerEntities.DefinitionsTable, ReadDefinitions);
         _subscriptions.Add(Definitions);
+        _subscriptions.Add(schedule.AddSystem(context, AreasSystem, TickStages.Late, this, new TickSystemOptions
+        {
+            // The positions are those of this tick, children of other entities included.
+            After = [TransformSystemName],
+            Reads = [worlds.Structure, worlds.GetComponent(worlds.WorldTransform).Data],
+            Side = Side.Server,
+        }));
         if (_isServer)
         {
             _subscriptions.Add(network.SubscribeConnections(context, OnConnectionChanged));
@@ -67,6 +86,44 @@ internal sealed class PlayerEntities : IPlayerEntities, IDisposable
         dimension = link.Dimension;
         entity = link.Entity;
         return found;
+    }
+
+    /// <summary>Moves the area of interest of each linked player to the position of their entity.</summary>
+    /// <param name="time">The tick that runs.</param>
+    /// <remarks>An entity that is gone, has no world transform, or whose world is gone leaves the area where it is.</remarks>
+    public void Run(in TickTime time)
+    {
+        if (_bound.Count == 0)
+        {
+            return;
+        }
+
+        _ticking.Clear();
+        foreach (NetworkPlayer player in _bound.Keys)
+        {
+            _ticking.Add(player);
+        }
+
+        IInterestAreas areas = _network.Areas;
+        ComponentType<WorldTransform> transform = _worlds.WorldTransform;
+        for (int i = 0; i < _ticking.Count; i++)
+        {
+            NetworkPlayer player = _ticking[i];
+
+            // A handler of an earlier move may have released or linked the player again.
+            if (!_bound.TryGetValue(player, out (DimensionId Dimension, EntityId Entity) link)
+                || !areas.TryGet(player.Connection, out InterestArea? area)
+                || !_worlds.TryGet(link.Dimension, out EntityWorld? world)
+                || !world.IsAlive(link.Entity)
+                || !world.Has(link.Entity, transform.Untyped))
+            {
+                continue;
+            }
+
+            area.MoveTo(link.Dimension, world.Read(link.Entity, transform).Position);
+        }
+
+        _ticking.Clear();
     }
 
     public void Dispose()
@@ -140,6 +197,9 @@ internal sealed class PlayerEntities : IPlayerEntities, IDisposable
         _bound.Clear();
         _kept.Clear();
     }
+
+    /// <summary>The system of nEntity that places the children of entities, which this one runs after.</summary>
+    private const string TransformSystemName = "nobara.entity.transforms";
 
     /// <summary>The type of the resources of entity definitions.</summary>
     private const string EntityResourceType = "entity";

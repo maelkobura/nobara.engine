@@ -289,7 +289,7 @@ public sealed class MessageTests
         Assert.Equal("127.0.0.1:" + port, server.Network.Listen());
     }
 
-    private static Pair Link(
+    internal static Pair Link(
         LinkHub hub,
         Action<Probe>? server = null,
         Action<Probe>? client = null,
@@ -341,7 +341,7 @@ public sealed class MessageTests
         return pair;
     }
 
-    private static byte[] Record(uint type, byte[] payload)
+    internal static byte[] Record(uint type, byte[] payload)
     {
         var record = new byte[4 + 1 + payload.Length];
         BinaryPrimitives.WriteUInt32LittleEndian(record, type);

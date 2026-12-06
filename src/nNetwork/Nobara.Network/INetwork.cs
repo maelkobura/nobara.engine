@@ -20,7 +20,7 @@ public enum NetworkRole
 }
 
 /// <summary>
-/// The network of a context: transports, connections, and typed messages. A
+/// The network of a context: transports, connections, and typed and byte messages. A
 /// module resolves it with <c>context.Resolve&lt;INetwork&gt;()</c>, after
 /// declaring a dependency on <c>nobara.network</c>.
 /// </summary>
@@ -53,6 +53,9 @@ public interface INetwork
 
     /// <summary>Gets the players who entered the world, and the modules that take part in the handshake: authentication, identity of servers, entry into the world.</summary>
     INetworkPlayers Players { get; }
+
+    /// <summary>Gets, on a server, the areas of interest of the players in the world, indexed by cell; empty on a client.</summary>
+    IInterestAreas Areas { get; }
 
     /// <summary>Gets the session index tables that the server sends during the handshake.</summary>
     ISessionTables SessionTables { get; }
@@ -133,6 +136,23 @@ public interface INetwork
     MessageType<TMessage> Declare<TMessage>(string name, NetworkChannel channel, MessageDirection direction, MessageRate? rate = null)
         where TMessage : unmanaged, INetSerializable<TMessage>;
 
+    /// <summary>
+    /// Declares a byte message type: its messages are opaque blocks of at most
+    /// <paramref name="maxSize"/> bytes, which the module writes and reads
+    /// itself, for a payload whose size varies. Byte types share the names,
+    /// the hashes, and the checks of the typed ones.
+    /// </summary>
+    /// <param name="name">A name unique in the distribution, prefixed with the short name of the module, such as <c>example.map</c>.</param>
+    /// <param name="channel">The channel that carries the type.</param>
+    /// <param name="direction">Which side sends it.</param>
+    /// <param name="maxSize">The largest message in bytes, from 1 to what the channel carries: <see cref="NetworkChannels.MaxUnreliableMessageSize"/> on an unreliable channel, <see cref="NetworkChannels.MaxReliableMessageSize"/> on a reliable one. A server rejects a longer message.</param>
+    /// <param name="rate">The rate a server accepts from one connection; <see cref="MessageRate.Default"/> when <see langword="null"/>.</param>
+    /// <returns>The type, to subscribe handlers and send messages.</returns>
+    /// <exception cref="InvalidOperationException">A type of the same name, or of the same hash, is declared already.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxSize"/> is below 1 or exceeds what the channel carries, or the channel or the direction is unknown.</exception>
+    /// <exception cref="ArgumentException">The name is empty, or the rate is invalid.</exception>
+    ByteMessageType DeclareBytes(string name, NetworkChannel channel, MessageDirection direction, int maxSize, MessageRate? rate = null);
+
     /// <summary>Subscribes a handler to a message type.</summary>
     /// <typeparam name="TMessage">The message type.</typeparam>
     /// <param name="module">The subscribing module: an exception of the handler is charged to it, with its error policy.</param>
@@ -142,6 +162,14 @@ public interface INetwork
     /// <exception cref="ArgumentException"><paramref name="type"/> was declared in another context.</exception>
     NetworkSubscription Subscribe<TMessage>(ModuleContext module, MessageType<TMessage> type, MessageHandler<TMessage> handler)
         where TMessage : unmanaged, INetSerializable<TMessage>;
+
+    /// <summary>Subscribes a handler to a byte message type.</summary>
+    /// <param name="module">The subscribing module: an exception of the handler is charged to it, with its error policy.</param>
+    /// <param name="type">The type.</param>
+    /// <param name="handler">The handler, which receives the bytes for the duration of the call only. Handlers of a type run in the order they subscribed.</param>
+    /// <returns>The subscription; dispose it to remove the handler.</returns>
+    /// <exception cref="ArgumentException"><paramref name="type"/> was declared in another context.</exception>
+    NetworkSubscription Subscribe(ModuleContext module, ByteMessageType type, ByteMessageHandler handler);
 
     /// <summary>Subscribes a handler to the opening and the closing of connections.</summary>
     /// <param name="module">The subscribing module: an exception of the handler is charged to it.</param>
@@ -172,4 +200,24 @@ public interface INetwork
     [HotPath]
     int SendToAll<TMessage>(MessageType<TMessage> type, in TMessage message)
         where TMessage : unmanaged, INetSerializable<TMessage>;
+
+    /// <summary>Queues a byte message for one connection.</summary>
+    /// <param name="connection">The connection: a client on a server, the server on a client.</param>
+    /// <param name="type">The type of the message.</param>
+    /// <param name="payload">The bytes of the message, possibly none, copied before the method returns.</param>
+    /// <returns><see langword="false"/> when the connection is not connected; nothing is queued then.</returns>
+    /// <exception cref="InvalidOperationException">This side does not send the type.</exception>
+    /// <exception cref="ArgumentException">The type was declared in another context, or <paramref name="payload"/> is longer than <see cref="MessageType.MaxSize"/>.</exception>
+    /// <remarks>Allocation-free once the queues of the connection have grown to the traffic.</remarks>
+    [HotPath]
+    bool Send(NetworkConnection connection, ByteMessageType type, ReadOnlySpan<byte> payload);
+
+    /// <summary>Queues a byte message for every connected client of a server.</summary>
+    /// <param name="type">The type of the message.</param>
+    /// <param name="payload">The bytes of the message, possibly none, copied before the method returns.</param>
+    /// <returns>The number of connections it was queued for.</returns>
+    /// <exception cref="InvalidOperationException">The context is not a server, or the server does not send the type.</exception>
+    /// <exception cref="ArgumentException">The type was declared in another context, or <paramref name="payload"/> is longer than <see cref="MessageType.MaxSize"/>.</exception>
+    [HotPath]
+    int SendToAll(ByteMessageType type, ReadOnlySpan<byte> payload);
 }

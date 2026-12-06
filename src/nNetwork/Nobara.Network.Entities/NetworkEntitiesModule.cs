@@ -29,7 +29,7 @@ public sealed class NetworkEntitiesModule : IModule
     /// <inheritdoc/>
     public void Initialize(ModuleContext context)
     {
-        var entities = new PlayerEntities(context, context.Resolve<INetwork>(), context.Resolve<IEntityWorlds>(), context.Resolve<IWorldSessions>());
+        var entities = new PlayerEntities(context, context.Resolve<INetwork>(), context.Resolve<IEntityWorlds>(), context.Resolve<IWorldSessions>(), context.Resolve<Game.ITickSchedule>());
         if (context.Side == Side.Server && context.IsModuleActive("nobara.event"))
         {
             entities.Releasing = EventNotifications.Create(context);
@@ -41,8 +41,8 @@ public sealed class NetworkEntitiesModule : IModule
     /// <inheritdoc/>
     public void Release(ModuleContext context) => _holder.Inner?.Dispose();
 
-    /// <summary>The published service, filled once the extension initializes.</summary>
-    private sealed class Holder : IPlayerEntities
+    /// <summary>The published service, filled once the extension initializes; internal for the tests, which run its tick system.</summary>
+    internal sealed class Holder : IPlayerEntities
     {
         public PlayerEntities? Inner { get; set; }
 

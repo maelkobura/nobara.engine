@@ -54,6 +54,7 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
     private readonly Dictionary<uint, MessageType> _typesById = [];
     private readonly Dictionary<string, MessageType> _typesByName = new(StringComparer.Ordinal);
     private readonly Lock _gate = new();
+    private readonly InterestAreaService _areas = new();
     private ConnectionSubscription[] _connectionHandlers = [];
     private byte[] _scratch = new byte[NetworkChannels.TargetPacketSize];
     private double _now;
@@ -75,6 +76,8 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
 
     public NetworkBufferPool Buffers { get; } = new();
 
+    public IInterestAreas Areas => _areas;
+
     public IReadOnlyList<NetworkConnection> Connections => _connections;
 
     public IReadOnlyList<MessageType> MessageTypes => _types;
@@ -86,6 +89,7 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
     {
         _timeout = TimeSpan.FromMilliseconds(_context.Settings.GetInt(NetworkSettings.Timeout));
         _rejectionLimit = _isServer ? _context.Settings.GetInt(NetworkSettings.RejectionLimit) : 0;
+        _areas.Margin = _isServer ? _context.Settings.GetInt(NetworkSettings.AreaMargin) : InterestAreaService.DefaultMargin;
         ConfigureHandshake();
     }
 
@@ -200,43 +204,15 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
     public MessageType<TMessage> Declare<TMessage>(string name, NetworkChannel channel, MessageDirection direction, MessageRate? rate = null)
         where TMessage : unmanaged, INetSerializable<TMessage>
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        if (!NetworkChannels.IsDefined(channel))
-        {
-            throw new ArgumentOutOfRangeException(nameof(channel), channel, "Unknown channel.");
-        }
-
-        if (direction is not (MessageDirection.ClientToServer or MessageDirection.ServerToClient or MessageDirection.Both))
-        {
-            throw new ArgumentOutOfRangeException(nameof(direction), direction, "Unknown direction.");
-        }
-
-        MessageRate limit = rate ?? MessageRate.Default;
-        if (!(limit.PerSecond > 0) || limit.Burst < 1)
-        {
-            throw new ArgumentException($"The rate of the message '{name}' accepts at least one message: a positive number per second and a burst of at least 1.", nameof(rate));
-        }
-
+        MessageRate limit = CheckDeclaration(name, channel, direction, rate);
         var type = new MessageType<TMessage>(name, channel, direction, limit, _types.Count);
-        int largest = NetworkChannels.IsReliable(channel) ? NetworkChannels.MaxReliableMessageSize : NetworkChannels.MaxUnreliableMessageSize;
+        int largest = LargestMessage(channel);
         if (type.MaxSize > largest)
         {
             throw new ArgumentException($"The message '{name}' takes up to {type.MaxSize} bytes, more than the {largest} bytes that the channel {channel} carries.", nameof(TMessage));
         }
 
-        if (_typesByName.ContainsKey(name))
-        {
-            throw new InvalidOperationException($"The message type '{name}' is declared already.");
-        }
-
-        if (_typesById.TryGetValue(type.Id, out MessageType? clash))
-        {
-            throw new InvalidOperationException($"The message types '{name}' and '{clash.Name}' have the same hash; rename one of them.");
-        }
-
-        _types.Add(type);
-        _typesById.Add(type.Id, type);
-        _typesByName.Add(name, type);
+        AddType(type);
         if (type.MaxSize > _scratch.Length)
         {
             _scratch = new byte[type.MaxSize];
@@ -245,8 +221,31 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
         return type;
     }
 
+    public ByteMessageType DeclareBytes(string name, NetworkChannel channel, MessageDirection direction, int maxSize, MessageRate? rate = null)
+    {
+        MessageRate limit = CheckDeclaration(name, channel, direction, rate);
+        int largest = LargestMessage(channel);
+        if (maxSize < 1 || maxSize > largest)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxSize), maxSize, $"The largest message of '{name}' goes from 1 to the {largest} bytes that the channel {channel} carries.");
+        }
+
+        // Byte messages are copied straight into the queues: the scratch buffer of typed messages does not grow for them.
+        var type = new ByteMessageType(name, channel, direction, limit, maxSize, _types.Count);
+        AddType(type);
+        return type;
+    }
+
     public NetworkSubscription Subscribe<TMessage>(ModuleContext module, MessageType<TMessage> type, MessageHandler<TMessage> handler)
         where TMessage : unmanaged, INetSerializable<TMessage>
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(handler);
+        RequireOwn(type);
+        return type.Add(module, handler);
+    }
+
+    public NetworkSubscription Subscribe(ModuleContext module, ByteMessageType type, ByteMessageHandler handler)
     {
         ArgumentNullException.ThrowIfNull(module);
         ArgumentNullException.ThrowIfNull(handler);
@@ -296,6 +295,46 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
         RequireSender(type);
         int length = type.Write(_scratch, in message);
         ReadOnlySpan<byte> payload = _scratch.AsSpan(0, length);
+        int count = 0;
+        for (int i = 0; i < _connections.Count; i++)
+        {
+            NetworkConnection connection = _connections[i];
+            if (connection.State == ConnectionState.Connected)
+            {
+                Enqueue(connection, type, payload);
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    [HotPath]
+    public bool Send(NetworkConnection connection, ByteMessageType type, ReadOnlySpan<byte> payload)
+    {
+        RequireOwn(type);
+        RequireSender(type);
+        RequireFits(type, payload.Length);
+        if (connection.State != ConnectionState.Connected)
+        {
+            return false;
+        }
+
+        Enqueue(connection, type, payload);
+        return true;
+    }
+
+    [HotPath]
+    public int SendToAll(ByteMessageType type, ReadOnlySpan<byte> payload)
+    {
+        RequireOwn(type);
+        if (!_isServer)
+        {
+            throw new InvalidOperationException("Only a server sends to all its clients; a client sends to its server.");
+        }
+
+        RequireSender(type);
+        RequireFits(type, payload.Length);
         int count = 0;
         for (int i = 0; i < _connections.Count; i++)
         {
@@ -686,6 +725,9 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
             _players.Remove(player);
         }
 
+        // Before the handlers of connections: they hear a closed connection without an area.
+        _areas.Remove(connection, notify);
+
         _logger.Info(connection.Refusal is { } refusal
             ? $"Connection closed: {connection}, {reason}: {refusal}."
             : $"Connection closed: {connection}, {reason}.");
@@ -764,6 +806,60 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
                 ? $"The message '{type.Name}' goes from clients to the server; the server does not send it."
                 : $"The message '{type.Name}' goes from the server to clients; a client does not send it.");
         }
+    }
+
+    [HotPath]
+    private static void RequireFits(MessageType type, int length)
+    {
+        if (length > type.MaxSize)
+        {
+            throw new ArgumentException($"The message '{type.Name}' holds {length} bytes, more than the {type.MaxSize} bytes declared for its type.", "payload");
+        }
+    }
+
+    /// <summary>Checks what every declaration of a message type gives, and returns its rate.</summary>
+    private static MessageRate CheckDeclaration(string name, NetworkChannel channel, MessageDirection direction, MessageRate? rate)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (!NetworkChannels.IsDefined(channel))
+        {
+            throw new ArgumentOutOfRangeException(nameof(channel), channel, "Unknown channel.");
+        }
+
+        if (direction is not (MessageDirection.ClientToServer or MessageDirection.ServerToClient or MessageDirection.Both))
+        {
+            throw new ArgumentOutOfRangeException(nameof(direction), direction, "Unknown direction.");
+        }
+
+        MessageRate limit = rate ?? MessageRate.Default;
+        if (!(limit.PerSecond > 0) || limit.Burst < 1)
+        {
+            throw new ArgumentException($"The rate of the message '{name}' accepts at least one message: a positive number per second and a burst of at least 1.", nameof(rate));
+        }
+
+        return limit;
+    }
+
+    /// <summary>Gets the largest message a channel carries.</summary>
+    private static int LargestMessage(NetworkChannel channel) =>
+        NetworkChannels.IsReliable(channel) ? NetworkChannels.MaxReliableMessageSize : NetworkChannels.MaxUnreliableMessageSize;
+
+    /// <summary>Adds a declared type, unless its name or its hash is taken.</summary>
+    private void AddType(MessageType type)
+    {
+        if (_typesByName.ContainsKey(type.Name))
+        {
+            throw new InvalidOperationException($"The message type '{type.Name}' is declared already.");
+        }
+
+        if (_typesById.TryGetValue(type.Id, out MessageType? clash))
+        {
+            throw new InvalidOperationException($"The message types '{type.Name}' and '{clash.Name}' have the same hash; rename one of them.");
+        }
+
+        _types.Add(type);
+        _typesById.Add(type.Id, type);
+        _typesByName.Add(type.Name, type);
     }
 
     private void RemoveConnectionHandler(ConnectionSubscription subscription)
