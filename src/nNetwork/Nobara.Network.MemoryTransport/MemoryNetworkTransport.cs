@@ -204,7 +204,7 @@ internal sealed class MemoryNetworkTransport : NetworkTransport
                 }
                 finally
                 {
-                    MemoryPipe.Recycle(buffer);
+                    inbound.Recycle(buffer);
                 }
             }
         }

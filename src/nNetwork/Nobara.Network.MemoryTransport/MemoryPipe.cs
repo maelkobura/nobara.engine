@@ -2,7 +2,6 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-using System.Buffers;
 using Nobara.Core;
 
 namespace Nobara.Network.MemoryTransport;
@@ -10,17 +9,20 @@ namespace Nobara.Network.MemoryTransport;
 /// <summary>
 /// One direction of a link: the writer is the loop thread of one context,
 /// the reader the loop thread of the other. Packets wait in order, each in a
-/// buffer rented from the shared array pool, which the reader returns once it
-/// handed the packet over.
+/// buffer taken from the free list of the pipe, which the reader gives back once
+/// it handed the packet over.
 /// </summary>
 /// <remarks>
 /// A short lock guards the queue: each call holds it for a copy at most. Once
-/// the queue has grown to the traffic, writing and reading allocate nothing.
+/// the queue and the free list have grown to the traffic, writing and reading
+/// allocate nothing. The shared array pool is not used: it keeps only a few
+/// buffers per size, so a burst of packets would allocate on every round.
 /// </remarks>
 internal sealed class MemoryPipe
 {
     private readonly Lock _gate = new();
     private readonly Queue<Packet> _packets = new();
+    private readonly Stack<byte[]> _free = new();
     private bool _closed;
     private long _lastDeliveryTime;
 
@@ -39,7 +41,7 @@ internal sealed class MemoryPipe
                 return false;
             }
 
-            byte[] buffer = ArrayPool<byte>.Shared.Rent(Math.Max(payload.Length, 1));
+            byte[] buffer = Take(payload.Length);
             payload.CopyTo(buffer);
 
             // A packet never overtakes the one before it, whatever the latency of each.
@@ -78,7 +80,7 @@ internal sealed class MemoryPipe
             {
                 if (packet.Buffer is { } buffer)
                 {
-                    ArrayPool<byte>.Shared.Return(buffer);
+                    _free.Push(buffer);
                 }
             }
         }
@@ -107,7 +109,29 @@ internal sealed class MemoryPipe
     /// <summary>Returns the buffer of a packet taken by <see cref="TryRead"/> to the pool.</summary>
     /// <param name="buffer">The buffer.</param>
     [HotPath]
-    public static void Recycle(byte[] buffer) => ArrayPool<byte>.Shared.Return(buffer);
+    public void Recycle(byte[] buffer)
+    {
+        lock (_gate)
+        {
+            _free.Push(buffer);
+        }
+    }
+
+    // Called under the lock. A buffer too small for the packet is dropped: sizes are powers of two,
+    // so the free list settles on the sizes of the traffic.
+    [HotPath]
+    private byte[] Take(int length)
+    {
+        while (_free.TryPop(out byte[]? buffer))
+        {
+            if (buffer.Length >= length)
+            {
+                return buffer;
+            }
+        }
+
+        return GC.AllocateUninitializedArray<byte>((int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)Math.Max(length, 64)));
+    }
 
     /// <summary>A packet that waits in a pipe.</summary>
     /// <param name="Buffer">The rented buffer that holds it, or <see langword="null"/> for the end of the stream.</param>
