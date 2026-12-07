@@ -102,7 +102,7 @@ depends on nAudio.
 | `Grid`, `GridStorage`, `GridBounds` | ECS-backed grids and their resident chunk tables. |
 | `GridTransformWriter` | The only way to move a grid after its creation, given by `IVoxelWorlds.ClaimGridTransforms` to the module that reserves `voxel.grid.transform`. |
 | `Chunk`, `ChunkSnapshot`, `Palette` | Palette storage, versions, frozen copies, and compact native memory. |
-| `BlockDataView` | The block data of a cell, read live (`Chunk.GetBlockDataView`) or from a frozen copy that a job may read (`Chunk.CopyBlockData`). |
+| `BlockDataView` | The block data of a cell, read live (`Chunk.GetBlockDataView`) or from a frozen copy that a job may read (`Chunk.CopyBlockData`); `Chunk.TryGetBlockDataValue` reads the value of one declared type, whatever its value type. |
 | `DenseChannelDefinition`, `BlockDataType<T>` | Lazy dense channels and serializable block data declarations. |
 | `IShapeRegistry`, `IBlockShape`, `ShapeEvaluation` | Shape registration, cached oriented collision, face opacity, contact masks, instance-dependent queries, and the rotation of the orientation of a state (`GetOrientation`). |
 | `IMultiBlockRegistry`, `MultiBlockCell` | Rotated footprints, part indices, and calculated origins. |
@@ -227,6 +227,10 @@ kept for the column until another content of the column gives its own or
 the column leaves memory, and `IHeightMaps.TryGetHeight` gives the highest of
 those and of the blocks in memory, so a client knows the surface where the
 chunks above are not loaded.
+A provider that must act on a chunk only once it holds its content, such as
+the network applying the later changes of a server to it, sets
+`ChunkContent.Applied` from `Produce`: nVoxel calls it on the loop thread
+right after the chunk took the cells, the metadata, and the version.
 
 ```csharp
 public sealed class SavedChunks(ChunkStore store) : IChunkContentProvider

@@ -87,6 +87,36 @@ public sealed class ChunkContentTests : IDisposable
     }
 
     [Fact]
+    public void TheAppliedCallbackRunsOnTheLoopThreadOnceTheChunkHoldsItsContentForALoadAndAReload()
+    {
+        using Engine engine = Start();
+        Probe probe = _harness.Owner;
+        Grid terrain = Terrain(probe);
+        var observed = new List<(uint Version, uint State)>();
+        int loopThread = Environment.CurrentManagedThreadId;
+        var threads = new List<int>();
+        _provider.Version = 10;
+        _provider.Applied = () =>
+        {
+            threads.Add(Environment.CurrentManagedThreadId);
+            Chunk chunk = Resident(terrain);
+            observed.Add((chunk.Version, chunk.GetState(0)));
+        };
+
+        using ChunkTicket ticket = probe.Loading.AddTicket(probe.Context, terrain, Origin, TicketLevel.Loaded);
+        RunUntil(engine, () => probe.Loading.GetStatus(terrain, Origin).IsLoaded && probe.Loading.PendingChunks == 0);
+
+        Assert.Equal([(10u, Stone(probe))], observed);
+
+        _provider.Version = 11;
+        Assert.True(probe.Loading.Reload(terrain, Origin));
+        RunUntil(engine, () => observed.Count == 2);
+
+        Assert.Equal([(10u, Stone(probe)), (11u, Stone(probe))], observed);
+        Assert.All(threads, thread => Assert.Equal(loopThread, thread));
+    }
+
+    [Fact]
     public void ACopiedColumnGivesTheHeightsOfTheBlocksAndThoseKnownFromElsewhere()
     {
         using Engine engine = Start();
@@ -443,6 +473,8 @@ public sealed class ChunkContentTests : IDisposable
 
         public Decoration? Decoration { get; set; }
 
+        public Action? Applied { get; set; }
+
         public int Offers { get; private set; }
 
         public ChunkOffer Offer(in ChunkRequest request)
@@ -461,6 +493,7 @@ public sealed class ChunkContentTests : IDisposable
             if (plan.Throws) throw new InvalidOperationException("The provider failed.");
             content.States[..(plan.Layers * Layer)].Fill(plan.Stone);
             content.Version = plan.Version;
+            content.Applied = Applied;
             plan.Decoration?.Apply(content);
         }
 
