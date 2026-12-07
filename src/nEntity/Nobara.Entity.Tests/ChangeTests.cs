@@ -13,10 +13,18 @@ public sealed class ChangeTests : IDisposable
 {
     private readonly EntityHarness _harness = new();
     private FarmComponents _farm = null!;
+    private bool _trackHealth;
 
     public ChangeTests()
     {
-        _harness.Module("example.farm", m => m.OnInitialize = p => _farm = new FarmComponents(p));
+        _harness.Module("example.farm", m => m.OnInitialize = p =>
+        {
+            _farm = new FarmComponents(p);
+            if (_trackHealth)
+            {
+                p.Worlds.TrackChanges(_farm.Health);
+            }
+        });
     }
 
     public void Dispose() => _harness.Dispose();
@@ -160,19 +168,52 @@ public sealed class ChangeTests : IDisposable
         Assert.True(world.IsAlive(old));
     }
 
-    private List<EntityId> Changed(EntityWorld world, uint since)
+    [Fact]
+    public void Tracking_turned_on_after_the_registration_records_the_writes()
+    {
+        _trackHealth = true;
+        using Engine engine = _harness.StartSession();
+        EntityWorld world = _harness.Owner.World();
+        var entities = new EntityId[3];
+        world.Create(world.GetArchetype(_farm.Health), entities);
+        uint seen = world.AdvanceChangeVersion();
+
+        world.Set(entities[1], _farm.Health, new Health { Value = 3 });
+
+        Assert.True(_harness.Owner.Worlds.GetComponent(_farm.Health).TrackChanges);
+        Assert.Equal([entities[1]], Changed(world, seen, _farm.Health));
+    }
+
+    [Fact]
+    public void Tracking_cannot_be_turned_on_once_a_world_exists()
+    {
+        using Engine engine = _harness.StartSession();
+        IEntityWorlds worlds = _harness.Owner.Worlds;
+        _harness.Owner.World();
+
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => worlds.TrackChanges(_farm.Health));
+        Assert.Contains("example.farm.health", error.Message, StringComparison.Ordinal);
+        Assert.False(worlds.GetComponent(_farm.Health).TrackChanges);
+
+        // A component tracked already is left as it is, world or not.
+        worlds.TrackChanges(_farm.Position);
+    }
+
+    private List<EntityId> Changed(EntityWorld world, uint since) => Changed(world, since, _farm.Position);
+
+    private static List<EntityId> Changed(EntityWorld world, uint since, ComponentType component)
     {
         var changed = new List<EntityId>();
-        foreach (ChunkView block in world.Query(new QueryDescription { All = [_farm.Position] }))
+        foreach (ChunkView block in world.Query(new QueryDescription { All = [component] }))
         {
-            if (!block.HasChangedSince(_farm.Position, since))
+            if (!block.HasChangedSince(component, since))
             {
                 continue;
             }
 
             for (int i = 0; i < block.Count; i++)
             {
-                if (block.HasChangedSince(_farm.Position, i, since))
+                if (block.HasChangedSince(component, i, since))
                 {
                     changed.Add(block.Entities[i]);
                 }
