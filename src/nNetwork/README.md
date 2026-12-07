@@ -506,6 +506,13 @@ Messages of modules flow only between `Connected` sides: `Send` returns
 `false` before, and a server rejects a message of a module that arrives
 before the end of the handshake.
 
+`GetMaxMessageSize(channel)` gives the largest payload a connection carries
+in one message of a channel: on an unreliable channel, what fits in one packet
+of the path once the header of the message and the cipher are counted, so
+that a module can fill a packet without it being dropped; on a reliable
+channel, the bound of the channel. On an unreliable channel, it is 0 once the
+connection is closed.
+
 ### Handshake
 
 Each connection follows these steps; each must end within
