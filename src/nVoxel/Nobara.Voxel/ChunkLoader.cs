@@ -131,7 +131,8 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         get
         {
             int count = 0;
-            foreach (Grid grid in _worlds.Grids) count += grid.Storage.ChunkCount;
+            IReadOnlyList<Grid> grids = _worlds.Grids;
+            for (int i = 0; i < grids.Count; i++) count += grids[i].Storage.ChunkCount;
             return count;
         }
     }
