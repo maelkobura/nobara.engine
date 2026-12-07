@@ -15,7 +15,7 @@ namespace Nobara.Physics;
 /// transforms. nPhysics never simulates them. A dynamic body becomes
 /// kinematic, and at each step it takes the transform of its entity as its
 /// target: it pushes the dynamic bodies it moves into, and its velocities
-/// follow from its targets. A body made static stays where it is. A grid is
+/// follow from its targets. A body created static stays where it is. A grid is
 /// left alone.
 /// </summary>
 internal sealed partial class PhysicsSimulation

@@ -377,7 +377,7 @@ replicates them. Once its entity stops, the body stops at the next step and
 may fall asleep. A frozen body takes the pose of its entity, which it keeps
 when a region holds it again. What code asks of the body is overridden at
 the same step: a change of kind, static included, velocities, a target. A
-body made static stays where it is, and a grid body is left alone. The
+body created static stays where it is, and a grid body is left alone. The
 server simulates the bodies of the entities it replicates as any other.
 
 After the step, nPhysics writes the transform of the body back to its
