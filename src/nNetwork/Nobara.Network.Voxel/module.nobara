@@ -24,5 +24,6 @@
 
   <Settings>
     <Setting key="networkvoxel.rate" scope="distribution" type="int" min="16" max="1048576" default="1024" side="server" />
+    <Setting key="networkvoxel.diffCompressionThreshold" scope="distribution" type="int" min="0" max="65536" default="256" side="server" />
   </Settings>
 </NobaraModule>

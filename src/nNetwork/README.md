@@ -142,6 +142,7 @@ The types used with them:
 | `SessionTableRegistration`, `SessionTable` | A registered session index table, and the table agreed on a connection. |
 | `IPlayerEntities` (nNetwork.Entities) | Links the players of a server to their entities; see [Players and their entities](#players-and-their-entities). |
 | `NetworkVoxelModule`, `NetworkVoxelSettings`, `INetworkChunks`, `ChunkStreamStatistics`, `ChunkReceiveStatistics` (nNetwork.Voxel) | The identifier of the extension that streams chunks, its configuration keys, what a server sent to each client, and what a client received; see [Chunk streaming](#chunk-streaming). |
+| `INetworkChunks.SubscribeDisplayEvents`, `ChunkDisplayEvent`, `DisplayCell`, `DiffStreamStatistics`, `DiffReceiveStatistics` (nNetwork.Voxel) | The display events of the changes of a chunk on a client, and the measurements of the differences on both sides; see [Chunk differences](#chunk-differences). |
 | `MemoryTransportModule`, `MemoryTransportSettings` (nNetwork.MemoryTransport) | The name of the memory transport, its conventional address, and its configuration keys; see [Transport in memory](#transport-in-memory). |
 | `MessageType<T>`, `MessageDirection`, `MessageRate` | A declared message type, which side sends it, and the rate a server accepts. |
 | `ByteMessageType`, `ByteMessageHandler` | A declared byte message type, whose payload is an opaque block of bytes of a bounded length, and its handler; see [Typed messages](#typed-messages). |
@@ -301,6 +302,8 @@ message types as they initialize:
 | `networkvoxel.unload` | `Chunks` | server to client | A chunk the client forgets |
 | `networkvoxel.area` | `Chunks` | server to client | The area of interest of the client: dimension, center, view and simulation |
 | `networkvoxel.view` | `Messages` | client to server | The view the client asks for |
+| `networkvoxel.diff` | `Chunks` | server to client | One fragment of the changes of a chunk, in bytes |
+| `networkvoxel.resend` | `Messages` | client to server | A chunk the client asks for again, whole |
 
 A chunk record holds the coordinate of the chunk, the lengths of its parts,
 the serialized chunk compressed with LZ4, and, when the server joins them,
@@ -419,6 +422,55 @@ compression, the chunks waiting, the simulated time until the simulation
 extent was sent, and the cap of the view. On a client,
 `TryGetReceiveStatistics` gives the chunks and the bytes received, the
 records refused, and the time until the simulation extent was loaded.
+
+### Chunk differences
+
+Once a chunk was sent to a client, every change of its blocks reaches that
+client as one record `networkvoxel.diff` per chunk and per tick, whatever the
+number of batches that changed it. The extension listens to the notifications
+of `IVoxelBatches`, marks the cells that changed, and at the end of the tick
+reads the final state of each: a block placed, broken and placed again in a
+tick is sent once, as it ended.
+
+A record carries the version of the chunk before and after the tick, and
+takes the more compact of two encodings:
+
+- a list of cells, each with its state, and, when the cell holds replicated
+  block data or a replicated dense channel, their values, under a table of
+  names the record carries;
+- the whole chunk, in the format of a chunk record, when the list would not be
+  shorter, for example after an explosion.
+
+Block data and channels that their type does not replicate are never sent,
+as in a chunk record. A payload longer than `networkvoxel.diffCompressionThreshold`
+bytes (256 by default, 0 compresses every payload) is compressed with LZ4 when
+that makes it shorter. The record of a tick is built once and sent to every
+client that holds the chunk; a client that was not sent the chunk yet receives
+nothing, since the chunk it will be sent already holds the change. For now,
+only the terrain of a dimension is sent.
+
+A record also carries the display events of the tick: for each batch that
+changed the chunk, its cause, its actor, the number of cells it changed, and
+the first 32 of them with their state before and after. A client reads them
+with `INetworkChunks.SubscribeDisplayEvents`, and a game plays its effects
+from them (particles, sounds, an animation of break). The callback runs on the
+loop thread, before the blocks of the record are applied, and its
+`ChunkDisplayEvent` is the handler's own: it may keep it. A record may
+carry several events. The entity of an actor is the identifier it has on the server.
+
+The client applies a record on the loop thread, once the chunk it belongs to
+holds the last record it received. When the version before the record is not
+the version of the chunk, or the record does not read, the client keeps the
+chunk as it is, logs a warning, and sends `networkvoxel.resend`: the server
+sends the chunk again, whole, and the changes continue from that record. A
+client asks only once for a chunk until a new record of it arrives.
+
+`INetworkChunks.TryGetStatistics` splits what a server sent in differences by
+encoding (`ListDiffs`, `FullDiffs`), counts those that were compressed, and
+gives the bytes sent and the bytes before compression; `TryGetReceiveStatistics`
+counts the differences received, applied, rejected, the version mismatches,
+and the chunks asked for again. Building and sending the differences
+allocates nothing once the traffic is steady.
 
 ### Channels
 
@@ -876,6 +928,9 @@ The extension nNetwork.Entities emits, on a server, in the same way:
 | --- | --- |
 | `PlayerEntityReleasing` | A player linked to an entity left; a handler sets `KeepEntity` to keep the entity in the world. Declared in `Nobara.Network.Entities.Contracts`, namespace `Nobara.Network.Entities`. |
 
+The handlers of `INetworkChunks.SubscribeDisplayEvents` hear the display
+events of the changes of a chunk, on a client.
+
 The handlers of `INetwork.SubscribeConnections` hear the opening and the
 closing of connections, on both sides.
 
@@ -916,6 +971,7 @@ nNetwork.Voxel:
 <!-- nobara:generated:begin configuration nobara.network.voxel -->
 | Key | Scope | Type | Default | Values | Side |
 | --- | --- | --- | --- | --- | --- |
+| `networkvoxel.diffCompressionThreshold` | distribution | int | `256` | 0 to 65536 | server |
 | `networkvoxel.rate` | distribution | int | `1024` | 16 to 1048576 | server |
 <!-- nobara:generated:end -->
 
@@ -934,6 +990,7 @@ nNetwork.Voxel:
 | `memorytransport.latency` | The time, in milliseconds, that the memory transport holds each packet back, each way. Development mode only. |
 | `memorytransport.loss` | The percentage of the packets of unreliable channels that the memory transport drops, each way. Development mode only. |
 | `networkvoxel.rate` | The rate, in KiB per second, at which a server sends chunks to each client. |
+| `networkvoxel.diffCompressionThreshold` | The size, in bytes, above which a server compresses the changes of a chunk. |
 
 ## Resources
 
@@ -977,6 +1034,11 @@ None.
 
 ## Known limitations
 
+- The differences of a chunk are sent for the terrain of a dimension only, not
+  for the grids that move.
+- A server keeps what it sent of a chunk until its client leaves; a chunk
+  that stays in the margin of an area after the client forgot it is asked for
+  again by the client if a later difference does not continue from its version.
 - The identifiers of message types remain hashes of their names; the session
   index tables do not replace them.
 - One integrated server per process: the memory transport has one listener

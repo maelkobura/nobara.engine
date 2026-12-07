@@ -2,6 +2,10 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+using Nobara.Blocks;
+using Nobara.Core;
+using Nobara.Voxel;
+
 namespace Nobara.Network.Voxel;
 
 /// <summary>
@@ -22,6 +26,65 @@ public interface INetworkChunks
     /// <param name="statistics">Receives the measurements, or the default when the method returns <see langword="false"/>.</param>
     /// <returns><see langword="false"/> on a server, and on a client before its first connection entered the world.</returns>
     bool TryGetReceiveStatistics(out ChunkReceiveStatistics statistics);
+
+    /// <summary>
+    /// Calls a handler for each display event a server sends with the
+    /// differences of a chunk: the cause of a change of blocks, and what the
+    /// effects of the client need (the cells, the kind of change, the actor).
+    /// The handler runs on the loop thread of the client, as the difference
+    /// arrives and before its blocks are applied; it never runs on a server.
+    /// </summary>
+    /// <param name="module">The module that subscribes, which a fault of the handler is imputed to.</param>
+    /// <param name="handler">The handler. The event is its own: it may keep it.</param>
+    /// <returns>The subscription; dispose it to stop.</returns>
+    IDisposable SubscribeDisplayEvents(ModuleContext module, Action<ChunkDisplayEvent> handler);
+}
+
+/// <summary>One cell a display event reports, with the states as the client knows them.</summary>
+/// <param name="LocalIndex">The index of the cell in its chunk.</param>
+/// <param name="OldState">The state before: air for a block that was placed.</param>
+/// <param name="NewState">The state after: air for a block that was broken.</param>
+public readonly record struct DisplayCell(int LocalIndex, uint OldState, uint NewState);
+
+/// <summary>
+/// The display event of a change of blocks: its cause and its actor, and the
+/// cells it changed in the chunk. It serves the effects of the client (sounds,
+/// particles, cracks), never the state of the world, which comes from the
+/// blocks of the difference.
+/// </summary>
+public sealed class ChunkDisplayEvent
+{
+    internal ChunkDisplayEvent(ChunkCoordinate chunk, string cause, BlockActorKind actorKind, ulong actorEntity, string actorName, int cellCount, IReadOnlyList<DisplayCell> cells)
+    {
+        Chunk = chunk;
+        Cause = cause;
+        ActorKind = actorKind;
+        ActorEntity = actorEntity;
+        ActorName = actorName;
+        CellCount = cellCount;
+        Cells = cells;
+    }
+
+    /// <summary>Gets the chunk of the terrain the event happened in.</summary>
+    public ChunkCoordinate Chunk { get; }
+
+    /// <summary>Gets the name of the cause of the change, such as <c>hand</c> or <c>explosion</c> (<c>BlockCause.Name</c>).</summary>
+    public string Cause { get; }
+
+    /// <summary>Gets what the actor was.</summary>
+    public BlockActorKind ActorKind { get; }
+
+    /// <summary>Gets the identifier of the entity of the actor on the server, for <see cref="BlockActorKind.Entity"/>; it names no entity of the client.</summary>
+    public ulong ActorEntity { get; }
+
+    /// <summary>Gets the name of the command or of the plugin of the actor; empty otherwise.</summary>
+    public string ActorName { get; }
+
+    /// <summary>Gets the number of cells the cause changed in the chunk, which may be more than <see cref="Cells"/> lists.</summary>
+    public int CellCount { get; }
+
+    /// <summary>Gets the first cells of the change, at most 32, in the order of the server: enough for the position, and the kind of change, of an effect.</summary>
+    public IReadOnlyList<DisplayCell> Cells { get; }
 }
 
 /// <summary>What a server sent to one client, since the client entered the world.</summary>
@@ -31,18 +94,44 @@ public interface INetworkChunks
 /// <param name="PendingChunks">The chunks of the area of the client that wait to be sent.</param>
 /// <param name="SimulationAreaTime">The simulated time from the creation of the area, or from its last move to another dimension, until every chunk of the simulation extent was sent; <see langword="null"/> until then.</param>
 /// <param name="ViewLimit">The cap on the view radius of the area (<see cref="InterestArea.ViewLimit"/>), or <see langword="null"/> without one.</param>
-public readonly record struct ChunkStreamStatistics(long ChunksSent, long BytesSent, long RawBytes, int PendingChunks, TimeSpan? SimulationAreaTime, int? ViewLimit);
+/// <param name="Diffs">What it sent of the changes of the chunks it holds.</param>
+public readonly record struct ChunkStreamStatistics(long ChunksSent, long BytesSent, long RawBytes, int PendingChunks, TimeSpan? SimulationAreaTime, int? ViewLimit, DiffStreamStatistics Diffs = default);
+
+/// <summary>What a server sent to one client of the changes of the chunks it holds, since the client entered the world.</summary>
+/// <param name="ListDiffs">The differences sent as a list of cells.</param>
+/// <param name="FullDiffs">The differences sent as the whole chunk, the more compact of the two.</param>
+/// <param name="CompressedDiffs">The differences whose payload was compressed, above the threshold of <see cref="NetworkVoxelSettings.DiffCompressionThreshold"/>.</param>
+/// <param name="BytesSent">The bytes of the messages that carried them, compressed, with the flag of each fragment.</param>
+/// <param name="RawBytes">The bytes of the same differences before compression.</param>
+/// <param name="Resends">The times the client asked for a chunk again, whole, because it could not apply a difference.</param>
+public readonly record struct DiffStreamStatistics(long ListDiffs, long FullDiffs, long CompressedDiffs, long BytesSent, long RawBytes, long Resends = 0)
+{
+    /// <summary>Gets the number of differences sent.</summary>
+    public long Total => ListDiffs + FullDiffs;
+}
 
 /// <summary>What a client received from its server, since its connection entered the world.</summary>
 /// <param name="ChunksReceived">The number of chunk records received whole, with a valid header.</param>
 /// <param name="BytesReceived">The bytes of the messages that carried chunk records, with the flag of each fragment, refused ones included.</param>
 /// <param name="RejectedRecords">The records refused: a malformed fragment or header, or a chunk that does not read, which is then left empty.</param>
 /// <param name="SimulationAreaLoadTime">The time from the receipt of the area, or from its last move to another dimension, until the server had sent the simulation extent and every chunk of it was loaded, and meshed with nVoxel.Renderer; <see langword="null"/> until then.</param>
-public readonly record struct ChunkReceiveStatistics(long ChunksReceived, long BytesReceived, long RejectedRecords, TimeSpan? SimulationAreaLoadTime);
+/// <param name="Diffs">What it received of the changes of its chunks.</param>
+public readonly record struct ChunkReceiveStatistics(long ChunksReceived, long BytesReceived, long RejectedRecords, TimeSpan? SimulationAreaLoadTime, DiffReceiveStatistics Diffs = default);
+
+/// <summary>What a client received of the changes of its chunks, since its connection entered the world.</summary>
+/// <param name="DiffsReceived">The differences received whole, with a valid header.</param>
+/// <param name="BytesReceived">The bytes of the messages that carried them, with the flag of each fragment.</param>
+/// <param name="DiffsApplied">The differences applied to a chunk.</param>
+/// <param name="VersionMismatches">The differences whose version before is not the one of the chunk: each was dropped and its chunk asked again, whole. The server and the channel make this never happen; a count above zero is a bug.</param>
+/// <param name="DiffsRejected">The differences that do not read: a malformed header, payload, or cell. Their chunk is asked again, whole.</param>
+/// <param name="ResendsRequested">The times the client asked for a chunk again.</param>
+public readonly record struct DiffReceiveStatistics(long DiffsReceived, long BytesReceived, long DiffsApplied, long VersionMismatches, long DiffsRejected, long ResendsRequested);
 
 /// <summary>The published measurements: those of the streamer on a server, those of the receiver on a client.</summary>
 internal sealed class NetworkChunks : INetworkChunks
 {
+    private readonly List<DisplaySubscription> _subscriptions = [];
+
     /// <summary>Gets or sets the streamer of a server, once the extension initialized.</summary>
     public ChunkStreamer? Streamer { get; set; }
 
@@ -72,5 +161,42 @@ internal sealed class NetworkChunks : INetworkChunks
         }
 
         return Receiver.TryGetStatistics(out statistics);
+    }
+
+    /// <inheritdoc/>
+    public IDisposable SubscribeDisplayEvents(ModuleContext module, Action<ChunkDisplayEvent> handler)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(handler);
+        var subscription = new DisplaySubscription(this, module, handler);
+        _subscriptions.Add(subscription);
+        return subscription;
+    }
+
+    /// <summary>Hands a display event to the subscribers, each fault imputed to its module.</summary>
+    /// <param name="chunkEvent">The event.</param>
+    public void Raise(ChunkDisplayEvent chunkEvent)
+    {
+        for (int i = 0; i < _subscriptions.Count; i++)
+        {
+            DisplaySubscription subscription = _subscriptions[i];
+            try
+            {
+                subscription.Handler(chunkEvent);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                subscription.Module.Logger.Error($"A handler of the display events of chunks failed: {exception.Message}");
+            }
+        }
+    }
+
+    private sealed class DisplaySubscription(NetworkChunks owner, ModuleContext module, Action<ChunkDisplayEvent> handler) : IDisposable
+    {
+        public ModuleContext Module { get; } = module;
+
+        public Action<ChunkDisplayEvent> Handler { get; } = handler;
+
+        public void Dispose() => owner._subscriptions.Remove(this);
     }
 }

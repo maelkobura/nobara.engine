@@ -66,7 +66,7 @@ public sealed class NetworkVoxelModule : IModule
         }
         else
         {
-            _chunks.Receiver = new ChunkReceiver(context, network, Wire);
+            _chunks.Receiver = new ChunkReceiver(context, network, Wire, _chunks.Raise);
         }
     }
 
@@ -103,4 +103,11 @@ public static class NetworkVoxelSettings
     /// <c>distribution</c>, server only.
     /// </summary>
     public const string Rate = "networkvoxel.rate";
+
+    /// <summary>
+    /// The size, in bytes, from which a server compresses the payload of a
+    /// difference of a chunk, 256 by default, from 0 to 65,536. Below it, the
+    /// gain does not cover the cost. Scope <c>distribution</c>, server only.
+    /// </summary>
+    public const string DiffCompressionThreshold = "networkvoxel.diffCompressionThreshold";
 }

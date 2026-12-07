@@ -36,7 +36,7 @@ namespace Nobara.Network.Voxel;
 /// when the client has no terrain in the dimension of the area.
 /// </para>
 /// </remarks>
-internal sealed class ChunkReceiver : IChunkContentProvider, IDisposable
+internal sealed partial class ChunkReceiver : IChunkContentProvider, IDisposable
 {
     /// <summary>The name of the loading task of the chunks of the simulation extent.</summary>
     public const string LoadingTaskName = "network.chunks";
@@ -66,6 +66,7 @@ internal sealed class ChunkReceiver : IChunkContentProvider, IDisposable
     private readonly Dictionary<ChunkCoordinate, ChunkTicket> _tickets = [];
     private readonly List<ChunkCoordinate> _reloads = [];
     private readonly ObjectPool<RecordSlot> _slots = new(() => new RecordSlot(), slot => slot.Error = null, capacity: 1024);
+    private readonly ObjectPool<Landing> _landings;
     private readonly Lock _gate = new();
 
     // Guarded by _gate: the records nVoxel took and is reading in its jobs, then those it read.
@@ -94,8 +95,10 @@ internal sealed class ChunkReceiver : IChunkContentProvider, IDisposable
     /// <param name="context">The module context of the extension.</param>
     /// <param name="network">The network of the context.</param>
     /// <param name="wire">The message types of the extension.</param>
-    public ChunkReceiver(ModuleContext context, INetwork network, ChunkWire wire)
+    /// <param name="raise">Hands a display event to the subscribers.</param>
+    public ChunkReceiver(ModuleContext context, INetwork network, ChunkWire wire, Action<ChunkDisplayEvent> raise)
     {
+        _raise = raise;
         _context = context;
         _network = network;
         _wire = wire;
@@ -103,12 +106,15 @@ internal sealed class ChunkReceiver : IChunkContentProvider, IDisposable
         _loading = context.Resolve<IChunkLoading>();
         _serialization = context.Resolve<IChunkSerialization>();
         _sessions = context.Resolve<IWorldSessions>();
+        _batches = context.Resolve<IVoxelBatches>();
+        _landings = new ObjectPool<Landing>(() => new Landing(this), capacity: 1024);
         _logger = context.Logger;
         _isMeshed = context.IsModuleActive(RendererId) ? VoxelMeshingProbe.Create(context) : null;
 
         _provider = _loading.AddProvider(context, this, ProviderPriority);
         _subscriptions.Add(_provider);
         _subscriptions.Add(network.Subscribe(context, wire.Chunk, OnChunk));
+        _subscriptions.Add(network.Subscribe(context, wire.Diff, OnDiff));
         _subscriptions.Add(network.Subscribe(context, wire.Unload, OnUnload));
         _subscriptions.Add(network.Subscribe(context, wire.Area, OnArea));
         _subscriptions.Add(network.SubscribeConnections(context, OnConnection));
@@ -131,7 +137,7 @@ internal sealed class ChunkReceiver : IChunkContentProvider, IDisposable
             return false;
         }
 
-        statistics = new ChunkReceiveStatistics(_chunksReceived, _bytesReceived, _rejectedRecords, _loadTime);
+        statistics = new ChunkReceiveStatistics(_chunksReceived, _bytesReceived, _rejectedRecords, _loadTime, new DiffReceiveStatistics(_diffsReceived, _diffBytes, _diffsApplied, _versionMismatches, _diffsRejected, _resends));
         return true;
     }
 
@@ -216,6 +222,11 @@ internal sealed class ChunkReceiver : IChunkContentProvider, IDisposable
                 content.Clear();
                 slot.Error = error ?? "the record does not read";
             }
+            else
+            {
+                // The differences that follow this record wait for the chunk to hold it.
+                content.Applied = slot.Landing?.Callback;
+            }
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -264,6 +275,7 @@ internal sealed class ChunkReceiver : IChunkContentProvider, IDisposable
             _provider.Wake();
         }
 
+        FlushLanded();
         Follow(delta);
     }
 
@@ -278,6 +290,7 @@ internal sealed class ChunkReceiver : IChunkContentProvider, IDisposable
 
         _subscriptions.Clear();
         _assembler.Dispose();
+        _diffAssembler.Dispose();
     }
 
     /// <summary>Tells whether the context is connected or connecting to a server.</summary>
@@ -350,8 +363,17 @@ internal sealed class ChunkReceiver : IChunkContentProvider, IDisposable
             {
                 _rejectedRecords++;
                 _logger.Warning("A chunk record from the server does not read, and its chunk stays empty: " + slot.Error);
+                Break(slot.Header.Chunk);
             }
 
+            if (slot.Error is not null)
+            {
+                // Nothing will call it: the slot never gave it to nVoxel.
+                ReturnLanding(slot);
+            }
+
+            // Otherwise nVoxel owns it now, and gives it back as the chunk lands.
+            slot.Landing = null;
             _slots.Return(slot);
         }
 
@@ -462,6 +484,9 @@ internal sealed class ChunkReceiver : IChunkContentProvider, IDisposable
         }
 
         slot.Store(record, header);
+        Hold(chunk, header.Version);
+        ReturnLanding(slot);
+        slot.Landing = _landings.Rent().Set(chunk, header.Version);
         if (!_tickets.ContainsKey(chunk))
         {
             _tickets.Add(chunk, _loading.AddTicket(_context, terrain, chunk, TicketLevel.Loaded));
@@ -491,8 +516,11 @@ internal sealed class ChunkReceiver : IChunkContentProvider, IDisposable
 
         if (_records.Remove(chunk, out RecordSlot? slot))
         {
+            ReturnLanding(slot);
             _slots.Return(slot);
         }
+
+        Release(chunk);
     }
 
     private void OnArea(NetworkConnection sender, in AreaMessage message)
@@ -528,9 +556,16 @@ internal sealed class ChunkReceiver : IChunkContentProvider, IDisposable
             // The loading task of the session that waits for this connection stays.
             ForgetChunks();
             _assembler.Reset();
+            _diffAssembler.Reset();
             _hasArea = false;
             _terrain = null;
             _connection = connection;
+            _diffsReceived = 0;
+            _diffBytes = 0;
+            _diffsApplied = 0;
+            _versionMismatches = 0;
+            _diffsRejected = 0;
+            _resends = 0;
             _states = FindStates(connection);
             _measured = true;
             _chunksReceived = 0;
@@ -599,6 +634,7 @@ internal sealed class ChunkReceiver : IChunkContentProvider, IDisposable
     {
         ForgetChunks();
         _assembler.Reset();
+        _diffAssembler.Reset();
         _hasArea = false;
         _terrain = null;
         _simulationSent = false;
@@ -616,11 +652,13 @@ internal sealed class ChunkReceiver : IChunkContentProvider, IDisposable
         _tickets.Clear();
         foreach (RecordSlot slot in _records.Values)
         {
+            ReturnLanding(slot);
             _slots.Return(slot);
         }
 
         _records.Clear();
         _reloads.Clear();
+        ReleaseAll();
         _simulationSent = false;
     }
 
@@ -642,6 +680,9 @@ internal sealed class ChunkReceiver : IChunkContentProvider, IDisposable
         public ChunkRecordHeader Header;
         public SessionStateMap? States;
         public string? Error;
+
+        /// <summary>What nVoxel calls once the chunk holds the record: made when the record is kept, so that a slot that returns to its pool before then does not mislead it.</summary>
+        public Landing? Landing;
 
         /// <summary>Copies a record, growing the buffer when it is too short.</summary>
         [HotPath]

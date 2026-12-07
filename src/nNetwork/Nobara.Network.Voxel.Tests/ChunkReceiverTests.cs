@@ -218,7 +218,7 @@ public sealed class ChunkReceiverTests
         // A record whose header holds, but whose serialized chunk is not one.
         client.World.Received.Strict = false;
         using var writer = new ChunkRecordWriter();
-        Assert.True(writer.TryWrite(chunk, Enumerable.Repeat((byte)0xFF, 300).ToArray(), default, out _));
+        Assert.True(writer.TryWrite(chunk, 7u, Enumerable.Repeat((byte)0xFF, 300).ToArray(), default, out _));
         SendFragments(pair, client, writer);
         pair.RunUntil(() => Receipt(client).RejectedRecords == 1 && Solid(terrain, chunk) == 0, "the empty chunk");
         Assert.Contains(client.Log.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("does not read", StringComparison.Ordinal));
@@ -271,7 +271,7 @@ public sealed class ChunkReceiverTests
                 Assert.True(server.Terrain.Storage.TryGetChunk(chunk, out Chunk? source));
                 buffer.Clear();
                 serialization.Write(server.Terrain, source!, buffer, options);
-                Assert.True(writer.TryWrite(chunk, buffer.WrittenSpan, default, out _));
+                Assert.True(writer.TryWrite(chunk, 7u, buffer.WrittenSpan, default, out _));
                 SendFragments(pair, client, writer);
             }
 

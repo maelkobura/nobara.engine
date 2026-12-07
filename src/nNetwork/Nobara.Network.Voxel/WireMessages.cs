@@ -73,3 +73,20 @@ internal partial struct ViewRequestMessage
     [NetRange(0, 64)]
     public int Height;
 }
+
+/// <summary>Asks a server for a chunk again, whole: the client held a difference it could not apply.</summary>
+[NetSerializable]
+internal partial struct ChunkResendMessage
+{
+    /// <summary>The coordinate of the chunk along X.</summary>
+    [NetVarInt]
+    public int X;
+
+    /// <summary>The coordinate of the chunk along Y.</summary>
+    [NetVarInt]
+    public int Y;
+
+    /// <summary>The coordinate of the chunk along Z.</summary>
+    [NetVarInt]
+    public int Z;
+}
