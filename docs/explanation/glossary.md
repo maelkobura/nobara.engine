@@ -124,6 +124,13 @@ A node of the mixing tree of nAudio, declared in data with the resource type
 [sound event](#sound-event) plays on one bus, its category. The root is
 `bus:nobara.audio.master`. See [the `Bus` reference](../reference/formats/bus.md).
 
+### Byte message
+
+A network message whose payload is an opaque block of bytes of at most a
+declared size, for content whose size varies, such as a serialized chunk. It
+shares the names, the hashes, and the validation of typed messages. See the
+[nNetwork module sheet](../../src/nNetwork/README.md#typed-messages).
+
 ### Center of mass
 
 The point of a [grid body](#grid-body) around which it turns, in the frame of
