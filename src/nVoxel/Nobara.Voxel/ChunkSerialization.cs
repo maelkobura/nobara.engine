@@ -203,6 +203,12 @@ public interface IChunkSerialization
     /// <exception cref="ArgumentException">A channel of the same name is declared, or the name is the one of <see cref="Chunk.NaturalChannel"/>, which nVoxel writes itself.</exception>
     void Declare(ModuleContext owner, DenseChannelDefinition channel);
 
+    /// <summary>Gets the block data types declared, in the order of their declaration.</summary>
+    IReadOnlyList<IBlockDataType> BlockDataTypes { get; }
+
+    /// <summary>Gets the dense channels declared, in the order of their declaration; the natural channel, which nVoxel writes itself, is not among them.</summary>
+    IReadOnlyList<DenseChannelDefinition> Channels { get; }
+
     /// <summary>Finds a declared block data type by name.</summary>
     /// <param name="name">The name of the type.</param>
     /// <param name="type">Receives the type.</param>
@@ -262,12 +268,18 @@ internal sealed class ChunkSerialization : IChunkSerialization
     private readonly List<BlockDataInfo> _blockDataOrder = [];
     private readonly Dictionary<string, ChannelInfo> _channelsByName = new(StringComparer.Ordinal);
     private readonly Dictionary<DenseChannelDefinition, ChannelInfo> _channels = new(ReferenceEqualityComparer.Instance);
+    private readonly List<IBlockDataType> _blockDataTypes = [];
+    private readonly List<DenseChannelDefinition> _channelDefinitions = [];
 
     // Written on the loop thread only, as the scheduled ticks are.
     private readonly List<ChunkContent.ScheduledTickValue> _ticks = [];
     private IBlockRegistry? _blocks;
 
     public ChunkSerialization(ChunkLoader loader) => _loader = loader;
+
+    public IReadOnlyList<IBlockDataType> BlockDataTypes => _blockDataTypes;
+
+    public IReadOnlyList<DenseChannelDefinition> Channels => _channelDefinitions;
 
     public void Declare(ModuleContext owner, IBlockDataType type)
     {
@@ -280,6 +292,7 @@ internal sealed class ChunkSerialization : IChunkSerialization
         _blockDataByName.Add(name, info);
         _blockData.Add(type, info);
         _blockDataOrder.Add(info);
+        _blockDataTypes.Add(type);
     }
 
     public void Declare(ModuleContext owner, DenseChannelDefinition channel)
@@ -293,6 +306,7 @@ internal sealed class ChunkSerialization : IChunkSerialization
         var info = new ChannelInfo(channel, Encoding.UTF8.GetBytes(name));
         _channelsByName.Add(name, info);
         _channels.Add(channel, info);
+        _channelDefinitions.Add(channel);
     }
 
     public bool TryGetBlockDataType(string name, [NotNullWhen(true)] out IBlockDataType? type)

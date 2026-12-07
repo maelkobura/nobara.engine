@@ -25,11 +25,22 @@ and neighbor queues. They carry their `BlockCause`, so persistence and network
 modules can distinguish generation, split, and merge work without inventing a
 second storage path.
 
+## Writing the metadata of a cell
+
+`WriteMetadata` queues writes of block data and dense channels on cells that
+keep their block. It is a technical batch: it applies at the next `World` tick
+without hooks, in the order of the writes, one chunk at a time on the loop
+thread. A write that leaves a value as it was is skipped, and a chunk with no
+value changed sends no notification. Each chunk that changed gets one ordinary
+notification, with `DataChanged` set, the same old and new state, and the
+values removed by a `RemoveData` in `RemovedData`; the cause and the actor of
+the call travel with it. A write to a chunk that is not in memory is dropped.
+
 ## Notifications and neighbors
 
 Notifications are per chunk and per batch, with changes ordered by local chunk
-index. A change carries the old state, the new state, whether metadata changed,
-and the block data detached from the old cell. A subscription can select a
+index, and carry the cause and the actor of the batch. A change carries
+the old state, the new state, whether metadata changed, and the block data detached from the old cell. A subscription can select a
 block type, a tag, or a data type for the detached values.
 
 Neighbor hooks run after the storage pass. The handler receives the current

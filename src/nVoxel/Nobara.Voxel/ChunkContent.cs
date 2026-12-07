@@ -43,6 +43,16 @@ public sealed class ChunkContent
     /// </summary>
     public uint? Version { get; set; }
 
+    /// <summary>
+    /// Gets or sets a callback that nVoxel runs on the loop thread once the
+    /// chunk holds this content: its cells, its metadata, and its version. A
+    /// provider that must act on a chunk only after its content landed, such
+    /// as the network applying later changes to it, sets it from
+    /// <see cref="IChunkContentProvider.Produce"/>. It never runs when the
+    /// chunk is dropped before the content applies. <see cref="Clear"/> removes it.
+    /// </summary>
+    public Action? Applied { get; set; }
+
     /// <summary>Gets whether the content carries the heights of the column of the chunk (<see cref="SetColumnHeights"/>).</summary>
     public bool HasColumnHeights { get; private set; }
 
@@ -83,6 +93,7 @@ public sealed class ChunkContent
     {
         Array.Clear(_states);
         Version = null;
+        Applied = null;
         _hasNatural = false;
         foreach (ChannelValues channel in _channels) _spareChannels.Add(channel);
         _channels.Clear();

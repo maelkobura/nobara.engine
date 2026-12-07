@@ -420,6 +420,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         if (content.Version is { } version) chunk.SetVersion(version);
         if (content.TickList.Count > 0 || entry.Scheduled is { Count: > 0 }) _ticks?.Restore(entry, content.TickList);
         if (content.HasColumnHeights) _heightMaps.SetKnown(entry.Grid, chunk.Coordinate, content.ColumnHeights);
+        content.Applied?.Invoke();
     }
 
     public void OnApplied(Grid grid, Chunk chunk, List<VoxelBlockChange> changes)

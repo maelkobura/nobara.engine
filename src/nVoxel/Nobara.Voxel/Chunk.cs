@@ -217,6 +217,20 @@ public sealed class Chunk : IDisposable
         return _blockData.TryGetValue(new BlockDataKey(localIndex, type), out object? value) ? (T)value : default!;
     }
 
+    /// <summary>Reads the block data of one type, whatever its value type, attached to a cell.</summary>
+    /// <param name="type">The declared data type.</param>
+    /// <param name="localIndex">The local index of the cell.</param>
+    /// <param name="value">Receives the value the chunk holds: not a copy, so do not change it.</param>
+    /// <returns><see langword="true"/> when the cell holds data of that type.</returns>
+    [HotPath]
+    public bool TryGetBlockDataValue(IBlockDataType type, int localIndex, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out object? value)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        RequireAlive();
+        _access?.CheckRead();
+        return _blockData.TryGetValue(new BlockDataKey(localIndex, type), out value);
+    }
+
     /// <summary>Gets a view of the block data of a cell, which reads the chunk as it is when the view is read.</summary>
     /// <param name="localIndex">The local index of the cell.</param>
     /// <returns>The view.</returns>
@@ -263,6 +277,33 @@ public sealed class Chunk : IDisposable
         var key = new BlockDataKey(localIndex, type);
         if (_blockData.TryGetValue(key, out object? old) && EqualityComparer<T>.Default.Equals((T)old, value)) return false;
         _blockData[key] = value!;
+        Version++;
+        return true;
+    }
+
+    /// <summary>Attaches, replaces or removes the block data of one type on a cell.</summary>
+    /// <param name="type">The type of the data.</param>
+    /// <param name="localIndex">The local index of the cell.</param>
+    /// <param name="value">The new value, or <see langword="null"/> to remove the data of that type.</param>
+    /// <param name="previous">Receives the value before, or <see langword="null"/> when the cell had none.</param>
+    /// <returns><see langword="true"/> when the cell holds another value than before.</returns>
+    internal bool ApplyBlockData(IBlockDataType type, int localIndex, object? value, out object? previous)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        RequireAlive();
+        _access?.CheckWrite();
+        var key = new BlockDataKey(localIndex, type);
+        bool had = _blockData.TryGetValue(key, out previous);
+        if (value is null)
+        {
+            if (!had) return false;
+            _blockData.Remove(key);
+            Version++;
+            return true;
+        }
+
+        if (had && Equals(previous, value)) return false;
+        _blockData[key] = value;
         Version++;
         return true;
     }
