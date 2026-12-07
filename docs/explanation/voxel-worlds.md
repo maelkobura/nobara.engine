@@ -50,12 +50,21 @@ tickets. Once no ticket holds a chunk, it stays in memory for
 player, holds a view area loaded and a smaller simulation area active.
 
 A chunk that a ticket holds and that is not in memory is asked of the chunk
-providers, in order: a save, a generator, later the network. The first that
-accepts it writes its block states in a background job, into a buffer of its
-own; the loop thread then applies the result at the `World` stage, as a
+providers, in order of priority, such as a save, then a generator. The first
+that accepts it writes its block states in a background job, into a buffer of
+its own; the loop thread then applies the result at the `World` stage, as a
 technical batch of cause `generation`, so subscribers of batch notifications
 see generated blocks like any other change. Until then, queries report the
 chunk as not loaded, never as air. A chunk that no provider accepts is air.
+
+A content provider writes whole chunks: their blocks, and when it has them
+their block data, scheduled ticks, and the heights of their column. It may
+also answer that a chunk comes later: no provider below it is asked, and the
+chunk stays loading until the provider wakes nVoxel. The network is such a
+provider: on a client connected or connecting to a server, it is the only
+source of the terrain, above every other provider, and a local generator
+never produces a chunk of it. See the [nNetwork module
+sheet](../../src/nNetwork/README.md#chunk-streaming).
 
 A multi-block may span two chunks. While the chunk of its origin is held, a
 linked ticket holds the other chunks of its footprint loaded, so the
