@@ -38,6 +38,12 @@ nNetwork.MemoryTransport:
 Platform module, on the client and on the server.
 <!-- nobara:generated:end -->
 
+nNetwork.Voxel:
+
+<!-- nobara:generated:begin level nobara.network.voxel -->
+Platform module, on the client and on the server.
+<!-- nobara:generated:end -->
+
 ## Dependencies
 
 <!-- nobara:generated:begin dependencies -->
@@ -71,9 +77,26 @@ nNetwork.MemoryTransport:
 | `nobara.network` | `^1.0` | Required |
 <!-- nobara:generated:end -->
 
+nNetwork.Voxel:
+
+<!-- nobara:generated:begin dependencies nobara.network.voxel -->
+| Module | Versions | Kind |
+| --- | --- | --- |
+| `nobara.context` | `^1.0` | Required |
+| `nobara.game` | `^1.0` | Required |
+| `nobara.network` | `^1.0` | Required |
+| `nobara.voxel` | `^1.0` | Required |
+| `nobara.voxel.renderer` | `^1.0` | Optional |
+
+Third-party libraries: `K4os.Compression.LZ4` 1.3.8.
+<!-- nobara:generated:end -->
+
 nNetwork uses LiteNetLib (MIT), a reliable UDP library, for its UDP
 transport. LiteNetLib stays inside the module: no type of it appears in the
 API, and its threads never run code of nNetwork or of other modules.
+
+nNetwork.Voxel uses K4os.Compression.LZ4 (MIT) to compress the chunks it
+sends, in LZ4 blocks at the fastest level; no type of it appears in the API.
 
 nNetwork needs nContext: a client ties its connection to its world session,
 and a server lets players in while its session is active. The event bus is
@@ -118,6 +141,7 @@ The types used with them:
 | `ConnectionRefusal`, `RefusalReason` | Why the handshake refused a connection. |
 | `SessionTableRegistration`, `SessionTable` | A registered session index table, and the table agreed on a connection. |
 | `IPlayerEntities` (nNetwork.Entities) | Links the players of a server to their entities; see [Players and their entities](#players-and-their-entities). |
+| `NetworkVoxelModule`, `NetworkVoxelSettings`, `INetworkChunks`, `ChunkStreamStatistics`, `ChunkReceiveStatistics` (nNetwork.Voxel) | The identifier of the extension that streams chunks, its configuration keys, what a server sent to each client, and what a client received; see [Chunk streaming](#chunk-streaming). |
 | `MemoryTransportModule`, `MemoryTransportSettings` (nNetwork.MemoryTransport) | The name of the memory transport, its conventional address, and its configuration keys; see [Transport in memory](#transport-in-memory). |
 | `MessageType<T>`, `MessageDirection`, `MessageRate` | A declared message type, which side sends it, and the rate a server accepts. |
 | `ByteMessageType`, `ByteMessageHandler` | A declared byte message type, whose payload is an opaque block of bytes of a bounded length, and its handler; see [Typed messages](#typed-messages). |
@@ -264,6 +288,137 @@ integrated server.
   each way, to exercise prediction and interpolation in solo and in tests.
   A change applies to the packets sent from then on. Outside development
   mode, both keys are ignored, with a warning.
+
+### Chunk streaming
+
+The extension nNetwork.Voxel (`nobara.network.voxel`) sends the chunks of
+the voxel world from a server to its clients. Client and server declare its
+message types as they initialize:
+
+| Name | Channel | Direction | Content |
+| --- | --- | --- | --- |
+| `networkvoxel.chunk` | `Chunks` | server to client | One fragment of a chunk record, in bytes |
+| `networkvoxel.unload` | `Chunks` | server to client | A chunk the client forgets |
+| `networkvoxel.area` | `Chunks` | server to client | The area of interest of the client: dimension, center, view and simulation |
+| `networkvoxel.view` | `Messages` | client to server | The view the client asks for |
+
+A chunk record holds the coordinate of the chunk, the lengths of its parts,
+the serialized chunk compressed with LZ4, and, when the server joins them,
+the heights of the column of the chunk, compressed too. A record longer than
+60 KiB is cut into fragments that the client puts back together, in order, on
+the reliable channel. A client refuses a record longer than 1 MiB, one whose
+chunk would take more than 2 MiB once decompressed, or one whose header
+disagrees with its length, and never throws for one.
+
+On a server, the extension streams the chunks of the terrain of each area of
+interest:
+
+- As it initializes, it gives the areas the view and the simulation area of
+  nVoxel on the server (`voxel.viewRadius`, `voxel.viewHeight`,
+  `voxel.simulationRadius`, `voxel.simulationHeight`) as `DefaultView` and
+  `DefaultSimulation`.
+- For each area, it places two area tickets on the terrain of its dimension,
+  around the position of the player: the simulation extent at `Active`, the
+  view (with its cap, `EffectiveView`) at `Loaded`. They follow the area as
+  it moves, are placed again when its extents change or it moves to another
+  dimension, and are released when the client leaves. Clients in the same
+  place share the chunks their tickets hold.
+- It sends `networkvoxel.area` when the area is created, each time it is
+  resized or moves to another dimension, and once every chunk of the
+  simulation extent around the center was sent, with `SimulationSent` set.
+- A cell that enters the area waits until its chunk is in memory on the
+  server. A cell that leaves after its chunk was sent makes the client forget
+  it with `networkvoxel.unload`; since a cell leaves only beyond the margin
+  of the area, a player who walks back and forth over the edge of a cell
+  receives nothing again.
+- When a client sends `networkvoxel.view`, the server applies that view to
+  its area, each dimension capped by its own default view. A message that
+  does not decode, such as a radius above 64, is rejected as any other.
+
+Each tick, at the stage `Late`, the tick system
+`nobara.network.voxel.stream` gives each client tokens at
+`networkvoxel.rate`, up to a quarter of a second of that rate and at least
+64 KiB. A client with tokens left takes its waiting chunks in order: those of
+the simulation extent first, then by distance, a step along Y counting
+twice; the direction the player looks in plays no part, since the server
+does not know it; at most 64 per tick, until their estimated size spends its tokens. The
+chunks that no client was sent at their current version are serialized
+(`ReplicatedOnly`, with their dense channels and block data) and compressed
+in a job that reads `IVoxelWorlds.ChunkAccess`, once for every client: the
+compressed chunks stay in a cache until they go 60 ticks without being sent,
+or leave memory. The record of a chunk carries the heights of its column
+when the client was never sent them, or when they changed since; the server
+forgets what it sent of a column once the client holds none of its chunks.
+The actual size of the records is taken from the tokens, which may go below
+zero: the client then waits. Sending a chunk allocates nothing once the
+traffic is steady.
+
+A server shrinks the views of its clients when its chunks in memory approach
+the limit of nVoxel (`voxel.chunkLimit`), and widens them back when the load
+falls. Every 30 ticks, in the next frame and before its simulation, the
+extension compares the chunks in memory (`LoadedChunks`) with `ChunkLimit`:
+
+- From 90% of the limit, the view radius of the most isolated areas loses
+  one cell, through `LimitView`. An area is more isolated when fewer areas of
+  its dimension have their center closer than twice its view radius,
+  horizontally: the chunks that clients side by side share cost nothing
+  more. An area is never taken below one cell beyond its simulation radius,
+  nor below two cells.
+- Up to 75% of the limit, the most reduced areas gain one cell back, and
+  their cap is lifted once it meets the view they asked for.
+- In between, nothing changes.
+
+Each step touches one area in ten, at least one, and logs one line at the
+level `Information` with the chunks in memory, the limit, and the areas it
+changed. The view ticket of an area follows its cap, so the server unloads
+the chunks beyond it; the cells that leave the area, beyond its margin, make
+the client forget their chunks. The client receives its new area with
+`networkvoxel.area`, and `TryGetStatistics` gives the cap. Looking at the
+load allocates nothing; a step allocates its line of log and its tickets.
+
+On a client, the extension loads the chunks it receives into the terrain of
+the dimension of its area:
+
+- As it initializes, it adds a content provider to nVoxel, above every other
+  provider. While the client is neither connected nor connecting, the
+  provider declines, and the terrain loads as it would without the network.
+  From the moment the client starts connecting, the server is the only
+  source of its terrains: the provider produces the chunks of the terrain of
+  the dimension of the area whose record arrived, and keeps for later every
+  other chunk of a terrain, in any dimension, so a local generator of the
+  distribution never produces one. It declines only the grids that are not a
+  terrain, which the client loads by itself. When the connection closes, the
+  chunks kept for later are asked again of the other providers.
+- When its connection enters the world, it sends `networkvoxel.view` with
+  the view area of nVoxel on the client.
+- A record that arrives holds its chunk with a ticket at `Loaded`, so the
+  blocks of a client never tick, or asks nVoxel to produce the chunk again
+  when it is in memory. The provider decompresses and reads the record in the
+  job of nVoxel: the states are translated by the session table
+  `blocks.states` of the connection, and the heights of the column, when the
+  record carries them, are given to the height map, so the height of a column
+  stays known above the chunks the client holds. A record that does not read
+  leaves its chunk empty; it is counted, logged as a warning, and the client
+  stays connected.
+- `networkvoxel.unload` releases the ticket of the chunk. A move of the area
+  to another dimension releases every chunk.
+- A world session that starts while the client connects waits for the
+  loading task `network.chunks`: it ends once the server said that it sent
+  the simulation extent, and every chunk of that extent that arrived is
+  loaded, and meshed when nVoxel.Renderer is present. The rest of the view
+  keeps arriving in game. When the client has no terrain in the dimension of
+  the area, the task ends as soon as the server sent the simulation extent:
+  the loading does not wait for chunks the client drops.
+
+Receiving a chunk allocates nothing once the traffic is steady, apart from
+the ticket of a chunk the client did not hold.
+
+`INetworkChunks` gives the measurements of a client on a server
+(`TryGetStatistics`): the chunks and the bytes sent, the bytes before
+compression, the chunks waiting, the simulated time until the simulation
+extent was sent, and the cap of the view. On a client,
+`TryGetReceiveStatistics` gives the chunks and the bytes received, the
+records refused, and the time until the simulation extent was loaded.
 
 ### Channels
 
@@ -756,6 +911,14 @@ nNetwork.MemoryTransport:
 | `memorytransport.loss` | user | int | `0` | 0 to 100 | both |
 <!-- nobara:generated:end -->
 
+nNetwork.Voxel:
+
+<!-- nobara:generated:begin configuration nobara.network.voxel -->
+| Key | Scope | Type | Default | Values | Side |
+| --- | --- | --- | --- | --- | --- |
+| `networkvoxel.rate` | distribution | int | `1024` | 16 to 1048576 | server |
+<!-- nobara:generated:end -->
+
 | Key | Effect |
 | --- | --- |
 | `network.address` | The address the UDP transport of a server listens on with `Listen()`: empty for every interface, or one IPv4 address. |
@@ -770,6 +933,7 @@ nNetwork.MemoryTransport:
 | `network.areaMargin` | How many cells beyond the view a cell stays in an area of interest before it leaves, along the radius and the height. Read at initialization. |
 | `memorytransport.latency` | The time, in milliseconds, that the memory transport holds each packet back, each way. Development mode only. |
 | `memorytransport.loss` | The percentage of the packets of unreliable channels that the memory transport drops, each way. Development mode only. |
+| `networkvoxel.rate` | The rate, in KiB per second, at which a server sends chunks to each client. |
 
 ## Resources
 
@@ -850,9 +1014,32 @@ None.
   `ClosedByPeer`.
 - Messages go to one connection or to all; a module sends to the clients
   that see a cell by finding their areas with `Areas.GetAreas`.
+- The streaming of chunks sends a chunk once: a chunk that changes on the
+  server after it was sent is not sent again. The heights travel only with
+  the records of chunks.
+- A client loads chunks into the terrain of a dimension only when it holds
+  that terrain: it drops the chunks of a dimension it does not hold, with a
+  warning.
+- The order in which a server sends chunks ignores where the player looks,
+  which the server does not know: the simulation extent first, then by
+  distance.
+- While a client is connected or connecting, a chunk of a terrain that a
+  module of the client holds with its own ticket, beyond the area or in
+  another dimension, stays loading until the server sends it, or until the
+  connection closes.
+- The tickets of a client hold its view, not the margin: a chunk kept by the
+  margin may leave the memory of the server while the client still holds it.
 - Areas of interest place no loading ticket on chunks and filter no entity:
   the extensions that stream chunks and replicate entities do it. nNetwork
-  never caps a view by itself; a module calls `LimitView`.
+  never caps a view by itself; a module calls `LimitView`, as nNetwork.Voxel
+  does on a loaded server.
+- The reduction of views of nNetwork.Voxel moves by one cell every 30 ticks:
+  a sudden rise of the load, such as many players arriving at once, goes
+  beyond the limit for a while. It lowers only the radius, never the height;
+  its thresholds are fixed; and the load counts every chunk in memory, those
+  of grids that no client asked for included.
+- Below 75% of the limit, nNetwork.Voxel lifts every cap step by step, a
+  cap that another module set through `LimitView` included.
 - A handler of the cells of an area cannot change an area; a change made
   from it throws, and the exception is charged to nNetwork.
 - The UDP transport listens on every interface or on one IPv4 address; it
