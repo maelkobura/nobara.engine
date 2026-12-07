@@ -30,4 +30,12 @@ public static class VoxelSettings
 
     /// <summary>Whether nVoxel freezes the clock of a dimension that has no active chunk; a <c>distribution</c> key.</summary>
     public const string FreezeInactiveDimensions = "voxel.freezeInactiveDimensions";
+
+    /// <summary>
+    /// The number of chunks in memory that a server aims to stay under, in
+    /// every grid of its context; a <c>distribution</c> key. nVoxel does not
+    /// refuse a chunk beyond it: the modules that place tickets for players,
+    /// such as the network, hold fewer as the count approaches it.
+    /// </summary>
+    public const string ChunkLimit = "voxel.chunkLimit";
 }

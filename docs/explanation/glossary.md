@@ -259,6 +259,13 @@ that a ticket holds and that is not in memory. The first provider that accepts
 the chunk writes its blocks in a background job. See [voxel
 worlds](voxel-worlds.md#loading-chunks).
 
+### Content provider
+
+A chunk provider that writes whole chunks, their blocks and what else it has,
+such as their block data and the heights of their column. It may answer that
+a chunk comes later: no other provider is asked, and the chunk stays loading
+until the provider wakes nVoxel. See [voxel worlds](voxel-worlds.md#loading-chunks).
+
 ### Linked ticket
 
 A ticket that nVoxel places on the chunks of a multi-block's footprint while

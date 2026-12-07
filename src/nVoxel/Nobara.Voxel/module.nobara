@@ -27,5 +27,6 @@
     <Setting key="voxel.reducedTickInterval" scope="distribution" type="int" min="2" max="64" default="4" />
     <Setting key="voxel.unloadDelay" scope="distribution" type="int" min="0" max="72000" default="300" />
     <Setting key="voxel.freezeInactiveDimensions" scope="distribution" type="bool" default="true" />
+    <Setting key="voxel.chunkLimit" scope="distribution" type="int" min="1000" max="100000000" default="250000" />
   </Settings>
 </NobaraModule>

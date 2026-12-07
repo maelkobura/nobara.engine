@@ -29,6 +29,18 @@ public interface IHeightMaps
     /// <param name="height">The coordinate along Y of the highest opaque block, or <see cref="int.MinValue"/>.</param>
     /// <returns><see langword="true"/> when an opaque block is known in the column: in a loaded chunk, or in a bounded grid.</returns>
     bool TryGetHeight(Grid grid, int x, int z, out int height);
+
+    /// <summary>
+    /// Copies the map of a column of chunks of a grid without bounds, such as
+    /// for a server that sends it to its clients with the chunks of the column.
+    /// </summary>
+    /// <param name="grid">The grid, without bounds.</param>
+    /// <param name="chunkX">The coordinate of the column along X, in chunks.</param>
+    /// <param name="chunkZ">The coordinate of the column along Z, in chunks.</param>
+    /// <param name="heights">Receives the 32 × 32 heights, X first, <see cref="int.MinValue"/> where none is known.</param>
+    /// <returns><see langword="false"/> when the grid has bounds or nVoxel keeps no map for the column; <paramref name="heights"/> is then left alone.</returns>
+    /// <exception cref="ArgumentException"><paramref name="heights"/> does not hold 1,024 values.</exception>
+    bool CopyColumn(Grid grid, int chunkX, int chunkZ, Span<int> heights);
 }
 
 /// <summary>The height maps of the grids without bounds, and the opacity of each state for them.</summary>
@@ -93,8 +105,26 @@ internal sealed class HeightMaps : IHeightMaps, IVoxelChangeObserver
         height = Unknown;
         if (!_maps.TryGetValue(grid, out Dictionary<(int X, int Z), Column>? columns)) return false;
         if (!columns.TryGetValue((x >> 5, z >> 5), out Column? column)) return false;
-        height = column.Heights[(x & 31) + ((z & 31) * 32)];
+        height = column.Get((x & 31) + ((z & 31) * 32));
         return height != Unknown;
+    }
+
+    public bool CopyColumn(Grid grid, int chunkX, int chunkZ, Span<int> heights)
+    {
+        ArgumentNullException.ThrowIfNull(grid);
+        if (heights.Length != ColumnSize) throw new ArgumentException("A column has 32 × 32 heights.", nameof(heights));
+        if (grid.Bounds is not null || !_maps.TryGetValue(grid, out Dictionary<(int X, int Z), Column>? columns)) return false;
+        if (!columns.TryGetValue((chunkX, chunkZ), out Column? column)) return false;
+        for (int i = 0; i < ColumnSize; i++) heights[i] = column.Get(i);
+        return true;
+    }
+
+    /// <summary>Keeps heights known from elsewhere, such as from a server, for a column: the map gives the highest of these and of the blocks in memory.</summary>
+    internal void SetKnown(Grid grid, ChunkCoordinate chunk, ReadOnlySpan<int> heights)
+    {
+        if (grid.Bounds is not null) return;
+        Column column = GetColumn(grid, chunk);
+        heights.CopyTo(column.Known ??= new int[ColumnSize]);
     }
 
     internal void OnLoaded(Grid grid, Chunk chunk)
@@ -208,12 +238,20 @@ internal sealed class HeightMaps : IHeightMaps, IVoxelChangeObserver
         return column;
     }
 
+    private const int ColumnSize = 32 * 32;
+
     private sealed class Column
     {
         public Column() => Array.Fill(Heights, Unknown);
 
-        public int[] Heights { get; } = new int[32 * 32];
+        // The heights of the blocks in memory.
+        public int[] Heights { get; } = new int[ColumnSize];
+
+        // The heights known from elsewhere, such as a server.
+        public int[]? Known;
 
         public int Resident;
+
+        public int Get(int at) => Known is null ? Heights[at] : Math.Max(Heights[at], Known[at]);
     }
 }

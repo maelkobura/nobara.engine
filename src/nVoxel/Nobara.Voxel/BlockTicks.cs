@@ -101,6 +101,45 @@ internal sealed class BlockTicks : IBlockTicks
         return true;
     }
 
+    /// <summary>Replaces the queue of a chunk with the ticks of a content, in their order of arrival for equal targets.</summary>
+    internal void Restore(ChunkEntry entry, List<ChunkContent.ScheduledTickValue> ticks)
+    {
+        if (ticks.Count == 0)
+        {
+            entry.Scheduled = null;
+            return;
+        }
+
+        List<ScheduledBlockTick> queue = entry.Scheduled ??= [];
+        queue.Clear();
+        foreach (ChunkContent.ScheduledTickValue value in ticks)
+        {
+            bool duplicate = false;
+            foreach (ScheduledBlockTick waiting in queue)
+            {
+                if (waiting.Target == value.Target && waiting.LocalIndex == value.LocalIndex)
+                {
+                    duplicate = true;
+                    break;
+                }
+            }
+
+            if (duplicate) continue;
+            var tick = new ScheduledBlockTick(value.Target, _sequence++, value.LocalIndex);
+            int at = queue.Count;
+            while (at > 0 && Before(tick, queue[at - 1])) at--;
+            queue.Insert(at, tick);
+        }
+    }
+
+    /// <summary>Gives the ticks of a chunk in the order they come, earliest first.</summary>
+    [HotPath]
+    internal static void CopyScheduled(ChunkEntry entry, List<ChunkContent.ScheduledTickValue> destination)
+    {
+        if (entry.Scheduled is not { } queue) return;
+        for (int i = queue.Count - 1; i >= 0; i--) destination.Add(new ChunkContent.ScheduledTickValue(queue[i].LocalIndex, queue[i].Target));
+    }
+
     public int CountScheduled(Grid grid, ChunkCoordinate chunk) =>
         _loader.TryGetEntry(grid, chunk, out ChunkEntry? entry) && entry!.Scheduled is { } queue ? queue.Count : 0;
 

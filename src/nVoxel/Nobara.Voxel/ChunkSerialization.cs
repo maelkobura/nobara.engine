@@ -1,0 +1,809 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+using System.Buffers;
+using System.Buffers.Binary;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
+using System.Text;
+using Nobara.Blocks;
+using Nobara.Core;
+
+namespace Nobara.Voxel;
+
+/// <summary>The parts of a chunk that <see cref="IChunkSerialization.Write"/> writes.</summary>
+[Flags]
+public enum ChunkSections
+{
+    /// <summary>The version and the block states: always written.</summary>
+    Blocks = 0,
+
+    /// <summary>The natural flags (<see cref="Chunk.NaturalChannel"/>), which never leave a server.</summary>
+    Natural = 1,
+
+    /// <summary>The dense channels that hold a value other than their default.</summary>
+    Channels = 2,
+
+    /// <summary>The block data.</summary>
+    BlockData = 4,
+
+    /// <summary>The ticks scheduled in the chunk (<see cref="IBlockTicks"/>).</summary>
+    ScheduledTicks = 8,
+
+    /// <summary>Every part.</summary>
+    All = Natural | Channels | BlockData | ScheduledTicks,
+}
+
+/// <summary>
+/// The identity of a block state where a chunk is kept or sent: the index of
+/// the state in a session for the network, or a stable identifier from a
+/// table for a save. Without a map, states are written as their index in the
+/// block registry of the context.
+/// </summary>
+public interface IChunkStateMap
+{
+    /// <summary>Gives the identity of a state of the context, as it is written.</summary>
+    /// <param name="state">The index of the state in the block registry.</param>
+    /// <returns>The value that is written.</returns>
+    /// <remarks>Called once for each entry of the palette of a chunk, from <see cref="IChunkSerialization.Write"/>: it allocates nothing.</remarks>
+    [HotPath]
+    uint ToStored(uint state);
+
+    /// <summary>Gives the state of the context that a written value stands for.</summary>
+    /// <param name="stored">The written value.</param>
+    /// <param name="state">Receives the index of the state in the block registry.</param>
+    /// <returns><see langword="false"/> when the value stands for no state of the context: the read fails.</returns>
+    bool TryToLocal(uint stored, out uint state);
+}
+
+/// <summary>What <see cref="IChunkSerialization.Write"/> writes, and how.</summary>
+/// <param name="Sections">The parts of the chunk to write besides its blocks.</param>
+/// <param name="ReplicatedOnly">
+/// Whether only what travels to the clients of a server is written: the
+/// natural flags are left out, and so are the channels and block data types
+/// whose <c>IsReplicated</c> is <see langword="false"/>.
+/// </param>
+/// <param name="States">The identity of states on the medium, or <see langword="null"/> for the indices of the block registry.</param>
+public readonly record struct ChunkWriteOptions(ChunkSections Sections, bool ReplicatedOnly = false, IChunkStateMap? States = null);
+
+/// <summary>How <see cref="IChunkSerialization.TryRead"/> reads.</summary>
+/// <param name="ReplicatedOnly">
+/// Whether the input comes from a server: natural flags, and channels or
+/// block data that do not travel to clients, are then refused.
+/// </param>
+/// <param name="States">The identity of states on the medium, as it was written.</param>
+public readonly record struct ChunkReadOptions(bool ReplicatedOnly = false, IChunkStateMap? States = null);
+
+/// <summary>
+/// A growable buffer of bytes that a chunk is written to. It is meant to be
+/// reused: <see cref="Clear"/> empties it and keeps its memory, which never
+/// shrinks, so writing again allocates nothing once it has grown.
+/// </summary>
+/// <remarks>It belongs to one thread at a time.</remarks>
+public sealed class ChunkBuffer : IBufferWriter<byte>
+{
+    private const int MinimumGrowth = 256;
+    private byte[] _buffer;
+    private int _count;
+
+    /// <summary>Creates a buffer.</summary>
+    /// <param name="capacity">The number of bytes to reserve at once.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="capacity"/> is negative.</exception>
+    public ChunkBuffer(int capacity = 0)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(capacity);
+        _buffer = capacity == 0 ? [] : new byte[capacity];
+    }
+
+    /// <summary>Gets the bytes written since the last <see cref="Clear"/>.</summary>
+    public ReadOnlySpan<byte> WrittenSpan
+    {
+        [HotPath]
+        get => _buffer.AsSpan(0, _count);
+    }
+
+    /// <summary>Gets the bytes written since the last <see cref="Clear"/>.</summary>
+    public ReadOnlyMemory<byte> WrittenMemory
+    {
+        [HotPath]
+        get => _buffer.AsMemory(0, _count);
+    }
+
+    /// <summary>Gets the number of bytes written since the last <see cref="Clear"/>.</summary>
+    public int WrittenCount
+    {
+        [HotPath]
+        get => _count;
+    }
+
+    /// <summary>Gets the number of bytes the buffer holds before it grows.</summary>
+    public int Capacity
+    {
+        [HotPath]
+        get => _buffer.Length;
+    }
+
+    /// <summary>Forgets the bytes written; the memory is kept.</summary>
+    [HotPath]
+    public void Clear() => _count = 0;
+
+    /// <inheritdoc/>
+    [HotPath]
+    public void Advance(int count)
+    {
+        if ((uint)count > (uint)(_buffer.Length - _count)) throw new ArgumentOutOfRangeException(nameof(count));
+        _count += count;
+    }
+
+    /// <inheritdoc/>
+    [HotPath]
+    public Memory<byte> GetMemory(int sizeHint = 0)
+    {
+        Reserve(sizeHint);
+        return _buffer.AsMemory(_count);
+    }
+
+    /// <inheritdoc/>
+    [HotPath]
+    public Span<byte> GetSpan(int sizeHint = 0)
+    {
+        Reserve(sizeHint);
+        return _buffer.AsSpan(_count);
+    }
+
+    /// <summary>Writes a 32-bit value over bytes already written, such as a length known after its content.</summary>
+    [HotPath]
+    internal void WriteUInt32At(int offset, uint value) => BinaryPrimitives.WriteUInt32LittleEndian(_buffer.AsSpan(offset, sizeof(uint)), value);
+
+    [HotPath]
+    private void Reserve(int sizeHint)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(sizeHint);
+        if (sizeHint == 0) sizeHint = 1;
+        if (_buffer.Length - _count >= sizeHint) return;
+        int needed = checked(_count + sizeHint);
+        int grown = (int)Math.Min(Array.MaxLength, Math.Max((long)_buffer.Length * 2, MinimumGrowth));
+        Array.Resize(ref _buffer, Math.Max(needed, grown));
+    }
+}
+
+/// <summary>
+/// The one serialization of chunks: their version, block states, natural
+/// flags, dense channels, block data, and scheduled ticks, in a compact
+/// binary form that a save and the network share, each with its own
+/// compression on top. Resolve it with
+/// <c>context.Resolve&lt;IChunkSerialization&gt;()</c>.
+/// </summary>
+/// <remarks>
+/// <para>
+/// A dense channel or a block data type is written by name: the module that
+/// declares it also declares it here, while it registers or initializes,
+/// before nVoxel starts. A chunk that holds an undeclared one cannot be
+/// written.
+/// </para>
+/// <para>
+/// The form is little-endian; counts and indices are unsigned LEB128
+/// variable-length integers, and names are UTF-8, after their length.
+/// </para>
+/// </remarks>
+public interface IChunkSerialization
+{
+    /// <summary>Declares a block data type, so that chunks that hold its values can be written and read.</summary>
+    /// <param name="owner">The module that declares the type.</param>
+    /// <param name="type">The type.</param>
+    /// <exception cref="InvalidOperationException">nVoxel has started.</exception>
+    /// <exception cref="ArgumentException">A block data type of the same name is declared.</exception>
+    void Declare(ModuleContext owner, IBlockDataType type);
+
+    /// <summary>Declares a dense channel, so that chunks that hold its values can be written and read.</summary>
+    /// <param name="owner">The module that declares the channel.</param>
+    /// <param name="channel">The channel.</param>
+    /// <exception cref="InvalidOperationException">nVoxel has started.</exception>
+    /// <exception cref="ArgumentException">A channel of the same name is declared, or the name is the one of <see cref="Chunk.NaturalChannel"/>, which nVoxel writes itself.</exception>
+    void Declare(ModuleContext owner, DenseChannelDefinition channel);
+
+    /// <summary>Finds a declared block data type by name.</summary>
+    /// <param name="name">The name of the type.</param>
+    /// <param name="type">Receives the type.</param>
+    /// <returns><see langword="true"/> when a type of that name is declared.</returns>
+    bool TryGetBlockDataType(string name, [NotNullWhen(true)] out IBlockDataType? type);
+
+    /// <summary>Finds a declared dense channel by name.</summary>
+    /// <param name="name">The name of the channel.</param>
+    /// <param name="channel">Receives the channel.</param>
+    /// <returns><see langword="true"/> when a channel of that name is declared.</returns>
+    bool TryGetChannel(string name, [NotNullWhen(true)] out DenseChannelDefinition? channel);
+
+    /// <summary>
+    /// Writes a chunk at the end of a buffer, after what it already holds.
+    /// It allocates nothing once the buffer has grown, apart from what the
+    /// serializers of block data allocate.
+    /// </summary>
+    /// <param name="grid">The grid of the chunk, whose loader keeps the scheduled ticks.</param>
+    /// <param name="chunk">The chunk.</param>
+    /// <param name="destination">The buffer.</param>
+    /// <param name="options">The parts to write, and how.</param>
+    /// <remarks>
+    /// A job that declares <see cref="IVoxelWorlds.ChunkAccess"/> as read may
+    /// write a chunk, except for <see cref="ChunkSections.ScheduledTicks"/>,
+    /// which is written on the loop thread of the context only.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">nVoxel has not started, or the chunk holds a channel or block data type that is not declared.</exception>
+    /// <exception cref="ArgumentException"><paramref name="options"/> names an unknown section.</exception>
+    [HotPath]
+    void Write(Grid grid, Chunk chunk, ChunkBuffer destination, in ChunkWriteOptions options);
+
+    /// <summary>
+    /// Reads a chunk written by <see cref="Write"/> into a content, such as
+    /// one that a content provider fills (<see cref="IChunkContentProvider"/>).
+    /// Every value is checked: a malformed input is refused, never thrown.
+    /// </summary>
+    /// <param name="source">The bytes of one chunk, and nothing after them.</param>
+    /// <param name="destination">The content, emptied by the caller beforehand (<see cref="ChunkContent.Clear"/>); after a failure, its values are partial.</param>
+    /// <param name="options">How to read.</param>
+    /// <param name="error">Receives why the input is refused, or <see langword="null"/>.</param>
+    /// <returns><see langword="false"/> when the input is malformed or names what this context does not know.</returns>
+    /// <remarks>Any thread may read once nVoxel has started.</remarks>
+    /// <exception cref="InvalidOperationException">nVoxel has not started.</exception>
+    bool TryRead(ReadOnlySpan<byte> source, ChunkContent destination, in ChunkReadOptions options, out string? error);
+}
+
+/// <summary>The serialization of the chunks of one context.</summary>
+internal sealed class ChunkSerialization : IChunkSerialization
+{
+    private const byte Format = 1;
+    private const int HeaderSize = 6;
+    private const int MaxPaletteEntries = ushort.MaxValue + 1;
+
+    private readonly ChunkLoader _loader;
+    private readonly Dictionary<string, BlockDataInfo> _blockDataByName = new(StringComparer.Ordinal);
+    private readonly Dictionary<IBlockDataType, BlockDataInfo> _blockData = new(ReferenceEqualityComparer.Instance);
+    private readonly List<BlockDataInfo> _blockDataOrder = [];
+    private readonly Dictionary<string, ChannelInfo> _channelsByName = new(StringComparer.Ordinal);
+    private readonly Dictionary<DenseChannelDefinition, ChannelInfo> _channels = new(ReferenceEqualityComparer.Instance);
+
+    // Written on the loop thread only, as the scheduled ticks are.
+    private readonly List<ChunkContent.ScheduledTickValue> _ticks = [];
+    private IBlockRegistry? _blocks;
+
+    public ChunkSerialization(ChunkLoader loader) => _loader = loader;
+
+    public void Declare(ModuleContext owner, IBlockDataType type)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(type);
+        RequireOpen();
+        string name = type.Name;
+        if (_blockDataByName.ContainsKey(name)) throw new ArgumentException($"The block data type '{name}' is already declared.", nameof(type));
+        var info = new BlockDataInfo(type, Encoding.UTF8.GetBytes(name), type.IsReplicated, _blockData.Count);
+        _blockDataByName.Add(name, info);
+        _blockData.Add(type, info);
+        _blockDataOrder.Add(info);
+    }
+
+    public void Declare(ModuleContext owner, DenseChannelDefinition channel)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(channel);
+        RequireOpen();
+        string name = channel.Name;
+        if (name == Chunk.NaturalChannelName) throw new ArgumentException($"The channel name '{name}' is reserved by nVoxel.", nameof(channel));
+        if (_channelsByName.ContainsKey(name)) throw new ArgumentException($"The channel '{name}' is already declared.", nameof(channel));
+        var info = new ChannelInfo(channel, Encoding.UTF8.GetBytes(name));
+        _channelsByName.Add(name, info);
+        _channels.Add(channel, info);
+    }
+
+    public bool TryGetBlockDataType(string name, [NotNullWhen(true)] out IBlockDataType? type)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        type = _blockDataByName.TryGetValue(name, out BlockDataInfo? info) ? info.Type : null;
+        return type is not null;
+    }
+
+    public bool TryGetChannel(string name, [NotNullWhen(true)] out DenseChannelDefinition? channel)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        channel = _channelsByName.TryGetValue(name, out ChannelInfo? info) ? info.Definition : null;
+        return channel is not null;
+    }
+
+    /// <summary>Freezes the declarations once nVoxel starts.</summary>
+    internal void Start(IBlockRegistry blocks) => _blocks = blocks;
+
+    [HotPath]
+    public void Write(Grid grid, Chunk chunk, ChunkBuffer destination, in ChunkWriteOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(grid);
+        ArgumentNullException.ThrowIfNull(chunk);
+        ArgumentNullException.ThrowIfNull(destination);
+        if (_blocks is null) throw new InvalidOperationException("Chunks are written once nVoxel has started.");
+        ChunkSections sections = options.Sections;
+        if ((sections & ~ChunkSections.All) != 0) throw new ArgumentException("The options name an unknown chunk section.", nameof(options));
+        bool replicatedOnly = options.ReplicatedOnly;
+        if (replicatedOnly) sections &= ~ChunkSections.Natural;
+
+        // Read first: it checks that the chunk is alive and may be read here.
+        ReadOnlySpan<ulong> natural = chunk.NaturalWords;
+        Span<byte> header = destination.GetSpan(HeaderSize);
+        header[0] = Format;
+        header[1] = (byte)sections;
+        BinaryPrimitives.WriteUInt32LittleEndian(header[2..], chunk.Version);
+        destination.Advance(HeaderSize);
+
+        WritePalette(chunk.Palette, destination, options.States);
+        if ((sections & ChunkSections.Natural) != 0)
+        {
+            bool allNatural = natural.IsEmpty || natural.IndexOfAnyExcept(ulong.MaxValue) < 0;
+            WriteByte(destination, allNatural ? (byte)0 : (byte)1);
+            if (!allNatural) WriteWords(destination, natural);
+        }
+
+        if ((sections & ChunkSections.Channels) != 0) WriteChannels(chunk, destination, replicatedOnly);
+        if ((sections & ChunkSections.BlockData) != 0) WriteBlockData(chunk, destination, replicatedOnly);
+        if ((sections & ChunkSections.ScheduledTicks) != 0) WriteTicks(grid, chunk, destination);
+    }
+
+    public bool TryRead(ReadOnlySpan<byte> source, ChunkContent destination, in ChunkReadOptions options, out string? error)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        IBlockRegistry blocks = _blocks ?? throw new InvalidOperationException("Chunks are read once nVoxel has started.");
+        var reader = new Reader(source);
+        if (!reader.TryByte(out byte format)) return Truncated(out error);
+        if (format != Format) return Fail(out error, $"The chunk format {format} is unknown.");
+        if (!reader.TryByte(out byte sectionByte)) return Truncated(out error);
+        var sections = (ChunkSections)sectionByte;
+        if ((sections & ~ChunkSections.All) != 0) return Fail(out error, $"The chunk names unknown sections ({sectionByte:x2}).");
+        if (options.ReplicatedOnly && (sections & ChunkSections.Natural) != 0) return Fail(out error, "The chunk carries natural flags, which do not travel to clients.");
+        if (!reader.TryUInt32(out uint version)) return Truncated(out error);
+        destination.Version = version;
+
+        if (!TryReadPalette(ref reader, destination, options.States, blocks.StateCount, out error)) return false;
+        if ((sections & ChunkSections.Natural) != 0 && !TryReadNatural(ref reader, destination, out error)) return false;
+        if ((sections & ChunkSections.Channels) != 0 && !TryReadChannels(ref reader, destination, options.ReplicatedOnly, out error)) return false;
+        if ((sections & ChunkSections.BlockData) != 0 && !TryReadBlockData(ref reader, destination, options.ReplicatedOnly, out error)) return false;
+        if ((sections & ChunkSections.ScheduledTicks) != 0 && !TryReadTicks(ref reader, destination, out error)) return false;
+        if (reader.Remaining != 0) return Fail(out error, $"{reader.Remaining} bytes follow the chunk.");
+        error = null;
+        return true;
+    }
+
+    [HotPath]
+    private static void WritePalette(Palette palette, ChunkBuffer destination, IChunkStateMap? states)
+    {
+        int count = palette.Count;
+        WriteVarint(destination, (uint)count);
+        for (int i = 0; i < count; i++)
+        {
+            uint state = palette.GetEntry(i);
+            WriteVarint(destination, states is null ? state : states.ToStored(state));
+        }
+
+        if (count == 1) return;
+        int bits = BitsFor(count);
+        ReadOnlySpan<ulong> words = palette.IndexWords;
+        if (words.Length != WordsFor(bits)) throw new InvalidOperationException($"The palette holds {words.Length} index words for {count} entries.");
+        WriteByte(destination, (byte)bits);
+        WriteWords(destination, words);
+    }
+
+    [HotPath]
+    private void WriteChannels(Chunk chunk, ChunkBuffer destination, bool replicatedOnly)
+    {
+        int count = 0;
+        foreach (DenseChannel channel in chunk.Channels)
+        {
+            if (Writes(channel, replicatedOnly)) count++;
+        }
+
+        WriteVarint(destination, (uint)count);
+        foreach (DenseChannel channel in chunk.Channels)
+        {
+            if (!Writes(channel, replicatedOnly)) continue;
+            DenseChannelDefinition definition = channel.Definition;
+            if (!_channels.TryGetValue(definition, out ChannelInfo? info)) throw new InvalidOperationException($"The channel '{definition.Name}' is not declared to the chunk serialization.");
+            WriteName(destination, info.Name);
+            WriteByte(destination, (byte)definition.Bits);
+            WriteWords(destination, channel.Words);
+        }
+    }
+
+    // A channel is written when it holds a value other than its default.
+    [HotPath]
+    private static bool Writes(DenseChannel channel, bool replicatedOnly)
+    {
+        DenseChannelDefinition definition = channel.Definition;
+        if (replicatedOnly && !definition.IsReplicated) return false;
+        ReadOnlySpan<ulong> words = channel.Words;
+        return !words.IsEmpty && words.IndexOfAnyExcept(Fill(definition.Bits, definition.DefaultValue)) >= 0;
+    }
+
+    [HotPath]
+    private void WriteBlockData(Chunk chunk, ChunkBuffer destination, bool replicatedOnly)
+    {
+        Dictionary<Chunk.BlockDataKey, object> table = chunk.BlockDataTable;
+        int declared = _blockData.Count;
+        int[] names = ArrayPool<int>.Shared.Rent(declared);
+        try
+        {
+            // The table of names lists the types the chunk holds, in the order of their declaration.
+            names.AsSpan(0, declared).Fill(-1);
+            int entries = 0;
+            foreach (KeyValuePair<Chunk.BlockDataKey, object> pair in table)
+            {
+                IBlockDataType type = pair.Key.Type;
+                if (!_blockData.TryGetValue(type, out BlockDataInfo? info)) throw new InvalidOperationException($"The block data type '{type.Name}' is not declared to the chunk serialization.");
+                if (replicatedOnly && !info.IsReplicated) continue;
+                names[info.Index] = 0;
+                entries++;
+            }
+
+            int used = 0;
+            for (int i = 0; i < declared; i++)
+            {
+                if (names[i] == 0) names[i] = used++;
+            }
+
+            WriteVarint(destination, (uint)used);
+            if (used > 0)
+            {
+                foreach (BlockDataInfo info in _blockDataOrder)
+                {
+                    if (names[info.Index] >= 0) WriteName(destination, info.Name);
+                }
+            }
+
+            WriteVarint(destination, (uint)entries);
+            foreach (KeyValuePair<Chunk.BlockDataKey, object> pair in table)
+            {
+                BlockDataInfo info = _blockData[pair.Key.Type];
+                if (replicatedOnly && !info.IsReplicated) continue;
+                WriteVarint(destination, (uint)pair.Key.LocalIndex);
+                WriteVarint(destination, (uint)names[info.Index]);
+                destination.GetSpan(sizeof(uint));
+                destination.Advance(sizeof(uint));
+                int start = destination.WrittenCount;
+                info.Type.Serialize(pair.Value, destination);
+                destination.WriteUInt32At(start - sizeof(uint), (uint)(destination.WrittenCount - start));
+            }
+        }
+        finally
+        {
+            ArrayPool<int>.Shared.Return(names);
+        }
+    }
+
+    [HotPath]
+    private void WriteTicks(Grid grid, Chunk chunk, ChunkBuffer destination)
+    {
+        _ticks.Clear();
+        if (_loader.TryGetEntry(grid, chunk.Coordinate, out ChunkEntry? entry)) BlockTicks.CopyScheduled(entry!, _ticks);
+        WriteVarint(destination, (uint)_ticks.Count);
+        foreach (ChunkContent.ScheduledTickValue tick in _ticks)
+        {
+            WriteVarint(destination, (uint)tick.LocalIndex);
+            WriteVarint(destination, tick.Target);
+        }
+
+        _ticks.Clear();
+    }
+
+    private static bool TryReadPalette(ref Reader reader, ChunkContent destination, IChunkStateMap? states, int stateCount, out string? error)
+    {
+        if (!reader.TryVarint(out ulong count)) return Malformed(ref reader, out error);
+        if (count is 0 or > MaxPaletteEntries) return Fail(out error, $"A palette of {count} entries is out of range.");
+        uint[] entries = ArrayPool<uint>.Shared.Rent((int)count);
+        try
+        {
+            for (int i = 0; i < (int)count; i++)
+            {
+                if (!reader.TryVarint(out ulong stored)) return Malformed(ref reader, out error);
+                if (stored > uint.MaxValue) return Fail(out error, $"The palette entry {stored} is out of range.");
+                uint state = (uint)stored;
+                if (states is not null && !states.TryToLocal((uint)stored, out state)) return Fail(out error, $"The palette entry {stored} stands for no block state of this context.");
+                if (state >= (uint)stateCount) return Fail(out error, $"The block state {state} is not in the registry, which holds {stateCount} states.");
+                entries[i] = state;
+            }
+
+            Span<uint> cells = destination.States;
+            if (count == 1)
+            {
+                cells.Fill(entries[0]);
+                error = null;
+                return true;
+            }
+
+            if (!reader.TryByte(out byte bits)) return Truncated(out error);
+            if (bits != BitsFor((int)count)) return Fail(out error, $"A palette of {count} entries does not use {bits} bits per index.");
+            if (!reader.TryBytes(WordsFor(bits) * sizeof(ulong), out ReadOnlySpan<byte> words)) return Truncated(out error);
+            int perWord = 64 / bits;
+            ulong mask = (1UL << bits) - 1;
+            for (int w = 0, cell = 0; cell < Chunk.Volume; w++)
+            {
+                ulong word = BinaryPrimitives.ReadUInt64LittleEndian(words[(w * sizeof(ulong))..]);
+                for (int i = 0; i < perWord; i++, cell++)
+                {
+                    int index = (int)((word >> (i * bits)) & mask);
+                    if (index >= (int)count) return Fail(out error, $"Cell {cell} uses the palette index {index}, beyond its {count} entries.");
+                    cells[cell] = entries[index];
+                }
+            }
+
+            error = null;
+            return true;
+        }
+        finally
+        {
+            ArrayPool<uint>.Shared.Return(entries);
+        }
+    }
+
+    private static bool TryReadNatural(ref Reader reader, ChunkContent destination, out string? error)
+    {
+        if (!reader.TryByte(out byte present)) return Truncated(out error);
+        if (present > 1) return Fail(out error, $"The natural flags start with {present}, neither 0 nor 1.");
+        if (present == 1)
+        {
+            ulong[] natural = destination.GetNaturalWords();
+            if (!reader.TryBytes(natural.Length * sizeof(ulong), out ReadOnlySpan<byte> bytes)) return Truncated(out error);
+            ReadWords(bytes, natural);
+        }
+
+        error = null;
+        return true;
+    }
+
+    private bool TryReadChannels(ref Reader reader, ChunkContent destination, bool replicatedOnly, out string? error)
+    {
+        if (!reader.TryVarint(out ulong count)) return Malformed(ref reader, out error);
+        for (ulong c = 0; c < count; c++)
+        {
+            if (!reader.TryName(out string? name)) return Malformed(ref reader, out error);
+            if (!_channelsByName.TryGetValue(name!, out ChannelInfo? info)) return Fail(out error, $"The channel '{name}' is not declared in this context.");
+            DenseChannelDefinition definition = info.Definition;
+            if (replicatedOnly && !definition.IsReplicated) return Fail(out error, $"The channel '{name}' does not travel to clients.");
+            if (!reader.TryByte(out byte bits)) return Truncated(out error);
+            if (bits != (byte)definition.Bits) return Fail(out error, $"The channel '{name}' has {(int)definition.Bits} bits per value, not {bits}.");
+            ulong[] words = destination.GetChannelWords(definition);
+            if (!reader.TryBytes(words.Length * sizeof(ulong), out ReadOnlySpan<byte> bytes)) return Truncated(out error);
+            ReadWords(bytes, words);
+        }
+
+        error = null;
+        return true;
+    }
+
+    private bool TryReadBlockData(ref Reader reader, ChunkContent destination, bool replicatedOnly, out string? error)
+    {
+        if (!reader.TryVarint(out ulong nameCount)) return Malformed(ref reader, out error);
+        if (nameCount > (ulong)_blockData.Count) return Fail(out error, $"The chunk names {nameCount} block data types; {_blockData.Count} are declared.");
+        var types = new IBlockDataType[(int)nameCount];
+        for (int i = 0; i < types.Length; i++)
+        {
+            if (!reader.TryName(out string? name)) return Malformed(ref reader, out error);
+            if (!_blockDataByName.TryGetValue(name!, out BlockDataInfo? info)) return Fail(out error, $"The block data type '{name}' is not declared in this context.");
+            if (replicatedOnly && !info.IsReplicated) return Fail(out error, $"The block data type '{name}' does not travel to clients.");
+            types[i] = info.Type;
+        }
+
+        if (!reader.TryVarint(out ulong count)) return Malformed(ref reader, out error);
+        for (ulong e = 0; e < count; e++)
+        {
+            if (!reader.TryVarint(out ulong localIndex)) return Malformed(ref reader, out error);
+            if (localIndex >= Chunk.Volume) return Fail(out error, $"The block data cell {localIndex} is outside the chunk.");
+            if (!reader.TryVarint(out ulong nameIndex)) return Malformed(ref reader, out error);
+            if (nameIndex >= nameCount) return Fail(out error, $"The block data names the type {nameIndex}, beyond the {nameCount} of its table.");
+            if (!reader.TryUInt32(out uint length)) return Truncated(out error);
+            if (!reader.TryBytes(length, out ReadOnlySpan<byte> bytes)) return Truncated(out error);
+            IBlockDataType type = types[(int)nameIndex];
+            object? value;
+            try
+            {
+                value = type.Deserialize(bytes);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                return Fail(out error, $"The block data '{type.Name}' of cell {localIndex} cannot be read: {exception.Message}");
+            }
+
+            if (value is null || !type.DataType.IsInstanceOfType(value)) return Fail(out error, $"The block data '{type.Name}' of cell {localIndex} is not a {type.DataType.Name}.");
+            destination.AddBlockData(type, (int)localIndex, value);
+        }
+
+        error = null;
+        return true;
+    }
+
+    private static bool TryReadTicks(ref Reader reader, ChunkContent destination, out string? error)
+    {
+        if (!reader.TryVarint(out ulong count)) return Malformed(ref reader, out error);
+        for (ulong t = 0; t < count; t++)
+        {
+            if (!reader.TryVarint(out ulong localIndex) || !reader.TryVarint(out ulong target)) return Malformed(ref reader, out error);
+            if (localIndex >= Chunk.Volume) return Fail(out error, $"The scheduled tick of cell {localIndex} is outside the chunk.");
+            destination.AddScheduledTick((int)localIndex, target);
+        }
+
+        error = null;
+        return true;
+    }
+
+    [HotPath]
+    private static void WriteByte(ChunkBuffer destination, byte value)
+    {
+        destination.GetSpan(1)[0] = value;
+        destination.Advance(1);
+    }
+
+    [HotPath]
+    private static void WriteVarint(ChunkBuffer destination, ulong value)
+    {
+        Span<byte> span = destination.GetSpan(10);
+        int length = 0;
+        while (value >= 0x80)
+        {
+            span[length++] = (byte)(value | 0x80);
+            value >>= 7;
+        }
+
+        span[length++] = (byte)value;
+        destination.Advance(length);
+    }
+
+    [HotPath]
+    private static void WriteName(ChunkBuffer destination, byte[] name)
+    {
+        WriteVarint(destination, (uint)name.Length);
+        name.CopyTo(destination.GetSpan(name.Length));
+        destination.Advance(name.Length);
+    }
+
+    [HotPath]
+    private static void WriteWords(ChunkBuffer destination, ReadOnlySpan<ulong> words)
+    {
+        int length = words.Length * sizeof(ulong);
+        Span<byte> span = destination.GetSpan(length);
+        if (BitConverter.IsLittleEndian)
+        {
+            MemoryMarshal.AsBytes(words).CopyTo(span);
+        }
+        else
+        {
+            for (int i = 0; i < words.Length; i++) BinaryPrimitives.WriteUInt64LittleEndian(span[(i * sizeof(ulong))..], words[i]);
+        }
+
+        destination.Advance(length);
+    }
+
+    private static void ReadWords(ReadOnlySpan<byte> bytes, ulong[] words)
+    {
+        for (int i = 0; i < words.Length; i++) words[i] = BinaryPrimitives.ReadUInt64LittleEndian(bytes[(i * sizeof(ulong))..]);
+    }
+
+    // The word that holds a value in each of its slots.
+    [HotPath]
+    private static ulong Fill(DenseChannelBits bits, uint value)
+    {
+        ulong fill = 0;
+        for (int shift = 0; shift < 64; shift += (int)bits) fill |= (ulong)value << shift;
+        return fill;
+    }
+
+    // The width of the indices of a palette, as Palette chooses it.
+    [HotPath]
+    private static int BitsFor(int count) => count <= 2 ? 1 : count <= 4 ? 2 : count <= 16 ? 4 : count <= 256 ? 8 : 16;
+
+    [HotPath]
+    private static int WordsFor(int bits) => Chunk.Volume / (64 / bits);
+
+    private static bool Malformed(ref Reader reader, out string? error) =>
+        Fail(out error, reader.Overlong ? "A variable-length integer of the chunk is too long." : "The chunk is truncated.");
+
+    private static bool Truncated(out string? error) => Fail(out error, "The chunk is truncated.");
+
+    private static bool Fail(out string? error, string message)
+    {
+        error = message;
+        return false;
+    }
+
+    private void RequireOpen()
+    {
+        if (_blocks is not null) throw new InvalidOperationException("Channels and block data types are declared to the chunk serialization before nVoxel starts.");
+    }
+
+    private sealed class BlockDataInfo(IBlockDataType type, byte[] name, bool isReplicated, int index)
+    {
+        public readonly IBlockDataType Type = type;
+        public readonly byte[] Name = name;
+        public readonly bool IsReplicated = isReplicated;
+        public readonly int Index = index;
+    }
+
+    private sealed class ChannelInfo(DenseChannelDefinition definition, byte[] name)
+    {
+        public readonly DenseChannelDefinition Definition = definition;
+        public readonly byte[] Name = name;
+    }
+
+    /// <summary>Reads the bytes of a chunk, front to back, without ever reading past them.</summary>
+    private ref struct Reader(ReadOnlySpan<byte> source)
+    {
+        private readonly ReadOnlySpan<byte> _source = source;
+        private int _position;
+
+        public readonly int Remaining => _source.Length - _position;
+
+        // Whether the last failure was a variable-length integer longer than 64 bits.
+        public bool Overlong { get; private set; }
+
+        public bool TryByte(out byte value)
+        {
+            if (_position >= _source.Length)
+            {
+                value = 0;
+                return false;
+            }
+
+            value = _source[_position++];
+            return true;
+        }
+
+        public bool TryUInt32(out uint value)
+        {
+            if (Remaining < sizeof(uint))
+            {
+                value = 0;
+                return false;
+            }
+
+            value = BinaryPrimitives.ReadUInt32LittleEndian(_source[_position..]);
+            _position += sizeof(uint);
+            return true;
+        }
+
+        public bool TryVarint(out ulong value)
+        {
+            value = 0;
+            for (int shift = 0; shift < 64; shift += 7)
+            {
+                if (!TryByte(out byte b)) return false;
+
+                // The tenth byte holds the last bit of 64.
+                if (shift == 63 && b > 1)
+                {
+                    Overlong = true;
+                    return false;
+                }
+
+                value |= (ulong)(b & 0x7F) << shift;
+                if (b < 0x80) return true;
+            }
+
+            Overlong = true;
+            return false;
+        }
+
+        public bool TryBytes(long length, out ReadOnlySpan<byte> bytes)
+        {
+            if (length > Remaining)
+            {
+                bytes = default;
+                return false;
+            }
+
+            bytes = _source.Slice(_position, (int)length);
+            _position += (int)length;
+            return true;
+        }
+
+        public bool TryName(out string? name)
+        {
+            name = null;
+            if (!TryVarint(out ulong length) || !TryBytes((long)Math.Min(length, int.MaxValue + 1UL), out ReadOnlySpan<byte> bytes)) return false;
+            name = Encoding.UTF8.GetString(bytes);
+            return true;
+        }
+    }
+}

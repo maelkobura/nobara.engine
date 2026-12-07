@@ -146,6 +146,52 @@ public interface IChunkProvider
     void Produce(in ChunkRequest request, Span<uint> states);
 }
 
+/// <summary>What a content provider answers when it is asked for a chunk.</summary>
+public enum ChunkOffer
+{
+    /// <summary>It does not produce the chunk: the next provider is asked.</summary>
+    Declined,
+
+    /// <summary>It produces the chunk now, in a background job.</summary>
+    Accepted,
+
+    /// <summary>
+    /// It will produce the chunk, but not yet, such as a chunk that the
+    /// network has not brought: no other provider is asked, the chunk stays
+    /// <see cref="ChunkLoadState.Loading"/>, and the provider is asked again
+    /// after it calls <see cref="ChunkProviderHandle.Wake"/>.
+    /// </summary>
+    Later,
+}
+
+/// <summary>
+/// A source of whole chunks: their blocks and, when it has them, their
+/// version, natural flags, dense channels, block data, scheduled ticks, and
+/// the heights of their column, such as a save or the network. It takes its
+/// place in the chain of providers beside <see cref="IChunkProvider"/>.
+/// </summary>
+/// <remarks>
+/// <see cref="Offer"/> runs on the loop thread of the context;
+/// <see cref="Produce"/> runs in a background job, on a worker thread, and must
+/// read nothing that the loop thread changes. nVoxel applies the result on the
+/// loop thread, at the <c>World</c> stage, as a technical batch whose cause is
+/// <see cref="Nobara.Blocks.BlockCause.Generation"/>.
+/// </remarks>
+public interface IChunkContentProvider
+{
+    /// <summary>Tells whether this provider produces a chunk, now or later.</summary>
+    /// <param name="request">The chunk asked for.</param>
+    /// <returns>What the provider does.</returns>
+    ChunkOffer Offer(in ChunkRequest request);
+
+    /// <summary>Fills the content of an accepted chunk.</summary>
+    /// <param name="request">The chunk asked for.</param>
+    /// <param name="content">The content, empty when the call starts (<see cref="ChunkContent.Clear"/>).</param>
+    /// <remarks>The method runs in a job: the analyzers check it as hot path code.</remarks>
+    [HotPath]
+    void Produce(in ChunkRequest request, ChunkContent content);
+}
+
 /// <summary>Why a chunk entered or left memory.</summary>
 public enum ChunkResidencyKind
 {
@@ -297,18 +343,22 @@ public sealed class ChunkProviderHandle : LoadingRegistration
 {
     private readonly ChunkLoader _loader;
 
-    internal ChunkProviderHandle(ChunkLoader loader, ModuleContext owner, IChunkProvider provider, int priority, int sequence)
+    internal ChunkProviderHandle(ChunkLoader loader, ModuleContext owner, IChunkProvider? provider, IChunkContentProvider? contentProvider, int priority, int sequence)
         : base(owner.Module.Id)
     {
         _loader = loader;
         Owner = owner;
         Provider = provider;
+        ContentProvider = contentProvider;
         Priority = priority;
         Sequence = sequence;
     }
 
-    /// <summary>Gets the provider.</summary>
-    public IChunkProvider Provider { get; }
+    /// <summary>Gets the provider of blocks, or <see langword="null"/> for a content provider.</summary>
+    public IChunkProvider? Provider { get; }
+
+    /// <summary>Gets the content provider, or <see langword="null"/> for a provider of blocks.</summary>
+    public IChunkContentProvider? ContentProvider { get; }
 
     /// <summary>Gets the priority: higher is asked first.</summary>
     public int Priority { get; }
@@ -316,6 +366,17 @@ public sealed class ChunkProviderHandle : LoadingRegistration
     internal ModuleContext Owner { get; }
 
     internal int Sequence { get; }
+
+    /// <summary>
+    /// Asks the content provider again, at the next loading, for the chunks
+    /// it answered <see cref="ChunkOffer.Later"/>, such as when the network
+    /// brought some of them. Call it on the loop thread of the context.
+    /// </summary>
+    public void Wake()
+    {
+        if (IsDisposed) return;
+        _loader.Wake(this);
+    }
 
     private protected override void OnDispose() => _loader.Release(this);
 }
@@ -397,6 +458,25 @@ public interface IChunkLoading
     /// <returns>The handle that removes the provider; a chunk it is producing is then dropped.</returns>
     ChunkProviderHandle AddProvider(ModuleContext owner, IChunkProvider provider, int priority = 0);
 
+    /// <summary>Adds a content provider to the chain: it produces whole chunks, and may answer that a chunk comes later.</summary>
+    /// <param name="owner">The module of the provider, to which its failures are reported.</param>
+    /// <param name="provider">The provider.</param>
+    /// <param name="priority">Higher is asked first; at equal priority, providers follow the load order of their modules, then the order of registration.</param>
+    /// <returns>The handle that removes the provider; a chunk it is producing is then dropped, and the chunks it kept for later are asked of the others.</returns>
+    ChunkProviderHandle AddProvider(ModuleContext owner, IChunkContentProvider provider, int priority = 0);
+
+    /// <summary>
+    /// Asks the providers again for a chunk in memory, such as a chunk that a
+    /// server sends again: the chunk keeps its blocks until the new content
+    /// replaces them all, metadata included, at the <c>World</c> stage, as a
+    /// technical batch whose cause is <see cref="Nobara.Blocks.BlockCause.Generation"/>.
+    /// A chunk that no provider produces again keeps its content.
+    /// </summary>
+    /// <param name="grid">The grid, whose residency is <see cref="GridResidency.Tickets"/>.</param>
+    /// <param name="chunk">The chunk.</param>
+    /// <returns><see langword="false"/> when the chunk is not in memory, or its grid keeps its chunks; nothing is asked then.</returns>
+    bool Reload(Grid grid, ChunkCoordinate chunk);
+
     /// <summary>Subscribes to chunks entering and leaving memory, in every grid of the context.</summary>
     /// <param name="owner">The module that subscribes.</param>
     /// <param name="handler">Called on the loop thread when a chunk is loaded, and before it is unloaded.</param>
@@ -412,8 +492,16 @@ public interface IChunkLoading
     /// <summary>Gets the number of chunks in memory in every grid of the context.</summary>
     int LoadedChunks { get; }
 
-    /// <summary>Gets the number of chunks that providers are producing.</summary>
+    /// <summary>Gets the number of chunks that providers are producing, or that a content provider keeps for later.</summary>
     int PendingChunks { get; }
+
+    /// <summary>
+    /// Gets the number of chunks in memory that the context aims to stay
+    /// under (<see cref="VoxelSettings.ChunkLimit"/>). nVoxel does not refuse
+    /// a chunk beyond it: the modules that place tickets for players hold
+    /// fewer as <see cref="LoadedChunks"/> approaches it.
+    /// </summary>
+    int ChunkLimit { get; }
 
     /// <summary>
     /// Gets the area tickets in effect in the session, those of viewers
