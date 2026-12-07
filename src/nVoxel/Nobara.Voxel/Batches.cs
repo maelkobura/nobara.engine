@@ -57,13 +57,14 @@ public readonly struct VoxelBlockChange
 /// <summary>A notification for one chunk after one batch was applied.</summary>
 public sealed class VoxelBatchNotification
 {
-    internal VoxelBatchNotification(Grid grid, ChunkCoordinate chunk, IReadOnlyList<VoxelBlockChange> changes, BlockCause cause, bool technical)
+    internal VoxelBatchNotification(Grid grid, ChunkCoordinate chunk, IReadOnlyList<VoxelBlockChange> changes, BlockCause cause, bool technical, BlockActor actor = default)
     {
         Grid = grid;
         Chunk = chunk;
         Changes = changes;
         Cause = cause;
         IsTechnical = technical;
+        Actor = actor;
     }
 
     /// <summary>Gets the changed grid.</summary>
@@ -80,6 +81,9 @@ public sealed class VoxelBatchNotification
 
     /// <summary>Gets whether the batch was a technical modification.</summary>
     public bool IsTechnical { get; }
+
+    /// <summary>Gets who acted: the actor of the batch, or <see cref="BlockActorKind.None"/> for a chunk produced by a provider.</summary>
+    public BlockActor Actor { get; }
 }
 
 /// <summary>A revocable voxel notification subscription.</summary>
@@ -119,6 +123,92 @@ public sealed class VoxelBatchHandle
     public bool IsCancelled => Batch.IsCancelled;
 }
 
+/// <summary>
+/// One write of block data or of a dense channel, on one cell, for
+/// <see cref="IVoxelBatches.WriteMetadata"/>. Build it with
+/// <see cref="SetData"/>, <see cref="RemoveData"/> or <see cref="SetChannel"/>.
+/// </summary>
+public readonly struct CellMetadataWrite
+{
+    private CellMetadataWrite(BlockCoordinate position, IBlockDataType? dataType, object? value, DenseChannelDefinition? channel, uint channelValue)
+    {
+        Position = position;
+        DataType = dataType;
+        Value = value;
+        Channel = channel;
+        ChannelValue = channelValue;
+    }
+
+    /// <summary>Gets the cell, in the coordinates of the grid.</summary>
+    public BlockCoordinate Position { get; }
+
+    /// <summary>Gets the block data type written or removed; <see langword="null"/> for a write of a channel.</summary>
+    public IBlockDataType? DataType { get; }
+
+    /// <summary>Gets the block data value written; <see langword="null"/> to remove the data of the type.</summary>
+    public object? Value { get; }
+
+    /// <summary>Gets the dense channel written; <see langword="null"/> for a write of block data.</summary>
+    public DenseChannelDefinition? Channel { get; }
+
+    /// <summary>Gets the value written to the channel.</summary>
+    public uint ChannelValue { get; }
+
+    /// <summary>Attaches block data to a cell, or replaces what it holds of that type.</summary>
+    /// <param name="position">The cell.</param>
+    /// <param name="type">The type of the data.</param>
+    /// <param name="value">The value, of <see cref="IBlockDataType.DataType"/>.</param>
+    /// <returns>The write.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="type"/> or <paramref name="value"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="value"/> is not of the CLR type of <paramref name="type"/>.</exception>
+    public static CellMetadataWrite SetData(BlockCoordinate position, IBlockDataType type, object value)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        ArgumentNullException.ThrowIfNull(value);
+        if (!type.DataType.IsInstanceOfType(value))
+        {
+            throw new ArgumentException($"The value is not a {type.DataType.Name}, the type of '{type.Name}'.", nameof(value));
+        }
+
+        return new CellMetadataWrite(position, type, value, null, 0);
+    }
+
+    /// <summary>Removes the block data of one type from a cell.</summary>
+    /// <param name="position">The cell.</param>
+    /// <param name="type">The type of the data.</param>
+    /// <returns>The write.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="type"/> is <see langword="null"/>.</exception>
+    public static CellMetadataWrite RemoveData(BlockCoordinate position, IBlockDataType type)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        return new CellMetadataWrite(position, type, null, null, 0);
+    }
+
+    /// <summary>Sets the value of a dense channel on a cell.</summary>
+    /// <param name="position">The cell.</param>
+    /// <param name="channel">The channel; not the natural channel, which only the cause of a batch changes.</param>
+    /// <param name="value">The value, which the width of the channel holds.</param>
+    /// <returns>The write.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="channel"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="channel"/> is the natural channel.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> does not fit the width of the channel.</exception>
+    public static CellMetadataWrite SetChannel(BlockCoordinate position, DenseChannelDefinition channel, uint value)
+    {
+        ArgumentNullException.ThrowIfNull(channel);
+        if (ReferenceEquals(channel, Chunk.NaturalChannel))
+        {
+            throw new ArgumentException("The natural channel changes with the cause of a batch, not by a write.", nameof(channel));
+        }
+
+        if (channel.Bits != DenseChannelBits.ThirtyTwo && value >= 1u << (int)channel.Bits)
+        {
+            throw new ArgumentOutOfRangeException(nameof(value), value, $"The channel '{channel.Name}' holds {(int)channel.Bits} bits.");
+        }
+
+        return new CellMetadataWrite(position, null, null, channel, value);
+    }
+}
+
 /// <summary>A block requested by a placing action.</summary>
 public readonly struct BlockPlacement
 {
@@ -154,6 +244,22 @@ public interface IVoxelBatches
 
     /// <summary>Uses one block and fires the consumable interaction hook.</summary>
     bool Interact(Grid grid, BlockActor actor, BlockCoordinate position, ItemBlockFace face);
+
+    /// <summary>
+    /// Queues writes of block data and dense channels on cells that keep their
+    /// block, as a technical batch: no hooks, and one ordinary notification
+    /// per chunk touched (<see cref="VoxelBlockChange.DataChanged"/>, the
+    /// block data removed in <see cref="VoxelBlockChange.RemovedData"/>), for
+    /// the remesh, the replication and the recalculation of collision and mass.
+    /// </summary>
+    /// <param name="grid">The grid.</param>
+    /// <param name="actor">Who writes.</param>
+    /// <param name="cause">Why; carried by the notifications.</param>
+    /// <param name="writes">The writes, applied in order; the last write to a value wins. A write that leaves a value as it was does not notify.</param>
+    /// <returns>The handle, completed on the next World tick.</returns>
+    /// <remarks>A write to a chunk that is not in memory when the batch applies is dropped; writes are not a way to load a chunk.</remarks>
+    /// <exception cref="ArgumentOutOfRangeException">A cell is outside the bounds of the grid.</exception>
+    VoxelBatchHandle WriteMetadata(Grid grid, BlockActor actor, BlockCause cause, IReadOnlyList<CellMetadataWrite> writes);
 
     /// <summary>Subscribes to chunk notifications.</summary>
     VoxelNotificationHandle Subscribe(ModuleContext module, Action<VoxelBatchNotification> handler, BlockType? type = null, BlockTag? tag = null, IBlockDataType? dataType = null);
@@ -317,6 +423,24 @@ internal sealed class VoxelBatches : IVoxelBatches, ITickSystem, IItemHandler<Pl
 
     public VoxelBatchHandle SubmitTechnical(BlockBatch batch) => Enqueue(batch, technical: true, BatchAction.Technical);
 
+    public VoxelBatchHandle WriteMetadata(Grid grid, BlockActor actor, BlockCause cause, IReadOnlyList<CellMetadataWrite> writes)
+    {
+        ArgumentNullException.ThrowIfNull(grid);
+        ArgumentNullException.ThrowIfNull(cause);
+        ArgumentNullException.ThrowIfNull(writes);
+        var copy = new CellMetadataWrite[writes.Count];
+        for (int i = 0; i < copy.Length; i++)
+        {
+            copy[i] = writes[i];
+            ValidateCell(grid, copy[i].Position);
+        }
+
+        var batch = new BlockBatch(0) { Actor = actor, Cause = cause };
+        var handle = new VoxelBatchHandle(batch);
+        _pending.Add(new PendingBatch(batch, true, BatchAction.Metadata, handle, null, new MetadataWrites(grid, copy)));
+        return handle;
+    }
+
     public VoxelBatchHandle Place(Grid grid, BlockActor actor, BlockCause cause, IReadOnlyList<BlockPlacement> placements)
     {
         ArgumentNullException.ThrowIfNull(grid);
@@ -459,6 +583,13 @@ internal sealed class VoxelBatches : IVoxelBatches, ITickSystem, IItemHandler<Pl
         }
 
         BlockBatch batch = pending.Batch;
+        if (pending.Metadata is { } metadata)
+        {
+            ApplyMetadata(metadata, batch);
+            Complete(pending);
+            return;
+        }
+
         if (batch.IsCancelled || batch.RemainingCount == 0)
         {
             Complete(pending);
@@ -536,6 +667,48 @@ internal sealed class VoxelBatches : IVoxelBatches, ITickSystem, IItemHandler<Pl
         Complete(pending);
     }
 
+    /// <summary>Applies the writes of a metadata batch on the loop thread, chunk by chunk, and notifies each chunk that changed.</summary>
+    private void ApplyMetadata(MetadataWrites metadata, BlockBatch batch)
+    {
+        Grid grid = metadata.Grid;
+        if (grid.IsDestroyed) return;
+        var byChunk = new Dictionary<ChunkCoordinate, SortedDictionary<int, List<BlockDataEntry>?>>();
+        foreach (CellMetadataWrite write in metadata.Writes)
+        {
+            ChunkCoordinate coordinate = VoxelCoordinates.ToChunk(write.Position);
+            if (!grid.Storage.TryGetChunk(coordinate, out Chunk? chunk) || chunk is null) continue;
+            int index = VoxelCoordinates.ToIndex(write.Position);
+            bool changed;
+            object? previous = null;
+            if (write.Channel is { } channel) changed = chunk.SetChannel(channel, index, write.ChannelValue);
+            else changed = chunk.ApplyBlockData(write.DataType!, index, write.Value, out previous);
+            if (!changed) continue;
+            if (!byChunk.TryGetValue(coordinate, out SortedDictionary<int, List<BlockDataEntry>?>? cells))
+            {
+                cells = [];
+                byChunk.Add(coordinate, cells);
+            }
+
+            cells.TryGetValue(index, out List<BlockDataEntry>? removed);
+            if (write.Value is null && previous is not null) (removed ??= []).Add(new BlockDataEntry(write.DataType!, previous));
+            cells[index] = removed;
+        }
+
+        foreach ((ChunkCoordinate coordinate, SortedDictionary<int, List<BlockDataEntry>?> cells) in byChunk)
+        {
+            Chunk chunk = grid.Storage.GetOrCreateChunk(coordinate);
+            var changes = new List<VoxelBlockChange>(cells.Count);
+            foreach ((int index, List<BlockDataEntry>? removed) in cells)
+            {
+                uint state = chunk.GetState(index);
+                changes.Add(new VoxelBlockChange(index, state, state, true, removed is null ? null : new RemovedBlockData(removed)));
+            }
+
+            foreach (IVoxelChangeObserver observer in _observers) observer.OnApplied(grid, chunk, changes);
+            Notify(new VoxelBatchNotification(grid, coordinate, changes, batch.Cause, technical: true, batch.Actor));
+        }
+    }
+
     private static void Complete(PendingBatch pending)
     {
         pending.Handle.IsCompleted = true;
@@ -565,7 +738,7 @@ internal sealed class VoxelBatches : IVoxelBatches, ITickSystem, IItemHandler<Pl
     {
         if (operation.Changes.Count == 0) return;
         operation.Changes.Sort((left, right) => left.LocalIndex.CompareTo(right.LocalIndex));
-        Notify(new VoxelBatchNotification(operation.Grid, operation.Chunk.Coordinate, operation.Changes, batch.Cause, technical));
+        Notify(new VoxelBatchNotification(operation.Grid, operation.Chunk.Coordinate, operation.Changes, batch.Cause, technical, batch.Actor));
     }
 
     private bool HasSubscriptions()
@@ -592,7 +765,7 @@ internal sealed class VoxelBatches : IVoxelBatches, ITickSystem, IItemHandler<Pl
             if (subscription.Revoked) continue;
             IReadOnlyList<VoxelBlockChange> filtered = Filter(notification.Changes, subscription);
             if (filtered.Count == 0) continue;
-            subscription.Handler(new VoxelBatchNotification(notification.Grid, notification.Chunk, filtered, notification.Cause, notification.IsTechnical));
+            subscription.Handler(new VoxelBatchNotification(notification.Grid, notification.Chunk, filtered, notification.Cause, notification.IsTechnical, notification.Actor));
         }
     }
 
@@ -677,9 +850,12 @@ internal sealed class VoxelBatches : IVoxelBatches, ITickSystem, IItemHandler<Pl
         Breaking,
         Technical,
         Fill,
+        Metadata,
     }
 
-    private readonly record struct PendingBatch(BlockBatch Batch, bool Technical, BatchAction Action, VoxelBatchHandle Handle, ProductionSlot? Fill);
+    private readonly record struct PendingBatch(BlockBatch Batch, bool Technical, BatchAction Action, VoxelBatchHandle Handle, ProductionSlot? Fill, MetadataWrites? Metadata = null);
+
+    private sealed record MetadataWrites(Grid Grid, CellMetadataWrite[] Writes);
 
     private readonly record struct PendingCell(int BatchIndex, int LocalIndex, BlockChange Change);
 

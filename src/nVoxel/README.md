@@ -107,8 +107,8 @@ depends on nAudio.
 | `IShapeRegistry`, `IBlockShape`, `ShapeEvaluation` | Shape registration, cached oriented collision, face opacity, contact masks, instance-dependent queries, and the rotation of the orientation of a state (`GetOrientation`). |
 | `IMultiBlockRegistry`, `MultiBlockCell` | Rotated footprints, part indices, and calculated origins. |
 | `BlockRotation` | Quarter-turn transformations for block states and block-data values. |
-| `IVoxelBatches` | Tick-aligned placement, breaking, interaction, technical batches, and chunk notifications. |
-| `VoxelBatchNotification`, `VoxelBlockChange`, `RemovedBlockData` | Per-chunk results, removed block data, and optional notification filters. |
+| `IVoxelBatches`, `CellMetadataWrite` | Tick-aligned placement, breaking, interaction, technical batches, writes of block data and dense channels (`WriteMetadata`), and chunk notifications. |
+| `VoxelBatchNotification`, `VoxelBlockChange`, `RemovedBlockData` | Per-chunk results with the cause and the actor of the batch, removed block data, and optional notification filters. |
 | `IChunkLoading` | Chunk tickets, area and viewer tickets (`AreaTickets` lists the area tickets in effect), the chunk provider chain, `Reload` of a chunk in memory, residency subscriptions, chunk status, and the chunk limit of the context (`ChunkLimit`). |
 | `ChunkTicket`, `AreaTicket`, `ViewerTicket`, `TicketLevel`, `ChunkArea` | Revocable tickets that hold chunks loaded, active, or active at a reduced frequency. |
 | `IChunkProvider`, `ChunkRequest` | A source of chunks; the first provider that accepts a chunk produces it in a background job. |
@@ -180,7 +180,8 @@ has grown.
 A module that attaches a dense channel or a block data type to chunks also
 declares it to `IChunkSerialization` while it registers or initializes, so
 that its values can be written; a chunk that holds an undeclared one cannot
-be. `Write` adds a chunk to a reusable `ChunkBuffer` without allocating once
+be. `BlockDataTypes` and `Channels` list what modules declared, for a module
+that carries the values of cells itself, such as the network. `Write` adds a chunk to a reusable `ChunkBuffer` without allocating once
 the buffer has grown, apart from the serializers of block data. It may run in
 a job that reads `IVoxelWorlds.ChunkAccess`, except for the scheduled ticks,
 which are written on the loop thread. With `ReplicatedOnly`, only what
@@ -195,6 +196,24 @@ serialization.Write(grid, chunk, buffer, new ChunkWriteOptions(ChunkSections.All
 
 var content = new ChunkContent();
 bool read = serialization.TryRead(buffer.WrittenSpan, content, default, out string? error);   // false and a reason for a malformed input
+```
+
+Block data and dense channels of a cell that keeps its block change through
+`IVoxelBatches.WriteMetadata`, a technical batch like the others: it applies
+on the next World tick, runs no hook, and gives each chunk it changed one
+ordinary notification, where `DataChanged` is set, the old and new states are
+the same, and the values removed by a `RemoveData` are in `RemovedData`. A
+write that leaves a value as it was changes nothing and notifies nobody. A
+write to a chunk that is not in memory when the batch applies is dropped.
+Replacing a block with a batch resets the metadata of the cell, so a write
+queued after the replacement sets the values of the new block.
+
+```csharp
+batches.WriteMetadata(grid, BlockActor.OfCommand("crack"), BlockCause.Damage,
+[
+    CellMetadataWrite.SetChannel(position, crack, 3),
+    CellMetadataWrite.RemoveData(position, counter),
+]);
 ```
 
 A content provider (`IChunkContentProvider`) takes its place in the chain of
