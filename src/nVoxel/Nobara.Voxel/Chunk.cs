@@ -21,6 +21,7 @@ public sealed class Chunk : IDisposable
 
     private readonly JobData? _access;
     private readonly Dictionary<DenseChannelDefinition, DenseChannel> _channels = [];
+    private readonly Dictionary<DenseChannelDefinition, DenseChannel>.ValueCollection _channelValues;
     private readonly Dictionary<BlockDataKey, object> _blockData = [];
     private readonly DenseChannel _natural = new(NaturalChannel);
     private Palette _palette;
@@ -34,6 +35,9 @@ public sealed class Chunk : IDisposable
         Coordinate = coordinate;
         _access = access;
         _palette = new Palette();
+
+        // Taken once here, so that writing the chunk, in a job, allocates nothing.
+        _channelValues = _channels.Values;
     }
 
     /// <summary>Gets the coordinate of the chunk in its grid.</summary>
@@ -345,7 +349,7 @@ public sealed class Chunk : IDisposable
         {
             RequireAlive();
             _access?.CheckRead();
-            return _channels.Values;
+            return _channelValues;
         }
     }
 
