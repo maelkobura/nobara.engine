@@ -217,6 +217,20 @@ public sealed class Chunk : IDisposable
         return _blockData.TryGetValue(new BlockDataKey(localIndex, type), out object? value) ? (T)value : default!;
     }
 
+    /// <summary>Reads the block data of one type, whatever its value type, attached to a cell.</summary>
+    /// <param name="type">The declared data type.</param>
+    /// <param name="localIndex">The local index of the cell.</param>
+    /// <param name="value">Receives the value the chunk holds: not a copy, so do not change it.</param>
+    /// <returns><see langword="true"/> when the cell holds data of that type.</returns>
+    [HotPath]
+    public bool TryGetBlockDataValue(IBlockDataType type, int localIndex, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out object? value)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        RequireAlive();
+        _access?.CheckRead();
+        return _blockData.TryGetValue(new BlockDataKey(localIndex, type), out value);
+    }
+
     /// <summary>Gets a view of the block data of a cell, which reads the chunk as it is when the view is read.</summary>
     /// <param name="localIndex">The local index of the cell.</param>
     /// <returns>The view.</returns>

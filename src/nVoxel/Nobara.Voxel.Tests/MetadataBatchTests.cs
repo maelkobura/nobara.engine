@@ -197,6 +197,22 @@ public sealed class MetadataBatchTests : IDisposable
     }
 
     [Fact]
+    public void BlockDataIsReadByItsUntypedType()
+    {
+        using Engine engine = Start();
+        var cell = new BlockCoordinate(1, 1, 1);
+        Chunk chunk = Grid.Storage.GetOrCreateChunk(new ChunkCoordinate(0, 0, 0));
+        int index = VoxelCoordinates.ToIndex(cell);
+        Assert.False(chunk.TryGetBlockDataValue(_counter, index, out _));
+
+        Batches.WriteMetadata(Grid, default, BlockCause.Command, [CellMetadataWrite.SetData(cell, _counter, 12)]);
+        _harness.Tick(engine);
+
+        Assert.True(chunk.TryGetBlockDataValue(_counter, index, out object? value));
+        Assert.Equal(12, Assert.IsType<int>(value));
+    }
+
+    [Fact]
     public void TheSerializationListsTheDeclaredTypesAndChannels()
     {
         using Engine engine = Start();
