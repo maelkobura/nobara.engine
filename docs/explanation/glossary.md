@@ -856,6 +856,13 @@ A way of using an item that handlers are attached to, such as `Use`,
 input triggers which kind is up to the game. See [the nItems module
 sheet](../../src/nItems/README.md#usage).
 
+### Interpolation delay
+
+How far in the past a client shows the replicated entities it does not own:
+it places them between two states received from the server, so that a late
+or lost snapshot does not make them jump. 100 ms by default. See [the
+nNetwork module sheet](../../src/nNetwork/README.md#entity-replication).
+
 ### Isolation class
 
 A class marked `[UsesOptionalDependency]` that holds all the code of a module
@@ -1173,6 +1180,13 @@ guarantee: snapshots and inputs are unreliable and sequenced, chunks and
 reliable messages are reliable and ordered, unreliable messages may be lost.
 A channel never waits for another. See [the nNetwork module
 sheet](../../src/nNetwork/README.md#channels).
+
+### Network entity identifier
+
+The identifier of a replicated entity on the network, `NetworkEntityId`: an
+index and a generation chosen by the server, the same for every client, which
+a client maps to its own copy of the entity. See [the nNetwork module
+sheet](../../src/nNetwork/README.md#entity-replication).
 
 ### nPhysics
 
@@ -1550,6 +1564,14 @@ interest](#area-of-interest) that the server keeps running for a player,
 with a vertical half-height; smaller than the [view radius](#view-radius).
 See [the nNetwork module sheet](../../src/nNetwork/README.md#areas-of-interest).
 
+### Snapshot
+
+A message of a server to a client that holds the replicated entities to
+create, update, and destroy at one tick, each update written as a difference
+from a [baseline](#baseline) the client acknowledged. Snapshots travel on an
+unreliable channel; a lost one is replaced by the next. See [the nNetwork
+module sheet](../../src/nNetwork/README.md#entity-replication).
+
 ### Sky light
 
 The light channel that tells how much a block is exposed to the sky, from 0
@@ -1768,6 +1790,13 @@ plays; the same seed draws the same variant.
 A [voice](#voice) that has no voice of the audio device: it goes on in time
 without being heard, and becomes a [real voice](#real-voice) again when it
 matters enough. See [the voices of nAudio](audio-voices.md#real-and-virtual-voices).
+
+### Visibility filter
+
+A function that a module adds on a server to hide replicated entities from
+some clients, even inside their [area of interest](#area-of-interest), such
+as an invisible player. See [the nNetwork module
+sheet](../../src/nNetwork/README.md#entity-replication).
 
 ### Visibility graph
 
