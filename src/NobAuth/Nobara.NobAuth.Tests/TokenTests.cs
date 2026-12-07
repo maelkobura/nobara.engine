@@ -81,8 +81,9 @@ public sealed class TokenTests
         var verifier = new TokenVerifier(secrets, FakeTime.Default);
         int dot = token.LastIndexOf('.');
 
-        // The last character of the signature, then a character of the payload.
-        string signature = token[..^1] + (token[^1] == 'A' ? 'B' : 'A');
+        // The last character of the signature, then a character of the payload. The last character
+        // of a 32-byte signature carries two zero padding bits: A and E both keep it decodable.
+        string signature = token[..^1] + (token[^1] == 'A' ? 'E' : 'A');
         string payload = token[..(dot - 3)] + (token[dot - 3] == 'A' ? 'B' : 'A') + token[(dot - 2)..];
 
         Assert.Equal(TokenError.SignatureInvalid, verifier.Verify(signature).Error);

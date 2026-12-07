@@ -98,7 +98,7 @@ public sealed class ConnectionTests : IDisposable
     {
         TokenSecrets secrets = Secrets(1);
         string token = new TokenIssuer(secrets).Issue(Ada);
-        Pair pair = Start(secrets, token[..^1] + (token[^1] == 'A' ? 'B' : 'A'));
+        Pair pair = Start(secrets, token[..^1] + (token[^1] == 'A' ? 'E' : 'A'));
 
         NetworkConnection client = Connect(pair);
 
@@ -168,7 +168,7 @@ public sealed class ConnectionTests : IDisposable
     {
         TokenSecrets secrets = Secrets(1);
         string good = new TokenIssuer(secrets).Issue(Ada);
-        string altered = good[..^1] + (good[^1] == 'A' ? 'B' : 'A');
+        string altered = good[..^1] + (good[^1] == 'A' ? 'E' : 'A');
         string signature = good[(good.LastIndexOf('.') + 1)..];
         var forbidden = new List<string> { good, altered, signature, good[..good.LastIndexOf('.')] };
         forbidden.AddRange(secrets.All.Select(Convert.ToHexStringLower));
@@ -243,7 +243,7 @@ public sealed class ConnectionTests : IDisposable
 
         // The player pastes a token that the server refuses; the guide shows how the game words it.
         Pair pair = Start(secrets, token: null);
-        Orchard.UseToken(pair.Client.Probe.Context, picker[..^1] + (picker[^1] == 'A' ? 'B' : 'A'));
+        Orchard.UseToken(pair.Client.Probe.Context, picker[..^1] + (picker[^1] == 'A' ? 'E' : 'A'));
         NetworkConnection client = Connect(pair);
 
         Assert.Equal("The gate stays shut: The signature of the token is invalid.", Orchard.Explain(client));
