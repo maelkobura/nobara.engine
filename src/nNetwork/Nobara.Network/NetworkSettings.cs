@@ -53,6 +53,15 @@ public static class NetworkSettings
     /// </summary>
     public const string IdentityKey = "network.identityKey";
 
+    /// <summary>
+    /// How many cells beyond the view of an area of interest a cell stays in
+    /// it before it leaves, along the radius and the height, 1 by default,
+    /// from 0 to 8: a player who walks back and forth over the edge of a cell
+    /// does not make cells leave and enter again. Scope <c>distribution</c>,
+    /// server only; read at initialization.
+    /// </summary>
+    public const string AreaMargin = "network.areaMargin";
+
     /// <summary>The name a client declares to a server without an authentication module, <c>Player</c> by default. Scope <c>user</c>, client only; read at initialization.</summary>
     public const string PlayerName = "network.playerName";
 }

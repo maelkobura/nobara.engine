@@ -125,3 +125,15 @@ game.
 
 `SubscribeConnections` tells a module when a connection opens or closes, and
 why. `Stop` ends the session on either side.
+
+## Payloads of a variable size
+
+A serializable struct has no string or collection, so its size is known in
+advance. For a payload whose size varies, such as a serialized chunk,
+declare a byte message type with `DeclareBytes`: the same name, channel,
+direction, and rate, plus the largest payload in bytes, up to 64 KiB on a
+reliable channel. `Send` and `SendToAll` then take a `ReadOnlySpan<byte>`,
+copied into the queue without allocating, and the handler receives the bytes
+as a `ReadOnlySpan<byte>` valid during the call only: the module encodes and
+decodes them itself, and copies what it keeps. A server checks them like any
+other message, their length against the declared size included.

@@ -128,7 +128,7 @@ internal sealed class NetworkHarness : IDisposable
     /// <summary>Sets a configuration key of nNetwork, as the distribution would.</summary>
     public NetworkHarness Setting(string key, string value)
     {
-        bool distribution = key is NetworkSettings.Timeout or NetworkSettings.RejectionLimit or NetworkSettings.Encryption or NetworkSettings.HandshakeTimeout;
+        bool distribution = key is NetworkSettings.Timeout or NetworkSettings.RejectionLimit or NetworkSettings.Encryption or NetworkSettings.HandshakeTimeout or NetworkSettings.AreaMargin;
         _settings.Add(new F.SettingValue { Key = key, Operation = distribution ? F.SettingValue.Types.Operation.Set : F.SettingValue.Types.Operation.Default, Value = value });
         return this;
     }

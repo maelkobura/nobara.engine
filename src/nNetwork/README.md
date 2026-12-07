@@ -97,7 +97,9 @@ nNetwork publishes two services in each context:
 
 `INetwork.Players` (`INetworkPlayers`) gives the players in the world and
 the hooks of the handshake; `INetwork.SessionTables` (`ISessionTables`) is
-where modules register their session index tables.
+where modules register their session index tables; `INetwork.Areas`
+(`IInterestAreas`) gives, on a server, the area of interest of each player
+and the areas that hold a cell.
 
 The types used with them:
 
@@ -111,11 +113,14 @@ The types used with them:
 | `IPlayerAuthenticator`, `AuthenticationResult`, `ICredentialsProvider` | The authentication module: checking credentials on the server, giving them on the client. The guide [Plug in an authentication module](../../docs/guides/plug-in-an-authentication-module.md) shows it. |
 | `IServerIdentityVerifier`, `ServerIdentity` | Whether a client trusts the identity key of a server. |
 | `IWorldEntryProvider` | Where a player enters the world. |
+| `InterestArea`, `AreaCell`, `AreaExtent` | The area of interest of a player on a server, a cell of the size of a chunk, and the cylinder of cells around the center; see [Areas of interest](#areas-of-interest). |
+| `AreaChange`, `AreaHandler`, `AreaCellHandler` | What changed about an area, and the handlers of the changes of areas and of the cells that enter and leave them. |
 | `ConnectionRefusal`, `RefusalReason` | Why the handshake refused a connection. |
 | `SessionTableRegistration`, `SessionTable` | A registered session index table, and the table agreed on a connection. |
 | `IPlayerEntities` (nNetwork.Entities) | Links the players of a server to their entities; see [Players and their entities](#players-and-their-entities). |
 | `MemoryTransportModule`, `MemoryTransportSettings` (nNetwork.MemoryTransport) | The name of the memory transport, its conventional address, and its configuration keys; see [Transport in memory](#transport-in-memory). |
 | `MessageType<T>`, `MessageDirection`, `MessageRate` | A declared message type, which side sends it, and the rate a server accepts. |
+| `ByteMessageType`, `ByteMessageHandler` | A declared byte message type, whose payload is an opaque block of bytes of a bounded length, and its handler; see [Typed messages](#typed-messages). |
 | `MessageHandler<T>`, `ConnectionHandler`, `NetworkSubscription` | The handlers of messages and of connections, and the handle that removes them. |
 | `[NetSerializable]` | Marks a partial struct that the generator serializes. The guide [Make a type serializable](../../docs/guides/make-a-type-serializable.md) shows it. |
 | `[NetIgnore]`, `[NetBits]`, `[NetRange]`, `[NetVarInt]`, `[NetQuantize]` | Choose the encoding of a field: left off the wire, a number of bits, bounds, a variable-length integer, a quantization. |
@@ -456,6 +461,17 @@ modules that depend on the extension run. A connection replaced by a new one
 of the same player hands its entity over without the event. Kept entities
 are forgotten when the world session of the server ends.
 
+While a player is linked, the area of interest of their connection follows
+their entity: each tick, on the server, the tick system
+`nobara.network.entities.areas` (stage `Late`, after the transforms of nEntity)
+reads the `WorldTransform` of the entity in the entity world of its dimension
+and calls `MoveTo` with that dimension and position. A new link, or a link to
+another dimension, moves the area at the next tick. When the entity is gone,
+has no `WorldTransform`, or its world is gone, the area stays where it is. A
+player without a linked entity keeps the area where the game puts it with
+`Move` or `MoveTo`, such as at their entry into the world before their entity
+exists. Following the entities allocates nothing once the players are linked.
+
 The extension also registers the session index table of the entity
 definitions, `networkEntities.definitions`, on both sides.
 
@@ -470,6 +486,66 @@ A connection closes when one side disconnects, or when nothing arrives for
 its own packets, so only a lost peer times out. A player who leaves does not
 take an entity away by themselves: nNetwork knows players, not entities; the
 extension above links them.
+
+### Areas of interest
+
+On a server, each player in the world has an `InterestArea`: a dimension,
+a position, and around the cell of that position (`Center`), two cylinders
+of cells, a cell being the size of a chunk (`AreaCell`). The view (`View`)
+holds the cells sent to the client; the simulation extent (`Simulation`)
+holds those the server keeps running for them. A cylinder (`AreaExtent`) has
+a horizontal radius and a vertical half-height, from 0 to 64 cells: a cell is
+inside when its offsets along X and Z, squared, add up to at most the
+squared radius, and its offset along Y is at most the half-height. nNetwork
+knows no voxel: an extension that streams chunks, or replicates entities,
+reads the areas and acts on its cells.
+
+nNetwork creates the area when the client enters the world, at the dimension
+and the position of its `WorldEntry`, with `Areas.DefaultView` (8 cells,
+4 up and down) and `Areas.DefaultSimulation` (4 cells, 2 up and down). The
+handlers of `AreaChange.Created` run first and may resize the area; then its
+cells enter; then the handlers of connections of the modules hear that the
+connection is `Connected`, so they find the area with `Areas.TryGet`. When
+the connection closes, the area is removed before those handlers hear it: the
+handlers of `AreaChange.Removed` run, without an event for each cell. A
+client has no area.
+
+A module moves the area with its player: `Move` in the same dimension,
+`MoveTo` to another one, where every cell leaves before the cells of the new
+dimension enter, since a client sees one dimension at a time. A move within
+the same cell does nothing more, and allocates nothing. A cell enters when it
+comes inside the view; it leaves only once outside the view grown by
+`network.areaMargin` cells along the radius and the height, so a player who
+walks back and forth over the edge of a cell does not unload and load the
+same chunks. `SetView` and `SetSimulation` resize the area; `LimitView` caps
+the view radius, to lighten a loaded server, until it is lifted
+(`EffectiveView` is the view with the cap). The handlers of
+`SubscribeCells` hear each cell that enters or leaves, during the call that
+causes it, the cells that leave first; those of `SubscribeAreas` then hear
+`Moved` or `Resized`. An exception of a handler is charged to its module,
+and the other handlers still run. A handler of cells may not change an area:
+the call throws `InvalidOperationException`.
+
+`Areas.GetAreas` and `Areas.CountAreas` give the areas that hold a cell of a
+dimension, from an index by cell: the cost follows the cells that enter and
+leave, never the number of clients times the number of chunks.
+
+```csharp
+IInterestAreas areas = network.Areas;
+areas.SubscribeCells(context, (area, cell, entered) =>
+{
+    if (entered)
+    {
+        // Send the chunk at the coordinates of the cell to area.Connection.
+    }
+});
+
+// When the player moves, each frame:
+if (areas.TryGet(connection, out InterestArea? area))
+{
+    area.Move(position);
+}
+```
 
 ### Typed messages
 
@@ -500,6 +576,18 @@ Received packets are read in the phase `Input`, before the handlers of that
 phase of the modules that depend on nNetwork. Handlers of a type run in the
 order they subscribed; an exception is charged to the module of the handler,
 with its error policy, and the other handlers still run.
+
+**Byte messages.** A serializable struct has no string or collection, so it
+cannot carry a payload whose size varies, such as a serialized chunk.
+`DeclareBytes` declares a byte message type: an opaque block of bytes of at
+most a declared size, from 1 byte to what its channel carries. It shares the
+names, the hashes, and the checks of typed messages. `Send` and `SendToAll`
+take a `ReadOnlySpan<byte>`, possibly empty, and copy it straight into the
+queue of the connection, without allocating; a payload longer than the
+declared size is refused with an `ArgumentException`. On receipt, the bytes
+go through the same validation, their length against the declared size
+included, and are handed to the `ByteMessageHandler`s undecoded, as a span
+valid during the call only: a handler copies what it keeps.
 
 A packet is a sequence of records: the identifier of the type on 4 bytes,
 little endian, the length of the message as a variable-length integer, then
@@ -642,6 +730,7 @@ closing of connections, on both sides.
 | Key | Scope | Type | Default | Values | Side |
 | --- | --- | --- | --- | --- | --- |
 | `network.address` | user | string | `` |  | server |
+| `network.areaMargin` | distribution | int | `1` | 0 to 8 | server |
 | `network.encryption` | distribution | bool | `true` |  | both |
 | `network.handshakeTimeout` | distribution | int | `10000` | 1000 to 300000 | both |
 | `network.identityKey` | user | string | `` |  | server |
@@ -678,6 +767,7 @@ nNetwork.MemoryTransport:
 | `network.handshakeTimeout` | The time, in milliseconds, that each step of the handshake may take. Read at initialization. |
 | `network.identityKey` | The file of the identity key of a server, relative to the configuration folder; empty for `network-identity.pem` there. Read when a transport that encrypts starts listening. |
 | `network.playerName` | The name a client declares without an authentication module. Read at initialization. |
+| `network.areaMargin` | How many cells beyond the view a cell stays in an area of interest before it leaves, along the radius and the height. Read at initialization. |
 | `memorytransport.latency` | The time, in milliseconds, that the memory transport holds each packet back, each way. Development mode only. |
 | `memorytransport.loss` | The percentage of the packets of unreliable channels that the memory transport drops, each way. Development mode only. |
 
@@ -699,7 +789,9 @@ None.
 - No allocation: sending and receiving messages, grouping them, and
   dispatching them to handlers allocate nothing once the buffers of the
   connections have grown to the traffic. So do writing and reading, full or
-  as a difference, and renting and returning buffers of a warm pool. Opening
+  as a difference, and renting and returning buffers of a warm pool. So do
+  moving an area of interest within its cell, and finding the areas of a cell
+  into a list that has grown to the result. Opening
   and closing connections, declaring types, and subscribing handlers
   allocate. The generated code calls only `BitWriter`, `BitReader`, and the
   helpers of the module, with no reflection, so it is compatible with
@@ -756,8 +848,13 @@ None.
 - A client that cannot read the key of the server refuses it in clear text;
   the server, which encrypts already, drops that refusal and sees
   `ClosedByPeer`.
-- Messages go to one connection or to all; sending to the clients that see a
-  position or an entity waits for the area of interest.
+- Messages go to one connection or to all; a module sends to the clients
+  that see a cell by finding their areas with `Areas.GetAreas`.
+- Areas of interest place no loading ticket on chunks and filter no entity:
+  the extensions that stream chunks and replicate entities do it. nNetwork
+  never caps a view by itself; a module calls `LimitView`.
+- A handler of the cells of an area cannot change an area; a change made
+  from it throws, and the exception is charged to nNetwork.
 - The UDP transport listens on every interface or on one IPv4 address; it
   cannot listen on a single IPv6 address.
 - The MTU of a UDP connection starts small and grows while LiteNetLib

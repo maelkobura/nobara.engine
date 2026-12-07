@@ -18,6 +18,16 @@ are stored by archetype, in blocks of unmanaged memory with one column per
 component; an entity that gains or loses a component moves to another
 archetype. See [the nEntity module sheet](../../src/nEntity/README.md#entities-and-archetypes).
 
+### Area of interest
+
+The cells, each the size of a chunk, around a player that a server considers
+for their client, in one dimension at a time: a [view
+radius](#view-radius) of cells sent to the client and a smaller [simulation
+radius](#simulation-radius) of cells kept running. A cell leaves only once a
+margin beyond the view, so a player at the edge of a cell does not make
+chunks unload and load again. See [the nNetwork module
+sheet](../../src/nNetwork/README.md#areas-of-interest).
+
 ### Auxiliary project
 
 A project that belongs to a module without being a module: it has no manifest
@@ -113,6 +123,13 @@ A node of the mixing tree of nAudio, declared in data with the resource type
 `Bus`: its volume multiplies the volume of its children, and every
 [sound event](#sound-event) plays on one bus, its category. The root is
 `bus:nobara.audio.master`. See [the `Bus` reference](../reference/formats/bus.md).
+
+### Byte message
+
+A network message whose payload is an opaque block of bytes of at most a
+declared size, for content whose size varies, such as a serialized chunk. It
+shares the names, the hashes, and the validation of typed messages. See the
+[nNetwork module sheet](../../src/nNetwork/README.md#typed-messages).
 
 ### Center of mass
 
@@ -1510,6 +1527,13 @@ date, and an HMAC-SHA256 signature made with a [token secret](#token-secret).
 Whoever holds a token is the player it names until it expires. See [the
 NobAuth module sheet](../../src/NobAuth/README.md#tokens).
 
+### Simulation radius
+
+The radius, in chunks, of the part of an [area of
+interest](#area-of-interest) that the server keeps running for a player,
+with a vertical half-height; smaller than the [view radius](#view-radius).
+See [the nNetwork module sheet](../../src/nNetwork/README.md#areas-of-interest).
+
 ### Sky light
 
 The light channel that tells how much a block is exposed to the sky, from 0
@@ -1748,6 +1772,13 @@ What nRenderer draws a frame of: a camera, a target (the screen or a
 texture), a viewport in that target, and the [render
 pipeline](#render-pipeline) that draws it. See [the nRenderer module
 sheet](../../src/nRenderer/README.md#views-and-cameras).
+
+### View radius
+
+The radius, in chunks, of the part of an [area of
+interest](#area-of-interest) that the server sends to a client, with a
+vertical half-height. A loaded server may cap it for a while. See [the
+nNetwork module sheet](../../src/nNetwork/README.md#areas-of-interest).
 
 ### Voice
 
