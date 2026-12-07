@@ -803,6 +803,9 @@ velocity for at most 200 ms, then stops; an entity that the server no longer
 sends has not changed, and stays where it is.
 The other marked components, and the transform of an entity the client owns,
 are applied as they arrive.
+With nPhysics, the body of a replicated entity on a client is kinematic and
+follows that transform: nPhysics never simulates it (see
+[Replicated entities](../nPhysics/README.md#replicated-entities)).
 
 **Measurements.** `TryGetStatistics(connection)` gives, on a server, what it
 sent to a client: snapshots and their bytes, states of entities sent and
