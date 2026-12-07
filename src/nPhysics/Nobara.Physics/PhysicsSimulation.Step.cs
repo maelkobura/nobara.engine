@@ -13,9 +13,10 @@ namespace Nobara.Physics;
 
 /// <summary>
 /// The step, in the stage <c>Physics</c>: bodies whose entity is gone are
-/// removed, commands apply in order, the regions follow the tickets, bodies
-/// move to the world of their region and leave ghosts next to it, every
-/// world steps, then nPhysics writes the transforms of the bodies that moved,
+/// removed, commands apply in order, the bodies of replicated entities take
+/// the transform of their entity as their target, the regions follow the
+/// tickets, bodies move to the world of their region and leave ghosts next to
+/// it, every world steps, then nPhysics writes the transforms of the bodies that moved,
 /// lets the kinematic grids push the characters in their way, moves the
 /// characters, and publishes the end of the step.
 /// </summary>
@@ -34,6 +35,7 @@ internal sealed partial class PhysicsSimulation
         _queries = 0;
         RemoveOrphans();
         ApplyCommands(delta, time.Tick);
+        FollowReplicated(delta, time.Tick);
         StopReachedTargets(time.Tick);
         _placeBodies(delta);   // through a delegate: not hot path code as a whole
         StepWorlds(delta);

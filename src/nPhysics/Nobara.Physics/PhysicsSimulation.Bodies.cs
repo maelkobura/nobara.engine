@@ -788,6 +788,9 @@ internal sealed partial class PhysicsSimulation
         public bool TargetPending;
         public ulong TargetTick;
 
+        /// <summary>On a client, whether the body follows its replicated entity: it was not static when nPhysics met it first, and stays kinematic.</summary>
+        public bool Followed;
+
         /// <summary>The center of the body in the world, after the last step or command: where it enters a world, or stays while frozen.</summary>
         public WorldPosition Position;
         public Quaternion Rotation;

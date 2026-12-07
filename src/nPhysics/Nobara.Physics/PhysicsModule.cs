@@ -39,9 +39,14 @@ public sealed class PhysicsModule : IModule
     }
 
     /// <inheritdoc/>
-    /// <remarks>Registers the components and the tick system, and takes the writer of grid transforms from nVoxel.</remarks>
+    /// <remarks>Registers the components and the tick system, and takes the writer of grid transforms from nVoxel. On a client with the replication of entities, follows the replicated entities.</remarks>
     public void Initialize(ModuleContext context)
     {
+        if (context.Side == Side.Client && context.IsModuleActive(ReplicatedBodies.ModuleId))
+        {
+            _simulation!.FollowReplicatedEntities(ResolveReplicatedMarker(context));
+        }
+
         _simulation!.Initialize(
             context.Resolve<IEntityWorlds>(),
             context.Resolve<IVoxelWorlds>(),
@@ -80,10 +85,16 @@ public sealed class PhysicsModule : IModule
         {
             DropDrawing(_debug);
         }
+        else if (dependency.Id == ReplicatedBodies.ModuleId)
+        {
+            _simulation?.StopFollowingReplicatedEntities();
+        }
     }
 
     // Methods of their own, so that the types of the optional dependencies load only when they run.
     private static IDisposable? AddDebugWindow(ModuleContext context, PhysicsSimulation simulation, bool hasRenderer) => PhysicsDebugWindow.Add(context, simulation, hasRenderer);
+
+    private static ComponentType ResolveReplicatedMarker(ModuleContext context) => ReplicatedBodies.ResolveMarker(context);
 
     private static void DropDrawing(IDisposable? window) => (window as PhysicsDebugWindow)?.DropDrawing();
 }

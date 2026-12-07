@@ -222,6 +222,11 @@ public interface IPhysicsSystem
     /// writes the world transform of the entity, or the transform of the grid
     /// when the entity is a grid.
     /// </summary>
+    /// <remarks>
+    /// On a client with the replication of entities, the dynamic body of a
+    /// replicated entity becomes kinematic at the next step, and follows the
+    /// world transform the replication writes.
+    /// </remarks>
     /// <param name="dimension">The dimension of the entity.</param>
     /// <param name="entity">An entity with a world transform and no parent, outside entity systems.</param>
     /// <param name="description">The body.</param>
