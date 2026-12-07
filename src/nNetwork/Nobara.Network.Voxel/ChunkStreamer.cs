@@ -46,7 +46,7 @@ namespace Nobara.Network.Voxel;
 /// <see cref="InterestArea.EffectiveView"/>.
 /// </para>
 /// </remarks>
-internal sealed class ChunkStreamer : ITickSystem, IDisposable
+internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
 {
     /// <summary>The qualified name of the tick system.</summary>
     public const string SystemName = NetworkVoxelModule.ModuleId + ".stream";
@@ -111,8 +111,10 @@ internal sealed class ChunkStreamer : ITickSystem, IDisposable
         _serialization = context.Resolve<IChunkSerialization>();
         _heightMaps = context.Resolve<IHeightMaps>();
         _logger = context.Logger;
+        _dirtyPool = CreateDirtyPool();
         _entries = new ObjectPool<CacheEntry>(() => new CacheEntry(), ReleaseEntry, capacity: 4096);
         _rate = context.Settings.GetInt(NetworkVoxelSettings.Rate) * 1024.0;
+        _compressionThreshold = context.Settings.GetInt(NetworkVoxelSettings.DiffCompressionThreshold);
         _burst = Math.Max(_rate / 4, MinimumBurst);
         Reducer = new ViewReducer(_areas, _loading, _logger);
 
@@ -125,6 +127,8 @@ internal sealed class ChunkStreamer : ITickSystem, IDisposable
         _subscriptions.Add(_areas.SubscribeAreas(context, OnAreaChanged));
         _subscriptions.Add(_areas.SubscribeCells(context, OnCellChanged));
         _subscriptions.Add(network.Subscribe(context, wire.View, OnViewRequested));
+        _subscriptions.Add(network.Subscribe(context, wire.Resend, OnResendRequested));
+        _subscriptions.Add(context.Resolve<IVoxelBatches>().Subscribe(context, OnBatch));
         _subscriptions.Add(_loading.SubscribeResidency(context, OnResidency));
         IWorldSessions sessions = context.Resolve<IWorldSessions>();
         _subscriptions.Add(sessions.SubscribeEnding(context, _ => Clear()));
@@ -158,7 +162,7 @@ internal sealed class ChunkStreamer : ITickSystem, IDisposable
             return false;
         }
 
-        statistics = new ChunkStreamStatistics(stream.ChunksSent, stream.BytesSent, stream.RawBytes, stream.Pending.Count, stream.SimulationTime, stream.Area.ViewLimit);
+        statistics = new ChunkStreamStatistics(stream.ChunksSent, stream.BytesSent, stream.RawBytes, stream.Pending.Count, stream.SimulationTime, stream.Area.ViewLimit, stream.DiffStatistics);
         return true;
     }
 
@@ -173,14 +177,15 @@ internal sealed class ChunkStreamer : ITickSystem, IDisposable
         }
 
         Reducer.Tick(_tick);
+        _selections.Clear();
+        _encodes.Clear();
+        PlanDiffs();
         if (_ordered.Count == 0)
         {
             return;
         }
 
         double refill = _rate * time.Delta.TotalSeconds;
-        _selections.Clear();
-        _encodes.Clear();
         for (int i = 0; i < _ordered.Count; i++)
         {
             ClientStream stream = _ordered[i];
@@ -201,6 +206,7 @@ internal sealed class ChunkStreamer : ITickSystem, IDisposable
             Encode();
         }
 
+        SendDiffs();
         for (int i = 0; i < _selections.Count; i++)
         {
             Send(_selections[i]);
@@ -259,6 +265,7 @@ internal sealed class ChunkStreamer : ITickSystem, IDisposable
 
         _subscriptions.Clear();
         _writer.Dispose();
+        _innerWriter.Dispose();
     }
 
     /// <summary>Rounds a length up to a power of two, so that reused buffers soon hold any chunk.</summary>
@@ -452,9 +459,9 @@ internal sealed class ChunkStreamer : ITickSystem, IDisposable
 
         ReadOnlySpan<int> heights = selection.Heights && _heightMaps.CopyColumn(terrain, cell.X, cell.Z, _heights) ? _heights : default;
         var coordinate = new ChunkCoordinate(cell.X, cell.Y, cell.Z);
-        stream.Sent.Add(cell);
+        stream.Sent[cell] = entry.Version;
         stream.SimulationDirty = true;
-        if (!_writer.TryWriteCompressed(coordinate, entry.Data.AsSpan(0, entry.Length), entry.RawLength, heights, out string? reason))
+        if (!_writer.TryWriteCompressed(coordinate, entry.Version, entry.Data.AsSpan(0, entry.Length), entry.RawLength, heights, out string? reason))
         {
             // No client would accept it: it is given up, so that the area does not wait for it.
             _logger.Warning(reason!);
@@ -560,7 +567,7 @@ internal sealed class ChunkStreamer : ITickSystem, IDisposable
                     }
 
                     var cell = new AreaCell((int)x, (int)y, (int)z);
-                    if (area.Contains(cell) && !stream.Sent.Contains(cell) && terrain.Storage.Overlaps(new ChunkCoordinate(cell.X, cell.Y, cell.Z)))
+                    if (area.Contains(cell) && !stream.Sent.ContainsKey(cell) && terrain.Storage.Overlaps(new ChunkCoordinate(cell.X, cell.Y, cell.Z)))
                     {
                         return false;
                     }
@@ -688,7 +695,7 @@ internal sealed class ChunkStreamer : ITickSystem, IDisposable
 
         if (entered)
         {
-            if (!stream.Sent.Contains(cell) && stream.Pending.Add(cell))
+            if (!stream.Sent.ContainsKey(cell) && stream.Pending.Add(cell))
             {
                 stream.Reorder = true;
             }
@@ -696,6 +703,7 @@ internal sealed class ChunkStreamer : ITickSystem, IDisposable
             return;
         }
 
+        stream.Requests.Remove(new ChunkCoordinate(cell.X, cell.Y, cell.Z));
         if (!stream.Sent.Remove(cell))
         {
             stream.Pending.Remove(cell);
@@ -779,6 +787,7 @@ internal sealed class ChunkStreamer : ITickSystem, IDisposable
         }
 
         _cache.Clear();
+        ClearDiffs();
     }
 
     /// <summary>The key of a chunk in the cache: its grid and its coordinate.</summary>
@@ -897,7 +906,8 @@ internal sealed class ChunkStreamer : ITickSystem, IDisposable
 
         public Comparison<AreaCell> Comparison { get; }
 
-        public HashSet<AreaCell> Sent { get; } = [];
+        /// <summary>The cells the client holds, with the version of the chunk it has: the one of its record, then the one of each difference sent.</summary>
+        public Dictionary<AreaCell, uint> Sent { get; } = [];
 
         public HashSet<AreaCell> Pending { get; } = [];
 
@@ -938,6 +948,11 @@ internal sealed class ChunkStreamer : ITickSystem, IDisposable
         public long BytesSent { get; set; }
 
         public long RawBytes { get; set; }
+
+        public DiffStreamStatistics DiffStatistics { get; set; }
+
+        /// <summary>The numbers of the requests the next differences of chunks confirm, for this client alone.</summary>
+        public Dictionary<ChunkCoordinate, uint> Requests { get; } = [];
 
         /// <summary>Orders the cells: those of the simulation extent first, then by distance, a step along Y counting twice.</summary>
         [HotPath]

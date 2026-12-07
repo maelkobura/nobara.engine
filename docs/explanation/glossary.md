@@ -175,6 +175,14 @@ character elsewhere. See [Physics](physics.md#characters).
 A fixed-size section of a grid of voxels. The voxel module stores the chunks of a grid
 and references them from the grid's entity.
 
+### Chunk difference
+
+The changes of the blocks of a [chunk](#chunk) during one tick, which a server
+sends to the clients that hold it: a list of cells with their final state, or
+the whole chunk when that is shorter. A client checks the version it
+continues from, and asks for the chunk again when it differs. See [chunk
+differences](../../src/nNetwork/README.md#chunk-differences).
+
 ### Chunk group
 
 The geometry of one grid on the GPU, for nRenderer: the chunk sections of the
@@ -467,6 +475,13 @@ The game time of one dimension: a raw count of game ticks on 64 bits, which
 goes up by one at each tick unless the dimension is frozen, and which can
 jump forward. It knows no day or season. See [the nGame module
 sheet](../../src/nGame/README.md#game-time).
+
+### Display event
+
+What a client reads with a chunk difference to play an effect: the cause and
+the actor of a batch of blocks, how many cells it changed, and the first of
+them with their state before and after. See [chunk
+differences](../../src/nNetwork/README.md#chunk-differences).
 
 ### Display mode
 

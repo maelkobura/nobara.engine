@@ -28,7 +28,7 @@ public sealed class ChunkWireTests
         byte[] serialized = Compressible(4_000, seed: 1);
         using var writer = new ChunkRecordWriter();
 
-        Assert.True(writer.TryWrite(new ChunkCoordinate(x, y, z), serialized, default, out string? reason), reason);
+        Assert.True(writer.TryWrite(new ChunkCoordinate(x, y, z), 7u, serialized, default, out string? reason), reason);
         Assert.Equal(1, writer.FragmentCount);
 
         ChunkRecordHeader header = ReadBack(writer.Record, serialized, expectedHeights: null);
@@ -43,7 +43,7 @@ public sealed class ChunkWireTests
         int[] heights = Heights(seed: 3);
         using var writer = new ChunkRecordWriter();
 
-        Assert.True(writer.TryWrite(new ChunkCoordinate(x, y, z), serialized, heights, out string? reason), reason);
+        Assert.True(writer.TryWrite(new ChunkCoordinate(x, y, z), 7u, serialized, heights, out string? reason), reason);
 
         ChunkRecordHeader header = ReadBack(writer.Record, serialized, heights);
         Assert.Equal(new ChunkCoordinate(x, y, z), header.Chunk);
@@ -57,7 +57,7 @@ public sealed class ChunkWireTests
         int[] heights = Heights(seed: 5);
         using var writer = new ChunkRecordWriter();
         using var assembler = new ChunkFragmentAssembler();
-        Assert.True(writer.TryWrite(new ChunkCoordinate(-Billion, 2, Billion), serialized, heights, out _));
+        Assert.True(writer.TryWrite(new ChunkCoordinate(-Billion, 2, Billion), 7u, serialized, heights, out _));
         Assert.True(writer.FragmentCount >= 4);
 
         ReadOnlySpan<byte> record = default;
@@ -83,7 +83,7 @@ public sealed class ChunkWireTests
         byte[] serialized = Compressible(10_000, seed: 6);
         using var writer = new ChunkRecordWriter();
         using var assembler = new ChunkFragmentAssembler();
-        Assert.True(writer.TryWrite(new ChunkCoordinate(1, 2, 3), serialized, default, out _));
+        Assert.True(writer.TryWrite(new ChunkCoordinate(1, 2, 3), 7u, serialized, default, out _));
 
         Assert.Equal(FragmentResult.Complete, assembler.Add(writer.GetFragment(0), out ReadOnlySpan<byte> record, out _));
         Assert.True(record.SequenceEqual(writer.Record));
@@ -98,7 +98,7 @@ public sealed class ChunkWireTests
         heights.AsSpan(0, 100).Fill(int.MinValue);
         using var writer = new ChunkRecordWriter();
 
-        Assert.True(writer.TryWrite(new ChunkCoordinate(0, 0, 0), serialized, heights, out _));
+        Assert.True(writer.TryWrite(new ChunkCoordinate(0, 0, 0), 7u, serialized, heights, out _));
         Assert.True(ChunkWire.TryReadHeader(writer.Record, out ChunkRecordHeader header, out _));
 
         Assert.True(header.ChunkLength * 4 < serialized.Length, $"{header.ChunkLength} bytes from {serialized.Length}");
@@ -115,8 +115,8 @@ public sealed class ChunkWireTests
         using var direct = new ChunkRecordWriter();
         using var cached = new ChunkRecordWriter();
 
-        Assert.True(direct.TryWrite(new ChunkCoordinate(5, -6, 7), serialized, heights, out _));
-        Assert.True(cached.TryWriteCompressed(new ChunkCoordinate(5, -6, 7), compressed.AsSpan(0, length), serialized.Length, heights, out _));
+        Assert.True(direct.TryWrite(new ChunkCoordinate(5, -6, 7), 7u, serialized, heights, out _));
+        Assert.True(cached.TryWriteCompressed(new ChunkCoordinate(5, -6, 7), 7u, compressed.AsSpan(0, length), serialized.Length, heights, out _));
 
         Assert.True(direct.Record.SequenceEqual(cached.Record));
     }
@@ -125,12 +125,12 @@ public sealed class ChunkWireTests
     public void The_writer_refuses_what_a_client_would_refuse()
     {
         using var writer = new ChunkRecordWriter();
-        Assert.False(writer.TryWrite(new ChunkCoordinate(0, 0, 0), new byte[ChunkWire.MaxRawLength + 1], default, out string? reason));
+        Assert.False(writer.TryWrite(new ChunkCoordinate(0, 0, 0), 7u, new byte[ChunkWire.MaxRawLength + 1], default, out string? reason));
         Assert.NotNull(reason);
         Assert.Equal(0, writer.FragmentCount);
 
         // Incompressible bytes give a record longer than a client accepts.
-        Assert.False(writer.TryWrite(new ChunkCoordinate(0, 0, 0), Noise(ChunkWire.MaxRecordSize + 1_000, seed: 10), default, out reason));
+        Assert.False(writer.TryWrite(new ChunkCoordinate(0, 0, 0), 7u, Noise(ChunkWire.MaxRecordSize + 1_000, seed: 10), default, out reason));
         Assert.NotNull(reason);
         Assert.True(writer.Record.IsEmpty);
     }
@@ -139,8 +139,8 @@ public sealed class ChunkWireTests
     public void The_writer_rejects_heights_that_are_not_a_column()
     {
         using var writer = new ChunkRecordWriter();
-        Assert.Throws<ArgumentException>(() => writer.TryWrite(new ChunkCoordinate(0, 0, 0), new byte[10], new int[10], out _));
-        Assert.Throws<ArgumentException>(() => writer.TryWrite(new ChunkCoordinate(0, 0, 0), [], default, out _));
+        Assert.Throws<ArgumentException>(() => writer.TryWrite(new ChunkCoordinate(0, 0, 0), 7u, new byte[10], new int[10], out _));
+        Assert.Throws<ArgumentException>(() => writer.TryWrite(new ChunkCoordinate(0, 0, 0), 7u, [], default, out _));
     }
 
     [Fact]
@@ -148,7 +148,7 @@ public sealed class ChunkWireTests
     {
         byte[] serialized = Compressible(3_000, seed: 11);
         using var writer = new ChunkRecordWriter();
-        Assert.True(writer.TryWrite(new ChunkCoordinate(-Billion, 0, Billion), serialized, Heights(seed: 12), out _));
+        Assert.True(writer.TryWrite(new ChunkCoordinate(-Billion, 0, Billion), 7u, serialized, Heights(seed: 12), out _));
         byte[] record = writer.Record.ToArray();
 
         for (int length = 0; length < record.Length; length++)
@@ -162,7 +162,7 @@ public sealed class ChunkWireTests
     public void A_record_with_bytes_after_its_blocks_is_refused()
     {
         using var writer = new ChunkRecordWriter();
-        Assert.True(writer.TryWrite(new ChunkCoordinate(1, 1, 1), Compressible(1_000, seed: 13), default, out _));
+        Assert.True(writer.TryWrite(new ChunkCoordinate(1, 1, 1), 7u, Compressible(1_000, seed: 13), default, out _));
         byte[] record = [.. writer.Record, 0];
 
         Assert.False(ChunkWire.TryReadHeader(record, out _, out string? reason));
@@ -317,7 +317,7 @@ public sealed class ChunkWireTests
             for (int i = 0; i < 4; i++)
             {
                 byte[] serialized = (i & 1) == 0 ? small : large;
-                if (!writer.TryWrite(new ChunkCoordinate(Billion, i, -Billion), serialized, (i & 2) == 0 ? heights : default, out _))
+                if (!writer.TryWrite(new ChunkCoordinate(Billion, i, -Billion), 7u, serialized, (i & 2) == 0 ? heights : default, out _))
                 {
                     return;
                 }
@@ -388,6 +388,7 @@ public sealed class ChunkWireTests
         writer.WriteVarInt32(x);
         writer.WriteVarInt32(y);
         writer.WriteVarInt32(z);
+        writer.WriteVarUInt32(7);
         writer.WriteVarUInt32(rawLength);
         writer.WriteVarUInt32(chunkLength);
         writer.WriteVarUInt32(heightsLength);

@@ -1,0 +1,628 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+using Nobara.Blocks;
+using Nobara.Context;
+using Nobara.Core;
+using Nobara.Core.Memory;
+using Nobara.Game;
+using Nobara.Voxel;
+
+namespace Nobara.Network.Voxel;
+
+/// <summary>
+/// The changes of the chunks a client holds: it checks the version of each
+/// difference against the chunk it has, applies it as a technical batch, and
+/// asks its server for the whole chunk again when anything does not agree.
+/// </summary>
+/// <remarks>
+/// A client holds, for each chunk, the version its server has told it: that of
+/// the record, then that of each difference received. A difference whose
+/// version before is another is dropped, and the chunk is asked again; the
+/// channel is reliable and ordered, so this is a safety net that never
+/// triggers, counted and logged when it does. A difference for a chunk whose
+/// record is not yet in memory waits for it, and applies right after.
+/// </remarks>
+internal sealed partial class ChunkReceiver
+{
+    /// <summary>The cause the technical batches that apply a difference carry.</summary>
+    private static readonly BlockCause DiffCause = new("network.diff");
+
+    /// <summary>The most differences one chunk keeps while its record is not in memory; past it, the chunk is asked again.</summary>
+    private const int MaxQueuedDiffs = 256;
+
+    private readonly IVoxelBatches _batches;
+    private readonly Action<ChunkDisplayEvent> _raise;
+    private readonly ChunkFragmentAssembler _diffAssembler = new(ChunkWire.MaxDiffSize);
+    private readonly Dictionary<ChunkCoordinate, HeldChunk> _held = [];
+    private readonly List<ChunkCoordinate> _landed = [];
+    private readonly List<ChunkDisplayEvent> _events = [];
+    private readonly ObjectPool<ParsedDiff> _parsed = new(() => new ParsedDiff(), diff => diff.Reset(), capacity: 256);
+    private byte[] _payload = [];
+    private long _diffsReceived;
+    private long _diffBytes;
+    private long _diffsApplied;
+    private long _versionMismatches;
+    private long _diffsRejected;
+    private long _resends;
+
+    /// <summary>Gets the number of chunks with a difference waiting for their record to land; internal for the tests.</summary>
+    internal int WaitingDiffs
+    {
+        get
+        {
+            int count = 0;
+            foreach (HeldChunk held in _held.Values)
+            {
+                count += held.Queue.Count;
+            }
+
+            return count;
+        }
+    }
+
+    /// <summary>Takes a record the server sent for a chunk: its version is the one the next difference continues from, and the differences waiting for an older record are obsolete.</summary>
+    private void Hold(ChunkCoordinate chunk, uint version)
+    {
+        if (!_held.TryGetValue(chunk, out HeldChunk? held))
+        {
+            held = new HeldChunk();
+            _held.Add(chunk, held);
+        }
+
+        DropQueue(held);
+        held.Version = version;
+        held.RecordVersion = version;
+        held.Landed = false;
+        held.Broken = false;
+    }
+
+    /// <summary>Forgets what a client holds of a chunk.</summary>
+    private void Release(ChunkCoordinate chunk)
+    {
+        if (_held.Remove(chunk, out HeldChunk? held))
+        {
+            DropQueue(held);
+        }
+    }
+
+    /// <summary>Forgets what a client holds of every chunk.</summary>
+    private void ReleaseAll()
+    {
+        foreach (HeldChunk held in _held.Values)
+        {
+            DropQueue(held);
+        }
+
+        _held.Clear();
+        _landed.Clear();
+    }
+
+    private void DropQueue(HeldChunk held)
+    {
+        for (int i = 0; i < held.Queue.Count; i++)
+        {
+            _parsed.Return(held.Queue[i]);
+        }
+
+        held.Queue.Clear();
+    }
+
+    /// <summary>Stops applying differences to a chunk whose record did not read, until another record comes.</summary>
+    private void Break(ChunkCoordinate chunk)
+    {
+        if (_held.TryGetValue(chunk, out HeldChunk? held))
+        {
+            DropQueue(held);
+            held.Broken = true;
+        }
+    }
+
+    /// <summary>Gives back the landing a slot did not hand to nVoxel.</summary>
+    private void ReturnLanding(RecordSlot slot)
+    {
+        if (slot.Landing is { } landing)
+        {
+            _landings.Return(landing);
+        }
+
+        slot.Landing = null;
+    }
+
+    /// <summary>
+    /// What nVoxel calls on the loop thread once a chunk holds the record kept
+    /// for it. It is made with the record, and not shared with its slot, which
+    /// goes back to its pool before the chunk lands.
+    /// </summary>
+    private sealed class Landing
+    {
+        private readonly ChunkReceiver _receiver;
+        private ChunkCoordinate _chunk;
+        private uint _version;
+
+        public Landing(ChunkReceiver receiver)
+        {
+            _receiver = receiver;
+            Callback = Run;
+        }
+
+        /// <summary>Gets the callback, made once.</summary>
+        public Action Callback { get; }
+
+        public Landing Set(ChunkCoordinate chunk, uint version)
+        {
+            _chunk = chunk;
+            _version = version;
+            return this;
+        }
+
+        private void Run()
+        {
+            _receiver.OnLanded(_chunk, _version);
+            _receiver._landings.Return(this);
+        }
+    }
+
+    /// <summary>Called on the loop thread when a chunk took the content of a record: the differences that waited for it apply.</summary>
+    private void OnLanded(ChunkCoordinate chunk, uint version)
+    {
+        if (_held.TryGetValue(chunk, out HeldChunk? held) && !held.Landed && !held.Broken && held.RecordVersion == version)
+        {
+            held.Landed = true;
+            _landed.Add(chunk);
+        }
+    }
+
+    /// <summary>Applies the differences that waited for a record that landed, in the order they came.</summary>
+    private void FlushLanded()
+    {
+        if (_landed.Count == 0)
+        {
+            return;
+        }
+
+        for (int i = 0; i < _landed.Count; i++)
+        {
+            ChunkCoordinate chunk = _landed[i];
+            if (!_held.TryGetValue(chunk, out HeldChunk? held) || !held.Landed)
+            {
+                continue;
+            }
+
+            List<ParsedDiff> queue = held.Queue;
+            for (int diff = 0; diff < queue.Count; diff++)
+            {
+                if (!held.Landed)
+                {
+                    break;
+                }
+
+                if (!Apply(chunk, queue[diff]))
+                {
+                    Resync(chunk, "a difference that waited for its chunk could not be applied");
+                }
+            }
+
+            DropQueue(held);
+        }
+
+        _landed.Clear();
+    }
+
+    private void OnDiff(NetworkConnection sender, ReadOnlySpan<byte> payload)
+    {
+        _diffBytes += payload.Length;
+        FragmentResult result = _diffAssembler.Add(payload, out ReadOnlySpan<byte> record, out string? reason);
+        if (result == FragmentResult.Rejected)
+        {
+            RejectDiff(reason!);
+            return;
+        }
+
+        if (result == FragmentResult.Incomplete)
+        {
+            return;
+        }
+
+        if (!ChunkDiffWire.TryReadHeader(record, out ChunkDiffHeader header, out reason))
+        {
+            RejectDiff(reason!);
+            return;
+        }
+
+        _diffsReceived++;
+        Grid? terrain = _terrain;
+        if (terrain is null || terrain.IsDestroyed || _sessions.State is not (SessionState.Starting or SessionState.Active))
+        {
+            // Nowhere to apply it: the chunks of the server are dropped as well.
+            return;
+        }
+
+        ChunkCoordinate chunk = header.Chunk;
+        if (!_held.TryGetValue(chunk, out HeldChunk? held))
+        {
+            Mismatch(chunk, header, "the client holds no such chunk");
+            return;
+        }
+
+        if (held.Broken)
+        {
+            return;
+        }
+
+        if (header.Before != held.Version)
+        {
+            Mismatch(chunk, header, $"the chunk is at version {held.Version}");
+            return;
+        }
+
+        if (_payload.Length < header.RawLength)
+        {
+            _payload = new byte[Math.Max(header.RawLength, _payload.Length * 2)];
+        }
+
+        if (!ChunkDiffWire.TryGetPayload(record, header, _payload, out ReadOnlySpan<byte> body, out reason))
+        {
+            Corrupt(chunk, reason!);
+            return;
+        }
+
+        var reader = new DiffReader(body);
+        _events.Clear();
+        if (!ChunkDiffWire.TryReadEvents(ref reader, _states, chunk, _events, out reason))
+        {
+            Corrupt(chunk, reason!);
+            return;
+        }
+
+        if (header.IsFull)
+        {
+            ReadOnlySpan<byte> inner = body[reader.Position..];
+            if (!ChunkWire.TryReadHeader(inner, out ChunkRecordHeader recordHeader, out reason)
+                || recordHeader.Chunk != chunk
+                || recordHeader.Version != header.After
+                || recordHeader.HasHeights)
+            {
+                Corrupt(chunk, reason ?? "the chunk record of a difference is not the chunk it announces");
+                return;
+            }
+
+            Raise();
+            _diffsApplied++;
+
+            // The chunk replaces the one in memory, and the record that waits for nVoxel carries on from its version.
+            Keep(inner, recordHeader);
+            return;
+        }
+
+        ParsedDiff parsed = _parsed.Rent();
+        if (!TryParseList(ref reader, header, parsed, out reason))
+        {
+            _parsed.Return(parsed);
+            Corrupt(chunk, reason!);
+            return;
+        }
+
+        parsed.After = header.After;
+        held.Version = header.After;
+        Raise();
+        if (held.Landed)
+        {
+            bool applied = Apply(chunk, parsed);
+            _parsed.Return(parsed);
+            if (!applied)
+            {
+                Resync(chunk, "the chunk is not in memory");
+            }
+
+            return;
+        }
+
+        if (held.Queue.Count >= MaxQueuedDiffs)
+        {
+            _parsed.Return(parsed);
+            Resync(chunk, "too many differences wait for the record of the chunk");
+            return;
+        }
+
+        held.Queue.Add(parsed);
+    }
+
+    /// <summary>Hands the display events of the difference just read to the subscribers.</summary>
+    private void Raise()
+    {
+        for (int i = 0; i < _events.Count; i++)
+        {
+            _raise(_events[i]);
+        }
+
+        _events.Clear();
+    }
+
+    /// <summary>Reads the list of cells of a difference, checking each value, and translating the states to the client's.</summary>
+    private bool TryParseList(ref DiffReader reader, in ChunkDiffHeader header, ParsedDiff into, out string? reason)
+    {
+        var types = new List<IBlockDataType>();
+        var channels = new List<DenseChannelDefinition>();
+        if (header.HasMetadata)
+        {
+            ulong typeCount = reader.ReadVarUInt();
+            if (reader.HasError || typeCount > ChunkDiffWire.MaxNameBytes)
+            {
+                reason = "the table of block data names is malformed";
+                return false;
+            }
+
+            for (ulong i = 0; i < typeCount; i++)
+            {
+                string? name = reader.ReadString(ChunkDiffWire.MaxNameBytes);
+                if (name is null || !_serialization.TryGetBlockDataType(name, out IBlockDataType? type) || !type.IsReplicated)
+                {
+                    reason = "the difference carries block data this client does not know or does not replicate";
+                    return false;
+                }
+
+                types.Add(type);
+            }
+
+            ulong channelCount = reader.ReadVarUInt();
+            if (reader.HasError || channelCount > ChunkDiffWire.MaxNameBytes)
+            {
+                reason = "the table of channel names is malformed";
+                return false;
+            }
+
+            for (ulong i = 0; i < channelCount; i++)
+            {
+                string? name = reader.ReadString(ChunkDiffWire.MaxNameBytes);
+                if (name is null || !_serialization.TryGetChannel(name, out DenseChannelDefinition? channel) || !channel.IsReplicated)
+                {
+                    reason = "the difference carries a channel this client does not know or does not replicate";
+                    return false;
+                }
+
+                channels.Add(channel);
+            }
+        }
+
+        ulong count = reader.ReadVarUInt();
+        if (reader.HasError || count == 0 || count > ChunkDiffWire.MaxCells)
+        {
+            reason = "the number of cells of the difference is out of bounds";
+            return false;
+        }
+
+        int previous = -1;
+        for (ulong i = 0; i < count; i++)
+        {
+            ushort head = reader.ReadUInt16();
+            int index = head & 0x7FFF;
+            bool metadata = (head & 0x8000) != 0;
+            uint stored = (uint)reader.ReadVarUInt();
+            if (reader.HasError || index <= previous || index >= Chunk.Volume || (metadata && !header.HasMetadata) || !ChunkDiffWire.TryTranslate(_states, stored, out uint state))
+            {
+                reason = "a cell of the difference is malformed, out of order, or holds a state the client does not know";
+                return false;
+            }
+
+            previous = index;
+            into.Cells.Add(new ParsedCell(index, state));
+            if (metadata && !TryParseMetadata(ref reader, index, types, channels, into, out reason))
+            {
+                return false;
+            }
+        }
+
+        if (reader.HasError || reader.Remaining != 0)
+        {
+            reason = "the difference is truncated or has bytes after its last cell";
+            return false;
+        }
+
+        reason = null;
+        return true;
+    }
+
+    private static bool TryParseMetadata(ref DiffReader reader, int index, List<IBlockDataType> types, List<DenseChannelDefinition> channels, ParsedDiff into, out string? reason)
+    {
+        ulong dataCount = reader.ReadVarUInt();
+        if (reader.HasError || dataCount > (ulong)types.Count)
+        {
+            reason = "a cell of the difference lists more block data than it declared";
+            return false;
+        }
+
+        for (ulong i = 0; i < dataCount; i++)
+        {
+            ulong nameIndex = reader.ReadVarUInt();
+            ulong length = reader.ReadVarUInt();
+            ReadOnlySpan<byte> bytes = reader.ReadBytes(length);
+            if (reader.HasError || nameIndex >= (ulong)types.Count)
+            {
+                reason = "block data of the difference is malformed";
+                return false;
+            }
+
+            IBlockDataType type = types[(int)nameIndex];
+            object value;
+            try
+            {
+                value = type.Deserialize(bytes);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                reason = $"the block data '{type.Name}' of the difference does not read: {exception.Message}";
+                return false;
+            }
+
+            if (value is null || !type.DataType.IsInstanceOfType(value))
+            {
+                reason = $"the block data '{type.Name}' of the difference is not a {type.DataType.Name}";
+                return false;
+            }
+
+            into.Data.Add(new ParsedData(index, type, value));
+        }
+
+        ulong channelCount = reader.ReadVarUInt();
+        if (reader.HasError || channelCount > (ulong)channels.Count)
+        {
+            reason = "a cell of the difference lists more channels than it declared";
+            return false;
+        }
+
+        for (ulong i = 0; i < channelCount; i++)
+        {
+            ulong nameIndex = reader.ReadVarUInt();
+            ulong value = reader.ReadVarUInt();
+            if (reader.HasError || nameIndex >= (ulong)channels.Count)
+            {
+                reason = "a channel value of the difference is malformed";
+                return false;
+            }
+
+            DenseChannelDefinition channel = channels[(int)nameIndex];
+            if (value > uint.MaxValue || (channel.Bits != DenseChannelBits.ThirtyTwo && value >= 1UL << (int)channel.Bits))
+            {
+                reason = $"the value of the channel '{channel.Name}' does not fit its width";
+                return false;
+            }
+
+            into.Channels.Add(new ParsedChannel(index, channel, (uint)value));
+        }
+
+        reason = null;
+        return true;
+    }
+
+    /// <summary>Submits the technical batches that apply a difference to a chunk in memory.</summary>
+    /// <returns><see langword="false"/> when the chunk is not in memory.</returns>
+    private bool Apply(ChunkCoordinate coordinate, ParsedDiff diff)
+    {
+        Grid? terrain = _terrain;
+        if (terrain is null || terrain.IsDestroyed || !terrain.Storage.TryGetChunk(coordinate, out Chunk? chunk) || chunk is null)
+        {
+            return false;
+        }
+
+        var batch = new BlockBatch(diff.Cells.Count) { Cause = DiffCause };
+        for (int i = 0; i < diff.Cells.Count; i++)
+        {
+            ParsedCell cell = diff.Cells[i];
+            BlockCoordinate position = VoxelCoordinates.ToBlock(coordinate, new LocalBlockCoordinate(cell.Index & 31, cell.Index >> 10, (cell.Index >> 5) & 31));
+            batch.Add(new BlockChange(new BlockPosition(terrain.Identifier, position.X, position.Y, position.Z), chunk.GetState(cell.Index), cell.State));
+        }
+
+        _batches.SubmitTechnical(batch);
+        int metadata = diff.Data.Count + diff.Channels.Count;
+        if (metadata != 0)
+        {
+            var writes = new CellMetadataWrite[metadata];
+            int next = 0;
+            for (int i = 0; i < diff.Data.Count; i++)
+            {
+                ParsedData data = diff.Data[i];
+                writes[next++] = CellMetadataWrite.SetData(CellOf(coordinate, data.Index), data.Type, data.Value);
+            }
+
+            for (int i = 0; i < diff.Channels.Count; i++)
+            {
+                ParsedChannel channel = diff.Channels[i];
+                writes[next++] = CellMetadataWrite.SetChannel(CellOf(coordinate, channel.Index), channel.Channel, channel.Value);
+            }
+
+            _batches.WriteMetadata(terrain, default, DiffCause, writes);
+        }
+
+        _diffsApplied++;
+        return true;
+    }
+
+    private static BlockCoordinate CellOf(ChunkCoordinate chunk, int index) =>
+        VoxelCoordinates.ToBlock(chunk, new LocalBlockCoordinate(index & 31, index >> 10, (index >> 5) & 31));
+
+    /// <summary>A difference that continues from another version than the chunk has: dropped, and the chunk is asked again.</summary>
+    private void Mismatch(ChunkCoordinate chunk, in ChunkDiffHeader header, string detail)
+    {
+        _versionMismatches++;
+        Resync(chunk, $"a difference continues from version {header.Before} but {detail}");
+    }
+
+    /// <summary>A difference that does not read: dropped, and the chunk is asked again.</summary>
+    private void Corrupt(ChunkCoordinate chunk, string reason)
+    {
+        _diffsRejected++;
+        Resync(chunk, reason);
+    }
+
+    private void RejectDiff(string reason)
+    {
+        _diffsRejected++;
+        _logger.Warning($"A chunk difference from the server is refused: {reason}.");
+    }
+
+    /// <summary>Drops what the client holds of a chunk's changes and asks the server for the whole chunk, once until it comes.</summary>
+    private void Resync(ChunkCoordinate chunk, string reason)
+    {
+        if (!_held.TryGetValue(chunk, out HeldChunk? held))
+        {
+            held = new HeldChunk();
+            _held.Add(chunk, held);
+        }
+
+        DropQueue(held);
+        bool asked = held.Broken;
+        held.Broken = true;
+        held.Landed = false;
+        if (asked || _connection is null)
+        {
+            return;
+        }
+
+        _resends++;
+        _logger.Warning($"The chunk ({chunk.X}, {chunk.Y}, {chunk.Z}) is asked of the server again, whole: {reason}.");
+        _network.Send(_connection, _wire.Resend, new ChunkResendMessage { X = chunk.X, Y = chunk.Y, Z = chunk.Z });
+    }
+
+    /// <summary>What a client holds of one chunk, besides the chunk: the version of its server, and the differences that wait.</summary>
+    private sealed class HeldChunk
+    {
+        /// <summary>The version the next difference continues from.</summary>
+        public uint Version;
+
+        /// <summary>The version of the last record the client kept for the chunk.</summary>
+        public uint RecordVersion;
+
+        /// <summary>Whether the chunk in memory holds that record.</summary>
+        public bool Landed;
+
+        /// <summary>Whether the client ignores differences until another record comes: it asked for one, or its record did not read.</summary>
+        public bool Broken;
+
+        public readonly List<ParsedDiff> Queue = [];
+    }
+
+    private readonly record struct ParsedCell(int Index, uint State);
+
+    private readonly record struct ParsedData(int Index, IBlockDataType Type, object Value);
+
+    private readonly record struct ParsedChannel(int Index, DenseChannelDefinition Channel, uint Value);
+
+    /// <summary>A difference read and checked, in the states of the client.</summary>
+    private sealed class ParsedDiff
+    {
+        public readonly List<ParsedCell> Cells = [];
+        public readonly List<ParsedData> Data = [];
+        public readonly List<ParsedChannel> Channels = [];
+        public uint After;
+
+        public void Reset()
+        {
+            Cells.Clear();
+            Data.Clear();
+            Channels.Clear();
+            After = 0;
+        }
+    }
+}

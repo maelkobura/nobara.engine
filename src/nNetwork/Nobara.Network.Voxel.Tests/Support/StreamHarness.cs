@@ -472,12 +472,16 @@ internal sealed class CountingProvider(Func<uint> stone) : IChunkProvider
 internal sealed class Received
 {
     private readonly ChunkFragmentAssembler _assembler = new();
+    private readonly ChunkFragmentAssembler _diffAssembler = new(ChunkWire.MaxDiffSize);
 
     /// <summary>Gets or sets whether a refused fragment or record fails the test; a test that sends malformed records clears it.</summary>
     public bool Strict { get; set; } = true;
 
     /// <summary>Gets the chunk records, in the order they arrived.</summary>
     public List<ChunkRecordHeader> Records { get; } = [];
+
+    /// <summary>Gets the differences, in the order they arrived.</summary>
+    public List<DiffSeen> Diffs { get; } = [];
 
     /// <summary>Gets the areas, in the order they arrived.</summary>
     public List<AreaMessage> Areas { get; } = [];
@@ -509,6 +513,20 @@ internal sealed class Received
 
             Assert.True(reason is null || !Strict, reason);
         });
+        world.Network.Subscribe(world.Context, wire.Diff, (_, payload) =>
+        {
+            if (_diffAssembler.Add(payload, out ReadOnlySpan<byte> record, out string? reason) == FragmentResult.Complete)
+            {
+                bool valid = ChunkDiffWire.TryReadHeader(record, out ChunkDiffHeader header, out reason);
+                Assert.True(valid || !Strict, reason);
+                if (valid)
+                {
+                    Diffs.Add(new DiffSeen(header, record.ToArray()));
+                }
+            }
+
+            Assert.True(reason is null || !Strict, reason);
+        });
         world.Network.Subscribe(world.Context, wire.Area, (NetworkConnection _, in AreaMessage message) =>
         {
             Order.Add(('a', Areas.Count));
@@ -527,9 +545,67 @@ internal sealed class Received
     public void Clear()
     {
         Records.Clear();
+        Diffs.Clear();
         Areas.Clear();
         Unloads.Clear();
         Order.Clear();
+    }
+}
+
+/// <summary>A difference a client received: its header, and its whole record.</summary>
+internal sealed class DiffSeen(ChunkDiffHeader header, byte[] record)
+{
+    /// <summary>Gets the header.</summary>
+    public ChunkDiffHeader Header { get; } = header;
+
+    /// <summary>Gets the whole record.</summary>
+    public byte[] Record { get; } = record;
+
+    /// <summary>Gets whether the body is a whole chunk.</summary>
+    public bool IsFull => Header.IsFull;
+
+    /// <summary>Gets whether the payload was compressed.</summary>
+    public bool IsCompressed => Header.IsCompressed;
+
+    /// <summary>Reads the display events of the payload, with the states of the server.</summary>
+    public List<ChunkDisplayEvent> Events()
+    {
+        var events = new List<ChunkDisplayEvent>();
+        DiffReader reader = Open(out _);
+        Assert.True(ChunkDiffWire.TryReadEvents(ref reader, null, Header.Chunk, events, out string? reason), reason);
+        return events;
+    }
+
+    /// <summary>Gets the number of cells of a list, after its events and its table of names.</summary>
+    public int CellCount()
+    {
+        Assert.False(IsFull);
+        DiffReader reader = Open(out _);
+        Assert.True(ChunkDiffWire.TryReadEvents(ref reader, null, Header.Chunk, [], out string? reason), reason);
+        if (Header.HasMetadata)
+        {
+            for (int table = 0; table < 2; table++)
+            {
+                ulong names = reader.ReadVarUInt();
+                for (ulong i = 0; i < names; i++)
+                {
+                    Assert.NotNull(reader.ReadString(ChunkDiffWire.MaxNameBytes));
+                }
+            }
+        }
+
+        int count = (int)reader.ReadVarUInt();
+        Assert.False(reader.HasError);
+        return count;
+    }
+
+    private DiffReader Open(out byte[] storage)
+    {
+        storage = new byte[Header.RawLength];
+        Assert.True(ChunkDiffWire.TryGetPayload(Record, Header, storage, out ReadOnlySpan<byte> payload, out string? reason), reason);
+        byte[] copy = payload.ToArray();
+        storage = copy;
+        return new DiffReader(storage);
     }
 }
 
