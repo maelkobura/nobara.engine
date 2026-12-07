@@ -56,6 +56,9 @@ internal sealed class PlayerEntities : IPlayerEntities, ITickSystem, IDisposable
         }
     }
 
+    /// <summary>Gets or sets what hears that a player is linked to an entity: the replication, which gives the entity its owner.</summary>
+    public Action<NetworkPlayer, DimensionId, EntityId>? Bound { get; set; }
+
     /// <summary>Gets or sets what emits <see cref="PlayerEntityReleasing"/>, when the event bus is present.</summary>
     public Func<PlayerEntityReleasing, bool>? Releasing { get; set; }
 
@@ -77,7 +80,25 @@ internal sealed class PlayerEntities : IPlayerEntities, ITickSystem, IDisposable
         }
 
         _bound[player] = (dimension, entity);
+        Bound?.Invoke(player, dimension, entity);
     }
+
+    /// <summary>Gets the connection of the player linked to an entity, if any.</summary>
+    public NetworkConnection? FindOwner(DimensionId dimension, EntityId entity)
+    {
+        foreach (KeyValuePair<NetworkPlayer, (DimensionId Dimension, EntityId Entity)> link in _bound)
+        {
+            if (link.Value.Dimension == dimension && link.Value.Entity == entity)
+            {
+                return link.Key.Connection;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Gets the identifiers of the entity definitions, in the order of the session index table.</summary>
+    public IReadOnlyList<string> DefinitionIds() => ReadDefinitions();
 
     public bool TryGetEntity(NetworkPlayer player, out DimensionId dimension, out EntityId entity)
     {

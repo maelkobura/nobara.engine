@@ -4,6 +4,7 @@
 
 using Nobara.Context;
 using Nobara.Core;
+using Nobara.Core.Loop;
 using Nobara.Entity;
 using Nobara.Event;
 
@@ -12,9 +13,11 @@ using Nobara.Event;
 namespace Nobara.Network.Entities;
 
 /// <summary>
-/// The entry of the extension that links players to entities. It publishes
-/// <see cref="IPlayerEntities"/> and registers the session index table of the
-/// entity definitions.
+/// The entry of the extension that links players to entities and replicates
+/// entities. It publishes <see cref="IPlayerEntities"/> and
+/// <see cref="INetworkEntities"/>, registers the session index tables of the
+/// entity definitions and of the marked components, and marks the world
+/// transform of nEntity.
 /// </summary>
 public sealed class NetworkEntitiesModule : IModule
 {
@@ -22,24 +25,93 @@ public sealed class NetworkEntitiesModule : IModule
     public const string ModuleId = "nobara.network.entities";
 
     private readonly Holder _holder = new();
+    private readonly NetworkEntities _replication = new();
+    private readonly List<IDisposable> _subscriptions = [];
+    private ReplicationRegistry? _registry;
+    private LoopSubscription? _update;
+
+    /// <summary>Gets the replication, for the tests.</summary>
+    internal NetworkEntities Replication => _replication;
 
     /// <inheritdoc/>
-    public void Register(ModuleContext context) => context.Publish<IPlayerEntities>(_holder);
+    public void Register(ModuleContext context)
+    {
+        context.Publish<IPlayerEntities>(_holder);
+        context.Publish<INetworkEntities>(_replication);
+        if (context.Side == Side.Client)
+        {
+            // After the receipt of the snapshots of the frame, which nNetwork subscribed before.
+            var update = new AckUpdate(_replication);
+            _update = context.Loop.FindPhase(NetworkModule.ReceivePhase) is not null
+                ? context.Loop.Subscribe(NetworkModule.ReceivePhase, update)
+                : context.Loop.SubscribeFrameStart(update);
+        }
+    }
 
     /// <inheritdoc/>
     public void Initialize(ModuleContext context)
     {
-        var entities = new PlayerEntities(context, context.Resolve<INetwork>(), context.Resolve<IEntityWorlds>(), context.Resolve<IWorldSessions>(), context.Resolve<Game.ITickSchedule>());
+        INetwork network = context.Resolve<INetwork>();
+        IEntityWorlds worlds = context.Resolve<IEntityWorlds>();
+        var entities = new PlayerEntities(context, network, worlds, context.Resolve<IWorldSessions>(), context.Resolve<Game.ITickSchedule>());
         if (context.Side == Side.Server && context.IsModuleActive("nobara.event"))
         {
             entities.Releasing = EventNotifications.Create(context);
         }
 
         _holder.Inner = entities;
+
+        var registry = new ReplicationRegistry(worlds);
+        _registry = registry;
+        ComponentType<ReplicatedEntity> replicated = worlds.RegisterComponent<ReplicatedEntity>(context, INetworkEntities.ReplicatedName);
+        registry.MarkTransform(context);
+        SessionTableRegistration components = network.SessionTables.Register(context, INetworkEntities.ComponentsTable, registry.ComponentNames);
+        _subscriptions.Add(components);
+        var wire = new SnapshotWire(network);
+        ReplicationServer? server = null;
+        ReplicationClient? client = null;
+        if (context.Side == Side.Server)
+        {
+            server = new ReplicationServer(context, network, worlds, registry, wire, replicated, entities.FindOwner, entities.DefinitionIds);
+            entities.Bound = server.OnBound;
+        }
+        else
+        {
+            client = new ReplicationClient(context, network, worlds, registry, wire, replicated, entities.Definitions, components, entities.DefinitionIds);
+        }
+
+        _replication.Attach(registry, replicated, server, client);
     }
 
     /// <inheritdoc/>
-    public void Release(ModuleContext context) => _holder.Inner?.Dispose();
+    public void Start(ModuleContext context)
+    {
+        // Every module that marks components initialized: the marked components are known for the life of the context.
+        _registry!.Closed = true;
+        _replication.Server?.Start();
+    }
+
+    /// <inheritdoc/>
+    public void Release(ModuleContext context)
+    {
+        _update?.Dispose();
+        _update = null;
+        _replication.Server?.Dispose();
+        _replication.Client?.Dispose();
+        foreach (IDisposable subscription in _subscriptions)
+        {
+            subscription.Dispose();
+        }
+
+        _subscriptions.Clear();
+        _holder.Inner?.Dispose();
+    }
+
+    /// <summary>Sends the acknowledgments of a client once a frame, after the receipt of its snapshots.</summary>
+    private sealed class AckUpdate(NetworkEntities replication) : IPhaseHandler
+    {
+        public void Run(in PhaseTime time) => replication.Client?.Update();
+    }
 
     /// <summary>The published service, filled once the extension initializes; internal for the tests, which run its tick system.</summary>
     internal sealed class Holder : IPlayerEntities
