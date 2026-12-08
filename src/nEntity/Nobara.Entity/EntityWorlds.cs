@@ -195,6 +195,24 @@ internal sealed class EntityWorlds : IEntityWorlds, IDisposable
         return Registry.Register(module.Module.Id, name, type, options);
     }
 
+    public void TrackChanges(ComponentType component)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        Registry.Require(component);
+        if (Registry[component.Index].Track)
+        {
+            return;
+        }
+
+        if (SortedCount > 0)
+        {
+            throw new InvalidOperationException(
+                $"The changes of component '{Registry.Info(component).Name}' cannot be tracked from now on: the entity world of {_sorted[0].Dimension} exists, and its archetypes have no column of versions for it. Turn tracking on while no world exists, such as while the module initializes.");
+        }
+
+        Registry.Track(component);
+    }
+
     public bool TryGetComponent(string name, out ComponentType component) => Registry.TryGet(name, out component);
 
     public bool TryGetComponent<T>(out ComponentType<T> component)

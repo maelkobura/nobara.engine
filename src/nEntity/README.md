@@ -268,6 +268,11 @@ _lastRead = end;
   change.
 - Creating an entity or adding a component records the new values; moving an
   entity to another archetype keeps the versions of its values.
+- A module that reads the changes of a component of another module, such as
+  one that replicates it over the network, turns tracking on with
+  `IEntityWorlds.TrackChanges(component)` while no world exists, such as
+  while it initializes; once a world exists, the call throws, since its
+  archetypes have no column of versions for the component.
 - In a system, `run.LastRunVersion` is the version of the previous run of the
   system on the world: it sees the changes made since, and not its own.
 - Compare versions with `ChangeVersions`, which handles the wrap of the

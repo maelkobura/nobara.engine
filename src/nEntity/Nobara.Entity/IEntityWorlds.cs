@@ -120,6 +120,18 @@ public interface IEntityWorlds
     /// <exception cref="ArgumentException">The type is not an unmanaged struct, the name does not start with the identifier of the module, or the name or the type is registered already.</exception>
     ComponentType RegisterComponent(ModuleContext module, string name, Type type, ComponentOptions? options = null);
 
+    /// <summary>
+    /// Turns on the tracking of the writes to a component registered without
+    /// <see cref="ComponentOptions.TrackChanges"/>, for a reader of changes
+    /// that the module of the component does not know, such as the
+    /// replication of the component over the network. Tracking stays on for
+    /// the life of the context.
+    /// </summary>
+    /// <param name="component">The component; one tracked already is left as it is.</param>
+    /// <exception cref="ArgumentException">The handle is not valid in this context.</exception>
+    /// <exception cref="InvalidOperationException">An entity world exists: its archetypes have no column of versions for the component. Call it while no world exists, such as while the module initializes.</exception>
+    void TrackChanges(ComponentType component);
+
     /// <summary>Finds a component type by its qualified name.</summary>
     /// <param name="name">The qualified name.</param>
     /// <param name="component">The handle, or the default value.</param>

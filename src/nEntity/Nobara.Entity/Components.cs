@@ -165,8 +165,8 @@ public sealed class ComponentInfo
     /// <summary>Gets the module that registered the component.</summary>
     public string ModuleId { get; }
 
-    /// <summary>Gets whether writes to the component are tracked (<see cref="ComponentOptions.TrackChanges"/>).</summary>
-    public bool TrackChanges { get; }
+    /// <summary>Gets whether writes to the component are tracked: registered with <see cref="ComponentOptions.TrackChanges"/>, or turned on later by <see cref="IEntityWorlds.TrackChanges"/>.</summary>
+    public bool TrackChanges { get; internal set; }
 
     /// <summary>
     /// Gets the data of the job system that stands for the values of the

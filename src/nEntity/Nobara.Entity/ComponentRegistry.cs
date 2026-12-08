@@ -90,6 +90,20 @@ internal sealed unsafe class ComponentRegistry : IDisposable
         return _codecs[type.Index];
     }
 
+    /// <summary>Turns on the tracking of a component registered without it. The caller checks that no world exists: archetypes fix their columns of versions when they are created.</summary>
+    public void Track(ComponentType type)
+    {
+        Require(type);
+        ref Entry entry = ref _entries[type.Index];
+        if (entry.Track)
+        {
+            return;
+        }
+
+        entry = new Entry(entry.Size, track: true, entry.Data, entry.Default);
+        _infos[type.Index].TrackChanges = true;
+    }
+
     public bool TryGet(string name, out ComponentType type)
     {
         if (name is not null && _byName.TryGetValue(name, out int index))
