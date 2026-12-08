@@ -51,6 +51,8 @@ player is described in [the core page](../../src/Core/README.md#configuration-ke
 | `network.port` | user | [nNetwork](../../src/nNetwork/README.md#configuration) |
 | `network.rejectionLimit` | distribution | [nNetwork](../../src/nNetwork/README.md#configuration) |
 | `network.timeout` | distribution | [nNetwork](../../src/nNetwork/README.md#configuration) |
+| `networkentities.budget` | distribution | [nNetwork](../../src/nNetwork/README.md#configuration) |
+| `networkentities.interpolationDelay` | distribution | [nNetwork](../../src/nNetwork/README.md#configuration) |
 | `networkvoxel.diffCompressionThreshold` | distribution | [nNetwork](../../src/nNetwork/README.md#configuration) |
 | `networkvoxel.rate` | distribution | [nNetwork](../../src/nNetwork/README.md#configuration) |
 | `physics.backend` | distribution | [nPhysics](../../src/nPhysics/README.md#configuration) |

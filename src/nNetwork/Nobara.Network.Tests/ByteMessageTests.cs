@@ -84,6 +84,23 @@ public sealed class ByteMessageTests
     }
 
     [Fact]
+    public void Gives_the_largest_message_a_connection_carries_in_one_packet()
+    {
+        using Pair pair = Link(out _, out _);
+        NetworkConnection connection = pair.ServerConnection;
+
+        // An unreliable message fits in one packet, its header and the cipher included.
+        int unreliable = connection.GetMaxMessageSize(NetworkChannel.Snapshots);
+        Assert.InRange(unreliable, 1, NetworkChannels.TargetPacketSize - NetworkChannels.MessageHeaderMaxSize);
+        Assert.True(unreliable <= NetworkChannels.MaxUnreliableMessageSize);
+        Assert.Equal(unreliable, connection.GetMaxMessageSize(NetworkChannel.UnreliableMessages));
+        Assert.Equal(NetworkChannels.MaxReliableMessageSize, connection.GetMaxMessageSize(NetworkChannel.Chunks));
+
+        pair.Server.Network.Disconnect(connection);
+        Assert.Equal(0, connection.GetMaxMessageSize(NetworkChannel.Snapshots));
+    }
+
+    [Fact]
     public void Refuses_to_send_what_the_type_does_not_allow()
     {
         using Pair pair = Link(out Blobs client, out Blobs server);

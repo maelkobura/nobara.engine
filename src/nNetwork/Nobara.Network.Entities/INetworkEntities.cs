@@ -1,0 +1,215 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+using Nobara.Context;
+using Nobara.Core;
+using Nobara.Core.Jobs;
+using Nobara.Entity;
+using Nobara.Game;
+
+namespace Nobara.Network.Entities;
+
+/// <summary>
+/// The replication of entities. Modules mark the components that travel, on
+/// both sides; a server replicates the entities it chooses to the clients
+/// that see them, by snapshots that hold the differences from the state each
+/// client acknowledged, filled by priority up to the budget of the client; a
+/// client creates the entities from their definitions, applies the values,
+/// and interpolates the entities it does not own.
+/// </summary>
+/// <remarks>
+/// Resolve it with <c>context.Resolve&lt;INetworkEntities&gt;()</c>, after
+/// declaring a dependency on <c>nobara.network.entities</c>. Call it on the
+/// loop thread.
+/// </remarks>
+public interface INetworkEntities
+{
+    /// <summary>The qualified name of the component that marks a replicated entity.</summary>
+    const string ReplicatedName = "nobara.network.entities.replicated";
+
+    /// <summary>The name of the session index table of the marked components.</summary>
+    const string ComponentsTable = "networkEntities.components";
+
+    /// <summary>Gets the component that marks a replicated entity, on both sides.</summary>
+    ComponentType<ReplicatedEntity> Replicated { get; }
+
+    /// <summary>Gets the marked components, in the order they were marked.</summary>
+    IReadOnlyList<MarkedComponent> MarkedComponents { get; }
+
+    /// <summary>
+    /// Gets or sets, on a client, how far in the past the entities it does not
+    /// own are shown: they are interpolated between two states received from
+    /// the server. <c>networkentities.interpolationDelay</c> gives its initial
+    /// value, 100 ms by default.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is negative or above one second.</exception>
+    TimeSpan InterpolationDelay { get; set; }
+
+    /// <summary>
+    /// Marks a component for replication: a struct marked
+    /// <c>[NetSerializable]</c>, whose fields carry their own quantization.
+    /// The module that registers the component marks it, on both sides, while
+    /// it initializes; the changes of the component are tracked from then on.
+    /// </summary>
+    /// <typeparam name="T">The component.</typeparam>
+    /// <param name="module">The module that marks it.</param>
+    /// <param name="component">The component.</param>
+    /// <param name="replication">How it travels; in differences, to everyone who sees the entity, when <see langword="null"/>.</param>
+    /// <returns>The marked component.</returns>
+    /// <exception cref="ArgumentException">The component is marked already, or the handle is not valid in this context.</exception>
+    /// <exception cref="InvalidOperationException">An entity world exists, or the context started: mark components while initializing. Or 64 components are marked already.</exception>
+    MarkedComponent Mark<T>(ModuleContext module, ComponentType<T> component, ComponentReplication? replication = null)
+        where T : unmanaged, INetSerializable<T>;
+
+    /// <summary>
+    /// Marks a component for replication through another form on the wire,
+    /// for a component that cannot be marked <c>[NetSerializable]</c> itself.
+    /// </summary>
+    /// <typeparam name="T">The component.</typeparam>
+    /// <typeparam name="TWire">Its form on the wire.</typeparam>
+    /// <param name="module">The module that marks it.</param>
+    /// <param name="component">The component.</param>
+    /// <param name="replication">How it travels; in differences, to everyone who sees the entity, when <see langword="null"/>.</param>
+    /// <returns>The marked component.</returns>
+    /// <exception cref="ArgumentException">The component is marked already, or the handle is not valid in this context.</exception>
+    /// <exception cref="InvalidOperationException">An entity world exists, or the context started: mark components while initializing. Or 64 components are marked already.</exception>
+    MarkedComponent Mark<T, TWire>(ModuleContext module, ComponentType<T> component, ComponentReplication? replication = null)
+        where T : unmanaged
+        where TWire : unmanaged, IWireForm<T, TWire>, INetSerializable<TWire>;
+
+    /// <summary>
+    /// Sets the importance of the entities of a definition on a server: an
+    /// entity twice as important gains priority twice as fast, so it is sent
+    /// more often when the budget of a client is short. 1 by default.
+    /// </summary>
+    /// <param name="definitionId">The identifier of the definition, such as <c>entity:example.animals.pig</c>.</param>
+    /// <param name="importance">The importance, above 0.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="importance"/> is not above 0, or not finite.</exception>
+    void SetImportance(string definitionId, float importance);
+
+    /// <summary>
+    /// Replicates an entity of a server to the clients that see it, until it
+    /// is destroyed or <see cref="Unreplicate"/> is called. The client creates
+    /// it from the same definition, which gives it its components of the
+    /// client, then applies the values of its marked components.
+    /// </summary>
+    /// <param name="dimension">The dimension of the entity.</param>
+    /// <param name="entity">The entity, in the world of that dimension, with a world transform.</param>
+    /// <param name="definition">The definition the client creates the entity from: usually the one the server created it from.</param>
+    /// <param name="owner">The connection that controls the entity, which alone receives its components for the owner; when <see langword="null"/>, the player linked to the entity by <see cref="IPlayerEntities.Bind"/>, if any.</param>
+    /// <returns>The identifier of the entity on the network.</returns>
+    /// <exception cref="InvalidOperationException">The context is not a server, or the world is locked by a running system.</exception>
+    /// <exception cref="ArgumentException">The dimension has no world, the entity is not alive, has no world transform, or is replicated already.</exception>
+    NetworkEntityId Replicate(DimensionId dimension, EntityId entity, EntityDefinition definition, NetworkConnection? owner = null);
+
+    /// <summary>Stops replicating an entity, which stays on the server: the clients destroy their copy.</summary>
+    /// <param name="dimension">The dimension of the entity.</param>
+    /// <param name="entity">The entity.</param>
+    /// <returns><see langword="false"/> when the entity was not replicated.</returns>
+    /// <exception cref="InvalidOperationException">The world is locked by a running system.</exception>
+    bool Unreplicate(DimensionId dimension, EntityId entity);
+
+    /// <summary>Gives a replicated entity another owner on a server.</summary>
+    /// <param name="dimension">The dimension of the entity.</param>
+    /// <param name="entity">The entity.</param>
+    /// <param name="owner">The connection that controls it, or <see langword="null"/> for none.</param>
+    /// <exception cref="ArgumentException">The entity is not replicated.</exception>
+    void SetOwner(DimensionId dimension, EntityId entity, NetworkConnection? owner);
+
+    /// <summary>Gets the identifier on the network of a replicated entity, on both sides.</summary>
+    /// <param name="dimension">The dimension of the entity.</param>
+    /// <param name="entity">The entity.</param>
+    /// <param name="id">The identifier, or the default value.</param>
+    /// <returns><see langword="true"/> when the entity is replicated.</returns>
+    bool TryGetNetworkId(DimensionId dimension, EntityId entity, out NetworkEntityId id);
+
+    /// <summary>Gets, on a client, the local entity of an identifier of the server.</summary>
+    /// <param name="id">The identifier on the network.</param>
+    /// <param name="entity">The entity of the client, or the default value.</param>
+    /// <returns><see langword="true"/> when the client holds the entity.</returns>
+    bool TryGetEntity(NetworkEntityId id, out EntityId entity);
+
+    /// <summary>
+    /// Adds a visibility filter on a server: a client sees an entity of its
+    /// area of interest only when every filter lets it. The owner of an entity
+    /// sees it whenever its area is in the dimension of the entity, whatever
+    /// the filters and the area say. Each tick, the filter runs on the loop
+    /// thread for each entity and each client whose area holds it.
+    /// </summary>
+    /// <param name="module">The module that adds the filter: an exception of the filter is charged to it, and the entity stays hidden.</param>
+    /// <param name="filter">The filter.</param>
+    /// <param name="reads">The data the filter reads besides the structure of the entity worlds, such as the <see cref="ComponentInfo.Data"/> of a component, which development mode checks.</param>
+    /// <returns>The handle; dispose it to remove the filter.</returns>
+    /// <exception cref="InvalidOperationException">The context is not a server.</exception>
+    VisibilityFilterHandle AddVisibilityFilter(ModuleContext module, VisibilityFilter filter, ReadOnlySpan<JobData> reads = default);
+
+    /// <summary>Gets what a server sent to a client.</summary>
+    /// <param name="connection">The connection of the client.</param>
+    /// <param name="statistics">The counters, since the client entered the world.</param>
+    /// <returns><see langword="false"/> when the context is not a server or does not replicate to the connection.</returns>
+    bool TryGetStatistics(NetworkConnection connection, out EntityReplicationStatistics statistics);
+
+    /// <summary>Gets what a client received, since it connected.</summary>
+    /// <param name="statistics">The counters.</param>
+    /// <returns><see langword="false"/> when the context is not a client.</returns>
+    bool TryGetReceiveStatistics(out EntityReceiveStatistics statistics);
+}
+
+/// <summary>What a server sent to one client.</summary>
+public readonly record struct EntityReplicationStatistics
+{
+    /// <summary>Gets the snapshots sent, one message each.</summary>
+    public long Snapshots { get; init; }
+
+    /// <summary>Gets the bytes of the snapshots sent, without the headers of the packets.</summary>
+    public long SnapshotBytes { get; init; }
+
+    /// <summary>Gets the states of entities sent, each counted once per snapshot that holds it.</summary>
+    public long EntitiesSent { get; init; }
+
+    /// <summary>Gets the states of entities that waited for a later tick, for lack of budget, each counted once per tick.</summary>
+    public long EntitiesDeferred { get; init; }
+
+    /// <summary>Gets the entities the client sees now.</summary>
+    public int VisibleEntities { get; init; }
+
+    /// <summary>Gets how far behind, on average, the client is on the entities it sees and acknowledged once: for each, 0 when the state it acknowledged is current, otherwise the ticks since that state; 0 when it sees none.</summary>
+    public double AverageAcknowledgedAge { get; init; }
+
+    /// <summary>Gets the creations of entities the client acknowledged.</summary>
+    public long Creations { get; init; }
+
+    /// <summary>Gets the destructions of entities the client acknowledged.</summary>
+    public long Destructions { get; init; }
+}
+
+/// <summary>What a client received from its server.</summary>
+public readonly record struct EntityReceiveStatistics
+{
+    /// <summary>Gets the snapshots received and read.</summary>
+    public long Snapshots { get; init; }
+
+    /// <summary>Gets the bytes of the snapshots received.</summary>
+    public long SnapshotBytes { get; init; }
+
+    /// <summary>
+    /// Gets the snapshots that were not acknowledged: those that could not be
+    /// read to their end, older than one read already, or whose dimension had
+    /// no world. The entities read before an error stay applied; the server
+    /// sends the content again.
+    /// </summary>
+    public long Rejected { get; init; }
+
+    /// <summary>Gets the replicated entities the client holds now.</summary>
+    public int Entities { get; init; }
+
+    /// <summary>Gets the entities created.</summary>
+    public long Created { get; init; }
+
+    /// <summary>Gets the entities the client destroyed: at the request of the server, or for a change of dimension or a closed connection.</summary>
+    public long Destroyed { get; init; }
+
+    /// <summary>Gets the ticks in which at least one entity was extrapolated, for lack of a newer state.</summary>
+    public long ExtrapolatedTicks { get; init; }
+}

@@ -141,6 +141,11 @@ The types used with them:
 | `ConnectionRefusal`, `RefusalReason` | Why the handshake refused a connection. |
 | `SessionTableRegistration`, `SessionTable` | A registered session index table, and the table agreed on a connection. |
 | `IPlayerEntities` (nNetwork.Entities) | Links the players of a server to their entities; see [Players and their entities](#players-and-their-entities). |
+| `INetworkEntities`, `NetworkEntitiesSettings` (nNetwork.Entities) | Replicates entities: marks components, replicates entities, adds visibility filters, and gives the measurements; and its configuration keys. See [Entity replication](#entity-replication); the guide [Replicate a component](../../docs/guides/replicate-a-component.md) shows it. |
+| `MarkedComponent`, `ComponentReplication`, `ReplicationMode`, `ReplicationAudience`, `IWireForm<T, TSelf>` (nNetwork.Entities) | A marked component, how it travels and to whom, and the form on the wire of a component that cannot be marked `[NetSerializable]` itself. |
+| `NetworkEntityId`, `ReplicatedEntity` (nNetwork.Entities) | The identifier of a replicated entity on the network, and the component that holds it on both sides. |
+| `VisibilityFilter`, `VisibilityFilterHandle` (nNetwork.Entities) | A filter that hides replicated entities from clients, and the handle that removes it. |
+| `EntityReplicationStatistics`, `EntityReceiveStatistics` (nNetwork.Entities) | What a server sent to a client, and what a client received. |
 | `NetworkVoxelModule`, `NetworkVoxelSettings`, `INetworkChunks`, `ChunkStreamStatistics`, `ChunkReceiveStatistics` (nNetwork.Voxel) | The identifier of the extension that streams chunks, its configuration keys, what a server sent to each client, and what a client received; see [Chunk streaming](#chunk-streaming). |
 | `INetworkChunks.SubscribeDisplayEvents`, `ChunkDisplayEvent`, `DisplayCell`, `DiffStreamStatistics`, `DiffReceiveStatistics` (nNetwork.Voxel) | The display events of the changes of a chunk on a client, and the measurements of the differences on both sides; see [Chunk differences](#chunk-differences). |
 | `MemoryTransportModule`, `MemoryTransportSettings` (nNetwork.MemoryTransport) | The name of the memory transport, its conventional address, and its configuration keys; see [Transport in memory](#transport-in-memory). |
@@ -506,6 +511,13 @@ Messages of modules flow only between `Connected` sides: `Send` returns
 `false` before, and a server rejects a message of a module that arrives
 before the end of the handshake.
 
+`GetMaxMessageSize(channel)` gives the largest payload a connection carries
+in one message of a channel: on an unreliable channel, what fits in one packet
+of the path once the header of the message and the cipher are counted, so
+that a module can fill a packet without it being dropped; on a reliable
+channel, the bound of the channel. On an unreliable channel, it is 0 once the
+connection is closed.
+
 ### Handshake
 
 Each connection follows these steps; each must end within
@@ -680,7 +692,130 @@ player without a linked entity keeps the area where the game puts it with
 exists. Following the entities allocates nothing once the players are linked.
 
 The extension also registers the session index table of the entity
-definitions, `networkEntities.definitions`, on both sides.
+definitions, `networkEntities.definitions`, on both sides, and replicates
+entities (see [Entity replication](#entity-replication)).
+
+### Entity replication
+
+nNetwork.Entities also replicates entities of nEntity: a server sends the
+entities it chooses to the clients that see them, and each client keeps a copy
+of them in the entity world of their dimension. `INetworkEntities` gives it on
+both sides. The guide [Replicate a component](../../docs/guides/replicate-a-component.md)
+shows it.
+
+**What travels.** Modules mark the components that travel with
+`INetworkEntities.Mark`, on both sides, while they initialize, before any
+entity world exists. A marked component is a struct marked
+`[NetSerializable]`, whose fields carry their own encoding and quantization
+(see [Serializable structs](#serializable-structs)); a component that cannot
+be marked itself travels through another struct that implements
+`IWireForm<T, TSelf>`, with `Mark<T, TWire>`. `ComponentReplication` chooses,
+for each marked component:
+
+- the mode: `Delta` (by default) writes the fields that changed since the
+  state the client acknowledged; `Full` writes every field whenever one
+  changes;
+- the audience: `Everyone` (by default) who sees the entity, or `Owner`, its
+  owner only.
+
+A component that is not marked never travels: a client gets it from the
+definition it creates the entity from, or adds it itself. The extension marks
+`nobara.entity.transform` itself, through a form with the position to 1/1024
+of a block, chunk included, the rotation compressed, and the scale. Marking a
+component turns on the tracking of its changes in nEntity: the server finds
+what to send from the change versions. A context marks at most 64 components.
+The two sides agree on the marked components through the session index table
+`networkEntities.components`.
+
+**Which entities.** A server replicates an entity with
+`Replicate(dimension, entity, definition, owner)`: the entity has a
+`WorldTransform`, and the client creates it from `definition`, which the
+session index table `networkEntities.definitions` names on the wire. The
+owner is the connection that controls the entity, which alone receives its
+components for the owner; without one, the player linked to the entity by
+`IPlayerEntities.Bind`, if any. `SetOwner` changes it. The entity gets the
+component `ReplicatedEntity` on both sides: its `NetworkEntityId` and, on a
+client, whether the client owns it. Replication stops when the entity is
+destroyed, which the server notices at the next tick, or with
+`Unreplicate`, which leaves it on the server.
+
+A `NetworkEntityId` is an index and a generation. An index is used again only
+once every client that held the entity acknowledged its destruction, with the
+next generation. `TryGetNetworkId` gives the identifier of an entity on both
+sides, and `TryGetEntity` the entity of an identifier on a client.
+
+**Who sees what.** A client sees the replicated entities whose cell is in the
+view of its area of interest (see [Areas of interest](#areas-of-interest)),
+and that every visibility filter lets it see. A module adds a filter with
+`AddVisibilityFilter`, which runs on the loop thread each tick for each entity
+and each client whose area holds it, and declares the data it reads besides
+the structure of the worlds, so that development mode checks it; disposing
+the handle removes it. A filter that throws hides the entity and is charged
+to its module. The owner of an entity sees it whenever its area is in the
+dimension of the entity. An entity that a client stops seeing is destroyed on
+the client; when it is seen again, it is created again.
+
+**Snapshots.** Each tick, the tick system `nobara.network.entities.snapshots`
+(stage `Late`, after the areas of the players and the transforms of nEntity)
+reads the marked components that changed, then writes, in a job for each
+client, the snapshots of that client: byte messages
+`networkentities.snapshot` on the channel `Snapshots`, each one packet. A
+snapshot holds the tick, the destructions, the creations, with the definition
+and every value the client receives, and the updates, each a difference from
+the last state of the entity the client acknowledged. The client acknowledges
+each snapshot it read with `networkentities.ack` on the channel
+`UnreliableMessages`: the newest sequence number and the 64 before it. The
+server keeps, for each client, the last 64 snapshots it sent (about two
+seconds at 30 ticks per second, when one snapshot per tick suffices); an
+entity whose acknowledged state is older travels in full. A creation and a destruction are sent again until a
+snapshot that holds them is acknowledged. When nothing changes, a client still
+receives one snapshot per tick, with no entity.
+
+**Priority and budget.** Each tick, every entity that changed since the state
+a client acknowledged gains priority for that client: its importance divided
+by one plus its distance to the center of the area, in chunks; eight times
+that for its owner, twice for a creation. The entities go in order of
+priority while the budget of the client lasts, and an entity sent starts
+again from zero, so that a far or less important entity waits longer but
+never forever. `networkentities.budget` sets the budget of each client, 64
+KiB per second by default; what is not spent carries over for up to two
+ticks, or up to one full snapshot. `SetImportance` sets the importance of the
+entities of a definition, 1 by default.
+
+**On the client.** A client reads the snapshots in the phase `Input`. It
+creates each entity from its definition, which gives it its components of the
+client, adds `ReplicatedEntity`, and applies the values of the marked
+components, adding those the entity lacks; a component the server stops
+sending is removed. It destroys the entities the server destroys, and all of
+them when the dimension of the snapshots changes, when the connection closes,
+or when the world session ends. A snapshot that cannot be read to its end,
+or whose dimension has no entity world on the client, is not acknowledged:
+the server sends its content again. What was read before an error stays
+applied.
+
+The client shows the entities it does not own `InterpolationDelay` in the
+past (`networkentities.interpolationDelay`, 100 ms by default): each tick,
+the tick system `nobara.network.entities.interpolation` (stage `Intents`, so
+before the physics) writes their `WorldTransform` between the two states that
+surround that moment of the server. When the snapshots stop coming, an entity
+that was in the newest one read, and so was moving, goes on at its last
+velocity for at most 200 ms, then stops; an entity that the server no longer
+sends has not changed, and stays where it is.
+The other marked components, and the transform of an entity the client owns,
+are applied as they arrive.
+
+**Measurements.** `TryGetStatistics(connection)` gives, on a server, what it
+sent to a client: snapshots and their bytes, states of entities sent and
+deferred for lack of budget, entities seen, creations and destructions
+acknowledged, and how far behind, in ticks, the client is on average.
+`TryGetReceiveStatistics` gives, on a client, the snapshots read and rejected,
+their bytes, the entities held, created, and destroyed, and the ticks in
+which an entity was extrapolated.
+
+Once the entities are created and the histories have grown to the traffic,
+reading the changes, choosing, writing, and sending the snapshots, reading
+them, and interpolating allocate nothing. A creation, the first entity of an
+archetype, and a filter added allocate.
 
 ### Players and disconnection
 
@@ -954,7 +1089,10 @@ closing of connections, on both sides.
 nNetwork.Entities:
 
 <!-- nobara:generated:begin configuration nobara.network.entities -->
-None.
+| Key | Scope | Type | Default | Values | Side |
+| --- | --- | --- | --- | --- | --- |
+| `networkentities.budget` | distribution | int | `64` | 1 to 65536 | server |
+| `networkentities.interpolationDelay` | distribution | int | `100` | 0 to 1000 | client |
 <!-- nobara:generated:end -->
 
 nNetwork.MemoryTransport:
@@ -1074,6 +1212,14 @@ None.
 - A client that cannot read the key of the server refuses it in clear text;
   the server, which encrypts already, drops that refusal and sees
   `ClosedByPeer`.
+- An entity the client owns takes the values of the server as they arrive:
+  nothing predicts it on the client yet.
+- A client receives the entities of the dimension of its area only.
+- An entity that does not change is still sent in full again each time the
+  state its client acknowledged leaves the history of 64 snapshots.
+- The visibility filters run for each entity and each client of its area, on
+  the loop thread: a costly filter costs each tick.
+- At most 64 marked components in a context.
 - Messages go to one connection or to all; a module sends to the clients
   that see a cell by finding their areas with `Areas.GetAreas`.
 - The streaming of chunks sends a chunk once: a chunk that changes on the

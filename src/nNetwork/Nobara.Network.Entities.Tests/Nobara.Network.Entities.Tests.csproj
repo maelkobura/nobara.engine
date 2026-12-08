@@ -1,0 +1,42 @@
+<!--
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Nobara.Network.Entities\Nobara.Network.Entities.csproj" />
+    <ProjectReference Include="..\Nobara.Network\Nobara.Network.csproj" />
+    <ProjectReference Include="..\..\Core\Nobara.Core\Nobara.Core.csproj" />
+    <!-- The engines of the tests run, on both sides, the modules the extension uses. -->
+    <ProjectReference Include="..\..\nContext\Nobara.Context\Nobara.Context.csproj" />
+    <ProjectReference Include="..\..\nGame\Nobara.Game\Nobara.Game.csproj" />
+    <ProjectReference Include="..\..\nEntity\Nobara.Entity\Nobara.Entity.csproj" />
+    <!-- The resource compiler and the plugin of entities give the tests their entity definitions. -->
+    <ProjectReference Include="..\..\nEntity\Nobara.Entity.Build\Nobara.Entity.Build.csproj" />
+    <ProjectReference Include="..\..\..\tools\Nobara.ResourceCompiler\Nobara.ResourceCompiler.csproj" />
+    <!-- The generator serializes the components of the tests, as it does for a module. -->
+    <ProjectReference Include="..\Nobara.Network.Generators\Nobara.Network.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+</Project>

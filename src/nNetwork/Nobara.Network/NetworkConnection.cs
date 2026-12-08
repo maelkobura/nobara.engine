@@ -134,6 +134,34 @@ public sealed class NetworkConnection
     [HotPath]
     public ChannelStatistics GetChannelStatistics(NetworkChannel channel) => _channels[(int)channel];
 
+    /// <summary>
+    /// Gets the largest message that a channel of this connection carries now:
+    /// on a reliable channel, <see cref="NetworkChannels.MaxReliableMessageSize"/>;
+    /// on an unreliable one, what fits in one packet of the path, which grows
+    /// while the transport discovers it, up to <see cref="NetworkChannels.MaxUnreliableMessageSize"/>.
+    /// A longer unreliable message is dropped and counted.
+    /// </summary>
+    /// <param name="channel">The channel.</param>
+    /// <returns>The size in bytes; for an unreliable channel, 0 once the connection is closed.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="channel"/> is not a channel.</exception>
+    [HotPath]
+    public int GetMaxMessageSize(NetworkChannel channel)
+    {
+        if (NetworkChannels.IsReliable(channel))
+        {
+            return NetworkChannels.MaxReliableMessageSize;
+        }
+
+        if (State == ConnectionState.Disconnected)
+        {
+            return 0;
+        }
+
+        int overhead = Cipher is null ? 0 : PacketCipher.Overhead;
+        int packet = Math.Min(NetworkChannels.TargetPacketSize, Binding.Transport.GetMaxPacketSize(Peer, channel) - overhead);
+        return Math.Clamp(packet - NetworkChannels.MessageHeaderMaxSize, 0, NetworkChannels.MaxUnreliableMessageSize);
+    }
+
     /// <inheritdoc/>
     public override string ToString() => $"connection {Id} ({Transport} {RemoteAddress})";
 

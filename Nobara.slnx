@@ -87,6 +87,7 @@
     <Project Path="src/nNetwork/Nobara.Network.Contracts/Nobara.Network.Contracts.csproj" />
     <Project Path="src/nNetwork/Nobara.Network.Entities/Nobara.Network.Entities.csproj" />
     <Project Path="src/nNetwork/Nobara.Network.Entities.Contracts/Nobara.Network.Entities.Contracts.csproj" />
+    <Project Path="src/nNetwork/Nobara.Network.Entities.Tests/Nobara.Network.Entities.Tests.csproj" />
     <Project Path="src/nNetwork/Nobara.Network.Generators/Nobara.Network.Generators.csproj" />
     <Project Path="src/nNetwork/Nobara.Network.Generators.Tests/Nobara.Network.Generators.Tests.csproj" />
     <Project Path="src/nNetwork/Nobara.Network.MemoryTransport/Nobara.Network.MemoryTransport.csproj" />
