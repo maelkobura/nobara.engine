@@ -53,4 +53,40 @@ public sealed class SampleTests
             TestGame.Setup = null;
         }
     }
+
+    [Fact]
+    public void The_tractor_of_the_guide_moves_on_the_server_with_the_pedal_of_its_driver()
+    {
+        var samples = new Dictionary<TestGame, TractorDriving>();
+        TestGame.Setup = game =>
+        {
+            var sample = new TractorDriving();
+            sample.Initialize(game.Context);
+            samples[game] = sample;
+        };
+        try
+        {
+            using var session = ReplicationSession.Start();
+            ReplicationEngine driver = session.Client;
+            EntityId tractor = session.Spawn(ReplicationEngine.FarmerId, default(WorldPosition), session.ConnectionOf(driver));
+            session.Server.Game.Players.Bind(session.PlayerOf(driver), Game.DimensionId.Default, tractor);
+            session.PumpUntil(() => session.TryGetOnClient(driver, tractor, out _));
+            double X() => session.Server.World.Read(tractor, session.Server.Game.Worlds.WorldTransform).Position.RelativeTo(default).X;
+
+            samples[driver.Game].Pedal = 1;
+            session.Frames(30);
+            double moved = X();
+            Assert.True(moved > 3, $"The tractor moved {moved} blocks.");
+
+            samples[driver.Game].Pedal = 0;
+            session.Frames(10);
+            double stopped = X();
+            session.Frames(10);
+            Assert.Equal(stopped, X(), 6);
+        }
+        finally
+        {
+            TestGame.Setup = null;
+        }
+    }
 }
