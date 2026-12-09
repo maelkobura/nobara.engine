@@ -215,6 +215,21 @@ public sealed class LoadingTests : IDisposable
     }
 
     [Fact]
+    public void AContextThatFollowsItsServerFreezesNothing()
+    {
+        using Engine engine = _harness.Start();
+        Probe probe = _harness.Owner;
+        using (probe.Time.Follow("test"))
+        {
+            _harness.Tick(engine, 3);
+            Assert.False(probe.Time.IsFrozen(DimensionId.Default));
+        }
+
+        _harness.Tick(engine);
+        Assert.True(probe.Time.IsFrozen(DimensionId.Default));
+    }
+
+    [Fact]
     public void RandomTicksReachOnlySubscribedTypes()
     {
         _harness.VoxelDefaults[VoxelSettings.RandomTicksPerChunk] = "4096";

@@ -530,7 +530,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         _areas.Clear();
         foreach (DimensionId dimension in _frozenByVoxel)
         {
-            if (_time.HasDimension(dimension)) _time.SetFrozen(dimension, false);
+            if (_time.HasAuthority && _time.HasDimension(dimension)) _time.SetFrozen(dimension, false);
         }
 
         _frozenByVoxel.Clear();
@@ -986,7 +986,8 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
     [HotPath]
     private void ApplyFreezePolicy()
     {
-        if (!_freezeInactive) return;
+        // A client that follows the game time of its server receives the freezes from it.
+        if (!_freezeInactive || !_time.HasAuthority) return;
         foreach (DimensionId dimension in _worlds.DimensionKeys)
         {
             if (!_time.HasDimension(dimension)) continue;
