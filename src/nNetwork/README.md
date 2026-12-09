@@ -11,7 +11,10 @@ through transports, UDP on LiteNetLib by default and others in extensions,
 opens the channels of the protocol, runs the connection handshake (keys and
 encryption, identity of the server, authentication, compatibility of modules
 and resources, session index tables, entry into the world), and lets modules
-exchange typed messages, validated and rate-limited on the server. It also writes and reads
+exchange typed messages, validated and rate-limited on the server. It carries
+the inputs of the players, numbered by tick, keeps the clock of a client a
+little ahead of its server, and lets a client follow the game time of its
+server. It also writes and reads
 that data: bit packing in pooled buffers, quantization declared on fields,
 and a source generator that writes the serialization of the structs that
 modules mark, in full or as a difference from a baseline.
@@ -149,6 +152,9 @@ The types used with them:
 | `NetworkVoxelModule`, `NetworkVoxelSettings`, `INetworkChunks`, `ChunkStreamStatistics`, `ChunkReceiveStatistics` (nNetwork.Voxel) | The identifier of the extension that streams chunks, its configuration keys, what a server sent to each client, and what a client received; see [Chunk streaming](#chunk-streaming). |
 | `INetworkChunks.SubscribeDisplayEvents`, `ChunkDisplayEvent`, `DisplayCell`, `DiffStreamStatistics`, `DiffReceiveStatistics` (nNetwork.Voxel) | The display events of the changes of a chunk on a client, and the measurements of the differences on both sides; see [Chunk differences](#chunk-differences). |
 | `MemoryTransportModule`, `MemoryTransportSettings` (nNetwork.MemoryTransport) | The name of the memory transport, its conventional address, and its configuration keys; see [Transport in memory](#transport-in-memory). |
+| `INetworkInputs`, `InputType<T>` | The inputs of the players: their declaration, what a client submits at each tick, and what a server gives for the tick that runs; see [Inputs](#inputs). The guide [Declare the inputs of a player](../../docs/guides/declare-player-inputs.md) shows them. |
+| `InputStatistics`, `ClientClockStatistics` | What a server measured about the inputs of a client, and what the clock of a client measured; see [Clock of a client](#clock-of-a-client). |
+| `INetworkEntities.LinkInputs`, `InputLink` (nNetwork.Entities) | Carries the inputs in a component of the entity each player controls; see [Inputs](#inputs). |
 | `MessageType<T>`, `MessageDirection`, `MessageRate` | A declared message type, which side sends it, and the rate a server accepts. |
 | `ByteMessageType`, `ByteMessageHandler` | A declared byte message type, whose payload is an opaque block of bytes of a bounded length, and its handler; see [Typed messages](#typed-messages). |
 | `MessageHandler<T>`, `ConnectionHandler`, `NetworkSubscription` | The handlers of messages and of connections, and the handle that removes them. |
@@ -960,6 +966,109 @@ it overflows, the server closes the connection with
 `TooManyRejectedMessages`. A client checks the same things, except the rate,
 and never closes its connection for them.
 
+### Inputs
+
+The controller of the player, a module of the game, declares the type of
+the inputs with `INetwork.Inputs.Declare<T>(name)` while it initializes, on
+both sides, with the same name. The type is a [serializable
+struct](#serializable-structs) of the states the player wants at a tick: a
+movement, a direction, buttons held. A context has one type of inputs. The
+inputs need nGame, which runs the ticks: without it, `Inputs.IsAvailable` is
+false and `Declare` throws.
+
+During each tick, the client gives the input of that tick with `Submit`; a
+second call in the same tick replaces the first. At the end of the frame,
+nNetwork sends one packet on the channel `Inputs` with the newest input and
+those of the ticks before it that the server has not acknowledged, up to
+`network.inputRedundancy`: a lost packet costs nothing while a later one
+brings its inputs in time.
+
+The server keeps a queue for each client, `network.inputQueue` ticks long.
+nNetwork inserts the stage `nobara.network.inputs` (`INetworkInputs.Stage`)
+before `Intents`: at the start of each tick, the input of each client for
+that tick becomes its current input, which `TryGet(type, connection, out
+input)` gives to the logic. When it is missing, the last input received is
+repeated: an input of held states keeps its meaning when repeated, which an
+input of "pressed" events would not. An input for a tick the server ran
+already is ignored; one beyond the queue is dropped. On a client, the stage
+comes after `Intents`, once the controller wrote the input.
+
+nNetwork.Entities carries the inputs in a component of the entity each
+player controls, with `INetworkEntities.LinkInputs(module, type,
+component)`: on a client, in the stage of the inputs, it submits the
+component of the replicated entity the local player owns; on a server,
+before `Intents`, it writes the input of each player into the component of
+the entity linked to them by `IPlayerEntities.Bind`, and adds the component
+when the entity lacks it. The controller writes the component, the rules of
+the game read it, and neither knows the network.
+
+A server checks each packet of inputs: a packet without inputs, with more
+inputs than ticks, with more than 32, that does not decode, or with bytes
+after its inputs is rejected as a malformed message, and counts toward
+`network.rejectionLimit`. A client may send two packets per tick of the
+server on average, 60 in a burst; beyond, they are rejected as too frequent.
+The rate counts ticks of the server, so it follows its time scale and tick
+rate.
+
+### Clock of a client
+
+The simulation of a client runs ahead of its server, by about half the round
+trip and a margin, so that the input of tick T reaches the server before the
+server runs T. The client numbers its ticks on the network with an offset
+over the tick of its context: `Inputs.Tick` gives that number, while
+`IGameTime.Tick` still counts the ticks the context ran. On a server, both are
+the same.
+
+Once per frame of the server in which a tick ran, each client in the world
+receives the last tick of the server, the newest tick up to which the server
+holds every input, and the margin: how many ticks before their tick its
+latest inputs arrived. At the first of those, the client sets its numbers
+from the tick of the server, the round trip, and the target, and starts
+sending; `Inputs.IsSynchronized` turns true.
+
+After that, the client smooths the margins and compares them with
+`network.inputLead`. A small difference changes the cadence of its ticks in
+proportion, by 2% per tick of difference and at most 5% either way, through
+the game time it follows (see [Game time](#game-time)): a change of latency
+fades in a few seconds, with no visible jump. A difference beyond 10 ticks
+moves the numbers at once.
+
+The margin also gives the copies of a lost input the time to arrive: with a
+margin of n ticks, n - 1 packets lost in a row cost nothing. A redundancy
+larger than the margin only covers late acknowledgments. Under 20% loss and a
+round trip of 100 ms, a margin of 4 and a redundancy of 5 leave fewer than
+1% of the ticks without their input; with the default margin of 2, two
+packets lost in a row miss a tick.
+
+`Inputs.Clock` gives, on a client, the round trip, the smoothed margin and its
+target, the cadence, and the jumps of the numbers. `Inputs.GetStatistics(connection)`
+gives, on a server, the inputs received, repeated, late, and dropped of a
+client, the inputs in its queue, and its newest tick.
+
+### Game time
+
+The game time of the server has authority. When a client enters the world,
+nNetwork takes a follower of its game time (`IGameTime.Follow`, see [the
+nGame sheet](../nGame/README.md#game-time)): until the client leaves, its
+levers on the pause, the time scale, the tick rate, the jumps, and the
+freezes throw, and the server drives them. A context that is not the client
+of a connection keeps its levers.
+
+The server sends the game time on the reliable channel `Messages`: as the
+client enters the world, every second of ticks, and at the end of each frame
+in which the pause, the time scale, the tick rate, or the freeze of a
+dimension changed, or a clock jumped. A message holds the pause, the scale,
+the rate, and the clock of the dimension of the area of interest of the
+client, with whether it is frozen and whether it jumped. The client updates
+only the dimensions it has a clock for.
+
+Between two messages, nGame moves the clocks of the client at each tick, as
+everywhere. When one arrives, the clock of a dimension that is not frozen
+becomes that of the server plus the ticks the client is ahead: the client
+lives ahead of its server, and so do its clocks. A clock that jumped on the
+server jumps on the client too, with its event; a gap of 2 ticks or more
+otherwise is set back silently.
+
 ### Measurements
 
 A connection gives two kinds of counters:
@@ -1082,6 +1191,9 @@ closing of connections, on both sides.
 | `network.encryption` | distribution | bool | `true` |  | both |
 | `network.handshakeTimeout` | distribution | int | `10000` | 1000 to 300000 | both |
 | `network.identityKey` | user | string | `` |  | server |
+| `network.inputLead` | distribution | int | `2` | 1 to 16 | client |
+| `network.inputQueue` | distribution | int | `16` | 4 to 128 | server |
+| `network.inputRedundancy` | distribution | int | `5` | 1 to 32 | client |
 | `network.maxConnections` | user | int | `256` | 1 to 4096 | server |
 | `network.playerName` | user | string | `Player` |  | client |
 | `network.port` | user | int | `24600` | 1 to 65535 | server |
@@ -1128,6 +1240,9 @@ nNetwork.Voxel:
 | `network.identityKey` | The file of the identity key of a server, relative to the configuration folder; empty for `network-identity.pem` there. Read when a transport that encrypts starts listening. |
 | `network.playerName` | The name a client declares without an authentication module. Read at initialization. |
 | `network.areaMargin` | How many cells beyond the view a cell stays in an area of interest before it leaves, along the radius and the height. Read at initialization. |
+| `network.inputRedundancy` | How many inputs a client sends in each packet: the newest, and those before it that the server has not acknowledged. Read at initialization. |
+| `network.inputQueue` | How many ticks ahead of the server the queue of inputs of each client holds; an input further ahead is dropped. Read at initialization. |
+| `network.inputLead` | How many ticks before their tick the inputs of a client aim to reach the server. More absorbs more jitter and loss, for more latency of the actions of the player. Read at initialization. |
 | `memorytransport.latency` | The time, in milliseconds, that the memory transport holds each packet back, each way. Development mode only. |
 | `memorytransport.loss` | The percentage of the packets of unreliable channels that the memory transport drops, each way. Development mode only. |
 | `networkvoxel.rate` | The rate, in KiB per second, at which a server sends chunks to each client. |
@@ -1217,6 +1332,19 @@ None.
   `ClosedByPeer`.
 - An entity the client owns takes the values of the server as they arrive:
   nothing predicts it on the client yet.
+- The margin the clock of a client aims for is fixed by `network.inputLead`:
+  it does not adapt to the jitter or the loss it meets.
+- A connected client cannot pause: its levers on the game time throw, and
+  nothing asks its server to pause, not even an integrated server closed to
+  the network.
+- A client follows the clock of the dimension of its area only, and only
+  when it already has a clock for that dimension.
+- `LinkInputs` submits, on a client, the component of one replicated entity
+  the local player owns: a player who owns several entities with it sends the
+  input of one of them.
+- The clock of a client jumps back when its inputs arrive more than 10 ticks
+  too early, such as after the latency fell sharply: tick numbers then come
+  again.
 - A client receives the entities of the dimension of its area only.
 - An entity that does not change is still sent in full again each time the
   state its client acknowledged leaves the history of 64 snapshots.

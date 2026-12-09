@@ -364,7 +364,7 @@ None.
 - Tasks declare no accesses, so development mode does not check the data
   they touch.
 - A system cannot run once every few ticks.
-- Game time is not sent to clients, and the clocks are not saved.
+- The clocks are not saved.
 - A context has authority over game time unless code holds a follower.
   Pausing is allowed unless code holds a pause block; nGame itself never
   takes either.
