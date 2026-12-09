@@ -150,3 +150,53 @@ public sealed class VisibilityFilterHandle : IDisposable
         remove?.Invoke(this);
     }
 }
+
+/// <summary>
+/// A change in what a client holds of a replicated entity, on a server: it
+/// holds the entity once it acknowledged its creation, and no longer holds it
+/// once it acknowledged its destruction, or as soon as the server creates it
+/// again before that acknowledgment, since the client may have forgotten it.
+/// </summary>
+/// <param name="Client">The connection of the client.</param>
+/// <param name="Id">The identifier of the entity on the network.</param>
+/// <param name="Dimension">The dimension of the entity.</param>
+/// <param name="Entity">The entity of the server, which may be gone when the client no longer holds it.</param>
+/// <param name="Held">Whether the client holds the entity from now on.</param>
+[HotPath]
+public readonly record struct EntityHolding(NetworkConnection Client, NetworkEntityId Id, DimensionId Dimension, EntityId Entity, bool Held);
+
+/// <summary>Hears a change in what a client holds of a replicated entity, on the loop thread of the server.</summary>
+/// <param name="holding">The change.</param>
+public delegate void EntityHoldingHandler(in EntityHolding holding);
+
+/// <summary>A handler of the holdings of a server; dispose it to remove the handler.</summary>
+public sealed class EntityHoldingSubscription : IDisposable
+{
+    private Action<EntityHoldingSubscription>? _remove;
+
+    internal EntityHoldingSubscription(ModuleContext module, EntityHoldingHandler handler, Action<EntityHoldingSubscription> remove)
+    {
+        Module = module;
+        Handler = handler;
+        _remove = remove;
+    }
+
+    /// <summary>Gets whether the handler still hears the holdings.</summary>
+    public bool IsActive
+    {
+        [HotPath]
+        get => _remove is not null;
+    }
+
+    internal ModuleContext Module { get; }
+
+    internal EntityHoldingHandler Handler { get; }
+
+    /// <summary>Removes the handler. Calling it again does nothing.</summary>
+    public void Dispose()
+    {
+        Action<EntityHoldingSubscription>? remove = _remove;
+        _remove = null;
+        remove?.Invoke(this);
+    }
+}

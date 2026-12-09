@@ -123,6 +123,13 @@ internal sealed unsafe class ClientView
         {
             // Back before the client acknowledged that it forgot the entity: it is created again,
             // and a creation is welcome whether the client applied the destruction or not.
+            if (link.Held)
+            {
+                // The client may have forgotten it: it holds the entity again once the creation is acknowledged.
+                link.Held = false;
+                _server.QueueHolding(Connection, entity, held: false);
+            }
+
             link.PendingDestroy = false;
             link.State = LinkState.Creating;
             link.HasBase = false;
@@ -406,6 +413,11 @@ internal sealed unsafe class ClientView
             {
                 link.State = LinkState.Created;
                 creations++;
+                if (!link.Held && _server.TryGet(record.Index, out ServerEntity? created) && created.Id.Generation == record.Generation)
+                {
+                    link.Held = true;
+                    _server.QueueHolding(Connection, created, held: true);
+                }
             }
 
             if (!link.HasBase || link.BaseStale || SnapshotWire.IsNewer(sequence, link.BaseSequence))
@@ -427,12 +439,18 @@ internal sealed unsafe class ClientView
                 continue;
             }
 
+            bool held = link.Held;
             ushort epoch = link.Epoch;
             link = default;
             link.Epoch = epoch;
             RemoveDestroy(destroy.Index);
             if (_server.TryGet(destroy.Index, out ServerEntity? entity) && entity.Id.Generation == destroy.Generation)
             {
+                if (held)
+                {
+                    _server.QueueHolding(Connection, entity, held: false);
+                }
+
                 entity.Holders--;
             }
 
@@ -652,6 +670,9 @@ internal sealed unsafe class ClientView
 
         // Whether the snapshot of the base left the history: its sequence number no longer orders it.
         public bool BaseStale;
+
+        // Whether the client holds the entity, as its holders heard it.
+        public bool Held;
         public bool AsOwner;
         public ushort Generation;
 

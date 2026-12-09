@@ -118,6 +118,8 @@ internal sealed class NetworkEntities : INetworkEntities
     public VisibilityFilterHandle AddVisibilityFilter(ModuleContext module, VisibilityFilter filter, ReadOnlySpan<JobData> reads = default) =>
         RequireServer().AddVisibilityFilter(module, filter, reads);
 
+    public EntityHoldingSubscription SubscribeHoldings(ModuleContext module, EntityHoldingHandler handler) => RequireServer().SubscribeHoldings(module, handler);
+
     public bool TryGetStatistics(NetworkConnection connection, out EntityReplicationStatistics statistics)
     {
         if (Server is not null)

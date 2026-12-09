@@ -41,6 +41,9 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
     private bool _filtersRemoved;
     private readonly List<InterestArea> _areas = [];
     private readonly HashSet<InterestArea> _boxAreas = [];
+    private readonly List<EntityHoldingSubscription> _holdingHandlers = [];
+    private readonly List<EntityHolding> _holdings = [];
+    private bool _holdingHandlersRemoved;
     private readonly Stack<int> _free = new();
     private readonly Dictionary<EntityWorld, WorldReader> _readers = [];
     private readonly List<WorldReader> _readerList = [];
@@ -295,6 +298,25 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
         return handle;
     }
 
+    public EntityHoldingSubscription SubscribeHoldings(ModuleContext module, EntityHoldingHandler handler)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(handler);
+        var subscription = new EntityHoldingSubscription(module, handler, _ => _holdingHandlersRemoved = true);
+        _holdingHandlers.Add(subscription);
+        return subscription;
+    }
+
+    /// <summary>Keeps a change of what a client holds, heard once the step that found it is done.</summary>
+    [HotPath]
+    public void QueueHolding(NetworkConnection client, ServerEntity entity, bool held)
+    {
+        if (_holdingHandlers.Count > 0)
+        {
+            _holdings.Add(new EntityHolding(client, entity.Id, entity.Dimension, entity.Entity, held));
+        }
+    }
+
     public bool TryGetStatistics(NetworkConnection connection, out EntityReplicationStatistics statistics)
     {
         ArgumentNullException.ThrowIfNull(connection);
@@ -324,6 +346,7 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
         if (_viewList.Count > 0)
         {
             See();
+            DispatchHoldings();
             double budget = _rate * time.Delta.TotalSeconds;
             for (int i = 0; i < _viewList.Count; i++)
             {
@@ -700,6 +723,41 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
         }
     }
 
+    /// <summary>Tells the handlers what the clients came to hold or stopped holding; an exception is charged to the module of its handler.</summary>
+    [HotPath]
+    private void DispatchHoldings()
+    {
+        if (_holdingHandlersRemoved)
+        {
+            _holdingHandlersRemoved = false;
+            _holdingHandlers.RemoveAll(static subscription => !subscription.IsActive);
+        }
+
+        for (int i = 0; i < _holdings.Count; i++)
+        {
+            EntityHolding holding = _holdings[i];
+            for (int h = 0; h < _holdingHandlers.Count; h++)
+            {
+                EntityHoldingSubscription subscription = _holdingHandlers[h];
+                if (!subscription.IsActive)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    subscription.Handler(holding);
+                }
+                catch (Exception exception)
+                {
+                    subscription.Module.ReportFault(exception);
+                }
+            }
+        }
+
+        _holdings.Clear();
+    }
+
     private ServerEntity Require(DimensionId dimension, EntityId entity) =>
         TryFind(dimension, entity, out ServerEntity? replicated) ? replicated : throw new ArgumentException($"{entity} of {dimension} is not replicated.", nameof(entity));
 
@@ -756,6 +814,7 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
         if (_views.TryGetValue(sender, out ClientView? view))
         {
             view.Acknowledge(ack);
+            DispatchHoldings();
         }
     }
 

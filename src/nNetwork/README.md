@@ -795,6 +795,17 @@ is looked up in the index of the cells, each area found once; a larger one
 asks each area of the dimension whether it holds the cell of the box closest
 to its center, so the cost follows the smaller of the two.
 
+A module that sends a client data about an entity, such as the blocks of a
+grid, waits until the client holds the entity: `SubscribeHoldings` hears, on
+a server, each `EntityHolding`. A client holds an entity once it
+acknowledged its creation, and stops holding it once it acknowledged its
+destruction, or as soon as the server creates it again before that, since
+the client may have forgotten it; it then holds it again at the next
+acknowledged creation. The handlers run on the loop thread, after the tick
+system or the acknowledgment that found the change; an exception is charged
+to the module of its handler. A client that leaves, and the end of the world
+session, are heard through the connections and the sessions, not here.
+
 **Snapshots.** Each tick, the tick system `nobara.network.entities.snapshots`
 (stage `Late`, after the areas of the players and the transforms of nEntity)
 reads the marked components that changed, then writes, in a job for each

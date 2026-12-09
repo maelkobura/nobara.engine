@@ -220,6 +220,22 @@ public interface INetworkEntities
     /// <exception cref="InvalidOperationException">The context is not a server.</exception>
     VisibilityFilterHandle AddVisibilityFilter(ModuleContext module, VisibilityFilter filter, ReadOnlySpan<JobData> reads = default);
 
+    /// <summary>
+    /// Hears, on a server, each change in what a client holds of a replicated
+    /// entity: it holds the entity once it acknowledged its creation, and no
+    /// longer once it acknowledged its destruction, or as soon as the server
+    /// creates it again before that, since the client may have forgotten it.
+    /// A module that sends a client data about an entity, such as the blocks
+    /// of a grid, waits for the client to hold it. Nothing is heard for a
+    /// client that leaves, nor at the end of the world session: the handlers
+    /// of the connections and of the sessions see those.
+    /// </summary>
+    /// <param name="module">The module that subscribes: an exception of the handler is charged to it.</param>
+    /// <param name="handler">The handler, called on the loop thread after the step that found the change.</param>
+    /// <returns>The subscription; dispose it to remove the handler.</returns>
+    /// <exception cref="InvalidOperationException">The context is not a server.</exception>
+    EntityHoldingSubscription SubscribeHoldings(ModuleContext module, EntityHoldingHandler handler);
+
     /// <summary>Gets what a server sent to a client.</summary>
     /// <param name="connection">The connection of the client.</param>
     /// <param name="statistics">The counters, since the client entered the world.</param>
