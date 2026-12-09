@@ -42,6 +42,13 @@ internal sealed class NetworkEntities : INetworkEntities
 
     private ReplicationRegistry Registry => _registry ?? throw NotReady();
 
+    /// <summary>Gets or sets what links the inputs to a component.</summary>
+    public InputLinker? Inputs { get; set; }
+
+    public InputLink LinkInputs<TInput>(ModuleContext module, InputType<TInput> type, ComponentType<TInput> component)
+        where TInput : unmanaged, INetSerializable<TInput> =>
+        (Inputs ?? throw NotReady()).Link(module, type, component);
+
     public void Attach(ReplicationRegistry registry, ComponentType<ReplicatedEntity> replicated, ReplicationServer? server, ReplicationClient? client)
     {
         _registry = registry;

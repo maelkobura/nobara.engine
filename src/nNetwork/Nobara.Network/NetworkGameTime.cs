@@ -43,10 +43,10 @@ internal interface IFlushHook
 internal sealed class NetworkGameTime : IInputClockHost, IFlushHook, IDisposable
 {
     /// <summary>The qualified name of the stage of the inputs.</summary>
-    public const string StageName = "nobara.network.inputs";
+    public const string StageName = INetworkInputs.Stage;
 
     /// <summary>The qualified name of the tick system that moves the queues of inputs on a server.</summary>
-    public const string SystemName = "nobara.network.inputs.queues";
+    public const string SystemName = INetworkInputs.QueueSystem;
 
     /// <summary>The name of the message of the game time.</summary>
     public const string MessageName = "network.game_time";

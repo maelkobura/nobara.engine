@@ -40,6 +40,17 @@ namespace Nobara.Network;
 /// </remarks>
 public interface INetworkInputs
 {
+    /// <summary>
+    /// The qualified name of the stage of the inputs, which nNetwork inserts in
+    /// the tick: on a server, before <c>Intents</c>, where the input of each
+    /// client for the tick is put in place; on a client, after
+    /// <c>Intents</c>, once the controller of the player wrote the input.
+    /// </summary>
+    const string Stage = "nobara.network.inputs";
+
+    /// <summary>The qualified name of the tick system of the stage that moves the queues of a server to the tick that starts. A system that reads the inputs in the stage runs after it.</summary>
+    const string QueueSystem = "nobara.network.inputs.queues";
+
     /// <summary>Gets whether the inputs work in this context: the game time module is active.</summary>
     bool IsAvailable { get; }
 

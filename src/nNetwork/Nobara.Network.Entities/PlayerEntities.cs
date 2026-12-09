@@ -100,6 +100,7 @@ internal sealed class PlayerEntities : IPlayerEntities, ITickSystem, IDisposable
     /// <summary>Gets the identifiers of the entity definitions, in the order of the session index table.</summary>
     public IReadOnlyList<string> DefinitionIds() => ReadDefinitions();
 
+    [HotPath]
     public bool TryGetEntity(NetworkPlayer player, out DimensionId dimension, out EntityId entity)
     {
         ArgumentNullException.ThrowIfNull(player);

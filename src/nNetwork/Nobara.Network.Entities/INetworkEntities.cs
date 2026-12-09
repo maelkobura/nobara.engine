@@ -154,6 +154,25 @@ public interface INetworkEntities
     /// <param name="statistics">The counters.</param>
     /// <returns><see langword="false"/> when the context is not a client.</returns>
     bool TryGetReceiveStatistics(out EntityReceiveStatistics statistics);
+
+    /// <summary>
+    /// Links the inputs of the players to a component of the entity each one
+    /// controls, at the initialization of the module that declared the
+    /// inputs, on both sides. On a client, each tick, in the stage of the
+    /// inputs, the component of the entity the local player owns is
+    /// submitted. On a server, before the logic of the tick, the input of
+    /// each player is written into the component of the entity bound to it
+    /// (<see cref="IPlayerEntities.Bind"/>), which gets the component when it
+    /// lacks it.
+    /// </summary>
+    /// <typeparam name="TInput">The type of the inputs, also the type of the component.</typeparam>
+    /// <param name="module">The module that links them: the names of the tick systems start with its identifier.</param>
+    /// <param name="type">The type of the inputs, declared with <see cref="INetworkInputs.Declare{TInput}"/>.</param>
+    /// <param name="component">The component the controller of the player writes, and its logic reads.</param>
+    /// <returns>The link; dispose it to remove it.</returns>
+    /// <exception cref="InvalidOperationException">The inputs are linked already, or the order of the tick is resolved.</exception>
+    InputLink LinkInputs<TInput>(ModuleContext module, InputType<TInput> type, ComponentType<TInput> component)
+        where TInput : unmanaged, INetSerializable<TInput>;
 }
 
 /// <summary>What a server sent to one client.</summary>
