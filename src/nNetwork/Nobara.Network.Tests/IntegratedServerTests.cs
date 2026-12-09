@@ -91,6 +91,15 @@ public sealed class IntegratedServerTests
         Assert.Equal(ConnectionState.Connected, overUdp.State);
         Assert.True(overUdp.IsEncrypted);
         Assert.Equal(ConnectionState.Connected, host.State);
+
+        // The server notes the entry on its own loop thread, which may come after the client sees itself connected.
+        solo.RunUntil(
+            () =>
+            {
+                remote.Frame();
+                return solo.EnteredTransports.Length >= 2;
+            },
+            "the entry of the remote client");
         Assert.Equal(["memory", "udp"], solo.EnteredTransports.Order());
         solo.Leave();
     }

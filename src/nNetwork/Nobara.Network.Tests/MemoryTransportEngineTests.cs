@@ -115,6 +115,16 @@ public sealed class MemoryTransportEngineTests
 
         Assert.True(overUdp.IsEncrypted);
         Assert.False(inMemory.IsEncrypted);
+
+        // The server notes the entries on its own loop thread, which may come after the clients see themselves connected.
+        while (server.EnteredTransports.Length < 2)
+        {
+            Assert.True(watch.Elapsed < IntegratedServerDriver.Timeout, "The server did not note the entries of both clients.");
+            host.Frame();
+            remote.Frame();
+            Thread.Sleep(1);
+        }
+
         Assert.Equal(["memory", "udp"], server.EnteredTransports.Order());
 
         // Both reach the server, each on its own transport.

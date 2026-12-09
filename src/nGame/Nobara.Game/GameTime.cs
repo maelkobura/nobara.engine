@@ -23,11 +23,16 @@ internal sealed class DimensionClock(DimensionId id, ulong tick)
 /// <summary>Game time of one context, over the levers of the core on the tick.</summary>
 internal sealed class GameTime : IGameTime
 {
+    // The highest time scale of the tick control of the core.
+    private const double MaxTimeScale = 100;
+
     private readonly TickControl _control;
     private readonly List<DimensionClock> _clocks = [];
     private readonly List<DimensionId> _ids = [];
     private readonly List<PauseBlock> _pauseBlocks = [];
     private readonly Logger _logger;
+    private GameTimeFollower? _follower;
+    private FollowState _followed;
 
     public GameTime(TickControl control, Logger logger)
     {
@@ -51,19 +56,29 @@ internal sealed class GameTime : IGameTime
         get => _control.Paused;
         set
         {
-            if (value == _control.Paused)
-            {
-                return;
-            }
-
-            if (value && !CanPause)
+            RequireAuthority();
+            if (value && value != _control.Paused && !CanPause)
             {
                 throw new InvalidOperationException($"The simulation cannot pause: {_pauseBlocks[0].Reason}");
             }
 
-            _control.Paused = value;
-            Notifications?.PauseChanged(value);
+            ApplyPaused(value);
         }
+    }
+
+    public bool HasAuthority => _follower is null;
+
+    public GameTimeFollower Follow(string reason)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        if (_follower is not null)
+        {
+            throw new InvalidOperationException($"Game time already follows: {_follower.HeldReason}");
+        }
+
+        _followed = new FollowState(_control.Paused, _control.TimeScale, _control.TickRate);
+        _follower = new GameTimeFollower(this, reason);
+        return _follower;
     }
 
     public bool CanPause => _pauseBlocks.Count == 0;
@@ -77,7 +92,7 @@ internal sealed class GameTime : IGameTime
         if (_control.Paused)
         {
             _logger.Info($"The simulation resumes and can no longer pause: {reason}");
-            Paused = false;
+            ApplyPaused(false);
         }
 
         return block;
@@ -88,9 +103,10 @@ internal sealed class GameTime : IGameTime
 
     public double TimeScale
     {
-        get => _control.TimeScale;
+        get => _follower is null ? _control.TimeScale : _followed.ServerTimeScale;
         set
         {
+            RequireAuthority();
             double previous = _control.TimeScale;
             _control.TimeScale = value;
             if (previous != value)
@@ -105,12 +121,8 @@ internal sealed class GameTime : IGameTime
         get => _control.TickRate;
         set
         {
-            double previous = _control.TickRate;
-            _control.TickRate = value;
-            if (previous != value)
-            {
-                Notifications?.TickRateChanged(previous, value);
-            }
+            RequireAuthority();
+            ApplyTickRate(value);
         }
     }
 
@@ -157,6 +169,143 @@ internal sealed class GameTime : IGameTime
 
     public void Jump(DimensionId dimension, ulong ticks)
     {
+        RequireAuthority();
+        ApplyJump(dimension, ticks);
+    }
+
+    public bool IsFrozen(DimensionId dimension) => _clocks[Require(dimension)].Frozen;
+
+    public void SetFrozen(DimensionId dimension, bool frozen)
+    {
+        RequireAuthority();
+        ApplyFrozen(dimension, frozen);
+    }
+
+    /// <summary>Gets the time scale the tick control runs at: the scale of the server times the cadence while a follower exists.</summary>
+    internal double EffectiveTimeScale => _control.TimeScale;
+
+    /// <summary>Applies the pause of the server, without the check of pause blocks.</summary>
+    internal void FollowPaused(bool paused) => ApplyPaused(paused);
+
+    /// <summary>Applies the time scale of the server, times the cadence.</summary>
+    internal void FollowTimeScale(double scale)
+    {
+        if (!(scale > 0 && scale <= MaxTimeScale))
+        {
+            throw new ArgumentOutOfRangeException(nameof(scale), scale, $"The time scale is greater than 0 and at most {MaxTimeScale}; pause the tick to stop it.");
+        }
+
+        double previous = _followed.ServerTimeScale;
+        _followed.ServerTimeScale = scale;
+        ApplyEffectiveTimeScale();
+        if (previous != scale)
+        {
+            Notifications?.TimeScaleChanged(previous, scale);
+        }
+    }
+
+    /// <summary>Applies the tick rate of the server.</summary>
+    internal void FollowTickRate(double rate) => ApplyTickRate(rate);
+
+    /// <summary>Gets the cadence of the follower.</summary>
+    internal double Cadence => _followed.Cadence;
+
+    /// <summary>Sets the cadence of the follower, without an event.</summary>
+    internal void SetCadence(double cadence)
+    {
+        if (!(cadence >= GameTimeFollower.MinCadence && cadence <= GameTimeFollower.MaxCadence))
+        {
+            throw new ArgumentOutOfRangeException(nameof(cadence), cadence, $"The cadence is between {GameTimeFollower.MinCadence} and {GameTimeFollower.MaxCadence}.");
+        }
+
+        _followed.Cadence = cadence;
+        ApplyEffectiveTimeScale();
+    }
+
+    /// <summary>Sets the clock of a dimension without an event; it may go back.</summary>
+    internal void SetClock(DimensionId dimension, ulong tick) => _clocks[Require(dimension)].Tick = tick;
+
+    /// <summary>Applies a jump of the server.</summary>
+    internal void FollowJump(DimensionId dimension, ulong ticks) => ApplyJump(dimension, ticks);
+
+    /// <summary>Applies a freeze of the server, and remembers the clocks the follower froze.</summary>
+    internal void FollowFrozen(DimensionId dimension, bool frozen)
+    {
+        if (ApplyFrozen(dimension, frozen))
+        {
+            if (frozen)
+            {
+                _followed.Frozen.Add(dimension);
+            }
+            else
+            {
+                _followed.Frozen.Remove(dimension);
+            }
+        }
+    }
+
+    /// <summary>Ends a follower: gives back the authority and the state the context had when it was taken.</summary>
+    internal void Unfollow(GameTimeFollower follower)
+    {
+        if (_follower != follower)
+        {
+            return;
+        }
+
+        FollowState followed = _followed;
+        _follower = null;
+        _followed = default;
+
+        double previousScale = followed.ServerTimeScale;
+        _control.TimeScale = followed.TimeScale;
+        if (previousScale != followed.TimeScale)
+        {
+            Notifications?.TimeScaleChanged(previousScale, followed.TimeScale);
+        }
+
+        ApplyTickRate(followed.TickRate);
+        ApplyPaused(followed.Paused && CanPause);
+        foreach (DimensionId dimension in followed.Frozen)
+        {
+            if (Find(dimension) >= 0)
+            {
+                ApplyFrozen(dimension, false);
+            }
+        }
+    }
+
+    private void RequireAuthority()
+    {
+        if (_follower is not null)
+        {
+            throw new InvalidOperationException($"The server has authority over game time: {_follower.HeldReason}");
+        }
+    }
+
+    private void ApplyPaused(bool paused)
+    {
+        if (paused != _control.Paused)
+        {
+            _control.Paused = paused;
+            Notifications?.PauseChanged(paused);
+        }
+    }
+
+    private void ApplyTickRate(double rate)
+    {
+        double previous = _control.TickRate;
+        _control.TickRate = rate;
+        if (previous != rate)
+        {
+            Notifications?.TickRateChanged(previous, rate);
+        }
+    }
+
+    private void ApplyEffectiveTimeScale() =>
+        _control.TimeScale = Math.Min(_followed.ServerTimeScale * _followed.Cadence, MaxTimeScale);
+
+    private void ApplyJump(DimensionId dimension, ulong ticks)
+    {
         DimensionClock clock = _clocks[Require(dimension)];
         if (ticks == 0)
         {
@@ -168,16 +317,18 @@ internal sealed class GameTime : IGameTime
         Notifications?.ClockJumped(dimension, from, clock.Tick);
     }
 
-    public bool IsFrozen(DimensionId dimension) => _clocks[Require(dimension)].Frozen;
-
-    public void SetFrozen(DimensionId dimension, bool frozen)
+    // Freezes or releases a clock; tells whether it changed.
+    private bool ApplyFrozen(DimensionId dimension, bool frozen)
     {
         DimensionClock clock = _clocks[Require(dimension)];
-        if (clock.Frozen != frozen)
+        if (clock.Frozen == frozen)
         {
-            clock.Frozen = frozen;
-            Notifications?.FreezeChanged(dimension, frozen);
+            return false;
         }
+
+        clock.Frozen = frozen;
+        Notifications?.FreezeChanged(dimension, frozen);
+        return true;
     }
 
     /// <summary>Starts a tick: records its number and moves the clocks that are not frozen.</summary>
@@ -233,4 +384,20 @@ internal sealed class GameTime : IGameTime
         int index = Find(dimension);
         return index >= 0 ? index : throw new ArgumentException($"The {dimension} has no clock.", nameof(dimension));
     }
+}
+
+/// <summary>The state a context had when a follower was taken, and the state the follower applies.</summary>
+internal struct FollowState(bool paused, double timeScale, double tickRate)
+{
+    public readonly bool Paused = paused;
+
+    public readonly double TimeScale = timeScale;
+
+    public readonly double TickRate = tickRate;
+
+    public double ServerTimeScale = timeScale;
+
+    public double Cadence = 1;
+
+    public readonly List<DimensionId> Frozen = [];
 }

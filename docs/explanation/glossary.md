@@ -315,6 +315,14 @@ worlds](voxel-worlds.md#block-ticks-and-frozen-dimensions).
 For a column of chunks, the highest opaque block known in each of its 32 × 32
 columns of blocks. See [voxel worlds](voxel-worlds.md#height-maps-and-queries).
 
+### Client clock lead
+
+How many ticks ahead of its server the simulation of a client runs, so that
+the input of a tick reaches the server before the server runs that tick:
+about half the round trip, plus a margin the server measures and the client
+keeps by changing the cadence of its ticks a little. See [the nNetwork module
+sheet](../../src/nNetwork/README.md#clock-of-a-client).
+
 ### Collision layer
 
 One of the 32 layers a [body](#body) can belong to. Each body has the layers
@@ -695,6 +703,14 @@ which the active state of the state stack decides about first. When the state
 does not handle it, its default action applies. See [the nContext module
 sheet](../../src/nContext/README.md#global-events).
 
+### Game time follower
+
+A hold on the game time of a context, taken by nNetwork when a client enters
+the world: while it is held, the context has no authority over game time, its
+levers throw, and the follower applies the pause, the time scale, the tick
+rate, the jumps, and the freezes of the server. See [the nGame module
+sheet](../../src/nGame/README.md#game-time).
+
 ### Graphics device
 
 The object of nGraphics that talks to the GPU through a
@@ -818,6 +834,13 @@ nInput module sheet](../../src/nInput/README.md#layers).
 A group of input actions that the game turns on and off together, such as
 "on foot" or "vehicle": a resource of type `InputMap`. An action of an
 inactive map is not evaluated.
+
+### Input redundancy
+
+The inputs of earlier ticks that a client repeats in each packet of inputs,
+until the server acknowledges them, so that a lost packet costs nothing when
+a later one arrives in time. See [the nNetwork module
+sheet](../../src/nNetwork/README.md#inputs).
 
 ### Input sampler
 

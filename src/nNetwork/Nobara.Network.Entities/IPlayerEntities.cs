@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+using Nobara.Core;
 using Nobara.Entity;
 using Nobara.Game;
 
@@ -41,5 +42,6 @@ public interface IPlayerEntities
     /// <param name="dimension">The dimension of the entity.</param>
     /// <param name="entity">The entity.</param>
     /// <returns><see langword="true"/> when the player has an entity.</returns>
+    [HotPath]
     bool TryGetEntity(NetworkPlayer player, out DimensionId dimension, out EntityId entity);
 }

@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+using System.Diagnostics.CodeAnalysis;
 using Nobara.Context;
 using Nobara.Core;
 using Nobara.Core.Logging;
@@ -41,6 +42,7 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
     private ClientEntity[] _entities = new ClientEntity[64];
     private byte[] _state = new byte[256];
     private EntityWorld? _world;
+    private int _ownedHint;
     private DimensionId _dimension;
     private int _count;
     private bool _hasSequence;
@@ -155,6 +157,33 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
         {
             _statistics = _statistics with { ExtrapolatedTicks = _statistics.ExtrapolatedTicks + 1 };
         }
+    }
+
+    /// <summary>Finds the entity the local player owns that holds a component: the first one, from the one found last time.</summary>
+    /// <returns><see langword="false"/> when no owned entity holds it.</returns>
+    [HotPath]
+    public bool TryGetOwned(ComponentType component, [NotNullWhen(true)] out EntityWorld? world, out EntityId entity)
+    {
+        world = _world;
+        if (world is { IsDestroyed: false })
+        {
+            int count = _entities.Length;
+            for (int step = 0; step < count; step++)
+            {
+                int index = (_ownedHint + step) % count;
+                ref ClientEntity held = ref _entities[index];
+                if (held.Exists && held.Owned && world.IsAlive(held.Local) && world.Has(held.Local, component))
+                {
+                    _ownedHint = index;
+                    entity = held.Local;
+                    return true;
+                }
+            }
+        }
+
+        world = null;
+        entity = default;
+        return false;
     }
 
     public void Dispose()

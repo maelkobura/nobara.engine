@@ -26,11 +26,15 @@ public sealed class NetworkModule : IModule
     /// <summary>The phase where nNetwork hands the queued messages to the transports.</summary>
     public const string SendPhase = "PostSimulation";
 
+    // The game time module, an optional dependency: it runs the ticks that number the inputs.
+    private const string GameModuleId = "nobara.game";
+
     private NetworkService? _service;
     private UdpTransport? _udp;
     private LoopSubscription? _receive;
     private LoopSubscription? _send;
     private SessionBinding? _sessions;
+    private IDisposable? _ticks;
 
     /// <inheritdoc/>
     public void Register(ModuleContext context)
@@ -57,6 +61,10 @@ public sealed class NetworkModule : IModule
     {
         _service!.Configure();
         _sessions = new SessionBinding(context, _service, context.Resolve<IWorldSessions>());
+        if (context.IsModuleActive(GameModuleId))
+        {
+            _ticks = NetworkGameTime.Create(context, _service);
+        }
         if (context.Side == Side.Server && context.IsModuleActive("nobara.event"))
         {
             _service.PlayerLeft = EventNotifications.Create(context);
@@ -70,6 +78,7 @@ public sealed class NetworkModule : IModule
     /// <inheritdoc/>
     public void Release(ModuleContext context)
     {
+        _ticks?.Dispose();
         _sessions?.Dispose();
         _send?.Dispose();
         _receive?.Dispose();

@@ -23,9 +23,11 @@ namespace Nobara.Game;
 /// a clock is added at 0, it reads 1.
 /// </para>
 /// <para>
-/// The levers belong to the context that has authority over game time. Every
-/// context of this version is the main context of its process and has it.
-/// The changes of pause, scale, and rate take effect at the next frame. Use
+/// The levers belong to the context that has authority over game time. A
+/// context has it unless a <see cref="GameTimeFollower"/> is held, taken with
+/// <see cref="Follow"/> by the code that makes the context the client of a
+/// server; the server then decides, and the levers refuse to change game
+/// time. The changes of pause, scale, and rate take effect at the next frame. Use
 /// the service on the loop thread of the context.
 /// </para>
 /// </remarks>
@@ -49,7 +51,7 @@ public interface IGameTime
     }
 
     /// <summary>Gets or sets whether the simulation is paused: no tick runs, and no clock moves. Real time goes on.</summary>
-    /// <exception cref="InvalidOperationException">On set to <see langword="true"/>: <see cref="CanPause"/> is <see langword="false"/>. The message gives the reason of the first active block.</exception>
+    /// <exception cref="InvalidOperationException">On set: <see cref="HasAuthority"/> is <see langword="false"/>. On set to <see langword="true"/>: <see cref="CanPause"/> is <see langword="false"/>. The message gives the reason of the follower or of the first active block.</exception>
     /// <remarks>A change emits <see cref="GamePauseChanged"/> when the event bus is present.</remarks>
     bool Paused { get; set; }
 
@@ -73,16 +75,43 @@ public interface IGameTime
     PauseBlock BlockPause(string reason);
 
     /// <summary>
+    /// Gets whether the context has authority over game time:
+    /// <see langword="true"/> unless a <see cref="GameTimeFollower"/> taken
+    /// with <see cref="Follow"/> is held.
+    /// </summary>
+    bool HasAuthority { get; }
+
+    /// <summary>
+    /// Gives the authority over game time to a server until the returned
+    /// follower is disposed. Meanwhile, the setters of <see cref="Paused"/>,
+    /// <see cref="TimeScale"/>, and <see cref="TickRate"/>, and the methods
+    /// <see cref="Jump"/> and <see cref="SetFrozen"/>, throw; the holder
+    /// applies the state of the server through the follower.
+    /// </summary>
+    /// <param name="reason">Why the server has authority, for the error of a refused lever.</param>
+    /// <returns>The follower; dispose it to take the authority back.</returns>
+    /// <exception cref="ArgumentException"><paramref name="reason"/> is empty or white space.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="reason"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">A follower is already held.</exception>
+    GameTimeFollower Follow(string reason);
+
+    /// <summary>
     /// Gets or sets how many ticks run per second of real time, as a factor of
     /// the tick rate: 2 runs twice as many ticks. The duration of a tick does
     /// not change, so the simulation stays the same; only its speed does.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The value is not greater than 0 and at most 100.</exception>
-    /// <remarks>A change emits <see cref="TimeScaleChanged"/> when the event bus is present.</remarks>
+    /// <exception cref="InvalidOperationException">On set: <see cref="HasAuthority"/> is <see langword="false"/>.</exception>
+    /// <remarks>
+    /// A change emits <see cref="TimeScaleChanged"/> when the event bus is
+    /// present. While a follower is held, it gives the scale of the server,
+    /// without <see cref="GameTimeFollower.Cadence"/>.
+    /// </remarks>
     double TimeScale { get; set; }
 
     /// <summary>Gets or sets the number of ticks per second at a time scale of 1. Changing it changes the duration of a tick.</summary>
     /// <exception cref="ArgumentOutOfRangeException">The value is not greater than 0 and at most 1000.</exception>
+    /// <exception cref="InvalidOperationException">On set: <see cref="HasAuthority"/> is <see langword="false"/>.</exception>
     /// <remarks>A change emits <see cref="TickRateChanged"/> when the event bus is present.</remarks>
     double TickRate { get; set; }
 
@@ -125,6 +154,7 @@ public interface IGameTime
     /// <param name="ticks">How many ticks to skip; 0 does nothing.</param>
     /// <exception cref="ArgumentException">The dimension has no clock.</exception>
     /// <exception cref="OverflowException">The clock would go beyond 2^64 - 1.</exception>
+    /// <exception cref="InvalidOperationException"><see cref="HasAuthority"/> is <see langword="false"/>.</exception>
     /// <remarks>A jump emits <see cref="DimensionClockJumped"/> when the event bus is present.</remarks>
     void Jump(DimensionId dimension, ulong ticks);
 
@@ -143,6 +173,7 @@ public interface IGameTime
     /// <param name="dimension">The dimension.</param>
     /// <param name="frozen">Whether the clock is frozen.</param>
     /// <exception cref="ArgumentException">The dimension has no clock.</exception>
+    /// <exception cref="InvalidOperationException"><see cref="HasAuthority"/> is <see langword="false"/>.</exception>
     /// <remarks>A change emits <see cref="DimensionFreezeChanged"/> when the event bus is present.</remarks>
     void SetFrozen(DimensionId dimension, bool frozen);
 }

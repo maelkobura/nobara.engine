@@ -69,7 +69,11 @@ public sealed class NetworkConnection
     public long RejectedMessages { get; internal set; }
 
     /// <summary>Gets the time a packet takes to go to the other side and back, as the transport last measured it.</summary>
-    public TimeSpan RoundTripTime => Statistics.RoundTripTime;
+    public TimeSpan RoundTripTime
+    {
+        [HotPath]
+        get => Statistics.RoundTripTime;
+    }
 
     /// <summary>
     /// Gets the counters of the transport for this connection, headers and
@@ -127,6 +131,9 @@ public sealed class NetworkConnection
 
     /// <summary>Gets whether a server closes the connection after the packets of this frame, for too many rejections.</summary>
     internal bool CutPending { get; set; }
+
+    /// <summary>Gets or sets the inputs a server keeps for this client, from its first packet of inputs.</summary>
+    internal ServerInputQueue? Inputs { get; set; }
 
     /// <summary>Gets the counters of nNetwork for one channel of this connection.</summary>
     /// <param name="channel">The channel.</param>

@@ -185,6 +185,8 @@ ulong now = time.GetClock(DimensionId.Default);
 | `Paused` | Suspends the simulation: no tick runs and no clock moves. Refused while `CanPause` is false. |
 | `CanPause` | Whether the simulation may pause: false while a pause block is held. |
 | `BlockPause` | Keeps the simulation from pausing until the returned `PauseBlock` is disposed. |
+| `HasAuthority` | Whether the levers may change game time: false while a follower is held. |
+| `Follow` | Gives the authority to a server until the returned `GameTimeFollower` is disposed. |
 | `TimeScale` | Runs more or fewer ticks per second of real time, from above 0 to 100. The duration of a tick does not change. |
 | `TickRate` | Changes the duration of a tick, from above 0 to 1000 ticks per second. |
 
@@ -224,8 +226,34 @@ each clock that is not frozen goes up by one.
 - `Jump` moves a clock forward without simulating the ticks between. Tasks
   left behind run at the next run of stage `Schedule`.
 
-The levers belong to the context that has authority over game time. Each
-context of this version is the main context of its process and has it.
+The levers belong to the context that has authority over game time. A
+context has it until code takes a follower with `Follow`: nNetwork does, on
+the client side of a connection, because the server then decides game time.
+
+```csharp
+GameTimeFollower follower = time.Follow("The context is the client of a connection.");
+follower.SetTimeScale(2);
+follower.Cadence = 1.1;
+follower.SetClock(DimensionId.Default, 4800);
+// ...
+follower.Dispose();
+```
+
+- While the follower is held, `HasAuthority` is false, and the setters of
+  `Paused`, `TimeScale`, and `TickRate`, `Jump`, and `SetFrozen` throw
+  `InvalidOperationException`, whose message gives the reason of the
+  follower. Dimensions, pause blocks, and reading the clocks stay allowed.
+  Only one follower is held at a time.
+- The follower applies the state of the server with the same bounds and
+  events as the levers. `SetPaused` ignores pause blocks: the server decides.
+  `SetClock` corrects a clock silently, and may move it back.
+- `Cadence`, from 0.5 to 2, speeds the tick up or slows it down to keep up
+  with the server, without an event: the tick runs at the scale of the server
+  times the cadence, capped at 100, while `TimeScale` gives the scale of the
+  server.
+- Disposing the follower gives the authority back and restores the pause,
+  scale, and rate the context had when it was taken, with their events; the
+  clocks the follower froze are released.
 
 ### Scheduler
 
@@ -336,9 +364,10 @@ None.
 - Tasks declare no accesses, so development mode does not check the data
   they touch.
 - A system cannot run once every few ticks.
-- Game time is not sent to clients, and the clocks are not saved.
-- Every context has authority over game time. Pausing is allowed unless code
-  holds a pause block; nGame itself never takes one.
+- The clocks are not saved.
+- A context has authority over game time unless code holds a follower.
+  Pausing is allowed unless code holds a pause block; nGame itself never
+  takes either.
 - No policy freezes a dimension on its own; frozen clocks are set by code.
 - Tasks of game time cannot be scheduled on the tick number of the context,
   only on a dimension clock.

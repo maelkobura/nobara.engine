@@ -81,6 +81,7 @@ public sealed class NetworkEntitiesModule : IModule
         }
 
         _replication.Attach(registry, replicated, server, client);
+        _replication.Inputs = new InputLinker(network, worlds, entities, () => _replication.Client, replicated);
     }
 
     /// <inheritdoc/>
@@ -124,8 +125,10 @@ public sealed class NetworkEntitiesModule : IModule
 
         public void Bind(NetworkPlayer player, Game.DimensionId dimension, EntityId entity) => Get().Bind(player, dimension, entity);
 
+        [HotPath]
         public bool TryGetEntity(NetworkPlayer player, out Game.DimensionId dimension, out EntityId entity) => Get().TryGetEntity(player, out dimension, out entity);
 
+        [HotPath]
         private PlayerEntities Get() => Inner ?? throw new InvalidOperationException("The extension that links players to entities has not initialized yet.");
     }
 }

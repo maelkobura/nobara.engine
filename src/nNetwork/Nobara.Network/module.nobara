@@ -31,5 +31,8 @@
     <Setting key="network.identityKey" scope="user" type="string" default="" side="server" />
     <Setting key="network.areaMargin" scope="distribution" type="int" min="0" max="8" default="1" side="server" />
     <Setting key="network.playerName" scope="user" type="string" default="Player" side="client" />
+    <Setting key="network.inputRedundancy" scope="distribution" type="int" min="1" max="32" default="5" side="client" />
+    <Setting key="network.inputQueue" scope="distribution" type="int" min="4" max="128" default="16" side="server" />
+    <Setting key="network.inputLead" scope="distribution" type="int" min="1" max="16" default="2" side="client" />
   </Settings>
 </NobaraModule>
