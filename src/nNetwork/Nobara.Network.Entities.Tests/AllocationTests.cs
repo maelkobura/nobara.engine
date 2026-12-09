@@ -4,6 +4,7 @@
 
 using Nobara.Core.Mathematics;
 using Nobara.Entity;
+using Nobara.Game;
 using Nobara.Network.Entities.Tests.Support;
 
 namespace Nobara.Network.Entities.Tests;
@@ -32,10 +33,19 @@ public sealed class AllocationTests
         void Step()
         {
             frame++;
-            foreach (EntityId pig in pigs)
+            for (int p = 0; p < pigs.Length; p++)
             {
+                EntityId pig = pigs[p];
                 session.Server.World.Write(pig, session.Server.Game.Health).Mood = frame % 100;
-                Move(session, pig, session.Server.World.Read(pig, session.Server.Game.Worlds.WorldTransform).Position.Offset(new System.Numerics.Vector3(0.01f, 0, 0)));
+                WorldPosition position = session.Server.World.Read(pig, session.Server.Game.Worlds.WorldTransform).Position.Offset(new System.Numerics.Vector3(0.01f, 0, 0));
+                Move(session, pig, position);
+
+                // Some carry a box, as grids do: one of a cell, or one of many cells, which takes the other path.
+                if (p % 4 == 0)
+                {
+                    float length = p % 8 == 0 ? 2 : 5 * WorldPosition.ChunkSize;
+                    session.Server.Entities.SetBounds(DimensionId.Default, pig, position, position.Offset(new System.Numerics.Vector3(length, 2, 2)));
+                }
             }
 
             session.Frame();

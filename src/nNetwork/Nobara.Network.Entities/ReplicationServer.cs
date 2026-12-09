@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
 using Nobara.Context;
 using Nobara.Core;
 using Nobara.Core.Jobs;
@@ -39,6 +40,7 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
     private readonly List<VisibilityFilterHandle> _filters = [];
     private bool _filtersRemoved;
     private readonly List<InterestArea> _areas = [];
+    private readonly HashSet<InterestArea> _boxAreas = [];
     private readonly Stack<int> _free = new();
     private readonly Dictionary<EntityWorld, WorldReader> _readers = [];
     private readonly List<WorldReader> _readerList = [];
@@ -257,6 +259,22 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
             replicated.Owner = player.Connection;
         }
     }
+
+    public void SetBounds(DimensionId dimension, EntityId entity, in WorldPosition minimum, in WorldPosition maximum)
+    {
+        Vector3 size = maximum.RelativeTo(minimum);
+        if (!(size.X >= 0 && size.Y >= 0 && size.Z >= 0))
+        {
+            throw new ArgumentException($"The corner {minimum} of a box is not below its corner {maximum} on every axis.", nameof(maximum));
+        }
+
+        ServerEntity replicated = Require(dimension, entity);
+        replicated.HasBounds = true;
+        replicated.BoundsMinimum = minimum;
+        replicated.BoundsMaximum = maximum;
+    }
+
+    public void ClearBounds(DimensionId dimension, EntityId entity) => Require(dimension, entity).HasBounds = false;
 
     public bool TryGetNetworkId(DimensionId dimension, EntityId entity, out NetworkEntityId id)
     {
@@ -531,11 +549,19 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
             }
 
             _areas.Clear();
-            areas.GetAreas(entity.Dimension, entity.Cell, _areas);
+            if (entity.HasBounds)
+            {
+                FindAreas(entity);
+            }
+            else
+            {
+                areas.GetAreas(entity.Dimension, entity.Cell, _areas);
+            }
+
             for (int a = 0; a < _areas.Count; a++)
             {
                 NetworkConnection client = _areas[a].Connection;
-                if (client == entity.Owner || !_views.TryGetValue(client, out ClientView? view) || !PassesFilters(client, entity))
+                if (client == entity.Owner || !_views.TryGetValue(client, out ClientView? view) || view.HasSeen(entity, _tick) || !PassesFilters(client, entity))
                 {
                     continue;
                 }
@@ -547,6 +573,60 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
         for (int i = 0; i < _viewList.Count; i++)
         {
             _viewList[i].EndVisibility(_tick);
+        }
+    }
+
+    /// <summary>
+    /// Finds the areas that meet the box of an entity, each once: through the
+    /// index of the cells while the box has fewer cells than there are areas,
+    /// otherwise by asking each area of the dimension whether it holds the
+    /// cell of the box closest to its center, which is in the area when any
+    /// cell of the box is.
+    /// </summary>
+    [HotPath]
+    private void FindAreas(ServerEntity entity)
+    {
+        IInterestAreas areas = _network.Areas;
+        AreaCell minimum = AreaCell.Of(entity.BoundsMinimum);
+        AreaCell maximum = AreaCell.Of(entity.BoundsMaximum);
+        long cells = ((long)maximum.X - minimum.X + 1) * ((long)maximum.Y - minimum.Y + 1) * ((long)maximum.Z - minimum.Z + 1);
+        IReadOnlyList<InterestArea> all = areas.Areas;
+        if (cells > all.Count)
+        {
+            for (int i = 0; i < all.Count; i++)
+            {
+                InterestArea area = all[i];
+                AreaCell center = area.Center;
+                var closest = new AreaCell(Math.Clamp(center.X, minimum.X, maximum.X), Math.Clamp(center.Y, minimum.Y, maximum.Y), Math.Clamp(center.Z, minimum.Z, maximum.Z));
+                if (area.Dimension == entity.Dimension && area.Contains(closest))
+                {
+                    _areas.Add(area);
+                }
+            }
+
+            return;
+        }
+
+        _boxAreas.Clear();
+        for (int x = minimum.X; x <= maximum.X; x++)
+        {
+            for (int y = minimum.Y; y <= maximum.Y; y++)
+            {
+                for (int z = minimum.Z; z <= maximum.Z; z++)
+                {
+                    int start = _areas.Count;
+                    areas.GetAreas(entity.Dimension, new AreaCell(x, y, z), _areas);
+
+                    // Keeps each area once: an area that holds several cells of the box is found for each.
+                    for (int a = _areas.Count - 1; a >= start; a--)
+                    {
+                        if (!_boxAreas.Add(_areas[a]))
+                        {
+                            _areas.RemoveAt(a);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -619,6 +699,9 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
             }
         }
     }
+
+    private ServerEntity Require(DimensionId dimension, EntityId entity) =>
+        TryFind(dimension, entity, out ServerEntity? replicated) ? replicated : throw new ArgumentException($"{entity} of {dimension} is not replicated.", nameof(entity));
 
     private bool TryFind(DimensionId dimension, EntityId entity, [NotNullWhen(true)] out ServerEntity? replicated)
     {

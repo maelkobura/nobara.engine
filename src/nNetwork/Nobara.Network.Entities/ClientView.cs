@@ -92,6 +92,10 @@ internal sealed unsafe class ClientView
         _visible.Clear();
     }
 
+    /// <summary>Tells whether the client was found to see an entity this tick already.</summary>
+    [HotPath]
+    public bool HasSeen(ServerEntity entity, ulong tick) => _links[entity.Id.Index].SeenTick == tick;
+
     /// <summary>Records that the client sees an entity this tick.</summary>
     [HotPath]
     public void See(ServerEntity entity, ulong tick)
@@ -198,7 +202,7 @@ internal sealed unsafe class ClientView
                 continue;
             }
 
-            float distance = entity.Position.RelativeTo(center).Length();
+            float distance = entity.DistanceTo(center);
             float gain = entity.Importance / (1f + (distance / WorldPosition.ChunkSize));
             if (owner)
             {

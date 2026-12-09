@@ -786,6 +786,15 @@ to its module. The owner of an entity sees it whenever its area is in the
 dimension of the entity. An entity that a client stops seeing is destroyed on
 the client; when it is seen again, it is created again.
 
+A large entity, such as a grid, is placed by a box rather than by its
+position: `SetBounds` gives it a box in the world, which its module keeps
+where the entity is, and the entity is in an area whenever its box meets the
+area; its distance to the area, which sets its priority, is that of the box.
+`ClearBounds` takes the box away. A box of fewer cells than there are areas
+is looked up in the index of the cells, each area found once; a larger one
+asks each area of the dimension whether it holds the cell of the box closest
+to its center, so the cost follows the smaller of the two.
+
 **Snapshots.** Each tick, the tick system `nobara.network.entities.snapshots`
 (stage `Late`, after the areas of the players and the transforms of nEntity)
 reads the marked components that changed, then writes, in a job for each

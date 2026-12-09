@@ -4,6 +4,7 @@
 
 using Nobara.Core;
 using Nobara.Core.Jobs;
+using Nobara.Core.Mathematics;
 using Nobara.Entity;
 using Nobara.Game;
 
@@ -81,6 +82,11 @@ internal sealed class NetworkEntities : INetworkEntities
     public bool Unreplicate(DimensionId dimension, EntityId entity) => RequireServer().Unreplicate(dimension, entity);
 
     public void SetOwner(DimensionId dimension, EntityId entity, NetworkConnection? owner) => RequireServer().SetOwner(dimension, entity, owner);
+
+    public void SetBounds(DimensionId dimension, EntityId entity, in WorldPosition minimum, in WorldPosition maximum) =>
+        RequireServer().SetBounds(dimension, entity, minimum, maximum);
+
+    public void ClearBounds(DimensionId dimension, EntityId entity) => RequireServer().ClearBounds(dimension, entity);
 
     public bool TryGetNetworkId(DimensionId dimension, EntityId entity, out NetworkEntityId id)
     {

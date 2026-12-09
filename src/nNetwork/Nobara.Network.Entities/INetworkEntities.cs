@@ -5,6 +5,7 @@
 using Nobara.Context;
 using Nobara.Core;
 using Nobara.Core.Jobs;
+using Nobara.Core.Mathematics;
 using Nobara.Entity;
 using Nobara.Game;
 
@@ -162,6 +163,28 @@ public interface INetworkEntities
     /// <returns><see langword="false"/> when the entity was not replicated.</returns>
     /// <exception cref="InvalidOperationException">The world is locked by a running system.</exception>
     bool Unreplicate(DimensionId dimension, EntityId entity);
+
+    /// <summary>
+    /// Gives a replicated entity a box in the world on a server, for a large
+    /// entity such as a grid: the entity is then in the area of interest of a
+    /// client whenever its box meets the area, rather than when its position
+    /// is, and its distance to the area, which sets its priority, is that of
+    /// the box. The module keeps the box where the entity is, as it moves.
+    /// </summary>
+    /// <param name="dimension">The dimension of the entity.</param>
+    /// <param name="entity">The entity.</param>
+    /// <param name="minimum">The corner of the box with the smallest coordinates.</param>
+    /// <param name="maximum">The corner of the box with the largest coordinates.</param>
+    /// <exception cref="ArgumentException">The entity is not replicated, or <paramref name="minimum"/> is above <paramref name="maximum"/> on an axis.</exception>
+    /// <exception cref="InvalidOperationException">The context is not a server.</exception>
+    void SetBounds(DimensionId dimension, EntityId entity, in WorldPosition minimum, in WorldPosition maximum);
+
+    /// <summary>Takes the box of an entity away on a server: its position places it in the areas again.</summary>
+    /// <param name="dimension">The dimension of the entity.</param>
+    /// <param name="entity">The entity.</param>
+    /// <exception cref="ArgumentException">The entity is not replicated.</exception>
+    /// <exception cref="InvalidOperationException">The context is not a server.</exception>
+    void ClearBounds(DimensionId dimension, EntityId entity);
 
     /// <summary>Gives a replicated entity another owner on a server.</summary>
     /// <param name="dimension">The dimension of the entity.</param>

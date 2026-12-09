@@ -2,6 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+using System.Numerics;
+using Nobara.Core;
 using Nobara.Core.Mathematics;
 using Nobara.Entity;
 using Nobara.Game;
@@ -69,6 +71,29 @@ internal sealed class ServerEntity
     public WorldPosition Position { get; set; }
 
     public AreaCell Cell { get; set; }
+
+    /// <summary>Gets or sets whether the entity has a box in the world, which places it in the areas of interest rather than its position.</summary>
+    public bool HasBounds { get; set; }
+
+    /// <summary>Gets or sets the corner of the box with the smallest coordinates.</summary>
+    public WorldPosition BoundsMinimum { get; set; }
+
+    /// <summary>Gets or sets the corner of the box with the largest coordinates.</summary>
+    public WorldPosition BoundsMaximum { get; set; }
+
+    /// <summary>Gets the distance from a point to the entity: to its box when it has one, otherwise to its position.</summary>
+    [HotPath]
+    public float DistanceTo(in WorldPosition point)
+    {
+        if (!HasBounds)
+        {
+            return Position.RelativeTo(point).Length();
+        }
+
+        Vector3 offset = point.RelativeTo(BoundsMinimum);
+        Vector3 inside = Vector3.Clamp(offset, Vector3.Zero, BoundsMaximum.RelativeTo(BoundsMinimum));
+        return (offset - inside).Length();
+    }
 
     /// <summary>Gets or sets the clients that hold the entity, or have not acknowledged its destruction yet.</summary>
     public int Holders { get; set; }
