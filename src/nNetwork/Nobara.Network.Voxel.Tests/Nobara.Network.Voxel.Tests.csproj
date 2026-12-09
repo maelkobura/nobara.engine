@@ -27,6 +27,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Nobara.Network.Voxel\Nobara.Network.Voxel.csproj" />
     <ProjectReference Include="..\Nobara.Network\Nobara.Network.csproj" />
+    <ProjectReference Include="..\Nobara.Network.Entities\Nobara.Network.Entities.csproj" />
     <ProjectReference Include="..\..\nVoxel\Nobara.Voxel\Nobara.Voxel.csproj" />
     <ProjectReference Include="..\..\Core\Nobara.Core\Nobara.Core.csproj" />
     <!-- The engines of the tests run, on both sides, the modules the extension uses. -->

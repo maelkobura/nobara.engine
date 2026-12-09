@@ -112,6 +112,7 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         _heightMaps = context.Resolve<IHeightMaps>();
         _logger = context.Logger;
         _dirtyPool = CreateDirtyPool();
+        _fresh = new ChunkDirty(_eventPool);
         _entries = new ObjectPool<CacheEntry>(() => new CacheEntry(), ReleaseEntry, capacity: 4096);
         _rate = context.Settings.GetInt(NetworkVoxelSettings.Rate) * 1024.0;
         _compressionThreshold = context.Settings.GetInt(NetworkVoxelSettings.DiffCompressionThreshold);
@@ -211,6 +212,8 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         {
             Send(_selections[i]);
         }
+
+        SendGrids();
 
         for (int i = 0; i < _ordered.Count; i++)
         {
@@ -680,6 +683,7 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
 
             case AreaChange.Removed when _streams.Remove(area.Connection, out ClientStream? stream):
                 DisposeTickets(stream);
+                ReleaseGrids(stream);
                 stream.IsRemoved = true;
                 _ordered.Remove(stream);
                 break;
@@ -781,6 +785,7 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
 
         _ordered.Clear();
         _streams.Clear();
+        _gridHolders.Clear();
         foreach (CacheEntry entry in _cache.Values)
         {
             _entries.Return(entry);
@@ -950,6 +955,12 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         public long RawBytes { get; set; }
 
         public DiffStreamStatistics DiffStatistics { get; set; }
+
+        /// <summary>The replicated grids the client holds.</summary>
+        public Dictionary<Grid, HeldGrid> Grids { get; } = [];
+
+        /// <summary>The chunks of grids that wait to be sent fresh, in order.</summary>
+        public Queue<GridChunk> GridPending { get; } = new();
 
         /// <summary>The numbers of the requests the next differences of chunks confirm, for this client alone.</summary>
         public Dictionary<ChunkCoordinate, uint> Requests { get; } = [];

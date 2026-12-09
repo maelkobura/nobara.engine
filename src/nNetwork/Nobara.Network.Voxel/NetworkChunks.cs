@@ -65,8 +65,11 @@ public sealed class ChunkDisplayEvent
         Cells = cells;
     }
 
-    /// <summary>Gets the chunk of the terrain the event happened in.</summary>
+    /// <summary>Gets the chunk the event happened in: of the terrain, or of <see cref="Grid"/>.</summary>
     public ChunkCoordinate Chunk { get; }
+
+    /// <summary>Gets the replicated grid the event happened in, or <see langword="null"/> for the terrain.</summary>
+    public Grid? Grid { get; internal set; }
 
     /// <summary>Gets the name of the cause of the change, such as <c>hand</c> or <c>explosion</c> (<c>BlockCause.Name</c>).</summary>
     public string Cause { get; }

@@ -633,6 +633,7 @@ internal sealed partial class ChunkReceiver : IChunkContentProvider, IDisposable
     private void Forget()
     {
         ForgetChunks();
+        _gridChunks.Clear();
         _assembler.Reset();
         _diffAssembler.Reset();
         _hasArea = false;

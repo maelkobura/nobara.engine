@@ -12,6 +12,8 @@
 
   <Dependencies>
     <Module id="nobara.network" version="^1.0" />
+    <Module id="nobara.network.entities" version="^1.0" />
+    <Module id="nobara.entity" version="^1.0" />
     <Module id="nobara.voxel" version="^1.0" />
     <Module id="nobara.context" version="^1.0" />
     <Module id="nobara.game" version="^1.0" />

@@ -306,29 +306,6 @@ public sealed class ChunkDiffTests
     }
 
     [Fact]
-    public void Ignores_a_difference_of_a_grid_that_is_not_the_terrain()
-    {
-        using var pair = new StreamPair();
-        StreamEngine client = Ready(pair);
-        World server = pair.Server.World;
-        uint stone = server.Blocks.Get(StreamEngine.StoneId).DefaultState;
-        Grid grid = server.Worlds.CreateGrid(server.Context, DimensionId.Default, new GridOptions
-        {
-            Bounds = new GridBounds(new BlockCoordinate(0, 0, 0), new BlockCoordinate(31, 31, 31)),
-            Transform = new WorldTransform(WorldPosition.FromBlocks(16, 16, 16), System.Numerics.Quaternion.Identity, System.Numerics.Vector3.One),
-        });
-
-        server.Batches.Place(grid, BlockActor.OfCommand("test"), BlockCause.Hand, [new BlockPlacement(new BlockCoordinate(1, 1, 1), stone)]);
-        pair.RunUntil(() => grid.GetBlock(new BlockCoordinate(1, 1, 1)) == stone, "the block of the grid");
-        pair.Settle();
-
-        Assert.Empty(client.World.Received.Diffs);
-        Assert.Equal(0, pair.Server.Extension.Streamer!.DirtyChunks);
-        Assert.Equal(0, pair.Statistics(client).Diffs.Total);
-        Assert.DoesNotContain(pair.Server.Log.Entries, e => e.Level >= LogLevel.Warning && e.Message.Contains("chunk", StringComparison.OrdinalIgnoreCase));
-    }
-
-    [Fact]
     public void Compresses_a_payload_above_the_threshold_and_leaves_a_shorter_one()
     {
         using var pair = new StreamPair(server: Declare, client: Declare);
