@@ -565,6 +565,21 @@ resource of a `.nof` file and loaded once per context by nEntity, which creates
 entities from it. Its components are fixed when it is loaded. See [the `Entity`
 reference](../reference/formats/entity.md).
 
+### Entity factory
+
+An object a module adds on both sides to nNetwork.Entities, under a name, to
+replicate entities that have no [entity definition](#entity-definition), such
+as grids: the server registers an entity with the factory and a few bytes of
+data, and the client asks the factory to create its own entity from them. See
+[the nNetwork module sheet](../../src/nNetwork/README.md#entity-replication).
+
+### Entity holding
+
+The fact, on a server, that a client holds a replicated entity: it
+acknowledged the creation of the entity, and not yet its destruction. A
+module waits for it before it sends data of its own about the entity. See
+[the nNetwork module sheet](../../src/nNetwork/README.md#entity-replication).
+
 ### Entity system
 
 A [system](#system) registered with nEntity. nEntity registers it with nGame
@@ -1339,6 +1354,14 @@ Who a player is, as the server authenticated them: a stable identifier, the
 key of the data kept for the player, and a name to show. An authentication
 module gives it during the [handshake](#handshake). See [the nNetwork module
 sheet](../../src/nNetwork/README.md#authentication).
+
+### Precise transform
+
+The form of `WorldTransform` on the wire for the archetypes a module marks:
+the position to 1/1024 of a block, as usual, and a rotation on three
+components of 16 bits instead of 12, so that the far end of a large grid
+does not shake. See [the nNetwork module
+sheet](../../src/nNetwork/README.md#entity-replication).
 
 ### Process bridge
 
