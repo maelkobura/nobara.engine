@@ -64,4 +64,28 @@ public static class NetworkSettings
 
     /// <summary>The name a client declares to a server without an authentication module, <c>Player</c> by default. Scope <c>user</c>, client only; read at initialization.</summary>
     public const string PlayerName = "network.playerName";
+
+    /// <summary>
+    /// How many inputs a client sends in each packet, the newest and those of
+    /// the ticks before it that the server has not acknowledged, from 1 to 32;
+    /// 5 by default. More survive more loss, for more bytes. Scope
+    /// <c>distribution</c>, client only; read at initialization.
+    /// </summary>
+    public const string InputRedundancy = "network.inputRedundancy";
+
+    /// <summary>
+    /// How many ticks ahead of the server the queue of inputs of a client
+    /// holds, from 4 to 128; 16 by default. An input further ahead is
+    /// dropped. Scope <c>distribution</c>, server only; read at initialization.
+    /// </summary>
+    public const string InputQueue = "network.inputQueue";
+
+    /// <summary>
+    /// How many ticks before their tick the inputs of a client aim to reach
+    /// the server, from 1 to 16; 2 by default. The clock of the client keeps
+    /// this margin over half the round trip: more absorbs more jitter, for
+    /// more latency of the actions of the player. Scope <c>distribution</c>,
+    /// client only; read at initialization.
+    /// </summary>
+    public const string InputLead = "network.inputLead";
 }

@@ -68,7 +68,16 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
         _logger = context.Logger;
         _isServer = context.Side == Side.Server;
         _handshakeReceiver = ReceiveDuringHandshake;
+        InputService = new InputService(this, context);
     }
+
+    /// <summary>Gets the context of the network.</summary>
+    internal ModuleContext Context => _context;
+
+    /// <summary>Gets the inputs of the players and the clock of the client.</summary>
+    internal InputService InputService { get; }
+
+    public INetworkInputs Inputs => InputService;
 
     public NetworkRole Role { get; private set; }
 
@@ -78,7 +87,11 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
 
     public IInterestAreas Areas => _areas;
 
-    public IReadOnlyList<NetworkConnection> Connections => _connections;
+    public IReadOnlyList<NetworkConnection> Connections
+    {
+        [HotPath]
+        get => _connections;
+    }
 
     public IReadOnlyList<MessageType> MessageTypes => _types;
 
@@ -90,6 +103,7 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
         _timeout = TimeSpan.FromMilliseconds(_context.Settings.GetInt(NetworkSettings.Timeout));
         _rejectionLimit = _isServer ? _context.Settings.GetInt(NetworkSettings.RejectionLimit) : 0;
         _areas.Margin = _isServer ? _context.Settings.GetInt(NetworkSettings.AreaMargin) : InterestAreaService.DefaultMargin;
+        InputService.Configure(_context.Settings);
         ConfigureHandshake();
     }
 
@@ -363,6 +377,7 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
     [HotPath]
     public void Flush()
     {
+        InputService.Flush();
         for (int i = 0; i < _connections.Count; i++)
         {
             NetworkConnection connection = _connections[i];
@@ -615,6 +630,11 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
         bucket.Tokens -= 1;
         return true;
     }
+
+    /// <summary>Rejects a message whose payload a handler of nNetwork found wrong, as <see cref="Receive(NetworkConnection, NetworkChannel, ReadOnlySpan{byte})"/> rejects one it cannot read.</summary>
+    [HotPath]
+    internal void RejectPayload(NetworkConnection connection, MessageType type, Rejection reason) =>
+        Reject(connection, type.Channel, type, type.Id, reason);
 
     /// <summary>Counts and logs a rejected message, and closes the connection that sends too many on a server.</summary>
     [HotPath]

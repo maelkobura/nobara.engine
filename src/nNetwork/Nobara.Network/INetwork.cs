@@ -86,6 +86,13 @@ public interface INetwork
     /// <exception cref="InvalidOperationException">The context is a server, or it is not connected to a server through an in-process transport.</exception>
     NetworkOpening OpenToNetwork();
 
+    /// <summary>
+    /// Gets the inputs of the players: their declaration, the inputs a client
+    /// sends at each tick, the queue of each client on a server, and the clock
+    /// of a client.
+    /// </summary>
+    INetworkInputs Inputs { get; }
+
     /// <summary>Starts listening with the UDP transport, on <c>network.address</c> and <c>network.port</c>.</summary>
     /// <returns>The address where the transport listens.</returns>
     /// <exception cref="InvalidOperationException">The context is not a server, or the UDP transport listens already.</exception>
