@@ -4,6 +4,8 @@
 
 using System.Reflection;
 using Nobara.Core;
+using Nobara.Core.Loading;
+using F = Nobara.Formats;
 
 namespace Nobara.Motion.Tests;
 
@@ -21,5 +23,14 @@ public sealed class ModuleEntryTests
 
         Assert.NotNull(entry);
         Assert.Equal(typeof(MotionModule), entry.ModuleType);
+    }
+
+    [Fact]
+    public void TheManifestOfMotionRunsItOnTheServerOnly()
+    {
+        using Stream stream = typeof(MotionModule).Assembly.GetManifestResourceStream(AssemblyModuleSource.ManifestResource)!;
+        F.ModuleManifest manifest = F.ModuleManifest.Parser.ParseFrom(stream);
+
+        Assert.Equal(F.Side.Server, manifest.Side);
     }
 }
