@@ -774,8 +774,10 @@ each snapshot it read with `networkentities.ack` on the channel
 `UnreliableMessages`: the newest sequence number and the 64 before it. The
 server keeps, for each client, the last 64 snapshots it sent (about two
 seconds at 30 ticks per second, when one snapshot per tick suffices); an
-entity whose acknowledged state is older travels in full. A creation and a destruction are sent again until a
-snapshot that holds them is acknowledged. When nothing changes, a client still
+entity that changes after its acknowledged state left that history travels in
+full, and one that does not change sends nothing, however old the state the
+client holds. A creation and a destruction are sent again until a snapshot
+that holds them is acknowledged. When nothing changes, a client still
 receives one snapshot per tick, with no entity.
 
 **Priority and budget.** Each tick, every entity that changed since the state
@@ -1357,8 +1359,6 @@ None.
   too early, such as after the latency fell sharply: tick numbers then come
   again.
 - A client receives the entities of the dimension of its area only.
-- An entity that does not change is still sent in full again each time the
-  state its client acknowledged leaves the history of 64 snapshots.
 - The visibility filters run for each entity and each client of its area, on
   the loop thread: a costly filter costs each tick.
 - At most 64 marked components in a context.

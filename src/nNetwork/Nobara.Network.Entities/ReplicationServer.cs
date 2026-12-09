@@ -254,6 +254,9 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
         return found;
     }
 
+    /// <summary>Skips sequence numbers of the snapshots of a client, for the tests of a long rest.</summary>
+    internal void SkipSequences(NetworkConnection connection, int count) => _views[connection].SkipSequences(count);
+
     [HotPath]
     public ServerEntity Get(int index) => _entities[index]!;
 

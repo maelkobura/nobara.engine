@@ -175,6 +175,13 @@ internal sealed unsafe class ClientView
                 link.Epoch++;
             }
 
+            if (link.HasBase && !link.BaseStale && !IsBaseValid(link))
+            {
+                // The snapshot of the base left the history: the client still holds that state, but no delta can
+                // start from it, and its sequence number will come round again.
+                link.BaseStale = true;
+            }
+
             if (link.HasBase)
             {
                 // How far behind the client is: nothing when the state it acknowledged is still the current one.
@@ -182,7 +189,9 @@ internal sealed unsafe class ClientView
                 acknowledged++;
             }
 
-            bool upToDate = link.State == LinkState.Created && link.HasBase && link.BaseTick >= entity.ChangeTick && IsBaseValid(link);
+            // The client holds the state it acknowledged, even once that snapshot left the history: an entity
+            // that has not changed since sends nothing. When it changes, it goes in full if its base is gone.
+            bool upToDate = link.State == LinkState.Created && link.HasBase && link.BaseTick >= entity.ChangeTick;
             if (upToDate)
             {
                 link.Priority = 0;
@@ -395,9 +404,10 @@ internal sealed unsafe class ClientView
                 creations++;
             }
 
-            if (!link.HasBase || SnapshotWire.IsNewer(sequence, link.BaseSequence))
+            if (!link.HasBase || link.BaseStale || SnapshotWire.IsNewer(sequence, link.BaseSequence))
             {
                 link.HasBase = true;
+                link.BaseStale = false;
                 link.BaseSequence = sequence;
                 link.BaseTick = slot.Tick;
                 link.BaseOffset = record.Offset;
@@ -529,10 +539,13 @@ internal sealed unsafe class ClientView
         return writer.BitPosition;
     }
 
+    /// <summary>Skips sequence numbers, for the tests of a long rest: fewer than half the range at once.</summary>
+    internal void SkipSequences(int count) => _nextSequence = (ushort)(_nextSequence + count);
+
     [HotPath]
     private bool IsBaseValid(in Link link)
     {
-        if (!link.HasBase || SnapshotWire.Distance(link.BaseSequence, _nextSequence) >= SnapshotWire.HistorySize)
+        if (!link.HasBase || link.BaseStale || SnapshotWire.Distance(link.BaseSequence, _nextSequence) >= SnapshotWire.HistorySize)
         {
             return false;
         }
@@ -617,6 +630,9 @@ internal sealed unsafe class ClientView
         public LinkState State;
         public bool PendingDestroy;
         public bool HasBase;
+
+        // Whether the snapshot of the base left the history: its sequence number no longer orders it.
+        public bool BaseStale;
         public bool AsOwner;
         public ushort Generation;
 
