@@ -183,7 +183,7 @@ ulong now = time.GetClock(DimensionId.Default);
 | `Tick` | The number of the tick of the context, from 1. It counts the ticks that ran. |
 | `RealTime` | The real time since the context started. It goes on during a pause and ignores the time scale. |
 | `Paused` | Suspends the simulation: no tick runs and no clock moves. Refused while `CanPause` is false. |
-| `CanPause` | Whether the simulation may pause: false while a pause block is held. |
+| `CanPause` | Whether the simulation may pause: false while a pause block is held, and while a follower is held unless the server allows it. |
 | `BlockPause` | Keeps the simulation from pausing until the returned `PauseBlock` is disposed. |
 | `HasAuthority` | Whether the levers may change game time: false while a follower is held. |
 | `Follow` | Gives the authority to a server until the returned `GameTimeFollower` is disposed. |
@@ -240,10 +240,26 @@ follower.Dispose();
 ```
 
 - While the follower is held, `HasAuthority` is false, and the setters of
-  `Paused`, `TimeScale`, and `TickRate`, `Jump`, and `SetFrozen` throw
+  `TimeScale` and `TickRate`, `Jump`, and `SetFrozen` throw
   `InvalidOperationException`, whose message gives the reason of the
-  follower. Dimensions, pause blocks, and reading the clocks stay allowed.
-  Only one follower is held at a time.
+  follower. Setting `Paused` throws the same way unless the follower has a
+  `PauseRequests` handler. Dimensions, pause blocks, and reading the clocks
+  stay allowed. Only one follower is held at a time.
+- With a `PauseRequests` handler, setting `Paused` asks the server instead:
+  the handler receives the value, and `Paused` changes only when the holder
+  applies the answer with `SetPaused`. Setting the value last asked, or the
+  current value when no request is on its way, does nothing. A pause is refused while `CanPause` is false: `SetCanPause`
+  applies whether the server allows a pause, false when the follower is
+  taken, and `CanPause` is true only when it does and no pause block is
+  held. A resume is always passed on.
+
+```csharp
+follower.PauseRequests = paused => SendPauseRequest(paused);
+follower.SetCanPause(true);
+time.Paused = true;      // Calls SendPauseRequest(true); time.Paused is still false.
+follower.SetPaused(true); // The answer of the server: time.Paused is now true.
+```
+
 - The follower applies the state of the server with the same bounds and
   events as the levers. `SetPaused` ignores pause blocks: the server decides.
   `SetClock` corrects a clock silently, and may move it back.
@@ -253,7 +269,8 @@ follower.Dispose();
   server.
 - Disposing the follower gives the authority back and restores the pause,
   scale, and rate the context had when it was taken, with their events; the
-  clocks the follower froze are released.
+  clocks the follower froze are released, and whether the server allowed a
+  pause is forgotten.
 
 ### Scheduler
 
