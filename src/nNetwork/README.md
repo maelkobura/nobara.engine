@@ -728,7 +728,14 @@ for each marked component:
 A component that is not marked never travels: a client gets it from the
 definition it creates the entity from, or adds it itself. The extension marks
 `nobara.entity.transform` itself, through a form with the position to 1/1024
-of a block, chunk included, the rotation compressed, and the scale. Marking a
+of a block, chunk included, the rotation compressed on three components of 12
+bits, and the scale. For large structures that turn, where 12 bits would move
+a point far from the origin of the entity by centimeters, a module calls
+`MarkPreciseTransform` with a component, on both sides while it initializes:
+the entities whose archetype holds that component send their transform in a
+precise form, the rotation on three components of 16 bits, an error under
+5·10⁻⁵ rad, which keeps a point 128 blocks away within a centimeter. The
+precise form counts as one more marked component. Marking a
 component turns on the tracking of its changes in nEntity: the server finds
 what to send from the change versions. A context marks at most 64 components.
 The two sides agree on the marked components through the session index table

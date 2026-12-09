@@ -515,17 +515,16 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
     private void Apply(EntityWorld world, ref ClientEntity entity, ulong tick)
     {
         IReadOnlyList<ComponentReplicator> replicators = _registry.Replicators;
-        int transformIndex = _registry.TransformIndex;
         fixed (byte* state = _state)
         {
             for (int c = 0; c < entity.Layout!.Length; c++)
             {
                 int component = entity.Layout[c];
                 byte* value = state + entity.Offsets![c];
-                if (component == transformIndex && !entity.Owned)
+                if (_registry.IsTransform(component) && !entity.Owned)
                 {
                     // The newest state joins the states to interpolate, changed or not: it says where the entity is at that tick.
-                    AddSample(ref entity, tick, ((TransformForm*)value)->ToTransform(), world);
+                    AddSample(ref entity, tick, _registry.ReadTransform(component, value), world);
                     continue;
                 }
 
@@ -609,7 +608,8 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
                 kept = _components[n] == entity.Layout[c];
             }
 
-            if (!kept)
+            // The transform only changes form: the entity keeps it.
+            if (!kept && !_registry.IsTransform(entity.Layout[c]))
             {
                 _registry.Replicators[entity.Layout[c]].Remove(world, entity.Local);
             }

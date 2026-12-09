@@ -18,6 +18,7 @@ internal sealed class ReplicationRegistry
     private readonly List<ComponentReplicator> _replicators = [];
     private readonly List<MarkedComponent> _marked = [];
     private readonly Dictionary<ComponentType, int> _byComponent = [];
+    private readonly List<ComponentType> _preciseMarkers = [];
     private readonly Dictionary<EntityArchetype, EntityLayout> _layouts = [];
     private readonly Func<EntityArchetype, EntityLayout> _createLayout;
     private int _nextLayoutId = 1;
@@ -51,12 +52,54 @@ internal sealed class ReplicationRegistry
         where TWire : unmanaged, IWireForm<T, TWire>, INetSerializable<TWire> =>
         Add(module, component, replication, marked => new FormReplicator<T, TWire>(marked, component));
 
+    /// <summary>Gets the position of the precise form of the world transform, or -1 while no module asked for it.</summary>
+    public int PreciseTransformIndex { get; private set; } = -1;
+
     /// <summary>Marks the world transform of nEntity, as the extension initializes.</summary>
     public void MarkTransform(ModuleContext module)
     {
         Mark<Core.Mathematics.WorldTransform, TransformForm>(module, _worlds.WorldTransform, new ComponentReplication { Mode = ReplicationMode.Delta });
         TransformIndex = _byComponent[_worlds.WorldTransform.Untyped];
     }
+
+    /// <summary>
+    /// Sends the world transform of the entities whose archetype holds a
+    /// component in its precise form. The precise form is a marked component
+    /// of its own, made at the first call, so that both sides agree on it
+    /// through the session table of the marked components.
+    /// </summary>
+    public void MarkPreciseTransform(ModuleContext module, ComponentType marker)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        RequireOpen(module, "asks for the precise transform");
+        ComponentInfo info = _worlds.GetComponent(marker);
+        if (_preciseMarkers.Contains(marker))
+        {
+            throw new ArgumentException($"The entities that hold component '{info.Name}' send their precise transform already.", nameof(marker));
+        }
+
+        if (PreciseTransformIndex < 0)
+        {
+            ComponentInfo transform = _worlds.GetComponent(_worlds.WorldTransform);
+            PreciseTransformIndex = Append(
+                module,
+                _worlds.WorldTransform.Untyped,
+                transform.Name + PreciseSuffix,
+                new ComponentReplication { Mode = ReplicationMode.Delta },
+                marked => new FormReplicator<Core.Mathematics.WorldTransform, PreciseTransformForm>(marked, _worlds.WorldTransform)).Index;
+        }
+
+        _preciseMarkers.Add(marker);
+    }
+
+    /// <summary>Tells whether a marked component is a form of the world transform.</summary>
+    [HotPath]
+    public bool IsTransform(int index) => index == TransformIndex || index == PreciseTransformIndex;
+
+    /// <summary>Reads the transform out of the form of a marked component that is one.</summary>
+    [HotPath]
+    public unsafe Core.Mathematics.WorldTransform ReadTransform(int index, byte* wire) =>
+        index == PreciseTransformIndex ? ((PreciseTransformForm*)wire)->ToTransform() : ((TransformForm*)wire)->ToTransform();
 
     public bool TryGetIndex(ComponentType component, out int index) => _byComponent.TryGetValue(component, out index);
 
@@ -89,10 +132,17 @@ internal sealed class ReplicationRegistry
     // The rare path of a layout: the first time an archetype holds a replicated entity.
     private EntityLayout CreateLayout(EntityArchetype archetype)
     {
+        bool precise = false;
+        foreach (ComponentType marker in _preciseMarkers)
+        {
+            precise |= archetype.Has(marker);
+        }
+
         var indices = new List<int>();
         for (int i = 0; i < _replicators.Count; i++)
         {
-            if (archetype.Has(_replicators[i].Marked.Component))
+            // The transform travels in one form: the precise one when the archetype holds one of its markers.
+            if (archetype.Has(_replicators[i].Marked.Component) && i != (precise ? TransformIndex : PreciseTransformIndex))
             {
                 indices.Add(i);
             }
@@ -118,24 +168,17 @@ internal sealed class ReplicationRegistry
     /// <summary>The most components marked in a context: a client tracks the changed ones of an entity in 64 bits.</summary>
     public const int MaxMarked = 64;
 
+    /// <summary>What the name of the world transform takes in its precise form.</summary>
+    private const string PreciseSuffix = ".precise";
+
     private MarkedComponent Add(ModuleContext module, ComponentType component, ComponentReplication? replication, Func<MarkedComponent, ComponentReplicator> create)
     {
         ArgumentNullException.ThrowIfNull(module);
-        if (Closed || _worlds.Worlds.Count > 0)
-        {
-            throw new InvalidOperationException(
-                $"Module '{module.Module.Id}' marks a component for replication too late: mark components while the module initializes, before any entity world exists.");
-        }
-
+        RequireOpen(module, "marks a component for replication");
         ComponentInfo info = _worlds.GetComponent(component);
         if (_byComponent.ContainsKey(component))
         {
             throw new ArgumentException($"Component '{info.Name}' is marked for replication already.", nameof(component));
-        }
-
-        if (_marked.Count >= MaxMarked)
-        {
-            throw new InvalidOperationException($"Module '{module.Module.Id}' cannot mark component '{info.Name}': {MaxMarked} components are marked for replication already.");
         }
 
         replication ??= new ComponentReplication();
@@ -144,13 +187,33 @@ internal sealed class ReplicationRegistry
             throw new ArgumentException("The mode or the audience of the replication is not defined.", nameof(replication));
         }
 
+        MarkedComponent marked = Append(module, component, info.Name, replication, create);
+        _byComponent.Add(component, marked.Index);
+        return marked;
+    }
+
+    private MarkedComponent Append(ModuleContext module, ComponentType component, string name, ComponentReplication replication, Func<MarkedComponent, ComponentReplicator> create)
+    {
+        if (_marked.Count >= MaxMarked)
+        {
+            throw new InvalidOperationException($"Module '{module.Module.Id}' cannot mark component '{name}': {MaxMarked} components are marked for replication already.");
+        }
+
         // The changes of a marked component are what the server reads to find what to send.
         _worlds.TrackChanges(component);
-        var marked = new MarkedComponent(_marked.Count, component, info.Name, module.Module.Id, replication.Mode, replication.Audience);
-        _byComponent.Add(component, marked.Index);
+        var marked = new MarkedComponent(_marked.Count, component, name, module.Module.Id, replication.Mode, replication.Audience);
         _marked.Add(marked);
         _replicators.Add(create(marked));
         return marked;
+    }
+
+    private void RequireOpen(ModuleContext module, string action)
+    {
+        if (Closed || _worlds.Worlds.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"Module '{module.Module.Id}' {action} too late: do it while the module initializes, before any entity world exists.");
+        }
     }
 }
 

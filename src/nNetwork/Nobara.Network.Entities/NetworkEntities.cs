@@ -66,6 +66,8 @@ internal sealed class NetworkEntities : INetworkEntities
         where TWire : unmanaged, IWireForm<T, TWire>, INetSerializable<TWire> =>
         Registry.Mark<T, TWire>(module, component, replication);
 
+    public void MarkPreciseTransform(ModuleContext module, ComponentType marker) => Registry.MarkPreciseTransform(module, marker);
+
     public void SetImportance(string definitionId, float importance) => RequireServer().SetImportance(definitionId, importance);
 
     public NetworkEntityId Replicate(DimensionId dimension, EntityId entity, EntityDefinition definition, NetworkConnection? owner = null) =>

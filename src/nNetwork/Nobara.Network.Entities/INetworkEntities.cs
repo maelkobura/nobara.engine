@@ -79,6 +79,21 @@ public interface INetworkEntities
         where TWire : unmanaged, IWireForm<T, TWire>, INetSerializable<TWire>;
 
     /// <summary>
+    /// Sends the world transform of the entities whose archetype holds a
+    /// component in a precise form, for large structures that turn, such as
+    /// the grids of nVoxel: the rotation on three components of 16 bits
+    /// rather than 12, which keeps the error of a point 128 blocks from the
+    /// origin of the entity under a centimeter. The position keeps its
+    /// precision, 1/1024 of a block. Call it on both sides while the module
+    /// initializes, as <see cref="Mark{T}"/>.
+    /// </summary>
+    /// <param name="module">The module that asks for it.</param>
+    /// <param name="marker">The component the entities hold.</param>
+    /// <exception cref="ArgumentException">The component was given already, or the handle is not valid in this context.</exception>
+    /// <exception cref="InvalidOperationException">An entity world exists, or the context started. Or the precise form is the 65th marked component.</exception>
+    void MarkPreciseTransform(ModuleContext module, ComponentType marker);
+
+    /// <summary>
     /// Sets the importance of the entities of a definition on a server: an
     /// entity twice as important gains priority twice as fast, so it is sent
     /// more often when the budget of a client is short. 1 by default.
