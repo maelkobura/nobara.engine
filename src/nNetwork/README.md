@@ -86,8 +86,10 @@ nNetwork.Voxel:
 | Module | Versions | Kind |
 | --- | --- | --- |
 | `nobara.context` | `^1.0` | Required |
+| `nobara.entity` | `^1.0` | Required |
 | `nobara.game` | `^1.0` | Required |
 | `nobara.network` | `^1.0` | Required |
+| `nobara.network.entities` | `^1.0` | Required |
 | `nobara.voxel` | `^1.0` | Required |
 | `nobara.voxel.renderer` | `^1.0` | Optional |
 
@@ -402,7 +404,9 @@ the dimension of its area:
   the dimension of the area whose record arrived, and keeps for later every
   other chunk of a terrain, in any dimension, so a local generator of the
   distribution never produces one. It declines only the grids that are not a
-  terrain, which the client loads by itself. When the connection closes, the
+  terrain: a grid of the client loads by itself, and a replicated grid keeps
+  its chunks in memory and receives them as described in
+  [Replicated grids](#replicated-grids). When the connection closes, the
   chunks kept for later are asked again of the other providers.
 - When its connection enters the world, it sends `networkvoxel.view` with
   the view area of nVoxel on the client.
@@ -458,8 +462,9 @@ as in a chunk record. A payload longer than `networkvoxel.diffCompressionThresho
 bytes (256 by default, 0 compresses every payload) is compressed with LZ4 when
 that makes it shorter. The record of a tick is built once and sent to every
 client that holds the chunk; a client that was not sent the chunk yet receives
-nothing, since the chunk it will be sent already holds the change. For now,
-only the terrain of a dimension is sent.
+nothing, since the chunk it will be sent already holds the change. The chunks
+of the replicated grids follow the same records, with the grid named in their
+header.
 
 A record also carries the display events of the tick: for each batch that
 changed the chunk, its cause, its actor, the number of cells it changed, and
@@ -483,6 +488,40 @@ gives the bytes sent and the bytes before compression; `TryGetReceiveStatistics`
 counts the differences received, applied, rejected, the version mismatches,
 and the chunks asked for again. Building and sending the differences
 allocates nothing once the traffic is steady.
+
+### Replicated grids
+
+On a server, every grid of nVoxel other than a terrain is a replicated
+entity, from the tick after its creation to its destruction: nNetwork.Voxel
+replicates it through its factory `nobara.network.voxel.grid`, whose data are
+the bounds of the grid. A client that sees it creates an empty grid with the
+same bounds, kept in memory (`GridResidency.Kept`), whose transform follows
+the server as the transform of any replicated entity, interpolated with the
+same delay; it destroys that grid with its entity. A grid that a module
+replicated by itself before keeps its replication, and its blocks are not
+sent.
+
+The transform of a grid travels in the precise form: its position to
+1/1024 of a block at any distance from the origin, and its rotation on three
+components of 16 bits, within 5e-5 radian, so that the far blocks of a large
+grid stay where the server has them. A grid is placed in the areas by its
+box: the world box of its bounds, or of the chunks it holds when it has no
+bounds, set again when its transform or its chunks change. A grid that does
+not move and does not change sends nothing.
+
+Once a client holds the entity of a grid, the server sends it each chunk of
+the grid, as a fresh list of its cells that are not air, on the channel
+`Chunks` and within the rate of the client, after the chunks of its terrain.
+Then the changes of a chunk the client holds reach it as differences, as for
+the terrain, never as a whole chunk record; a chunk the grid gains later is
+sent fresh. The client writes the cells in technical batches with the cause
+`network.diff`, the cells a fresh list does not name becoming air. A
+difference that does not continue from the version the client has, or does
+not read, makes the client ask for the chunk again with
+`networkvoxel.resend`, which names the grid; the server sends it fresh. A
+client that no longer holds the grid is sent nothing more of it, and drops
+what still arrives. The display events of a grid carry it in
+`ChunkDisplayEvent.Grid`.
 
 ### Channels
 
@@ -1348,8 +1387,13 @@ None.
 
 ## Known limitations
 
-- The differences of a chunk are sent for the terrain of a dimension only, not
-  for the grids that move.
+- The chunks of a replicated grid wait in the order the grid gives them,
+  after the terrain: neither the distance of the grid nor its speed orders
+  them.
+- On a client without nPhysics, the spatial index of nVoxel keeps a
+  replicated grid where it was created: the interpolation writes its
+  transform, not its place in the index. nPhysics writes it back through the
+  writer of the grid transforms, which moves it in the index.
 - A server keeps what it sent of a chunk until its client leaves; a chunk
   that stays in the margin of an area after the client forgot it is asked for
   again by the client if a later difference does not continue from its version.
