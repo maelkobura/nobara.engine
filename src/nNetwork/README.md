@@ -220,7 +220,8 @@ From then on, the game time of the server cannot pause: when nGame is
 present, nNetwork holds a pause block (`IGameTime.BlockPause`) until its
 transports stop, and a pause under way is lifted. Players other than the
 host cannot all be stopped. A dedicated server that listens with UDP never
-pauses either.
+pauses either. Closed to the network, an integrated server pauses when its
+host asks; see [Game time](#game-time).
 
 The host of a solo game opens it to other players from its own context,
 since the server runs in another one:
@@ -1050,15 +1051,26 @@ client, the inputs in its queue, and its newest tick.
 The game time of the server has authority. When a client enters the world,
 nNetwork takes a follower of its game time (`IGameTime.Follow`, see [the
 nGame sheet](../nGame/README.md#game-time)): until the client leaves, its
-levers on the pause, the time scale, the tick rate, the jumps, and the
-freezes throw, and the server drives them. A context that is not the client
-of a connection keeps its levers.
+levers on the time scale, the tick rate, the jumps, and the freezes throw,
+and the server drives them. A context that is not the client of a
+connection keeps its levers.
+
+The pause is the exception: `IGameTime.Paused` on a client asks its server
+with the message `network.pause_request`, and the client pauses or resumes
+when the game time of the server comes back, not at once.
+`IGameTime.CanPause` on the client tells whether the server may pause; when
+it may not, setting `Paused` to `true` throws. The server grants a request
+only to the host, the client of its own process, and only while nothing
+blocks its pause: an integrated server closed to the network pauses for its
+host, and one open to the network or a dedicated server never does. A
+request from another client is rejected as a request only the host may
+make, and counts toward `network.rejectionLimit`.
 
 The server sends the game time on the reliable channel `Messages`: as the
 client enters the world, every second of ticks, and at the end of each frame
-in which the pause, the time scale, the tick rate, or the freeze of a
-dimension changed, or a clock jumped. A message holds the pause, the scale,
-the rate, and the clock of the dimension of the area of interest of the
+in which the pause, whether it may pause, the time scale, the tick rate, or the freeze of a
+dimension changed, or a clock jumped. A message holds the pause and whether
+the server may pause, the scale, the rate, and the clock of the dimension of the area of interest of the
 client, with whether it is frozen and whether it jumped. The client updates
 only the dimensions it has a clock for.
 
@@ -1334,9 +1346,8 @@ None.
   nothing predicts it on the client yet.
 - The margin the clock of a client aims for is fixed by `network.inputLead`:
   it does not adapt to the jitter or the loss it meets.
-- A connected client cannot pause: its levers on the game time throw, and
-  nothing asks its server to pause, not even an integrated server closed to
-  the network.
+- A pause asked by the host applies on its client one round trip after the
+  request; the server pauses first.
 - A client follows the clock of the dimension of its area only, and only
   when it already has a clock for that dimension.
 - `LinkInputs` submits, on a client, the component of one replicated entity
