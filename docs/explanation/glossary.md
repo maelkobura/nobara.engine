@@ -707,8 +707,9 @@ sheet](../../src/nContext/README.md#global-events).
 
 A hold on the game time of a context, taken by nNetwork when a client enters
 the world: while it is held, the context has no authority over game time, its
-levers throw, and the follower applies the pause, the time scale, the tick
-rate, the jumps, and the freezes of the server. See [the nGame module
+levers throw, except the pause, which it asks of its server, and the follower
+applies the pause, the time scale, the tick rate, the jumps, and the freezes
+of the server. See [the nGame module
 sheet](../../src/nGame/README.md#game-time).
 
 ### Graphics device

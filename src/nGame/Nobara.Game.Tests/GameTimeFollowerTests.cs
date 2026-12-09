@@ -324,12 +324,166 @@ public sealed class GameTimeFollowerTests : IDisposable
             Assert.Throws<ObjectDisposedException>(() => follower.Cadence);
             Assert.Throws<ObjectDisposedException>(() => follower.Cadence = 1);
             Assert.Throws<ObjectDisposedException>(() => follower.SetPaused(true));
+            Assert.Throws<ObjectDisposedException>(() => follower.SetCanPause(true));
+            Assert.Throws<ObjectDisposedException>(() => follower.PauseRequests);
+            Assert.Throws<ObjectDisposedException>(() => follower.PauseRequests = null);
             Assert.Throws<ObjectDisposedException>(() => follower.SetTimeScale(2));
             Assert.Throws<ObjectDisposedException>(() => follower.SetTickRate(20));
             Assert.Throws<ObjectDisposedException>(() => follower.SetClock(DimensionId.Default, 5));
             Assert.Throws<ObjectDisposedException>(() => follower.Jump(DimensionId.Default, 5));
             Assert.Throws<ObjectDisposedException>(() => follower.SetFrozen(DimensionId.Default, true));
             Assert.False(time.Paused);
+        }
+    }
+
+    [Fact]
+    public void A_pause_asked_while_following_goes_to_the_handler_without_changing_the_state()
+    {
+        (Engine engine, IGameTime time, List<string> events) = Recording();
+        using (engine)
+        {
+            using GameTimeFollower follower = time.Follow(Reason);
+            var requests = new List<bool>();
+            follower.PauseRequests = requests.Add;
+            follower.SetCanPause(true);
+
+            time.Paused = true;
+            Assert.Equal([true], requests);
+            Assert.False(time.Paused);
+            Assert.Empty(events);
+
+            // The answer of the server changes the state.
+            follower.SetPaused(true);
+            Assert.True(time.Paused);
+            Assert.Equal(["pause True"], events);
+
+            // Asking for the current state does nothing.
+            time.Paused = true;
+            Assert.Equal([true], requests);
+        }
+    }
+
+    [Fact]
+    public void A_resume_asked_while_following_goes_to_the_handler()
+    {
+        (Engine engine, IGameTime time, _) = Counting();
+        using (engine)
+        {
+            using GameTimeFollower follower = time.Follow(Reason);
+            var requests = new List<bool>();
+            follower.PauseRequests = requests.Add;
+            follower.SetPaused(true);
+
+            // A resume is asked even when the server does not allow a pause.
+            time.Paused = false;
+            Assert.Equal([false], requests);
+            Assert.True(time.Paused);
+
+            // Asking to pause again, against the resume on its way, needs the server to allow it.
+            Assert.Throws<InvalidOperationException>(() => time.Paused = true);
+            Assert.Equal([false], requests);
+        }
+    }
+
+    [Fact]
+    public void A_resume_asked_right_after_a_pause_is_not_lost()
+    {
+        (Engine engine, IGameTime time, _) = Counting();
+        using (engine)
+        {
+            using GameTimeFollower follower = time.Follow(Reason);
+            var requests = new List<bool>();
+            follower.PauseRequests = requests.Add;
+            follower.SetCanPause(true);
+
+            // Both before the server answers: the resume goes too, though the state is still running.
+            time.Paused = true;
+            time.Paused = false;
+            Assert.Equal([true, false], requests);
+            Assert.False(time.Paused);
+
+            // Asking the same again while it is on its way sends nothing more.
+            time.Paused = false;
+            Assert.Equal([true, false], requests);
+
+            // The answers of the server arrive in turn; once applied, the state is the reference again.
+            follower.SetPaused(true);
+            follower.SetPaused(false);
+            time.Paused = false;
+            Assert.Equal([true, false], requests);
+        }
+    }
+
+    [Fact]
+    public void Without_a_handler_a_pause_asked_while_following_is_refused_with_the_reason_of_the_follower()
+    {
+        (Engine engine, IGameTime time, _) = Counting();
+        using (engine)
+        {
+            using GameTimeFollower follower = time.Follow(Reason);
+            follower.SetCanPause(true);
+            Assert.Null(follower.PauseRequests);
+
+            InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => time.Paused = true);
+            Assert.Contains("server has authority over game time", error.Message);
+            Assert.Contains(Reason, error.Message);
+            Assert.False(time.Paused);
+        }
+    }
+
+    [Fact]
+    public void A_pause_the_server_does_not_allow_is_refused_before_the_handler()
+    {
+        (Engine engine, IGameTime time, _) = Counting();
+        using (engine)
+        {
+            using GameTimeFollower follower = time.Follow(Reason);
+            var requests = new List<bool>();
+            follower.PauseRequests = requests.Add;
+
+            InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => time.Paused = true);
+            Assert.Equal("The simulation cannot pause: the server does not allow it", error.Message);
+
+            follower.SetCanPause(true);
+            using (time.BlockPause("The server listens on the network."))
+            {
+                error = Assert.Throws<InvalidOperationException>(() => time.Paused = true);
+                Assert.Equal("The simulation cannot pause: The server listens on the network.", error.Message);
+            }
+
+            Assert.Empty(requests);
+            Assert.False(time.Paused);
+        }
+    }
+
+    [Fact]
+    public void Can_pause_follows_the_server_and_the_local_blocks_and_is_forgotten_with_the_follower()
+    {
+        (Engine engine, IGameTime time, List<string> events) = Recording();
+        using (engine)
+        {
+            Assert.True(time.CanPause);
+            GameTimeFollower follower = time.Follow(Reason);
+            Assert.False(time.CanPause);
+
+            follower.SetCanPause(true);
+            Assert.True(time.CanPause);
+            using (time.BlockPause("The server listens on the network."))
+            {
+                Assert.False(time.CanPause);
+            }
+
+            Assert.True(time.CanPause);
+            follower.SetCanPause(false);
+            Assert.False(time.CanPause);
+            Assert.Empty(events);
+
+            follower.Dispose();
+            Assert.True(time.CanPause);
+
+            // A new follower starts with no pause allowed.
+            using GameTimeFollower next = time.Follow(Reason);
+            Assert.False(time.CanPause);
         }
     }
 

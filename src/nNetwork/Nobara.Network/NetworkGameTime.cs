@@ -38,6 +38,14 @@ internal interface IFlushHook
 /// rate, or the freeze of a dimension changed, or a clock jumped. It carries
 /// the dimension of the area of interest of the client.
 /// </para>
+/// <para>
+/// The pause byte also tells, in bit 1, whether the server may pause. A
+/// client asks its server to pause or to resume with a byte message on
+/// <see cref="NetworkChannel.Messages"/>, one byte, 1 to pause and 0 to
+/// resume: <see cref="IGameTime.Paused"/> sends it while the client follows.
+/// The server grants it to the client of its own process only, when nothing
+/// blocks its pause; it answers with its game time.
+/// </para>
 /// </remarks>
 [UsesOptionalDependency("nobara.game")]
 internal sealed class NetworkGameTime : IInputClockHost, IFlushHook, IDisposable
@@ -50,6 +58,9 @@ internal sealed class NetworkGameTime : IInputClockHost, IFlushHook, IDisposable
 
     /// <summary>The name of the message of the game time.</summary>
     public const string MessageName = "network.game_time";
+
+    /// <summary>The name of the message by which a client asks its server to pause or to resume.</summary>
+    public const string PauseRequestName = "network.pause_request";
 
     /// <summary>The most dimensions in one message.</summary>
     public const int MaxDimensions = 8;
@@ -65,11 +76,14 @@ internal sealed class NetworkGameTime : IInputClockHost, IFlushHook, IDisposable
     private readonly List<ClockState> _clocks = [];
     private readonly byte[] _message = new byte[MaxMessageSize];
     private readonly ByteMessageType _messageType;
+    private readonly ByteMessageType _pauseRequestType;
+    private readonly Action<bool> _requestPause;
     private GameTimeFollower? _follower;
     private NetworkConnection? _server;
     private ulong _lastTick;
     private ulong _lastPeriodic;
     private bool _sentPaused;
+    private bool _sentCanPause;
     private double _sentScale;
     private double _sentRate;
 
@@ -80,6 +94,9 @@ internal sealed class NetworkGameTime : IInputClockHost, IFlushHook, IDisposable
         _inputs = network.InputService;
         _logger = context.Logger;
         _messageType = network.DeclareBytes(MessageName, NetworkChannel.Messages, MessageDirection.ServerToClient, MaxMessageSize, MessageRate.Unlimited);
+        // Generous enough for a host who presses the pause key again and again: a rejection counts toward closing its connection.
+        _pauseRequestType = network.DeclareBytes(PauseRequestName, NetworkChannel.Messages, MessageDirection.ClientToServer, 1, new MessageRate(20, 40));
+        _requestPause = RequestPause;
         var schedule = context.Resolve<ITickSchedule>();
         if (context.Side == Side.Server)
         {
@@ -87,7 +104,9 @@ internal sealed class NetworkGameTime : IInputClockHost, IFlushHook, IDisposable
             schedule.AddStage(context, StageName, before: TickStages.Intents);
             _subscriptions.Add(schedule.AddSystem(context, SystemName, StageName, new QueueSystem(_inputs)));
             _subscriptions.Add(network.SubscribeConnections(context, OnClientChanged));
+            _subscriptions.Add(network.Subscribe(context, _pauseRequestType, OnPauseRequest));
             _sentPaused = _time.Paused;
+            _sentCanPause = _time.CanPause;
             _sentScale = _time.TimeScale;
             _sentRate = _time.TickRate;
         }
@@ -128,7 +147,7 @@ internal sealed class NetworkGameTime : IInputClockHost, IFlushHook, IDisposable
         ulong tick = _time.Tick;
         ulong elapsed = tick - _lastTick;
         _lastTick = tick;
-        bool changed = _time.Paused != _sentPaused || _time.TimeScale != _sentScale || _time.TickRate != _sentRate;
+        bool changed = _time.Paused != _sentPaused || _time.CanPause != _sentCanPause || _time.TimeScale != _sentScale || _time.TickRate != _sentRate;
         changed |= TrackClocks(elapsed);
         bool periodic = tick - _lastPeriodic >= (ulong)Math.Max(1, Math.Round(_time.TickRate));
         if (!changed && !periodic)
@@ -138,6 +157,7 @@ internal sealed class NetworkGameTime : IInputClockHost, IFlushHook, IDisposable
 
         _lastPeriodic = tick;
         _sentPaused = _time.Paused;
+        _sentCanPause = _time.CanPause;
         _sentScale = _time.TimeScale;
         _sentRate = _time.TickRate;
         IReadOnlyList<NetworkConnection> connections = _network.Connections;
@@ -228,7 +248,7 @@ internal sealed class NetworkGameTime : IInputClockHost, IFlushHook, IDisposable
     {
         var writer = new BitWriter(_message);
         writer.WriteVarUInt64(_time.Tick);
-        writer.WriteByte(_time.Paused ? (byte)1 : (byte)0);
+        writer.WriteByte((byte)((_time.Paused ? 1 : 0) | (_time.CanPause ? 2 : 0)));
         writer.WriteDouble(_time.TimeScale);
         writer.WriteDouble(_time.TickRate);
         if (_network.AreaService.TryGet(connection, out InterestArea? area) && FindClock(area.Dimension) is var index && index >= 0)
@@ -278,6 +298,7 @@ internal sealed class NetworkGameTime : IInputClockHost, IFlushHook, IDisposable
         {
             _server = connection;
             _follower = _time.Follow($"this client is connected to the server at {connection.RemoteAddress}");
+            _follower.PauseRequests = _requestPause;
         }
         else if (connection == _server && connection.State == ConnectionState.Disconnected)
         {
@@ -285,6 +306,50 @@ internal sealed class NetworkGameTime : IInputClockHost, IFlushHook, IDisposable
             _follower?.Dispose();
             _follower = null;
         }
+    }
+
+    /// <summary>On a client: asks the server to pause or to resume, for <see cref="IGameTime.Paused"/>.</summary>
+    private void RequestPause(bool paused)
+    {
+        if (_server is not { State: ConnectionState.Connected } server)
+        {
+            throw new InvalidOperationException("The client is not connected to its server any longer.");
+        }
+
+        _network.Send(server, _pauseRequestType, [paused ? (byte)1 : (byte)0]);
+    }
+
+    /// <summary>On a server: pauses or resumes at the request of the client of its own process.</summary>
+    private void OnPauseRequest(NetworkConnection sender, ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length != 1 || payload[0] > 1)
+        {
+            _network.RejectPayload(sender, _pauseRequestType, Rejection.Malformed);
+            return;
+        }
+
+        // Only the host, the client of this process, stops the game of everyone.
+        if (!sender.Binding.Transport.IsInProcess)
+        {
+            _network.RejectPayload(sender, _pauseRequestType, Rejection.NotHost);
+            return;
+        }
+
+        bool paused = payload[0] == 1;
+        if (paused == _time.Paused)
+        {
+            return;
+        }
+
+        if (paused && !_time.CanPause)
+        {
+            // The game time the client holds says so already; it changed after the client asked.
+            _logger.Debug("The host asked to pause, but the simulation cannot pause any longer.");
+            return;
+        }
+
+        _time.Paused = paused;
+        _logger.Info(paused ? "The simulation pauses at the request of the host." : "The simulation resumes at the request of the host.");
     }
 
     private void OnGameTime(NetworkConnection sender, ReadOnlySpan<byte> payload)
@@ -296,7 +361,8 @@ internal sealed class NetworkGameTime : IInputClockHost, IFlushHook, IDisposable
 
         var reader = new BitReader(payload);
         ulong serverTick = reader.ReadVarUInt64();
-        bool paused = (reader.ReadByte() & 1) != 0;
+        byte pause = reader.ReadByte();
+        bool paused = (pause & 1) != 0;
         double scale = reader.ReadDouble();
         double rate = reader.ReadDouble();
         int count = reader.ReadByte();
@@ -308,6 +374,7 @@ internal sealed class NetworkGameTime : IInputClockHost, IFlushHook, IDisposable
 
         _follower.SetTickRate(rate);
         _follower.SetTimeScale(scale);
+        _follower.SetCanPause((pause & 2) != 0);
         _follower.SetPaused(paused);
 
         // The client lives ahead of the server: its clocks are those the server will have when it runs the tick of the client.

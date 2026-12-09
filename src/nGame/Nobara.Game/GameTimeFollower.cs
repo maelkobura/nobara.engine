@@ -25,6 +25,7 @@ public sealed class GameTimeFollower : IDisposable
 
     private readonly string _reason;
     private GameTime? _owner;
+    private Action<bool>? _pauseRequests;
 
     internal GameTimeFollower(GameTime owner, string reason)
     {
@@ -61,6 +62,42 @@ public sealed class GameTimeFollower : IDisposable
         set => Owner.SetCadence(value);
     }
 
+    /// <summary>
+    /// Gets or sets what receives the pauses asked through
+    /// <see cref="IGameTime.Paused"/> while the follower is held, such as code
+    /// that forwards them to the server. <see cref="IGameTime.Paused"/> does
+    /// not change at once: it changes when the answer of the server is applied
+    /// with <see cref="SetPaused"/>. <see langword="null"/>, the default,
+    /// refuses them: setting <see cref="IGameTime.Paused"/> throws.
+    /// </summary>
+    /// <remarks>
+    /// The handler receives <see langword="true"/> to ask for a pause and
+    /// <see langword="false"/> to ask for a resume. It is not called when the
+    /// value asked is the one last asked, or the state when no request waits
+    /// for its answer, nor for a pause while
+    /// <see cref="IGameTime.CanPause"/> is <see langword="false"/>. An
+    /// exception it throws reaches the code that set
+    /// <see cref="IGameTime.Paused"/>.
+    /// </remarks>
+    /// <exception cref="ObjectDisposedException">The follower is disposed.</exception>
+    public Action<bool>? PauseRequests
+    {
+        get
+        {
+            _ = Owner;
+            return _pauseRequests;
+        }
+
+        set
+        {
+            _ = Owner;
+            _pauseRequests = value;
+        }
+    }
+
+    /// <summary>Gets the handler of pause requests without the check of disposal, for the levers.</summary>
+    internal Action<bool>? HeldPauseRequests => _pauseRequests;
+
     private GameTime Owner => _owner ?? throw new ObjectDisposedException(nameof(GameTimeFollower));
 
     /// <summary>
@@ -71,6 +108,17 @@ public sealed class GameTimeFollower : IDisposable
     /// <exception cref="ObjectDisposedException">The follower is disposed.</exception>
     /// <remarks>A change emits <see cref="GamePauseChanged"/> when the event bus is present.</remarks>
     public void SetPaused(bool paused) => Owner.FollowPaused(paused);
+
+    /// <summary>
+    /// Applies whether the server allows the context to pause:
+    /// <see cref="IGameTime.CanPause"/> is <see langword="true"/> only when it
+    /// does and no <see cref="PauseBlock"/> is held locally. It is
+    /// <see langword="false"/> when the follower is taken, and forgotten when
+    /// it is disposed. A change emits no event.
+    /// </summary>
+    /// <param name="canPause">Whether the server allows a pause.</param>
+    /// <exception cref="ObjectDisposedException">The follower is disposed.</exception>
+    public void SetCanPause(bool canPause) => Owner.FollowCanPause(canPause);
 
     /// <summary>Applies the time scale of the server; the tick runs at that scale times <see cref="Cadence"/>.</summary>
     /// <param name="scale">The time scale of the server.</param>

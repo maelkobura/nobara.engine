@@ -56,7 +56,12 @@ internal sealed class GameTime : IGameTime
         get => _control.Paused;
         set
         {
-            RequireAuthority();
+            if (_follower is not null)
+            {
+                RequestPaused(_follower, value);
+                return;
+            }
+
             if (value && value != _control.Paused && !CanPause)
             {
                 throw new InvalidOperationException($"The simulation cannot pause: {_pauseBlocks[0].Reason}");
@@ -81,7 +86,7 @@ internal sealed class GameTime : IGameTime
         return _follower;
     }
 
-    public bool CanPause => _pauseBlocks.Count == 0;
+    public bool CanPause => _pauseBlocks.Count == 0 && (_follower is null || _followed.ServerCanPause);
 
     public PauseBlock BlockPause(string reason)
     {
@@ -185,7 +190,15 @@ internal sealed class GameTime : IGameTime
     internal double EffectiveTimeScale => _control.TimeScale;
 
     /// <summary>Applies the pause of the server, without the check of pause blocks.</summary>
-    internal void FollowPaused(bool paused) => ApplyPaused(paused);
+    internal void FollowPaused(bool paused)
+    {
+        // The answer of the server is the state now; a request sent after it is still on its way and comes later.
+        _followed.RequestedPaused = null;
+        ApplyPaused(paused);
+    }
+
+    /// <summary>Applies whether the server allows the context to ask for a pause.</summary>
+    internal void FollowCanPause(bool canPause) => _followed.ServerCanPause = canPause;
 
     /// <summary>Applies the time scale of the server, times the cadence.</summary>
     internal void FollowTimeScale(double scale)
@@ -272,6 +285,31 @@ internal sealed class GameTime : IGameTime
                 ApplyFrozen(dimension, false);
             }
         }
+    }
+
+    // Passes a change of pause asked while following to the handler of the follower; the state changes when the server answers.
+    private void RequestPaused(GameTimeFollower follower, bool paused)
+    {
+        Action<bool>? requests = follower.HeldPauseRequests;
+        if (requests is null)
+        {
+            RequireAuthority();
+        }
+
+        // Compared with the last request still on its way, so that a resume asked right after a pause is not lost.
+        if (paused == (_followed.RequestedPaused ?? _control.Paused))
+        {
+            return;
+        }
+
+        if (paused && !CanPause)
+        {
+            string reason = _pauseBlocks.Count > 0 ? _pauseBlocks[0].Reason : "the server does not allow it";
+            throw new InvalidOperationException($"The simulation cannot pause: {reason}");
+        }
+
+        requests!(paused);
+        _followed.RequestedPaused = paused;
     }
 
     private void RequireAuthority()
@@ -398,6 +436,11 @@ internal struct FollowState(bool paused, double timeScale, double tickRate)
     public double ServerTimeScale = timeScale;
 
     public double Cadence = 1;
+
+    public bool ServerCanPause;
+
+    /// <summary>The pause last asked of the server, until an answer of the server applies; <see langword="null"/> when none is on its way.</summary>
+    public bool? RequestedPaused;
 
     public readonly List<DimensionId> Frozen = [];
 }

@@ -50,8 +50,16 @@ public interface IGameTime
         get;
     }
 
-    /// <summary>Gets or sets whether the simulation is paused: no tick runs, and no clock moves. Real time goes on.</summary>
-    /// <exception cref="InvalidOperationException">On set: <see cref="HasAuthority"/> is <see langword="false"/>. On set to <see langword="true"/>: <see cref="CanPause"/> is <see langword="false"/>. The message gives the reason of the follower or of the first active block.</exception>
+    /// <summary>
+    /// Gets or sets whether the simulation is paused: no tick runs, and no
+    /// clock moves. Real time goes on. While a <see cref="GameTimeFollower"/>
+    /// is held, setting it asks the server through
+    /// <see cref="GameTimeFollower.PauseRequests"/> instead: the value changes
+    /// when the follower applies the answer, and setting the value last
+    /// asked does nothing. An exception of the handler, such as for a
+    /// connection that just closed, reaches the caller.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">On set: <see cref="HasAuthority"/> is <see langword="false"/> and the follower has no <see cref="GameTimeFollower.PauseRequests"/>; the message gives the reason of the follower. On set to <see langword="true"/>: <see cref="CanPause"/> is <see langword="false"/>; the message gives the reason of the first active block, or tells that the server does not allow it.</exception>
     /// <remarks>A change emits <see cref="GamePauseChanged"/> when the event bus is present.</remarks>
     bool Paused { get; set; }
 
@@ -59,7 +67,9 @@ public interface IGameTime
     /// Gets whether the simulation may be paused: <see langword="false"/> while
     /// at least one <see cref="PauseBlock"/> taken with <see cref="BlockPause"/>
     /// is held, such as by a server open to the network, whose players cannot
-    /// all be stopped.
+    /// all be stopped, and while a <see cref="GameTimeFollower"/> is held
+    /// unless the server allows a pause through
+    /// <see cref="GameTimeFollower.SetCanPause"/>.
     /// </summary>
     bool CanPause { get; }
 
@@ -83,10 +93,12 @@ public interface IGameTime
 
     /// <summary>
     /// Gives the authority over game time to a server until the returned
-    /// follower is disposed. Meanwhile, the setters of <see cref="Paused"/>,
-    /// <see cref="TimeScale"/>, and <see cref="TickRate"/>, and the methods
-    /// <see cref="Jump"/> and <see cref="SetFrozen"/>, throw; the holder
-    /// applies the state of the server through the follower.
+    /// follower is disposed. Meanwhile, the setters of <see cref="TimeScale"/>
+    /// and <see cref="TickRate"/>, and the methods <see cref="Jump"/> and
+    /// <see cref="SetFrozen"/>, throw; setting <see cref="Paused"/> throws
+    /// too, unless the follower forwards it through
+    /// <see cref="GameTimeFollower.PauseRequests"/>. The holder applies the
+    /// state of the server through the follower.
     /// </summary>
     /// <param name="reason">Why the server has authority, for the error of a refused lever.</param>
     /// <returns>The follower; dispose it to take the authority back.</returns>
