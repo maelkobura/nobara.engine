@@ -13,9 +13,10 @@ namespace Nobara.Physics;
 
 /// <summary>
 /// The step, in the stage <c>Physics</c>: bodies whose entity is gone are
-/// removed, commands apply in order, the regions follow the tickets, bodies
-/// move to the world of their region and leave ghosts next to it, every
-/// world steps, then nPhysics writes the transforms of the bodies that moved,
+/// removed, commands apply in order, the bodies of replicated entities take
+/// the transform of their entity as their target, the regions follow the
+/// tickets, bodies move to the world of their region and leave ghosts next to
+/// it, every world steps, then nPhysics writes the transforms of the bodies that moved,
 /// lets the kinematic grids push the characters in their way, moves the
 /// characters, and publishes the end of the step.
 /// </summary>
@@ -34,6 +35,7 @@ internal sealed partial class PhysicsSimulation
         _queries = 0;
         RemoveOrphans();
         ApplyCommands(delta, time.Tick);
+        FollowReplicated(delta, time.Tick);
         StopReachedTargets(time.Tick);
         _placeBodies(delta);   // through a delegate: not hot path code as a whole
         StepWorlds(delta);
@@ -128,7 +130,7 @@ internal sealed partial class PhysicsSimulation
             case CommandKind.KinematicTarget:
                 if (body.Kind == BodyKind.Kinematic && backend is not null)
                 {
-                    FollowTarget(ref body, command, delta, tick);
+                    FollowTarget(ref body, command.Point, command.Rotation, delta, tick);
                 }
 
                 break;
@@ -164,26 +166,7 @@ internal sealed partial class PhysicsSimulation
             case CommandKind.SetKind:
                 if (command.Kind != body.Kind)
                 {
-                    CountKind(body.Kind, -1);
-                    CountKind(command.Kind, 1);
-                    if (body.Asleep)
-                    {
-                        _sleepingBodies--;
-                        body.Asleep = false;
-                    }
-
-                    body.Kind = command.Kind;
-                    body.TargetPending = false;
-                    backend?.SetKind(id, body.Kind, body.Mass, body.Inertia);
-                    ref PhysicsBody component = ref body.EntityWorld!.Write(body.Entity, _bodyComponent);
-                    component.Kind = body.Kind;
-                    component.Flags = FlagsOf(body);
-                    body.EntityWorld.Set(body.Entity, _massComponent, MassOf(body));
-                    if (body.Kind == BodyKind.Static)
-                    {
-                        body.Linear = body.Angular = Vector3.Zero;
-                        body.EntityWorld.Set(body.Entity, _velocityComponent, default);
-                    }
+                    ChangeKind(ref body, command.Kind);
                 }
 
                 break;
@@ -244,15 +227,41 @@ internal sealed partial class PhysicsSimulation
         }
     }
 
-    /// <summary>Gives a kinematic body the velocities that bring it to its target at the end of the step.</summary>
+    /// <summary>Gives a body another kind, in the backend and in its components.</summary>
     [HotPath]
-    private void FollowTarget(ref BodyRecord body, in PhysicsCommand command, float delta, ulong tick)
+    private void ChangeKind(ref BodyRecord body, BodyKind kind)
+    {
+        CountKind(body.Kind, -1);
+        CountKind(kind, 1);
+        if (body.Asleep)
+        {
+            _sleepingBodies--;
+            body.Asleep = false;
+        }
+
+        body.Kind = kind;
+        body.TargetPending = false;
+        body.World?.Backend.SetKind(body.BackendId, body.Kind, body.Mass, body.Inertia);
+        ref PhysicsBody component = ref body.EntityWorld!.Write(body.Entity, _bodyComponent);
+        component.Kind = body.Kind;
+        component.Flags = FlagsOf(body);
+        body.EntityWorld.Set(body.Entity, _massComponent, MassOf(body));
+        if (body.Kind == BodyKind.Static)
+        {
+            body.Linear = body.Angular = Vector3.Zero;
+            body.EntityWorld.Set(body.Entity, _velocityComponent, default);
+        }
+    }
+
+    /// <summary>Gives a kinematic body the velocities that bring its entity to a pose at the end of the step.</summary>
+    [HotPath]
+    private void FollowTarget(ref BodyRecord body, in WorldPosition position, Quaternion rotation, float delta, ulong tick)
     {
         PhysicsBackendWorld backend = body.World!.Backend;
         backend.ReadBody(body.BackendId, out BackendBodyState state);
-        Vector3 target = PhysicsFrame.ToLocal(body.World.Origin, command.Point) + Vector3.Transform(body.Center, command.Rotation);
+        Vector3 target = PhysicsFrame.ToLocal(body.World.Origin, position) + Vector3.Transform(body.Center, rotation);
         Vector3 linear = (target - state.Position) / delta;
-        Quaternion turn = command.Rotation * Quaternion.Conjugate(Quaternion.Normalize(state.Rotation));
+        Quaternion turn = rotation * Quaternion.Conjugate(Quaternion.Normalize(state.Rotation));
         if (turn.W < 0)
         {
             turn = Quaternion.Negate(turn);

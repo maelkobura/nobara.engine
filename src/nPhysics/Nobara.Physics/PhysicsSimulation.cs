@@ -121,7 +121,9 @@ internal sealed partial class PhysicsSimulation : IPhysicsSystem, IPhysicsBacken
         RegisterCharacters(entities);
         _step = schedule.AddSystem(_context, StepSystem, TickStages.Physics, this, new TickSystemOptions
         {
-            Reads = [voxels.ChunkAccess, Data(_characterComponent), Data(_intentComponent)],
+            Reads = _replicatedMarker is { } marker
+                ? [voxels.ChunkAccess, Data(_characterComponent), Data(_intentComponent), Data(marker)]
+                : [voxels.ChunkAccess, Data(_characterComponent), Data(_intentComponent)],
             Writes =
             [
                 entities.Structure,   // characters change parents and leave

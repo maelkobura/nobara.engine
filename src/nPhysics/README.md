@@ -65,6 +65,7 @@ nPhysics:
 | `nobara.voxel` | `^1.0` | Required |
 | `nobara.debug` | `^1.0` | Optional |
 | `nobara.graphics` | `^1.0` | Optional |
+| `nobara.network.entities` | `^1.0` | Optional |
 | `nobara.renderer` | `^1.0` | Optional |
 <!-- nobara:generated:end -->
 
@@ -98,6 +99,11 @@ nRenderer is active and draws in development mode, it draws in the world,
 through `IDebugDraw`, the shapes of the bodies (colored by kind, sleep, and
 freezing) and the boxes of the characters, the contacts of the bodies that
 report them, and the boxes of the regions.
+
+The optional dependency on nNetwork.Entities is used by one isolation class,
+`ReplicatedBodies`, on a client only: it gives nPhysics the component that
+marks the entities a server replicates (see
+[Replicated entities](#replicated-entities)).
 
 ## Entry points
 
@@ -329,24 +335,58 @@ Each tick, in the stage `Physics`, `nobara.physics.step`:
 
 1. removes the bodies whose entity, entity world, or grid is gone;
 2. applies the queued commands, in order;
-3. stops the kinematic bodies that reached their target at the last step;
-4. derives the regions from the tickets, moves the bodies to the world of
+3. on a client, makes the bodies of the replicated entities kinematic and
+   gives each the transform of its entity as its target (see
+   [Replicated entities](#replicated-entities));
+4. stops the kinematic bodies that reached their target at the last step;
+5. derives the regions from the tickets, moves the bodies to the world of
    their region, and places the ghosts;
-5. steps each physics world once, with `physics.substeps` substeps, the
+6. steps each physics world once, with `physics.substeps` substeps, the
    worlds of independent regions at the same time;
-6. writes the world transform and the velocities of each body that moved,
+7. writes the world transform and the velocities of each body that moved,
    and the flag `Asleep` when it changes;
-7. reads the contacts of the bodies that report them (see
+8. reads the contacts of the bodies that report them (see
    [Contact events](#contact-events));
-8. lets the kinematic grids that moved push the characters in their way, and
+9. lets the kinematic grids that moved push the characters in their way, and
    resolves the crushes (see [Crushes](#crushes));
-9. moves the characters, on the grids where the step has just put them (see
-   [Characters](#characters));
-10. publishes the end of the step to the observers.
+10. moves the characters, on the grids where the step has just put them (see
+    [Characters](#characters));
+11. publishes the end of the step to the observers.
 
 The duration of a step is the duration of the tick. While the game is
 paused, the phase `Simulation` does not run, and nothing steps; under a time
 scale, more or fewer ticks run per second, each with the same step.
+
+### Replicated entities
+
+On a client, the positions of the entities a server replicates come from the
+server: nNetwork.Entities writes their world transforms, interpolated
+between the states it receives. nPhysics never simulates their bodies. When
+nNetwork.Entities is active on a client, each step:
+
+- makes kinematic the dynamic body of an entity that carries the marker of
+  the replicated entities, `nobara.network.entities.replicated`, whoever
+  made the body;
+- gives the body the world transform of its entity as its target, when it
+  is more than a thousandth of a block or about a sixth of a degree away
+  from it, so that the body reaches it at the end of the step.
+
+Such a body pushes the dynamic bodies it moves into and is never pushed. Its
+velocities, in `nobara.physics.velocity`, follow from its targets: nothing
+replicates them. Once its entity stops, the body stops at the next step and
+may fall asleep. A frozen body takes the pose of its entity, which it keeps
+when a region holds it again. What code asks of the body is overridden at
+the same step: a change of kind, static included, velocities, a target. A
+body created static stays where it is, and a grid body is left alone. The
+server simulates the bodies of the entities it replicates as any other.
+
+After the step, nPhysics writes the transform of the body back to its
+entity, as for any body that moved: the same pose, give or take the rounding
+of a physics world. If nNetwork.Entities is disabled, the bodies stay
+kinematic where they are, and nPhysics no longer follows the entities.
+
+The owner's entity is followed as the others are: its transform is the
+newest state the server sent.
 
 ### Physics worlds and positions
 
@@ -958,6 +998,11 @@ None.
 - The block of a contact with a grid body is found from where the parts
   touched at the start of the step, carried along with the grid over the
   step.
+- On a client, nPhysics follows neither the grid bodies nor the characters
+  of replicated entities: a character added to a replicated entity moves as
+  any other, against the transforms the replication writes. A static body
+  of a replicated entity stays where it was made, even when the server
+  moves the entity.
 - A voxel shape goes through meshes: a grid falls through a static body whose
   shape is a mesh.
 - A voxel shape holds at most 4,095 chunks with blocks; a grid that has more

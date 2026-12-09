@@ -12,6 +12,8 @@ using Nobara.Core.Mathematics;
 using Nobara.Entity;
 using Nobara.Game;
 using Nobara.Items;
+using Nobara.Network;
+using Nobara.Network.Entities;
 using Nobara.Voxel;
 using F = Nobara.Formats;
 
@@ -19,7 +21,7 @@ namespace Nobara.Physics.Tests.Support;
 
 /// <summary>
 /// Runs the real modules from nGame to nVoxel and nPhysics on a server
-/// context, with the backends of <see cref="Backends"/> registered by a test
+/// context, or on a client context with the replication of entities, with the backends of <see cref="Backends"/> registered by a test
 /// backend module, and a game module, <see cref="Probe"/>, that starts a world
 /// session.
 /// </summary>
@@ -49,6 +51,12 @@ internal sealed class PhysicsHarness : IDisposable
     /// <summary>Gets or sets the area of the active ticket that the harness places around the origin once the session starts, so that the bodies there are simulated; <see langword="null"/> for none.</summary>
     public ChunkArea? ActiveArea { get; set; } = new ChunkArea(4, 2);
 
+    /// <summary>Gets or sets whether the engine is a client, with nNetwork and the replication of entities, which connects to no server.</summary>
+    public bool Client { get; set; }
+
+    /// <summary>Gets or sets whether a server engine runs nNetwork and the replication of entities too, without any client.</summary>
+    public bool Replication { get; set; }
+
     /// <summary>Gets or sets whether the game module reserves <c>voxel.grid.transform</c> instead of nPhysics, to test the refusal.</summary>
     public bool GameReservesGridTransforms { get; set; }
 
@@ -71,6 +79,17 @@ internal sealed class PhysicsHarness : IDisposable
             States = new F.InitialStates { Server = PlayStateId },
         };
         var ids = new List<string> { "nobara.game", "nobara.context", "nobara.entity", "nobara.items", "nobara.blocks", "nobara.voxel", PhysicsModule.ModuleId };
+        if (Client || Replication)
+        {
+            ids.Add("nobara.network");
+            ids.Add(NetworkEntitiesModule.ModuleId);
+        }
+
+        if (Client)
+        {
+            distribution.States.Client = PlayStateId;
+        }
+
         if (Backends.Count > 0)
         {
             ids.Add(BackendModuleId);
@@ -84,7 +103,7 @@ internal sealed class PhysicsHarness : IDisposable
 
         var engine = Engine.Load(new EngineOptions
         {
-            Side = Side.Server,
+            Side = Client ? Side.Client : Side.Server,
             DistributionManifest = distribution.ToByteArray(),
             ModuleSource = new Source(this),
             Paths = EnginePaths.At(Root),
@@ -147,6 +166,8 @@ internal sealed class PhysicsHarness : IDisposable
                 "nobara.voxel" => Manifest("nobara.voxel", "Voxel", "nobara.game", "nobara.items", "nobara.blocks", "nobara.entity", "nobara.context"),
                 PhysicsModule.ModuleId => Manifest(PhysicsModule.ModuleId, "Physics", "nobara.game", "nobara.context", "nobara.entity", "nobara.voxel", "nobara.blocks"),
                 BackendModuleId => BackendManifest(),
+                "nobara.network" => Embedded(typeof(NetworkModule)),
+                NetworkEntitiesModule.ModuleId => Embedded(typeof(NetworkEntitiesModule)),
                 _ => GameManifest(),
             };
             return new ModuleImage(module.Id, "memory:" + module.Id, manifest.ToByteArray());
@@ -162,6 +183,8 @@ internal sealed class PhysicsHarness : IDisposable
             "nobara.voxel" => new LoadedModule(typeof(VoxelModule).Assembly, () => new VoxelModule()),
             PhysicsModule.ModuleId => new LoadedModule(typeof(PhysicsModule).Assembly, () => new PhysicsModule()),
             BackendModuleId => new LoadedModule(typeof(TestBackendModule).Assembly, () => new TestBackendModule(harness.Backends)),
+            "nobara.network" => new LoadedModule(typeof(NetworkModule).Assembly, () => new NetworkModule()),
+            NetworkEntitiesModule.ModuleId => new LoadedModule(typeof(NetworkEntitiesModule).Assembly, () => new NetworkEntitiesModule()),
             _ => new LoadedModule(typeof(PhysicsProbe).Assembly, () => harness.Probe = new PhysicsProbe()),
         };
 
@@ -182,6 +205,12 @@ internal sealed class PhysicsHarness : IDisposable
             return manifest;
         }
 
+        private static F.ModuleManifest Embedded(Type module)
+        {
+            using Stream stream = module.Assembly.GetManifestResourceStream(AssemblyModuleSource.ManifestResource)!;
+            return F.ModuleManifest.Parser.ParseFrom(stream);
+        }
+
         private static F.ModuleManifest BackendManifest()
         {
             var manifest = new F.ModuleManifest { Format = 1, Id = BackendModuleId, Version = "1.0.0", Level = F.Level.Platform, Side = F.Side.Both, BackendOf = PhysicsModule.ModuleId };
@@ -195,6 +224,11 @@ internal sealed class PhysicsHarness : IDisposable
             foreach (string dependency in dependencies)
             {
                 manifest.Dependencies.Add(new F.Dependency { Id = dependency, Range = "^1.0" });
+            }
+
+            if (id is "nobara.items" or "nobara.blocks")
+            {
+                manifest.Dependencies.Add(new F.Dependency { Id = "nobara.network", Range = "^1.0", Optional = true });   // as their own manifests say
             }
 
             switch (id)
@@ -223,6 +257,8 @@ internal sealed class PhysicsHarness : IDisposable
                     {
                         manifest.Reserves.Add(GridTransformWriter.Reservation);
                     }
+
+                    manifest.Dependencies.Add(new F.Dependency { Id = NetworkEntitiesModule.ModuleId, Range = "^1.0", Optional = true });
 
                     manifest.Settings.Add(Setting(PhysicsSettings.Backend, F.SettingDeclaration.Types.Type.String, harness.Value(PhysicsSettings.Backend, "auto")));
                     manifest.Settings.Add(Setting(PhysicsSettings.Substeps, F.SettingDeclaration.Types.Type.Int, harness.Value(PhysicsSettings.Substeps, "8")));
