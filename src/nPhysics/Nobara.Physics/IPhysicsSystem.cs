@@ -457,6 +457,7 @@ public interface IPhysicsSystem
     /// <param name="description">The joint.</param>
     /// <returns>The handle of the joint.</returns>
     /// <exception cref="ArgumentException">A body is not alive, both are the same, they are in different physics worlds, or the description is invalid.</exception>
+    /// <exception cref="InvalidOperationException">On a client, a body is the body of an entity the server replicates.</exception>
     JointHandle CreateJoint(BodyHandle first, BodyHandle second, in JointDescription description);
 
     /// <summary>Changes the motor of a hinge or a slider.</summary>

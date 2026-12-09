@@ -261,6 +261,21 @@ public sealed class ReplicatedBodyTests : IDisposable
         Assert.Equal(0, ((PhysicsSimulation)probe.Physics).AdoptedGrids);
     }
 
+    [Fact]
+    public void RefusesToJoinAReplicatedBody()
+    {
+        using Engine engine = _harness.Start();
+        PhysicsProbe probe = _harness.Probe;
+        BodyHandle local = probe.CreateBody(WorldPosition.FromBlocks(0, 10, 0));
+        BodyHandle replicated = probe.CreateBody(WorldPosition.FromBlocks(2, 10, 0));
+        MarkReplicated(probe.Physics.GetState(replicated).Entity);
+        BodyHandle other = probe.CreateBody(WorldPosition.FromBlocks(4, 10, 0));
+
+        Assert.Throws<InvalidOperationException>(() => probe.Physics.CreateJoint(local, replicated, new JointDescription(JointKind.Fixed, Vector3.Zero, Vector3.Zero, Vector3.Zero, Vector3.Zero)));
+        Assert.Throws<InvalidOperationException>(() => probe.Physics.CreateJoint(replicated, local, new JointDescription(JointKind.Fixed, Vector3.Zero, Vector3.Zero, Vector3.Zero, Vector3.Zero)));
+        probe.Physics.CreateJoint(local, other, new JointDescription(JointKind.Fixed, Vector3.Zero, Vector3.Zero, Vector3.Zero, Vector3.Zero));
+    }
+
     private void MarkReplicated(EntityId entity)
     {
         Assert.True(_harness.Probe.Entities.TryGetComponent(out ComponentType<ReplicatedEntity> replicated));

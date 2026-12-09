@@ -354,6 +354,11 @@ internal sealed partial class PhysicsSimulation
             throw new ArgumentException($"The {first} and the {second} are not in the same dimension.", nameof(second));
         }
 
+        if (IsReplicated(a) || IsReplicated(b))
+        {
+            throw new InvalidOperationException("A replicated body takes its pose from the server: a client never joins it.");
+        }
+
         if (!IsFinite(description.AnchorA) || !IsFinite(description.AnchorB))
         {
             throw new ArgumentException("The anchors of a joint are finite.", nameof(description));
