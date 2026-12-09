@@ -141,6 +141,30 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
     public NetworkEntityId Replicate(DimensionId dimension, EntityId entity, EntityDefinition definition, NetworkConnection? owner)
     {
         ArgumentNullException.ThrowIfNull(definition);
+        EntityWorld world = RequireReplicable(dimension, entity);
+        int definitionIndex = DefinitionIndex(definition.ObjectId);
+        return Add(new ServerEntity(default, dimension, world, entity, definitionIndex, _importance.GetValueOrDefault(definition.ObjectId, 1f)), owner);
+    }
+
+    public NetworkEntityId Replicate(DimensionId dimension, EntityId entity, EntityFactory factory, ReadOnlySpan<byte> data, NetworkConnection? owner)
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        if (factory.Index >= Registry.Factories.Count || Registry.Factories[factory.Index] != factory)
+        {
+            throw new ArgumentException($"The {factory} was not added in this context.", nameof(factory));
+        }
+
+        if (data.Length > INetworkEntities.MaxFactoryData)
+        {
+            throw new ArgumentException($"The data of an entity of a factory is at most {INetworkEntities.MaxFactoryData} bytes, not {data.Length}.", nameof(data));
+        }
+
+        EntityWorld world = RequireReplicable(dimension, entity);
+        return Add(new ServerEntity(default, dimension, world, entity, -1, 1f) { Factory = factory, FactoryData = data.ToArray() }, owner);
+    }
+
+    private EntityWorld RequireReplicable(DimensionId dimension, EntityId entity)
+    {
         if (!_worlds.TryGet(dimension, out EntityWorld? world))
         {
             throw new ArgumentException($"The {dimension} has no entity world.", nameof(dimension));
@@ -166,7 +190,12 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
             throw new ArgumentException($"{entity} is replicated already.", nameof(entity));
         }
 
-        int definitionIndex = DefinitionIndex(definition.ObjectId);
+        return world;
+    }
+
+    private NetworkEntityId Add(ServerEntity added, NetworkConnection? owner)
+    {
+        EntityWorld world = added.World;
         GetReader(world);
         int index = _free.Count > 0 ? _free.Pop() : _nextIndex++;
         if (index >= _entities.Length)
@@ -180,13 +209,15 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
         }
 
         var id = new NetworkEntityId(index, _generations[index]);
-        var replicated = new ServerEntity(id, dimension, world, entity, definitionIndex, _importance.GetValueOrDefault(definition.ObjectId, 1f))
+        var replicated = new ServerEntity(id, added.Dimension, world, added.Entity, added.Definition, added.Importance)
         {
-            Owner = owner ?? _boundOwner(dimension, entity),
+            Factory = added.Factory,
+            FactoryData = added.FactoryData,
+            Owner = owner ?? _boundOwner(added.Dimension, added.Entity),
             ExplicitOwner = owner is not null,
         };
         _entities[index] = replicated;
-        world.Add(entity, _replicated, new ReplicatedEntity { Id = id });
+        world.Add(added.Entity, _replicated, new ReplicatedEntity { Id = id });
         return id;
     }
 

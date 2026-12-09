@@ -465,7 +465,22 @@ internal sealed unsafe class ClientView
                 link.LayoutId = layout.Id;
                 link.AsOwner = owner;
                 writer.WriteUInt16(entity.Id.Generation);
-                writer.WriteVarUInt32((uint)entity.Definition);
+                writer.WriteBool(entity.Factory is not null);
+                if (entity.Factory is { } factory)
+                {
+                    // Byte by byte rather than aligned: the record is appended to the snapshot at any bit.
+                    writer.WriteVarUInt32((uint)factory.Index);
+                    writer.WriteVarUInt32((uint)entity.FactoryData.Length);
+                    for (int i = 0; i < entity.FactoryData.Length; i++)
+                    {
+                        writer.WriteByte(entity.FactoryData[i]);
+                    }
+                }
+                else
+                {
+                    writer.WriteVarUInt32((uint)entity.Definition);
+                }
+
                 writer.WriteBool(owner);
                 int received = 0;
                 for (int i = 0; i < layout.Components.Length; i++)

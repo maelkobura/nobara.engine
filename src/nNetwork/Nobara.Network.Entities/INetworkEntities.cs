@@ -31,6 +31,12 @@ public interface INetworkEntities
     /// <summary>The name of the session index table of the marked components.</summary>
     const string ComponentsTable = "networkEntities.components";
 
+    /// <summary>The name of the session index table of the entity factories.</summary>
+    const string FactoriesTable = "networkEntities.factories";
+
+    /// <summary>The most bytes of data a server gives to create an entity through a factory.</summary>
+    const int MaxFactoryData = 256;
+
     /// <summary>Gets the component that marks a replicated entity, on both sides.</summary>
     ComponentType<ReplicatedEntity> Replicated { get; }
 
@@ -117,6 +123,38 @@ public interface INetworkEntities
     /// <exception cref="InvalidOperationException">The context is not a server, or the world is locked by a running system.</exception>
     /// <exception cref="ArgumentException">The dimension has no world, the entity is not alive, has no world transform, or is replicated already.</exception>
     NetworkEntityId Replicate(DimensionId dimension, EntityId entity, EntityDefinition definition, NetworkConnection? owner = null);
+
+    /// <summary>
+    /// Adds a factory of entities, on both sides, while the module
+    /// initializes: the client calls it to create the entities a server
+    /// replicates through it, which their module makes itself rather than from
+    /// a definition. The two sides agree on the factories by their names,
+    /// through the session index table <see cref="FactoriesTable"/>.
+    /// </summary>
+    /// <param name="module">The module that adds it: an exception of the factory is charged to it.</param>
+    /// <param name="name">A name unique in the distribution, prefixed with the short name of the module, such as <c>nobara.network.voxel.grid</c>.</param>
+    /// <param name="factory">What creates and destroys the entities on a client; a server never calls it.</param>
+    /// <returns>The factory, to give to <see cref="Replicate(DimensionId, EntityId, EntityFactory, ReadOnlySpan{byte}, NetworkConnection?)"/>.</returns>
+    /// <exception cref="ArgumentException">A factory of the same name exists.</exception>
+    /// <exception cref="InvalidOperationException">An entity world exists, or the context started.</exception>
+    EntityFactory AddFactory(ModuleContext module, string name, IReplicatedEntityFactory factory);
+
+    /// <summary>
+    /// Replicates an entity of a server that the clients create through a
+    /// factory, until it is destroyed or <see cref="Unreplicate"/> is called.
+    /// The client calls the factory of the same name with
+    /// <paramref name="data"/>, then applies the values of the marked
+    /// components; it destroys the entity through the factory.
+    /// </summary>
+    /// <param name="dimension">The dimension of the entity.</param>
+    /// <param name="entity">The entity, in the world of that dimension, with a world transform.</param>
+    /// <param name="factory">The factory, added on both sides.</param>
+    /// <param name="data">What the client needs to create the entity, at most <see cref="MaxFactoryData"/> bytes, copied: it does not change for the life of the entity.</param>
+    /// <param name="owner">The connection that controls the entity; when <see langword="null"/>, the player linked to the entity, if any.</param>
+    /// <returns>The identifier of the entity on the network.</returns>
+    /// <exception cref="InvalidOperationException">The context is not a server, or the world is locked by a running system.</exception>
+    /// <exception cref="ArgumentException">The dimension has no world, the entity is not alive, has no world transform, or is replicated already; the factory is not of this context; or the data is too long.</exception>
+    NetworkEntityId Replicate(DimensionId dimension, EntityId entity, EntityFactory factory, ReadOnlySpan<byte> data, NetworkConnection? owner = null);
 
     /// <summary>Stops replicating an entity, which stays on the server: the clients destroy their copy.</summary>
     /// <param name="dimension">The dimension of the entity.</param>

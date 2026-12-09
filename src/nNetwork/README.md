@@ -753,6 +753,23 @@ client, whether the client owns it. Replication stops when the entity is
 destroyed, which the server notices at the next tick, or with
 `Unreplicate`, which leaves it on the server.
 
+Some entities are made by their module rather than from a definition, such
+as the grids of nVoxel, which come with their storage. Their module adds an
+`IReplicatedEntityFactory` with `AddFactory`, by the same name on both sides
+while it initializes, and the server replicates them with
+`Replicate(dimension, entity, factory, data, owner)`: `data`, at most 256
+bytes, is what the client needs to create the entity, such as the bounds of
+a grid, and does not change for its life. The client calls the factory with
+that data instead of creating the entity from a definition, then applies the
+values of the marked components, the transform included even when the entity
+was created without one. It destroys the entity through the same factory
+when the server destroys it, when it stops seeing it, or when the
+connection closes. A factory that refuses the data, throws, or that the
+client did not add makes the client drop the snapshot, which the server then
+sends again; the exception is charged to the module of the factory. The two
+sides agree on the factories through the session index table
+`networkEntities.factories`.
+
 A `NetworkEntityId` is an index and a generation. An index is used again only
 once every client that held the entity acknowledged its destruction, with the
 next generation. `TryGetNetworkId` gives the identifier of an entity on both

@@ -73,6 +73,11 @@ internal sealed class NetworkEntities : INetworkEntities
     public NetworkEntityId Replicate(DimensionId dimension, EntityId entity, EntityDefinition definition, NetworkConnection? owner = null) =>
         RequireServer().Replicate(dimension, entity, definition, owner);
 
+    public EntityFactory AddFactory(ModuleContext module, string name, IReplicatedEntityFactory factory) => Registry.AddFactory(module, name, factory);
+
+    public NetworkEntityId Replicate(DimensionId dimension, EntityId entity, EntityFactory factory, ReadOnlySpan<byte> data, NetworkConnection? owner = null) =>
+        RequireServer().Replicate(dimension, entity, factory, data, owner);
+
     public bool Unreplicate(DimensionId dimension, EntityId entity) => RequireServer().Unreplicate(dimension, entity);
 
     public void SetOwner(DimensionId dimension, EntityId entity, NetworkConnection? owner) => RequireServer().SetOwner(dimension, entity, owner);

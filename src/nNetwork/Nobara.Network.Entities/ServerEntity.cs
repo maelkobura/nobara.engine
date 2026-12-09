@@ -34,8 +34,14 @@ internal sealed class ServerEntity
 
     public EntityId Entity { get; }
 
-    /// <summary>Gets the index of the definition in the session table of the definitions of the server.</summary>
+    /// <summary>Gets the index of the definition in the session table of the definitions of the server, or -1 for an entity of a factory.</summary>
     public int Definition { get; }
+
+    /// <summary>Gets the factory the clients create the entity through, or <see langword="null"/> for an entity of a definition.</summary>
+    public EntityFactory? Factory { get; init; }
+
+    /// <summary>Gets the data the clients give to the factory.</summary>
+    public byte[] FactoryData { get; init; } = [];
 
     public float Importance { get; }
 

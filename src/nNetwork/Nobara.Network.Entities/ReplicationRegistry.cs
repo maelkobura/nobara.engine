@@ -19,6 +19,7 @@ internal sealed class ReplicationRegistry
     private readonly List<MarkedComponent> _marked = [];
     private readonly Dictionary<ComponentType, int> _byComponent = [];
     private readonly List<ComponentType> _preciseMarkers = [];
+    private readonly List<EntityFactory> _factories = [];
     private readonly Dictionary<EntityArchetype, EntityLayout> _layouts = [];
     private readonly Func<EntityArchetype, EntityLayout> _createLayout;
     private int _nextLayoutId = 1;
@@ -90,6 +91,40 @@ internal sealed class ReplicationRegistry
         }
 
         _preciseMarkers.Add(marker);
+    }
+
+    /// <summary>Gets the factories, in the order they were added.</summary>
+    public IReadOnlyList<EntityFactory> Factories => _factories;
+
+    /// <summary>Adds a factory of entities, while the module initializes.</summary>
+    public EntityFactory AddFactory(ModuleContext module, string name, IReplicatedEntityFactory factory)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        ArgumentNullException.ThrowIfNull(factory);
+        RequireOpen(module, "adds an entity factory");
+        foreach (EntityFactory known in _factories)
+        {
+            if (known.Name == name)
+            {
+                throw new ArgumentException($"An entity factory named '{name}' exists already, added by module '{known.ModuleId}'.", nameof(name));
+            }
+        }
+
+        var added = new EntityFactory(_factories.Count, module, name, factory);
+        _factories.Add(added);
+        return added;
+    }
+
+    public string[] FactoryNames()
+    {
+        string[] names = new string[_factories.Count];
+        for (int i = 0; i < names.Length; i++)
+        {
+            names[i] = _factories[i].Name;
+        }
+
+        return names;
     }
 
     /// <summary>Tells whether a marked component is a form of the world transform.</summary>
