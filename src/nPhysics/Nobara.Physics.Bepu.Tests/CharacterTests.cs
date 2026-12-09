@@ -254,6 +254,31 @@ public sealed class CharacterTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void ACharacterRidesAKinematicGridOfVoxelsMovedByTargets()
+    {
+        // What a client does with a grid the server replicates: a body of its voxels that takes the received poses as targets.
+        using var scene = new CharacterScene(Small);
+        Grid grid = scene.Platform(scene.Voxels.At(16, 4, 16), Quaternion.Identity);
+        BodyHandle body = scene.Physics.AddBody(DimensionId.Default, grid.Entity, new BodyDescription { Kind = BodyKind.Kinematic, Shape = scene.Physics.CreateVoxels(grid, Vector3.Zero) });
+        EntityId character = scene.AddCharacter(grid.Transform.TransformPoint(new Vector3(0.5f, 1.2f, 0.5f)));
+        scene.Voxels.Tick(10);
+        Assert.Equal(grid.Entity, scene.State(character).Support);
+        Vector3 start = scene.Local(character);
+        WorldPosition origin = grid.Transform.Position;
+
+        for (int tick = 1; tick <= 60; tick++)
+        {
+            scene.Physics.SetKinematicTarget(body, origin.Offset(new Vector3(0.1f * tick, 0.02f * tick, 0)), Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.01f * tick));
+            scene.Voxels.Tick();
+            Assert.True(scene.State(character).IsGrounded, $"The character left the grid at tick {tick}.");
+        }
+
+        Assert.Equal(grid.Entity, scene.State(character).Support);
+        Assert.True(Vector3.Distance(scene.Local(character), start) < 1e-3f, $"The character slid by {Vector3.Distance(scene.Local(character), start)} blocks on the grid.");
+        Assert.True(grid.Transform.Position.RelativeTo(origin).X > 5.9f);
+    }
+
+    [Fact]
     public void ACharacterPassesFromOneGridToAnotherWithoutAJolt()
     {
         using var scene = new CharacterScene(Small);

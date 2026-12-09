@@ -44,6 +44,7 @@ internal sealed partial class PhysicsSimulation : IPhysicsSystem, IPhysicsBacken
     private SessionSubscription? _sessionEnded;
     private readonly List<SessionSubscription> _counters = [];
     private readonly Action<float> _placeBodies;
+    private readonly Action _adoptReplicatedGrids;
     private ComponentType<WorldTransform> _transform;
     private ComponentType<ParentLink> _parent;
     private ComponentType<PhysicsBody> _bodyComponent;
@@ -59,6 +60,7 @@ internal sealed partial class PhysicsSimulation : IPhysicsSystem, IPhysicsBacken
     {
         _context = context;
         _placeBodies = PlaceBodies;
+        _adoptReplicatedGrids = AdoptReplicatedGrids;
     }
 
     public string BackendName => _backend?.Name ?? string.Empty;
@@ -122,7 +124,7 @@ internal sealed partial class PhysicsSimulation : IPhysicsSystem, IPhysicsBacken
         _step = schedule.AddSystem(_context, StepSystem, TickStages.Physics, this, new TickSystemOptions
         {
             Reads = _replicatedMarker is { } marker
-                ? [voxels.ChunkAccess, Data(_characterComponent), Data(_intentComponent), Data(marker)]
+                ? [voxels.ChunkAccess, Data(_characterComponent), Data(_intentComponent), Data(marker), Data(voxels.GridComponent)]
                 : [voxels.ChunkAccess, Data(_characterComponent), Data(_intentComponent)],
             Writes =
             [
