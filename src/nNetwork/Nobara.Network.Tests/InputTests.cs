@@ -259,10 +259,12 @@ public sealed class InputTests
         private readonly LinkHub _hub = new();
         private readonly Pair _pair;
         private LinkTransport? _clientLink;
+        private readonly bool _inProcess;
         private LinkTransport? _serverLink;
 
-        public InputRig(bool encrypt = true, bool connect = true, Action<NetworkHarness, NetworkHarness>? configure = null)
+        public InputRig(bool encrypt = true, bool connect = true, Action<NetworkHarness, NetworkHarness>? configure = null, bool inProcess = true)
         {
+            _inProcess = inProcess;
             _pair = new Pair(
                 new NetworkHarness(Side.Server) { WithGameTime = true, Setup = SetUpServer },
                 new NetworkHarness(Side.Client) { WithGameTime = true, Setup = SetUpClient });
@@ -332,9 +334,9 @@ public sealed class InputTests
             }
         }
 
-        /// <summary>Sends the bytes of an input packet from the client as one record, as a client that does not follow the protocol would.</summary>
-        public void SendRaw(uint id, byte[] payload) =>
-            _clientLink!.SendRaw(_pair.ClientConnection!.Peer, NetworkChannel.Inputs, Record(id, payload));
+        /// <summary>Sends the bytes of a message from the client as one record, as a client that does not follow the protocol would.</summary>
+        public void SendRaw(uint id, byte[] payload, NetworkChannel channel = NetworkChannel.Inputs) =>
+            _clientLink!.SendRaw(_pair.ClientConnection!.Peer, channel, Record(id, payload));
 
         internal static byte[] Record(uint id, byte[] payload) => MessageTests.Record(id, payload);
 
@@ -342,7 +344,7 @@ public sealed class InputTests
 
         private void SetUpServer(Probe probe)
         {
-            _serverLink = new LinkTransport(_hub) { InProcess = true };
+            _serverLink = new LinkTransport(_hub) { InProcess = _inProcess };
             probe.Context.Resolve<INetworkTransports>().Register(probe.Context, _serverLink);
             InputType<TestInput> type = probe.Network.Inputs.Declare<TestInput>(InputName);
             probe.Context.Resolve<ITickSchedule>().AddSystem(probe.Context, "example.game.apply", TickStages.Intents, new ApplySystem(this, probe.Network, type));

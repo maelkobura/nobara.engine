@@ -86,7 +86,6 @@ public sealed class GameTimeSyncTests
         rig.Connect();
         rig.Run(2);
         Assert.False(client.HasAuthority);
-        Assert.Throws<InvalidOperationException>(() => client.Paused = true);
         Assert.Throws<InvalidOperationException>(() => client.TimeScale = 2);
         Assert.Throws<InvalidOperationException>(() => client.TickRate = 20);
         Assert.Throws<InvalidOperationException>(() => client.Jump(DimensionId.Default, 10));
@@ -98,6 +97,80 @@ public sealed class GameTimeSyncTests
         Assert.True(client.HasAuthority);
         client.TimeScale = 2;
         Assert.Equal(2, client.TimeScale);
+    }
+
+    [Fact]
+    public void The_host_pauses_and_resumes_its_server_through_its_own_lever()
+    {
+        using var rig = new InputRig();
+        IGameTime server = ServerTime(rig);
+        IGameTime client = ClientTime(rig);
+        rig.Run(30);
+        Assert.True(client.CanPause);
+        long jumps = rig.Clock.Jumps;
+
+        // The lever asks the server: the client pauses when the server answers.
+        client.Paused = true;
+        Assert.False(client.Paused);
+        rig.Run(3);
+        Assert.True(server.Paused);
+        Assert.True(client.Paused);
+        ulong serverTick = server.Tick;
+        ulong clientTick = client.Tick;
+        rig.Run(10);
+        Assert.Equal(serverTick, server.Tick);
+        Assert.Equal(clientTick, client.Tick);
+
+        client.Paused = false;
+        rig.Run(3);
+        Assert.False(server.Paused);
+        Assert.False(client.Paused);
+
+        // The inputs go on reaching the server at their tick, without a jump of the clock.
+        int applied = rig.Applied.Count;
+        rig.Run(30);
+        Assert.True(rig.Applied.Count > applied);
+        Assert.Equal(jumps, rig.Clock.Jumps);
+        Assert.Equal(0, rig.ServerConnection.RejectedMessages);
+    }
+
+    [Fact]
+    public void A_server_that_cannot_pause_refuses_the_lever_of_its_host()
+    {
+        using var rig = new InputRig();
+        IGameTime client = ClientTime(rig);
+        rig.Run(30);
+
+        using PauseBlock block = ServerTime(rig).BlockPause("a test that forbids it");
+        rig.Run(3);
+        Assert.False(client.CanPause);
+        InvalidOperationException refused = Assert.Throws<InvalidOperationException>(() => client.Paused = true);
+        Assert.Contains("server", refused.Message, StringComparison.Ordinal);
+
+        block.Dispose();
+        rig.Run(3);
+        Assert.True(client.CanPause);
+    }
+
+    [Fact]
+    public void A_client_of_another_process_cannot_pause_the_server()
+    {
+        using var rig = new InputRig(encrypt: false, inProcess: false);
+        IGameTime server = ServerTime(rig);
+        IGameTime client = ClientTime(rig);
+        rig.Run(30);
+
+        // The server listens beyond its process: it cannot pause, and says so.
+        Assert.False(client.CanPause);
+        Assert.Throws<InvalidOperationException>(() => client.Paused = true);
+
+        // A client that asks anyway is rejected: only the host may ask, and a block does not decide that.
+        uint id = MessageType.Hash(NetworkGameTime.PauseRequestName);
+        rig.SendRaw(id, [1], NetworkChannel.Messages);
+        rig.SendRaw(id, [7], NetworkChannel.Messages);
+        rig.Run(3);
+        Assert.False(server.Paused);
+        Assert.Equal(2, rig.ServerConnection.RejectedMessages);
     }
 
     [Fact]
