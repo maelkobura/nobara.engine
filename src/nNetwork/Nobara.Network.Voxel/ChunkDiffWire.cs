@@ -28,8 +28,14 @@ internal enum DiffFlags : byte
     /// <summary>The list carries a table of names, for cells that hold block data or channels.</summary>
     HasMetadata = 8,
 
+    /// <summary>The chunk belongs to a replicated grid, whose network identifier follows the flags; without it, to the terrain.</summary>
+    OnGrid = 16,
+
+    /// <summary>The list holds every cell of the chunk that is not air, from nothing: the client sets every other cell to air. Only with <see cref="OnGrid"/>.</summary>
+    Fresh = 32,
+
     /// <summary>The flags a client knows.</summary>
-    All = Full | Compressed | HasRequest | HasMetadata,
+    All = Full | Compressed | HasRequest | HasMetadata | OnGrid | Fresh,
 }
 
 /// <summary>The header of a record of a difference, checked against the length of its record.</summary>
@@ -37,9 +43,10 @@ internal enum DiffFlags : byte
 internal readonly struct ChunkDiffHeader
 {
     /// <summary>Initializes a header.</summary>
-    public ChunkDiffHeader(ChunkCoordinate chunk, uint before, uint after, DiffFlags flags, uint request, int rawLength, int payloadOffset, int payloadLength)
+    public ChunkDiffHeader(ChunkCoordinate chunk, uint before, uint after, DiffFlags flags, uint request, int rawLength, int payloadOffset, int payloadLength, ulong grid = 0)
     {
         Chunk = chunk;
+        Grid = grid;
         Before = before;
         After = after;
         Flags = flags;
@@ -51,6 +58,9 @@ internal readonly struct ChunkDiffHeader
 
     /// <summary>Gets the coordinate of the chunk.</summary>
     public ChunkCoordinate Chunk { get; }
+
+    /// <summary>Gets the network identifier of the replicated grid of the chunk, its index shifted by 16 bits then its generation; meaningful with <see cref="DiffFlags.OnGrid"/>.</summary>
+    public ulong Grid { get; }
 
     /// <summary>Gets the version of the chunk the difference continues from.</summary>
     public uint Before { get; }
@@ -84,6 +94,12 @@ internal readonly struct ChunkDiffHeader
 
     /// <summary>Gets whether the list carries a table of names.</summary>
     public bool HasMetadata => (Flags & DiffFlags.HasMetadata) != 0;
+
+    /// <summary>Gets whether the chunk belongs to a replicated grid.</summary>
+    public bool IsOnGrid => (Flags & DiffFlags.OnGrid) != 0;
+
+    /// <summary>Gets whether the list holds the whole chunk, from nothing.</summary>
+    public bool IsFresh => (Flags & DiffFlags.Fresh) != 0;
 }
 
 /// <summary>
@@ -94,8 +110,9 @@ internal readonly struct ChunkDiffHeader
 /// <para>
 /// A record holds, in this order: the coordinate of the chunk (zigzag
 /// variable-length integers); the version of the chunk before and after, and a
-/// byte of <see cref="DiffFlags"/>; the number of the request when it carries
-/// one; the length of the payload before compression, and its length on the
+/// byte of <see cref="DiffFlags"/>; the network identifier of the grid when
+/// the chunk belongs to a replicated grid; the number of the request when it
+/// carries one; the length of the payload before compression, and its length on the
 /// wire when it is compressed (unsigned variable-length integers); then the
 /// payload. Records are cut into fragments like those of chunks.
 /// </para>
@@ -126,7 +143,7 @@ internal static class ChunkDiffWire
     public const int MaxCells = Chunk.Volume;
 
     /// <summary>The most bytes of the header of a record of a difference.</summary>
-    public const int MaxHeaderSize = (3 + 2 + 1 + 1 + 2) * 5;
+    public const int MaxHeaderSize = ((3 + 2 + 1 + 1 + 2) * 5) + 10;
 
     /// <summary>Writes the header of a record.</summary>
     /// <param name="destination">Receives the header; it holds nothing yet.</param>
@@ -140,6 +157,11 @@ internal static class ChunkDiffWire
         destination.WriteVarUInt(header.Before);
         destination.WriteVarUInt(header.After);
         destination.WriteByte((byte)header.Flags);
+        if (header.IsOnGrid)
+        {
+            destination.WriteVarUInt(header.Grid);
+        }
+
         if (header.HasRequest)
         {
             destination.WriteVarUInt(header.Request);
@@ -169,7 +191,18 @@ internal static class ChunkDiffWire
         uint after = (uint)reader.ReadVarUInt();
         byte flagBits = reader.ReadByte();
         uint request = 0;
+        ulong grid = 0;
         var flags = (DiffFlags)flagBits;
+        if ((flags & DiffFlags.OnGrid) != 0)
+        {
+            grid = reader.ReadVarUInt();
+            if ((grid >> 16) is 0 or > int.MaxValue && !reader.HasError)
+            {
+                reason = "the grid of the difference is not a network identifier";
+                return false;
+            }
+        }
+
         if ((flags & DiffFlags.HasRequest) != 0)
         {
             request = (uint)reader.ReadVarUInt();
@@ -188,7 +221,10 @@ internal static class ChunkDiffWire
             return false;
         }
 
-        if ((flagBits & ~(byte)DiffFlags.All) != 0 || ((flags & DiffFlags.Full) != 0 && (flags & DiffFlags.Compressed) != 0))
+        if ((flagBits & ~(byte)DiffFlags.All) != 0
+            || ((flags & DiffFlags.Full) != 0 && (flags & DiffFlags.Compressed) != 0)
+            || ((flags & DiffFlags.Full) != 0 && (flags & DiffFlags.OnGrid) != 0)
+            || ((flags & DiffFlags.Fresh) != 0 && (flags & DiffFlags.OnGrid) == 0))
         {
             reason = "the flags of the difference are unknown or contradict each other";
             return false;
@@ -213,7 +249,7 @@ internal static class ChunkDiffWire
             return false;
         }
 
-        header = new ChunkDiffHeader(new ChunkCoordinate(x, y, z), before, after, flags, request, (int)rawLength, headerLength, (int)wireLength);
+        header = new ChunkDiffHeader(new ChunkCoordinate(x, y, z), before, after, flags, request, (int)rawLength, headerLength, (int)wireLength, grid);
         reason = null;
         return true;
     }
