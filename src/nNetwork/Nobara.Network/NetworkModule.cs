@@ -63,7 +63,7 @@ public sealed class NetworkModule : IModule
         _sessions = new SessionBinding(context, _service, context.Resolve<IWorldSessions>());
         if (context.IsModuleActive(GameModuleId))
         {
-            _ticks = InputTicks.Create(context, _service);
+            _ticks = NetworkGameTime.Create(context, _service);
         }
         if (context.Side == Side.Server && context.IsModuleActive("nobara.event"))
         {

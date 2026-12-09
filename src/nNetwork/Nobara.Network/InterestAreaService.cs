@@ -56,6 +56,7 @@ internal sealed class InterestAreaService : IInterestAreas
     /// <summary>Gets the number of cells held by at least one area, for the tests.</summary>
     internal int IndexedCellCount => _index.Count;
 
+    [HotPath]
     public bool TryGet(NetworkConnection connection, [NotNullWhen(true)] out InterestArea? area)
     {
         ArgumentNullException.ThrowIfNull(connection);

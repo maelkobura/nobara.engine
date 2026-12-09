@@ -44,6 +44,11 @@ internal sealed class LinkTransport(LinkHub hub, string name = "link") : Network
 
     public override bool IsListening => _listening;
 
+    /// <summary>Gets or sets whether the transport counts as one between the contexts of a process, so that a server that listens on it may still pause.</summary>
+    public bool InProcess { get; set; }
+
+    public override bool IsInProcess => InProcess;
+
     /// <summary>Gets or sets which packets of unreliable channels are lost, from the second argument, their number on this transport.</summary>
     public Func<NetworkChannel, int, bool>? Drop { get; set; }
 

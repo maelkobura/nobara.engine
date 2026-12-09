@@ -224,6 +224,7 @@ public sealed class InputTests
             rig.Server.Service.Receive(rig.ServerConnection, NetworkChannel.Inputs, packet);
             server.BeginServerTick(++tick);
             server.Flush();
+            rig.Server.Service.GameTimeHook!.BeforeFlush();
             allocated = GC.GetAllocatedBytesForCurrentThread() - before;
             rig.Run(1);
         }
@@ -341,7 +342,7 @@ public sealed class InputTests
 
         private void SetUpServer(Probe probe)
         {
-            _serverLink = new LinkTransport(_hub);
+            _serverLink = new LinkTransport(_hub) { InProcess = true };
             probe.Context.Resolve<INetworkTransports>().Register(probe.Context, _serverLink);
             InputType<TestInput> type = probe.Network.Inputs.Declare<TestInput>(InputName);
             probe.Context.Resolve<ITickSchedule>().AddSystem(probe.Context, "example.game.apply", TickStages.Intents, new ApplySystem(this, probe.Network, type));

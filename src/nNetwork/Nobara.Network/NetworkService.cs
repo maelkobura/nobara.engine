@@ -79,6 +79,9 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
 
     public INetworkInputs Inputs => InputService;
 
+    /// <summary>Gets or sets what sends the game time at the end of a frame, when the game time module is active.</summary>
+    internal IFlushHook? GameTimeHook { get; set; }
+
     public NetworkRole Role { get; private set; }
 
     public INetworkTransports Transports => this;
@@ -86,6 +89,13 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
     public NetworkBufferPool Buffers { get; } = new();
 
     public IInterestAreas Areas => _areas;
+
+    /// <summary>Gets the areas of interest, for the code of nNetwork on the hot path.</summary>
+    internal InterestAreaService AreaService
+    {
+        [HotPath]
+        get => _areas;
+    }
 
     public IReadOnlyList<NetworkConnection> Connections
     {
@@ -378,6 +388,7 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
     public void Flush()
     {
         InputService.Flush();
+        GameTimeHook?.BeforeFlush();
         for (int i = 0; i < _connections.Count; i++)
         {
             NetworkConnection connection = _connections[i];
