@@ -222,6 +222,10 @@ public sealed class ChunkDiffTests
         Assert.Equal("example.traps.crusher", events[1].Cause);
         Assert.Equal(BlockActorKind.Plugin, events[1].ActorKind);
         Assert.Equal("traps", events[1].ActorName);
+
+        // Neither actor is the entity of a player: the changes are not the local player's.
+        Assert.All(events, e => Assert.False(e.ActorNetworkId.IsValid));
+        Assert.All(events, e => Assert.False(e.IsLocalActor));
     }
 
     [Fact]

@@ -2,7 +2,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+using Nobara.Blocks;
 using Nobara.Core.Mathematics;
+using Nobara.Network.Entities;
 using Nobara.Voxel;
 
 namespace Nobara.Network.Voxel.Tests;
@@ -186,5 +188,91 @@ public sealed class ChunkDiffWireTests
         var reader = new DiffReader(buffer.Span);
         Assert.False(ChunkDiffWire.TryReadEvents(ref reader, null, default, [], out string? reason));
         Assert.NotNull(reason);
+    }
+
+    [Theory]
+    [InlineData(0, (ushort)0)]
+    [InlineData(1, (ushort)0)]
+    [InlineData(int.MaxValue, ushort.MaxValue)]
+    public void Reads_back_the_entity_of_an_actor_and_its_network_identifier(int index, ushort generation)
+    {
+        var id = new NetworkEntityId(index, generation);
+        var buffer = new DiffBuffer();
+        WriteEvent(buffer, BlockActor.OfEntity(0x0000_0003_0000_0007UL), id);
+
+        var reader = new DiffReader(buffer.Span);
+        var events = new List<ChunkDisplayEvent>();
+        Assert.True(ChunkDiffWire.TryReadEvents(ref reader, null, new ChunkCoordinate(1, 2, 3), events, out string? reason), reason);
+        Assert.Equal(0, reader.Remaining);
+        ChunkDisplayEvent read = Assert.Single(events);
+        Assert.Equal(BlockActorKind.Entity, read.ActorKind);
+        Assert.Equal(0x0000_0003_0000_0007UL, read.ActorEntity);
+        Assert.Equal(id, read.ActorNetworkId);
+        Assert.False(read.IsLocalActor);
+        Assert.Equal(2, read.CellCount);
+        Assert.Equal(new DisplayCell(5, 0, 9), Assert.Single(read.Cells));
+    }
+
+    [Fact]
+    public void Writes_no_network_identifier_for_an_actor_that_is_not_an_entity()
+    {
+        var buffer = new DiffBuffer();
+        WriteEvent(buffer, BlockActor.OfCommand("fill"), new NetworkEntityId(4, 1));
+
+        var reader = new DiffReader(buffer.Span);
+        var events = new List<ChunkDisplayEvent>();
+        Assert.True(ChunkDiffWire.TryReadEvents(ref reader, null, default, events, out string? reason), reason);
+        ChunkDisplayEvent read = Assert.Single(events);
+        Assert.Equal("fill", read.ActorName);
+        Assert.Equal(default, read.ActorNetworkId);
+    }
+
+    [Theory]
+    [InlineData(1UL)]
+    [InlineData((ulong)int.MaxValue + 2)]
+    [InlineData(ulong.MaxValue)]
+    public void Refuses_an_event_whose_network_entity_is_out_of_bounds(ulong indexPlusOne)
+    {
+        var buffer = new DiffBuffer();
+        buffer.WriteVarUInt(1);
+        buffer.WriteString("hand");
+        buffer.WriteByte((byte)BlockActorKind.Entity);
+        buffer.WriteVarUInt(7);
+        buffer.WriteVarUInt(indexPlusOne);
+        buffer.WriteUInt16(0);
+        buffer.WriteVarUInt(0);
+        buffer.WriteVarUInt(0);
+
+        var reader = new DiffReader(buffer.Span);
+        Assert.False(ChunkDiffWire.TryReadEvents(ref reader, null, default, [], out string? reason));
+        Assert.NotNull(reason);
+    }
+
+    [Fact]
+    public void Refuses_an_event_whose_network_entity_has_no_generation()
+    {
+        var buffer = new DiffBuffer();
+        buffer.WriteVarUInt(1);
+        buffer.WriteString("hand");
+        buffer.WriteByte((byte)BlockActorKind.Entity);
+        buffer.WriteVarUInt(7);
+        buffer.WriteVarUInt(5);
+
+        var reader = new DiffReader(buffer.Span);
+        Assert.False(ChunkDiffWire.TryReadEvents(ref reader, null, default, [], out string? reason));
+        Assert.NotNull(reason);
+    }
+
+    /// <summary>Writes one display event, as a server writes it: a cause, an actor, two cells changed and one listed.</summary>
+    private static void WriteEvent(DiffBuffer buffer, BlockActor actor, NetworkEntityId actorId)
+    {
+        buffer.WriteVarUInt(1);
+        buffer.WriteString("hand");
+        ChunkDiffWire.WriteActor(buffer, actor, actorId);
+        buffer.WriteVarUInt(2);
+        buffer.WriteVarUInt(1);
+        buffer.WriteUInt16(5);
+        buffer.WriteVarUInt(0);
+        buffer.WriteVarUInt(9);
     }
 }

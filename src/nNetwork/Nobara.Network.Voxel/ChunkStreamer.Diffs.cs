@@ -7,6 +7,9 @@ using System.Runtime.InteropServices;
 using Nobara.Blocks;
 using Nobara.Core;
 using Nobara.Core.Memory;
+using Nobara.Entity;
+using Nobara.Game;
+using Nobara.Network.Entities;
 using Nobara.Voxel;
 
 namespace Nobara.Network.Voxel;
@@ -43,6 +46,8 @@ internal sealed partial class ChunkStreamer
     private readonly int _compressionThreshold;
     private readonly List<IBlockDataType> _replicatedData = [];
     private readonly List<DenseChannelDefinition> _replicatedChannels = [];
+    private readonly INetworkEntities _networkEntities;
+    private readonly IPlayerEntities _playerEntities;
     private bool _replicatedKnown;
 
     private ObjectPool<ChunkDirty> CreateDirtyPool() => new(() => new ChunkDirty(_eventPool), dirty => dirty.Reset(), capacity: 256);
@@ -80,6 +85,52 @@ internal sealed partial class ChunkStreamer
                 chunkEvent?.Add(change.LocalIndex, change.OldState, change.NewState);
             }
         }
+    }
+
+    /// <summary>
+    /// Translates the entities of the actors of the events of a chunk to their
+    /// network identifiers. It runs in the system of the streamer, which
+    /// declares that it reads the marker of the replicated entities; the
+    /// notifications of nVoxel come from a system that does not.
+    /// </summary>
+    /// <param name="dimension">The dimension of the grid of the chunk.</param>
+    /// <param name="dirty">The events of the chunk.</param>
+    [HotPath]
+    private void ResolveActors(DimensionId dimension, ChunkDirty dirty)
+    {
+        for (int i = 0; i < dirty.EventCount; i++)
+        {
+            DiffEvent chunkEvent = dirty.Events[i];
+            if (chunkEvent.Actor.Kind == BlockActorKind.Entity)
+            {
+                chunkEvent.ActorId = NetworkIdOfPlayer(dimension, chunkEvent.Actor.Entity);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets the network identifier of the entity of an actor when it is the
+    /// entity of a player, replicated; the default value otherwise. Only the
+    /// entities of players are looked up: those of the other actors are not
+    /// translated.
+    /// </summary>
+    /// <param name="dimension">The dimension of the grid the actor changed.</param>
+    /// <param name="actor">The entity of the actor: its index, then its generation in the high bits.</param>
+    [HotPath]
+    private NetworkEntityId NetworkIdOfPlayer(DimensionId dimension, ulong actor)
+    {
+        IReadOnlyList<NetworkPlayer> players = _network.Players.Players;
+        for (int i = 0; i < players.Count; i++)
+        {
+            if (_playerEntities.TryGetEntity(players[i], out DimensionId entityDimension, out EntityId entity)
+                && entityDimension == dimension
+                && (((ulong)(uint)entity.Generation << 32) | (uint)entity.Index) == actor)
+            {
+                return _networkEntities.TryGetNetworkId(entityDimension, entity, out NetworkEntityId id) ? id : default;
+            }
+        }
+
+        return default;
     }
 
     private void OnResendRequested(NetworkConnection sender, in ChunkResendMessage message)
@@ -196,6 +247,7 @@ internal sealed partial class ChunkStreamer
         plan.Chunk = chunk.Coordinate;
         plan.Cell = cell;
         plan.After = chunk.Version;
+        ResolveActors(grid.Dimension, dirty);
         WriteEvents(plan.Payload, dirty);
         plan.EventsLength = plan.Payload.Length;
 
@@ -238,17 +290,7 @@ internal sealed partial class ChunkStreamer
         {
             DiffEvent chunkEvent = dirty.Events[i];
             destination.WriteString(chunkEvent.Cause!.Name);
-            BlockActor actor = chunkEvent.Actor;
-            destination.WriteByte((byte)actor.Kind);
-            if (actor.Kind == BlockActorKind.Entity)
-            {
-                destination.WriteVarUInt(actor.Entity);
-            }
-            else if (actor.Kind is BlockActorKind.Command or BlockActorKind.Plugin)
-            {
-                destination.WriteString(actor.Name);
-            }
-
+            ChunkDiffWire.WriteActor(destination, chunkEvent.Actor, chunkEvent.ActorId);
             destination.WriteVarUInt((uint)chunkEvent.Total);
             destination.WriteVarUInt((uint)chunkEvent.Listed);
             for (int cell = 0; cell < chunkEvent.Listed; cell++)
@@ -570,6 +612,9 @@ internal sealed partial class ChunkStreamer
         public readonly EventCell[] Cells = new EventCell[ChunkDiffWire.MaxEventCells];
         public BlockCause? Cause;
         public BlockActor Actor;
+
+        /// <summary>The network identifier of the entity of <see cref="Actor"/> when it is the entity of a player, replicated; the default value otherwise.</summary>
+        public NetworkEntityId ActorId;
         public int Total;
         public int Listed;
 
@@ -627,6 +672,7 @@ internal sealed partial class ChunkStreamer
             EventCount++;
             started.Cause = cause;
             started.Actor = actor;
+            started.ActorId = default;
             started.Total = 0;
             started.Listed = 0;
             return started;

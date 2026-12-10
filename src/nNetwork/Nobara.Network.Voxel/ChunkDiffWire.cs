@@ -8,6 +8,7 @@ using System.Text;
 using K4os.Compression.LZ4;
 using Nobara.Blocks;
 using Nobara.Core;
+using Nobara.Network.Entities;
 using Nobara.Voxel;
 
 namespace Nobara.Network.Voxel;
@@ -107,7 +108,9 @@ internal readonly struct ChunkDiffHeader
 /// </para>
 /// <para>
 /// The payload holds the display events, then the body. An event is a cause (a
-/// length and its UTF-8 bytes), an actor (a kind, then an entity or a name),
+/// length and its UTF-8 bytes), an actor (a kind, then an entity or a name; an
+/// entity is followed by the network identifier of the replicated entity, its
+/// index plus one, 0 for none, and its generation on 16 bits when there is one),
 /// the number of cells changed and up to <see cref="MaxEventCells"/> of them
 /// (index, state before, state after) as examples. The body of a list is the
 /// table of names of the block data and channels it carries when it has any,
@@ -284,10 +287,23 @@ internal static class ChunkDiffWire
             string? cause = reader.ReadString(MaxNameBytes);
             var kind = (BlockActorKind)reader.ReadByte();
             ulong entity = 0;
+            NetworkEntityId actorId = default;
             string? name = string.Empty;
             if (kind == BlockActorKind.Entity)
             {
                 entity = reader.ReadVarUInt();
+                // The index plus one: 0 names no network entity, and 1 the index 0, which no entity has.
+                ulong index = reader.ReadVarUInt();
+                if (index == 1 || index > (ulong)int.MaxValue + 1)
+                {
+                    reason = "a display event names a network entity out of bounds";
+                    return false;
+                }
+
+                if (index != 0)
+                {
+                    actorId = new NetworkEntityId((int)(index - 1), reader.ReadUInt16());
+                }
             }
             else if (kind is BlockActorKind.Command or BlockActorKind.Plugin)
             {
@@ -322,11 +338,38 @@ internal static class ChunkDiffWire
                 cells[cell] = new DisplayCell(index, oldLocal, newLocal);
             }
 
-            events.Add(new ChunkDisplayEvent(chunk, cause, kind, entity, name, (int)total, cells));
+            events.Add(new ChunkDisplayEvent(chunk, cause, kind, entity, actorId, name, (int)total, cells));
         }
 
         reason = null;
         return true;
+    }
+
+    /// <summary>Writes the actor of a display event: its kind, then its entity and the network identifier of that entity, or its name.</summary>
+    /// <param name="destination">Receives the actor.</param>
+    /// <param name="actor">The actor.</param>
+    /// <param name="actorId">The network identifier of the entity of the actor, or the default value; written only for <see cref="BlockActorKind.Entity"/>.</param>
+    [HotPath]
+    public static void WriteActor(DiffBuffer destination, in BlockActor actor, NetworkEntityId actorId)
+    {
+        destination.WriteByte((byte)actor.Kind);
+        if (actor.Kind == BlockActorKind.Entity)
+        {
+            destination.WriteVarUInt(actor.Entity);
+            if (actorId.IsValid)
+            {
+                destination.WriteVarUInt((ulong)actorId.Index + 1);
+                destination.WriteUInt16(actorId.Generation);
+            }
+            else
+            {
+                destination.WriteVarUInt(0);
+            }
+        }
+        else if (actor.Kind is BlockActorKind.Command or BlockActorKind.Plugin)
+        {
+            destination.WriteString(actor.Name);
+        }
     }
 
     /// <summary>Translates a state of the server to the client's, or keeps it without a map.</summary>

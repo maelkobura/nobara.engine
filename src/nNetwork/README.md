@@ -484,6 +484,13 @@ from them (particles, sounds, an animation of break). The callback runs on the
 loop thread, before the blocks of the record are applied, and its
 `ChunkDisplayEvent` is the handler's own: it may keep it. A record may
 carry several events. The entity of an actor is the identifier it has on the server.
+When that entity is the entity of a player (`IPlayerEntities.Bind`) and the
+server replicates it, the event also carries its network identifier,
+`ActorNetworkId`, and the client sets `IsLocalActor` when it owns that
+entity: the change was caused by the local player, and the client predicted it
+when it came from one of its block requests. A game checks `IsLocalActor` so
+as not to play twice an effect, such as a sound, that it played at the
+prediction.
 
 The client applies a record on the loop thread, once the chunk it belongs to
 holds the last record it received. When the version before the record is not
@@ -1583,6 +1590,10 @@ None.
 - A client settles a request as soon as its answer arrives: when the change
   it caused reached the client as a whole chunk, which applies once loaded,
   the cell may show the former block for the frames in between.
+- A display event carries the network identifier of its actor only when the
+  actor is the entity of a player: the entity of another actor, such as a
+  creature, is not translated, and its `ActorNetworkId` is the default value
+  even when the server replicates it.
 - The cells a request claims guard against other requests only: an action of
   a module of the server on the same cell in the same tick still applies after
   it.

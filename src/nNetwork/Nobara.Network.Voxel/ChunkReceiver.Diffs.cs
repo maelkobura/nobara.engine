@@ -6,7 +6,9 @@ using Nobara.Blocks;
 using Nobara.Context;
 using Nobara.Core;
 using Nobara.Core.Memory;
+using Nobara.Entity;
 using Nobara.Game;
+using Nobara.Network.Entities;
 using Nobara.Voxel;
 
 namespace Nobara.Network.Voxel;
@@ -33,6 +35,7 @@ internal sealed partial class ChunkReceiver
     private const int MaxQueuedDiffs = 256;
 
     private readonly IVoxelBatches _batches;
+    private readonly INetworkEntities _networkEntities;
     private readonly Action<ChunkDisplayEvent> _raise;
     private readonly ChunkFragmentAssembler _diffAssembler = new(ChunkWire.MaxDiffSize);
     private readonly Dictionary<ChunkCoordinate, HeldChunk> _held = [];
@@ -340,11 +343,19 @@ internal sealed partial class ChunkReceiver
     {
         for (int i = 0; i < _events.Count; i++)
         {
-            _raise(_events[i]);
+            ChunkDisplayEvent chunkEvent = _events[i];
+            chunkEvent.IsLocalActor = IsOwnedLocally(chunkEvent.ActorNetworkId);
+            _raise(chunkEvent);
         }
 
         _events.Clear();
     }
+
+    /// <summary>Tells whether a replicated entity is one the local player owns; <see langword="false"/> for the default identifier, or an entity the client does not hold.</summary>
+    private bool IsOwnedLocally(NetworkEntityId id) =>
+        id.IsValid
+        && _networkEntities.TryGetEntity(id, out EntityWorld? world, out EntityId entity)
+        && world.Read(entity, _networkEntities.Replicated).OwnedLocally;
 
     /// <summary>Reads the list of cells of a difference, checking each value, and translating the states to the client's.</summary>
     private bool TryParseList(ref DiffReader reader, in ChunkDiffHeader header, ParsedDiff into, out string? reason)
