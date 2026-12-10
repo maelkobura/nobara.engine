@@ -217,6 +217,8 @@ internal sealed class Probe(Action<Probe>? configure = null) : IModule
 
     public IVoxelBatches Batches { get; private set; } = null!;
 
+    public IProvisionalBlocks Provisional { get; private set; } = null!;
+
     public IShapeRegistry Shapes { get; private set; } = null!;
 
     public IMultiBlockRegistry MultiBlocks { get; private set; } = null!;
@@ -248,6 +250,7 @@ internal sealed class Probe(Action<Probe>? configure = null) : IModule
         Usage = context.Resolve<IItemUsage>();
         Hooks = context.Resolve<IBlockHooks>();
         Batches = context.Resolve<IVoxelBatches>();
+        Provisional = context.Resolve<IProvisionalBlocks>();
         Shapes = context.Resolve<IShapeRegistry>();
         MultiBlocks = context.Resolve<IMultiBlockRegistry>();
         Loading = context.Resolve<IChunkLoading>();

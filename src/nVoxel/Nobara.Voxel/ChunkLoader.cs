@@ -343,6 +343,9 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         Raise(new ChunkResidencyChange(ChunkResidencyKind.Loaded, grid, chunk.Coordinate));
     }
 
+    /// <summary>Gets or sets the provisional changes of a client, which a chunk that loads or reloads keeps or forgets.</summary>
+    internal ProvisionalLayer? Provisional { get; set; }
+
     /// <summary>Applies the result of a provider, called by the batches at its turn in the order of batches.</summary>
     internal void ApplyFill(ProductionSlot slot, List<VoxelBlockChange>? changes, Action<Grid, Chunk, List<VoxelBlockChange>?> notify)
     {
@@ -365,6 +368,8 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
                 return;
             }
 
+            // A chunk that loads again holds the blocks of the server: what the client showed ahead of it is gone.
+            Provisional?.ForgetChunk(grid, entry.Coordinate);
             Chunk chunk = grid.Storage.AddChunkSilently(entry.Coordinate);
             ChunkContent content = slot.Content;
             chunk.Fill(content.States, changes);
@@ -399,6 +404,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         if (entry.HoldsLinks) SetLinks(entry, false);
         chunk!.Fill(content.States, changes);
         chunk.ReplaceMetadata(content);
+        Provisional?.Reapply(grid, chunk, changes);
         ApplyExtras(entry, chunk, content);
         _heightMaps.OnApplied(grid, chunk, changes);
         notify(grid, chunk, changes);

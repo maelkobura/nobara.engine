@@ -37,6 +37,7 @@ public sealed class VoxelModule : IModule
         context.Publish<IMultiBlockRegistry>(_multiBlocks);
         _batches = new VoxelBatches(context, _worlds);
         context.Publish<IVoxelBatches>(_batches);
+        context.Publish<IProvisionalBlocks>(_batches.Provisional);
         _loader = new ChunkLoader(context, _worlds);
         _worlds.AttachLoader(_loader);
         context.Publish<IChunkLoading>(_loader);
