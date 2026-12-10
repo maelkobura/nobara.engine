@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using Nobara.Core;
+using Nobara.Core.Jobs;
 using Nobara.Entity;
 using Nobara.Game;
 
@@ -17,8 +18,16 @@ namespace Nobara.Network.Entities;
 internal sealed class InputLinker(INetwork network, IEntityWorlds worlds, IPlayerEntities players, Func<ReplicationClient?> client, ComponentType<ReplicatedEntity> replicated)
 {
     private bool _linked;
+    private bool _hasRules;
+    private IInputReplay? _replay;
 
-    public InputLink Link<TInput>(ModuleContext module, InputType<TInput> type, ComponentType<TInput> component)
+    /// <summary>Gets whether the inputs are linked to a component.</summary>
+    public bool IsLinked => _linked;
+
+    /// <summary>Gets whether the inputs are linked with rules, which a prediction can replay.</summary>
+    public bool HasRules { [HotPath] get => _linked && _hasRules; }
+
+    public InputLink Link<TInput>(ModuleContext module, InputType<TInput> type, ComponentType<TInput> component, IInputRules<TInput>? rules, ReadOnlySpan<JobData> reads, ReadOnlySpan<JobData> writes)
         where TInput : unmanaged, INetSerializable<TInput>
     {
         ArgumentNullException.ThrowIfNull(module);
@@ -43,13 +52,87 @@ internal sealed class InputLinker(INetwork network, IEntityWorlds worlds, IPlaye
         {
             handle = schedule.AddSystem(module, $"{module.Module.Id}.inputs.capture", INetworkInputs.Stage, new Capture<TInput>(network.Inputs, client, type, component), new TickSystemOptions
             {
-                Reads = [worlds.Structure, worlds.GetComponent(component).Data, worlds.GetComponent(replicated).Data],
+                Reads = [worlds.Structure, worlds.GetComponent(replicated).Data],
+                Writes = [worlds.GetComponent(component).Data],
                 Side = Side.Client,
             });
         }
 
         _linked = true;
-        return new InputLink(component.Untyped, handle, () => _linked = false);
+        _hasRules = rules is not null;
+        if (module.Side == Side.Client)
+        {
+            // The replay writes the input into the component, then the rules touch what they declare, and only that in development mode.
+            LoopAccess access = module.Jobs.DeclareLoopAccess($"input rules of module '{module.Module.Id}'", [worlds.Structure, .. reads], [worlds.GetComponent(component).Data, .. writes]);
+            _replay = new Replay<TInput>(module, network.Inputs, type, component, rules, access);
+        }
+        else
+        {
+            _replay = null;
+        }
+
+        return new InputLink(component.Untyped, handle, () =>
+        {
+            _linked = false;
+            _hasRules = false;
+            _replay = null;
+        });
+    }
+
+    /// <summary>
+    /// On a client, replays the input of a past tick on an entity: writes the
+    /// input submitted for that tick into the linked component, then runs the
+    /// rules of the link with it and the input of the tick before.
+    /// </summary>
+    /// <returns><see langword="false"/> when the inputs are not linked, or no input was submitted for that tick.</returns>
+    [HotPath]
+    public bool ReplayInput(EntityWorld world, EntityId entity, ulong tick, in TickTime time) =>
+        _replay is { } replay && replay.Run(world, entity, tick, time);
+
+    /// <summary>Replays the inputs of one type.</summary>
+    private interface IInputReplay
+    {
+        [HotPath]
+        bool Run(EntityWorld world, EntityId entity, ulong tick, in TickTime time);
+    }
+
+    private sealed class Replay<TInput>(ModuleContext module, INetworkInputs inputs, InputType<TInput> type, ComponentType<TInput> component, IInputRules<TInput>? rules, LoopAccess access) : IInputReplay
+        where TInput : unmanaged, INetSerializable<TInput>
+    {
+        public bool Run(EntityWorld world, EntityId entity, ulong tick, in TickTime time)
+        {
+            if (!world.IsAlive(entity) || !inputs.TryGetSubmitted(type, tick, out TInput input))
+            {
+                return false;
+            }
+
+            using LoopAccessScope scope = access.Enter();
+
+            // Without the input of the tick before, the input itself: the rules see no edge rather than an invented one.
+            TInput previous = tick > 1 && inputs.TryGetSubmitted(type, tick - 1, out TInput before) ? before : input;
+            if (world.Has(entity, component.Untyped))
+            {
+                world.Write(entity, component) = input;
+            }
+            else
+            {
+                world.Add(entity, component, input);
+            }
+
+            if (rules is not null)
+            {
+                try
+                {
+                    rules.Apply(world, entity, input, previous, time);
+                }
+                catch (Exception exception)
+                {
+                    module.ReportFault(exception);
+                }
+            }
+
+            return true;
+        }
     }
 
     /// <summary>On a server, writes the input of each player into the component of its entity.</summary>
@@ -83,7 +166,11 @@ internal sealed class InputLinker(INetwork network, IEntityWorlds worlds, IPlaye
         }
     }
 
-    /// <summary>On a client, submits the component of the entity the local player owns.</summary>
+    /// <summary>
+    /// On a client, submits the component of the entity the local player
+    /// owns, and puts back the input as the server reads it, quantized: the
+    /// rules that run after the stage of the inputs see what the server will.
+    /// </summary>
     private sealed class Capture<TInput>(INetworkInputs inputs, Func<ReplicationClient?> client, InputType<TInput> type, ComponentType<TInput> component) : ITickSystem
         where TInput : unmanaged, INetSerializable<TInput>
     {
@@ -91,10 +178,50 @@ internal sealed class InputLinker(INetwork network, IEntityWorlds worlds, IPlaye
         {
             if (client() is { } replication && replication.TryGetOwned(component.Untyped, out EntityWorld? world, out EntityId entity))
             {
-                inputs.Submit(type, world.Read(entity, component));
+                if (inputs.Submit(type, world.Read(entity, component)) && inputs.TryGetSubmitted(type, inputs.Tick, out TInput kept))
+                {
+                    world.Write(entity, component) = kept;
+                }
             }
         }
     }
+}
+
+/// <summary>
+/// The rules of a game that turn the input of a tick into what the entity of
+/// the player does, such as a wanted velocity: the logic layer of the
+/// controller of a player. Give them to
+/// <see cref="INetworkEntities.LinkInputs"/> so that a prediction can replay
+/// them on the ticks its server has not confirmed yet.
+/// </summary>
+/// <typeparam name="TInput">The type of the inputs.</typeparam>
+/// <remarks>
+/// <para>
+/// The system of the game that applies the rules each tick calls the same
+/// method, on both sides, so that a replayed tick does what the tick did. The
+/// rules depend only on the input, the input of the tick before, and the
+/// entity: an edge, such as a button pressed, comes from comparing the two
+/// inputs, never from a field of the rules, which a replay would not roll
+/// back.
+/// </para>
+/// <para>
+/// A replay runs on the loop thread, inside a tick system of the module that
+/// predicts, which may write the structure of the worlds: the rules may add
+/// and remove components, such as the body of a character to switch to a
+/// free flight.
+/// </para>
+/// </remarks>
+public interface IInputRules<TInput>
+    where TInput : unmanaged, INetSerializable<TInput>
+{
+    /// <summary>Applies the input of one tick to the entity of the player.</summary>
+    /// <param name="world">The world of the entity.</param>
+    /// <param name="entity">The entity of the player, which holds <paramref name="input"/> in the linked component.</param>
+    /// <param name="input">The input of the tick.</param>
+    /// <param name="previous">The input of the tick before; the same as <paramref name="input"/> when there is none.</param>
+    /// <param name="time">The tick.</param>
+    [HotPath]
+    void Apply(EntityWorld world, EntityId entity, in TInput input, in TInput previous, in TickTime time);
 }
 
 /// <summary>
