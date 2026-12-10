@@ -1269,6 +1269,14 @@ previous frame and the [visibility graph](#visibility-graph); [UNGP](#ungp)
 turns both on or off with `IUngp.OcclusionCulling`. See [GPU-driven chunk
 geometry](chunk-geometry.md#occlusion-culling).
 
+### Offline mode
+
+How a server with no authentication module identifies players: it takes the
+name the client declares and derives the UUID of the [player
+identity](#player-identity) from it. Anyone may take any name, so it is for
+development, tests, and local networks. See [the nNetwork module
+sheet](../../src/nNetwork/README.md#authentication).
+
 ### Open to the network
 
 Said of a server that listens on a transport that reaches other processes,
@@ -1358,9 +1366,11 @@ game module.
 
 ### Player identity
 
-Who a player is, as the server authenticated them: a stable identifier, the
-key of the data kept for the player, and a name to show. An authentication
-module gives it during the [handshake](#handshake). See [the nNetwork module
+Who a player is, as the server authenticated them: a UUID, the same at each
+connection and the key of the data kept for the player, and a name to show.
+An authentication module gives it during the [handshake](#handshake); in
+[offline mode](#offline-mode), the server derives it from the name the client
+declares. See [the nNetwork module
 sheet](../../src/nNetwork/README.md#authentication).
 
 ### Precise transform

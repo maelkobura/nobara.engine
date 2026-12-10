@@ -16,25 +16,27 @@ Prerequisites:
 
 ## 1. Check the credentials on the server
 
-An authenticator receives what the client sent, at most 4,096 bytes, and
-answers with the identity of the player or a refusal. The identifier of the
-identity must stay the same at each connection of the player: it is the key
-of the data the game keeps for them. The text of a refusal reaches the
-client.
+An authenticator receives the name the client declares
+(`network.playerName`) and its credentials, at most 4,096 bytes, and answers
+with the identity of the player or a refusal. An identity is a UUID and a
+name. The UUID must stay the same at each connection of the player: it is
+the key of the data the game keeps for them. The identity the authenticator
+gives wins over the name the client declared, so an account service shows
+the real name of the account. The text of a refusal reaches the client.
 
 ```csharp
-internal sealed class InvitationCheck(IReadOnlyDictionary<string, string> invitations) : IPlayerAuthenticator
+internal sealed class InvitationCheck(IReadOnlyDictionary<string, PlayerIdentity> invitations) : IPlayerAuthenticator
 {
-    public ValueTask<AuthenticationResult> AuthenticateAsync(NetworkConnection connection, ReadOnlyMemory<byte> credentials, CancellationToken cancellation)
+    public ValueTask<AuthenticationResult> AuthenticateAsync(NetworkConnection connection, string playerName, ReadOnlyMemory<byte> credentials, CancellationToken cancellation)
     {
         string code = Encoding.UTF8.GetString(credentials.Span);
-        if (!invitations.TryGetValue(code, out string? farmer))
+        if (!invitations.TryGetValue(code, out PlayerIdentity farmer))
         {
             return ValueTask.FromResult(AuthenticationResult.Refuse("This invitation is unknown to the cooperative."));
         }
 
-        // The identifier stays the same at each connection: it keys the saved data of the farmer.
-        return ValueTask.FromResult(AuthenticationResult.Accept(new PlayerIdentity("invite:" + code, farmer)));
+        // The invitation names the farmer, whatever name the client declared: its UUID keys the saved data of the farmer.
+        return ValueTask.FromResult(AuthenticationResult.Accept(farmer));
     }
 }
 ```
@@ -61,8 +63,8 @@ internal sealed class FarmGate : IWorldEntryProvider
 
 ## 3. Send the credentials from the client
 
-On the client, a credentials provider gives what the client sends. It runs
-once the connection is encrypted.
+On the client, a credentials provider gives what the client sends beside its
+name. It runs once the connection is encrypted.
 
 ```csharp
 internal sealed class Invitation(string code) : ICredentialsProvider
@@ -117,7 +119,7 @@ When the module initializes, set each hook on its side. Each hook takes one
 module: a second one is refused.
 
 ```csharp
-public static void PlugServer(ModuleContext context, IReadOnlyDictionary<string, string> invitations)
+public static void PlugServer(ModuleContext context, IReadOnlyDictionary<string, PlayerIdentity> invitations)
 {
     INetworkPlayers players = context.Resolve<INetwork>().Players;
     players.SetAuthenticator(context, new InvitationCheck(invitations));
@@ -137,3 +139,12 @@ public static void PlugClient(ModuleContext context, string code, ICollection<st
 A client refused by the authenticator ends with
 `DisconnectReason.Refused`, and `NetworkConnection.Refusal` holds
 `RefusalReason.AuthenticationFailed` with the text of the refusal.
+
+## Without an authentication module
+
+A server with no authenticator is in offline mode: it takes the name the
+client declares as the identity of the player, with a UUID derived from that
+name, and logs a warning at each connection. Anyone may then take any name,
+and the data of the player who had it: offline mode is for development,
+tests, and local networks. See [the nNetwork module
+sheet](../../src/nNetwork/README.md#authentication).
