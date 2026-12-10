@@ -71,6 +71,7 @@ internal sealed class InputService : INetworkInputs
     private MessageType<InputFeedback>? _feedbackType;
     private byte[] _packet = [];
     private byte[] _discard = [];
+    private byte[] _wire = [];
     private int _maxPerPacket;
     private int _redundancy = 5;
     private int _queueCapacity = 16;
@@ -172,6 +173,7 @@ internal sealed class InputService : INetworkInputs
         _redundancy = Math.Clamp(_redundancy, 1, perPacket);
         _packet = new byte[maxSize];
         _discard = new byte[codec.Size];
+        _wire = new byte[(codec.MaxBits + 7) / 8];
         if (_isServer)
         {
             _network.Subscribe(_network.Context, packetType, OnPacket);
@@ -193,9 +195,32 @@ internal sealed class InputService : INetworkInputs
             return false;
         }
 
+        // Kept as the server reads it, quantized: a prediction replays what the server applies, not what the player gave.
+        var writer = new BitWriter(_wire);
+        TInput.Write(ref writer, input);
+        var reader = new BitReader(_wire.AsSpan(0, writer.BytesWritten));
+        if (writer.HasError || !TInput.Read(ref reader, out TInput kept))
+        {
+            kept = input;
+        }
+
         ulong tick = _clock.ToNetwork(_host!.LocalTick);
         Span<byte> slot = _stream.Write(tick);
-        MemoryMarshal.Write(slot, in input);
+        MemoryMarshal.Write(slot, in kept);
+        return true;
+    }
+
+    public bool TryGetSubmitted<TInput>(InputType<TInput> type, ulong tick, out TInput input)
+        where TInput : unmanaged, INetSerializable<TInput>
+    {
+        Require(type);
+        if (_isServer || _stream is null || !_stream.TryReadExact(tick, out ReadOnlySpan<byte> bytes))
+        {
+            input = default;
+            return false;
+        }
+
+        input = MemoryMarshal.Read<TInput>(bytes);
         return true;
     }
 

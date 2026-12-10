@@ -220,6 +220,7 @@ public sealed class InputTests
         {
             long before = GC.GetAllocatedBytesForCurrentThread();
             client.Submit(type, new TestInput { Value = 5 });
+            client.TryGetSubmitted(type, client.Tick, out _);
             client.Flush();
             rig.Server.Service.Receive(rig.ServerConnection, NetworkChannel.Inputs, packet);
             server.BeginServerTick(++tick);
@@ -230,6 +231,97 @@ public sealed class InputTests
         }
 
         Assert.Equal(0, allocated);
+    }
+
+    [Fact]
+    public void A_client_gets_the_input_it_submitted_at_exactly_a_tick()
+    {
+        using var rig = new InputRig();
+        rig.Run(60);
+        INetworkInputs inputs = rig.Client.Network.Inputs;
+        InputType<TestInput> type = rig.ClientType!;
+        ulong newest = rig.ClientTicks[^1];
+        ulong earlier = rig.ClientTicks[^10];
+
+        // The submit system gives its network tick as the input: each tick reads back its own.
+        Assert.True(inputs.TryGetSubmitted(type, newest, out TestInput last));
+        Assert.Equal(newest, last.Value);
+        Assert.True(inputs.TryGetSubmitted(type, earlier, out TestInput before));
+        Assert.Equal(earlier, before.Value);
+    }
+
+    [Fact]
+    public void A_tick_never_submitted_gives_nothing()
+    {
+        using var rig = new InputRig();
+        rig.Run(10);
+        INetworkInputs inputs = rig.Client.Network.Inputs;
+        InputType<TestInput> type = rig.ClientType!;
+
+        // Before its clock was synchronized, the client submitted nothing; the next tick has not run yet.
+        Assert.False(inputs.TryGetSubmitted(type, rig.ClientTicks[0] - 1, out TestInput missing));
+        Assert.Equal(default, missing);
+        Assert.False(inputs.TryGetSubmitted(type, rig.ClientTicks[^1] + 1, out _));
+        Assert.False(inputs.TryGetSubmitted(type, 0, out _));
+    }
+
+    [Fact]
+    public void A_tick_older_than_the_kept_inputs_gives_nothing()
+    {
+        using var rig = new InputRig();
+        rig.Run(120);
+        INetworkInputs inputs = rig.Client.Network.Inputs;
+        InputType<TestInput> type = rig.ClientType!;
+        ulong newest = rig.ClientTicks[^1];
+        ulong oldestKept = newest - ClientInputStream.Capacity + 1;
+        Assert.Contains(oldestKept - 1, rig.ClientTicks);
+
+        Assert.True(inputs.TryGetSubmitted(type, oldestKept, out TestInput kept));
+        Assert.Equal(oldestKept, kept.Value);
+        Assert.False(inputs.TryGetSubmitted(type, oldestKept - 1, out _));
+        Assert.False(inputs.TryGetSubmitted(type, rig.ClientTicks[0], out _));
+    }
+
+    [Fact]
+    public void A_second_submit_in_the_same_tick_is_the_one_kept()
+    {
+        using var rig = new InputRig();
+        rig.Run(30);
+        INetworkInputs inputs = rig.Client.Network.Inputs;
+        InputType<TestInput> type = rig.ClientType!;
+        ulong tick = inputs.Tick;
+
+        Assert.True(inputs.Submit(type, new TestInput { Value = 100 }));
+        Assert.True(inputs.Submit(type, new TestInput { Value = 200, Buttons = 3 }));
+
+        Assert.Equal(tick, inputs.Tick);
+        Assert.True(inputs.TryGetSubmitted(type, tick, out TestInput input));
+        Assert.Equal(200ul, input.Value);
+        Assert.Equal(3, input.Buttons);
+    }
+
+    [Fact]
+    public void A_server_or_a_client_whose_connection_ended_gets_no_submitted_input()
+    {
+        using var rig = new InputRig();
+        rig.Run(30);
+        ulong tick = rig.ClientTicks[^1];
+
+        Assert.False(rig.Server.Network.Inputs.TryGetSubmitted(rig.ServerType!, rig.Server.Network.Inputs.Tick, out _));
+        Assert.True(rig.Client.Network.Inputs.TryGetSubmitted(rig.ClientType!, tick, out _));
+
+        rig.Client.Network.Disconnect(rig.Client.Network.Connections[0]);
+        rig.Run(3);
+
+        Assert.False(rig.Client.Network.Inputs.TryGetSubmitted(rig.ClientType!, tick, out _));
+    }
+
+    [Fact]
+    public void Reading_a_submitted_input_refuses_the_type_of_another_context()
+    {
+        using var rig = new InputRig();
+
+        Assert.Throws<ArgumentException>(() => rig.Client.Network.Inputs.TryGetSubmitted(rig.ServerType!, 1, out _));
     }
 
     /// <summary>A packet of inputs: the newest tick, the count, and the inputs from the oldest.</summary>
@@ -290,6 +382,8 @@ public sealed class InputTests
 
         public InputType<TestInput>? ClientType { get; private set; }
 
+        public InputType<TestInput>? ServerType { get; private set; }
+
         public NetworkConnection ServerConnection => _pair.ServerConnection;
 
         /// <summary>Gets the inputs the server applied: its tick, and the value of the input.</summary>
@@ -347,6 +441,7 @@ public sealed class InputTests
             _serverLink = new LinkTransport(_hub) { InProcess = _inProcess };
             probe.Context.Resolve<INetworkTransports>().Register(probe.Context, _serverLink);
             InputType<TestInput> type = probe.Network.Inputs.Declare<TestInput>(InputName);
+            ServerType = type;
             probe.Context.Resolve<ITickSchedule>().AddSystem(probe.Context, "example.game.apply", TickStages.Intents, new ApplySystem(this, probe.Network, type));
         }
 

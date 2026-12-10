@@ -247,6 +247,22 @@ internal sealed class ClientInputStream
         return false;
     }
 
+    /// <summary>Gets the input of exactly a tick, while it is among the last <see cref="Capacity"/> ticks up to <see cref="Newest"/>.</summary>
+    /// <returns><see langword="false"/> when that tick was never written, or is too old to be kept.</returns>
+    [HotPath]
+    public bool TryReadExact(ulong tick, out ReadOnlySpan<byte> input)
+    {
+        int index = (int)(tick % Capacity);
+        if (tick != 0 && tick <= Newest && tick + Capacity > Newest && _ticks[index] == tick)
+        {
+            input = _slots.AsSpan(index * _size, _size);
+            return true;
+        }
+
+        input = default;
+        return false;
+    }
+
     /// <summary>Forgets every input, when the connection ends.</summary>
     public void Clear()
     {

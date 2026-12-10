@@ -93,7 +93,8 @@ public interface INetworkInputs
     /// Gives the input of the tick that runs, on a client, during that tick,
     /// such as in the stage where the controller of the player writes it. A
     /// second call in the same tick replaces the first. nNetwork sends it at
-    /// the end of the frame.
+    /// the end of the frame, and keeps it as the server reads it: quantized,
+    /// which <see cref="TryGetSubmitted"/> gives back.
     /// </summary>
     /// <typeparam name="TInput">The type of the inputs.</typeparam>
     /// <param name="type">The declared type.</param>
@@ -102,6 +103,23 @@ public interface INetworkInputs
     /// <exception cref="ArgumentException"><paramref name="type"/> was not declared by this context.</exception>
     [HotPath]
     bool Submit<TInput>(InputType<TInput> type, in TInput input)
+        where TInput : unmanaged, INetSerializable<TInput>;
+
+    /// <summary>
+    /// Gets, on a client, the input it submitted for exactly a tick on the
+    /// network, while it is still kept: the last 64 ticks up to the newest
+    /// submitted. A prediction replays with them the ticks its server has not
+    /// confirmed yet. Unlike the server, the client never repeats an input: a
+    /// tick without one gives <see langword="false"/>.
+    /// </summary>
+    /// <typeparam name="TInput">The type of the inputs.</typeparam>
+    /// <param name="type">The declared type.</param>
+    /// <param name="tick">The number of the tick on the network, as <see cref="Tick"/> gave it when the input was submitted.</param>
+    /// <param name="input">The input; the last one submitted in that tick, or the default value when the method returns <see langword="false"/>.</param>
+    /// <returns><see langword="false"/> when no input was submitted for that tick, the tick is too old to be kept, the connection ended, or this context is a server.</returns>
+    /// <exception cref="ArgumentException"><paramref name="type"/> was not declared by this context.</exception>
+    [HotPath]
+    bool TryGetSubmitted<TInput>(InputType<TInput> type, ulong tick, out TInput input)
         where TInput : unmanaged, INetSerializable<TInput>;
 
     /// <summary>
