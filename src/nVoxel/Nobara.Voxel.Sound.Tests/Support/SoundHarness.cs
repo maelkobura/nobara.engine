@@ -81,6 +81,9 @@ internal sealed class SoundHarness : IDisposable
 
     public WorldProbe Probe { get; private set; } = null!;
 
+    /// <summary>Gets the instance of nVoxel.Sound, once the engine loaded it.</summary>
+    public VoxelSoundModule? SoundModule { get; private set; }
+
     public Engine Engine { get; private set; } = null!;
 
     public TestAudioDevice Device => Backend.Device!;
@@ -449,7 +452,7 @@ internal sealed class SoundHarness : IDisposable
             "nobara.blocks" => new LoadedModule(typeof(BlocksModule).Assembly, () => new BlocksModule()),
             "nobara.voxel" => new LoadedModule(typeof(VoxelModule).Assembly, () => new VoxelModule()),
             AudioModule.ModuleId => new LoadedModule(typeof(AudioModule).Assembly, () => new AudioModule()),
-            VoxelSoundModule.ModuleId => new LoadedModule(typeof(VoxelSoundModule).Assembly, () => new VoxelSoundModule()),
+            VoxelSoundModule.ModuleId => new LoadedModule(typeof(VoxelSoundModule).Assembly, () => harness.SoundModule = new VoxelSoundModule()),
             PhysicsModule.ModuleId => new LoadedModule(typeof(PhysicsModule).Assembly, () => new PhysicsModule()),
             BepuModule.ModuleId => new LoadedModule(typeof(BepuModule).Assembly, () => new BepuModule()),
             MotionModule.ModuleId => new LoadedModule(typeof(MotionModule).Assembly, () => new MotionModule()),

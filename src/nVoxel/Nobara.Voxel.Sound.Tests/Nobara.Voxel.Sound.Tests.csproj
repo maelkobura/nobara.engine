@@ -36,6 +36,8 @@
   -->
   <ItemGroup>
     <ProjectReference Include="..\Nobara.Voxel.Sound\Nobara.Voxel.Sound.csproj" />
+    <!-- A display event of a connected client is a type of nNetwork.Voxel. -->
+    <ProjectReference Include="..\..\nNetwork\Nobara.Network.Voxel\Nobara.Network.Voxel.csproj" />
     <ProjectReference Include="..\Nobara.Voxel\Nobara.Voxel.csproj" />
     <ProjectReference Include="..\..\nAudio\Nobara.Audio\Nobara.Audio.csproj" />
     <ProjectReference Include="..\..\nEntity\Nobara.Entity\Nobara.Entity.csproj" />
