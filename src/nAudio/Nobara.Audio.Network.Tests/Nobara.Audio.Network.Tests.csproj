@@ -1,0 +1,56 @@
+<!--
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+    <!-- The plugin keeps the toolkit to itself; the tests run the plugin in their own process. -->
+    <PackageReference Include="Nobara.AudioToolkit" Version="0.1.0" />
+  </ItemGroup>
+
+  <!--
+    A server and its clients, each in its own engine, run the real modules of
+    audio, network, and entities, linked in memory; the clients play on test
+    audio backends, which record what nAudio asks of them.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\Nobara.Audio\Nobara.Audio.csproj" />
+    <ProjectReference Include="..\Nobara.Audio.Build\Nobara.Audio.Build.csproj" />
+    <ProjectReference Include="..\..\Core\Nobara.Core\Nobara.Core.csproj" />
+    <ProjectReference Include="..\..\nContext\Nobara.Context\Nobara.Context.csproj" />
+    <ProjectReference Include="..\..\nGame\Nobara.Game\Nobara.Game.csproj" />
+    <ProjectReference Include="..\..\nEntity\Nobara.Entity\Nobara.Entity.csproj" />
+    <ProjectReference Include="..\..\nEntity\Nobara.Entity.Build\Nobara.Entity.Build.csproj" />
+    <ProjectReference Include="..\..\nNetwork\Nobara.Network\Nobara.Network.csproj" />
+    <ProjectReference Include="..\..\nNetwork\Nobara.Network.Entities\Nobara.Network.Entities.csproj" />
+    <ProjectReference Include="..\..\..\tools\Nobara.ResourceCompiler\Nobara.ResourceCompiler.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Nobara.Audio.Tests\Support\TestAudio.cs" Link="Support\TestAudio.cs" />
+    <Compile Include="..\..\nNetwork\Nobara.Network.Entities.Tests\Support\TestLink.cs" Link="Support\TestLink.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="Resources\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>
