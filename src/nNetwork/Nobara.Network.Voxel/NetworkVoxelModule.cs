@@ -34,6 +34,12 @@ public sealed class NetworkVoxelModule : IModule
     /// <summary>Gets the receiver of a client, once it initialized; internal for the tests.</summary>
     internal ChunkReceiver? Receiver => _chunks.Receiver;
 
+    /// <summary>Gets the block requests of a server, once it initialized; internal for the tests.</summary>
+    internal BlockRequestServer? Requests => _chunks.Requests;
+
+    /// <summary>Gets the block requests of a client, once it initialized; internal for the tests.</summary>
+    internal BlockRequestRouter? Router => _chunks.Router;
+
     /// <summary>Gets the replication of the grids, once it initialized; internal for the tests.</summary>
     internal GridReplication? Grids { get; private set; }
 
@@ -69,11 +75,13 @@ public sealed class NetworkVoxelModule : IModule
         {
             _chunks.Streamer = new ChunkStreamer(context, network, Wire);
             Grids.Streamer = _chunks.Streamer;
+            _chunks.Requests = new BlockRequestServer(context, network, Wire, _chunks.Streamer);
         }
         else
         {
             _chunks.Receiver = new ChunkReceiver(context, network, Wire, _chunks.Raise) { Grids = Grids };
             Grids.Receiver = _chunks.Receiver;
+            _chunks.Router = new BlockRequestRouter(context, network, Wire, _chunks.Receiver, Grids);
         }
     }
 
@@ -82,6 +90,10 @@ public sealed class NetworkVoxelModule : IModule
     {
         _update?.Dispose();
         _update = null;
+        _chunks.Requests?.Dispose();
+        _chunks.Requests = null;
+        _chunks.Router?.Dispose();
+        _chunks.Router = null;
         Grids?.Dispose();
         Grids = null;
         _chunks.Streamer?.Dispose();
@@ -93,7 +105,11 @@ public sealed class NetworkVoxelModule : IModule
     /// <summary>Runs the receiver of a client once a frame.</summary>
     private sealed class ReceiverUpdate(NetworkChunks chunks) : IPhaseHandler
     {
-        public void Run(in PhaseTime time) => chunks.Receiver?.Update(time.Delta);
+        public void Run(in PhaseTime time)
+        {
+            chunks.Receiver?.Update(time.Delta);
+            chunks.Router?.Update(time.Delta);
+        }
     }
 
     /// <summary>Runs the reducer of the views of a server once a frame.</summary>
@@ -119,4 +135,20 @@ public static class NetworkVoxelSettings
     /// gain does not cover the cost. Scope <c>distribution</c>, server only.
     /// </summary>
     public const string DiffCompressionThreshold = "networkvoxel.diffCompressionThreshold";
+
+    /// <summary>
+    /// The farthest, in blocks, from the position of the entity of a player
+    /// to the center of a cell, at which a server accepts a block request of
+    /// the player on the cell, 8 by default, from 1 to 64. Scope
+    /// <c>distribution</c>, server only.
+    /// </summary>
+    public const string Reach = "networkvoxel.reach";
+
+    /// <summary>
+    /// The block requests a server accepts from one client each second, 20
+    /// by default, from 1 to 1,000, in bursts of twice as many; a request
+    /// above it is refused, and the client told. Scope <c>distribution</c>,
+    /// server only.
+    /// </summary>
+    public const string RequestRate = "networkvoxel.requestRate";
 }

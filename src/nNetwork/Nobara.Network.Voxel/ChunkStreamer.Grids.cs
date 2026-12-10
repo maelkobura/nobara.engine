@@ -58,6 +58,46 @@ internal sealed partial class ChunkStreamer
         _gridChunks.Clear();
     }
 
+    /// <summary>Finds the grid a client names in a request: its terrain, or a grid it holds.</summary>
+    /// <param name="connection">The connection of the client.</param>
+    /// <param name="key">The key of the network identifier of the grid, or 0 for the terrain.</param>
+    /// <param name="grid">Receives the grid.</param>
+    /// <returns><see langword="false"/> when the client holds no such grid.</returns>
+    internal bool TryGetHeldGrid(NetworkConnection connection, ulong key, out Grid? grid)
+    {
+        grid = null;
+        if (!_streams.TryGetValue(connection, out ClientStream? stream))
+        {
+            return false;
+        }
+
+        if (key == 0)
+        {
+            grid = stream.Terrain;
+            return grid is not null && !grid.IsDestroyed;
+        }
+
+        foreach (HeldGrid held in stream.Grids.Values)
+        {
+            if (held.Key == key && !held.Grid.IsDestroyed)
+            {
+                grid = held.Grid;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Tells whether a client holds a chunk of its terrain, as the server sent it; every chunk of a grid it holds counts.</summary>
+    /// <param name="connection">The connection of the client.</param>
+    /// <param name="grid">The grid, its terrain or a grid it holds.</param>
+    /// <param name="chunk">The chunk.</param>
+    /// <returns><see langword="true"/> when the client acts on blocks it sees.</returns>
+    internal bool HoldsChunk(NetworkConnection connection, Grid grid, ChunkCoordinate chunk) =>
+        _streams.TryGetValue(connection, out ClientStream? stream)
+        && (!grid.IsTerrain || stream.Sent.ContainsKey(new AreaCell(chunk.X, chunk.Y, chunk.Z)));
+
     /// <summary>Stops sending a grid to a client that no longer holds its entity.</summary>
     /// <param name="connection">The connection of the client.</param>
     /// <param name="grid">The grid.</param>

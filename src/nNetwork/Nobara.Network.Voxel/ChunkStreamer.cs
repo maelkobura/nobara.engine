@@ -142,6 +142,9 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         }));
     }
 
+    /// <summary>Gets or sets what sends the settlements of the block requests, after the changes of the tick.</summary>
+    public Action? Settled { get; set; }
+
     /// <summary>Gets what caps the views of the areas when the chunks in memory approach the limit; the module runs its update once a frame, out of the tick systems.</summary>
     public ViewReducer Reducer { get; }
 
@@ -214,6 +217,9 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         }
 
         SendGrids();
+
+        // After every change of the tick: a client settles a request once the changes it caused are applied.
+        Settled?.Invoke();
 
         for (int i = 0; i < _ordered.Count; i++)
         {

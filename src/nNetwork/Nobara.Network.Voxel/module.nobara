@@ -15,6 +15,7 @@
     <Module id="nobara.network.entities" version="^1.0" />
     <Module id="nobara.entity" version="^1.0" />
     <Module id="nobara.voxel" version="^1.0" />
+    <Module id="nobara.blocks" version="^1.0" />
     <Module id="nobara.context" version="^1.0" />
     <Module id="nobara.game" version="^1.0" />
     <Module id="nobara.voxel.renderer" version="^1.0" optional="true" />
@@ -27,5 +28,7 @@
   <Settings>
     <Setting key="networkvoxel.rate" scope="distribution" type="int" min="16" max="1048576" default="1024" side="server" />
     <Setting key="networkvoxel.diffCompressionThreshold" scope="distribution" type="int" min="0" max="65536" default="256" side="server" />
+    <Setting key="networkvoxel.reach" scope="distribution" type="int" min="1" max="64" default="8" side="server" />
+    <Setting key="networkvoxel.requestRate" scope="distribution" type="int" min="1" max="1000" default="20" side="server" />
   </Settings>
 </NobaraModule>
