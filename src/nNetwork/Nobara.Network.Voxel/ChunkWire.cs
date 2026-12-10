@@ -55,6 +55,12 @@ internal sealed class ChunkWire
     /// <summary>The message type of the view a client asks for.</summary>
     public const string ViewName = "networkvoxel.view";
 
+    /// <summary>The name of the type of the block requests of a client.</summary>
+    public const string RequestName = "networkvoxel.request";
+
+    /// <summary>The name of the type that settles a block request of a client.</summary>
+    public const string SettleName = "networkvoxel.settle";
+
     /// <summary>The most bytes of a record in one fragment.</summary>
     public const int FragmentSize = 60 * 1024;
 
@@ -70,6 +76,9 @@ internal sealed class ChunkWire
     /// other sections.
     /// </summary>
     public const int MaxRawLength = 2 * 1024 * 1024;
+
+    /// <summary>The block requests a connection may send each second before the network drops them unread; below it, the server refuses them itself and tells the client.</summary>
+    public const int RequestCeiling = 1000;
 
     /// <summary>The number of heights of a column of chunks.</summary>
     public const int HeightCount = VoxelCoordinates.ChunkSize * VoxelCoordinates.ChunkSize;
@@ -90,7 +99,17 @@ internal sealed class ChunkWire
         Unload = network.Declare<ChunkUnloadMessage>(UnloadName, NetworkChannel.Chunks, MessageDirection.ServerToClient);
         Area = network.Declare<AreaMessage>(AreaName, NetworkChannel.Chunks, MessageDirection.ServerToClient);
         View = network.Declare<ViewRequestMessage>(ViewName, NetworkChannel.Messages, MessageDirection.ClientToServer);
+        Request = network.DeclareBytes(RequestName, NetworkChannel.Messages, MessageDirection.ClientToServer, BlockRequestWire.MaxSize, new MessageRate(RequestCeiling, 2 * RequestCeiling));
+
+        // On the channel of the chunks, after the differences of the tick that applied the request.
+        Settle = network.Declare<SettleMessage>(SettleName, NetworkChannel.Chunks, MessageDirection.ServerToClient, MessageRate.Unlimited);
     }
+
+    /// <summary>Gets the type of the block requests of a client.</summary>
+    public ByteMessageType Request { [HotPath] get; }
+
+    /// <summary>Gets the type that settles a block request of a client.</summary>
+    public MessageType<SettleMessage> Settle { [HotPath] get; }
 
     /// <summary>Gets the type of the fragments of chunk records.</summary>
     public ByteMessageType Chunk { [HotPath] get; }
