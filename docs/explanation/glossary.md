@@ -560,6 +560,14 @@ and the level of a send to a [reverberation bus](#reverberation-bus). nAudio
 smooths what the chain produces. See [the voices of
 nAudio](audio-voices.md#emission-processors).
 
+### Emission service
+
+The service of nAudio, `IServerSounds`, through which a server sends a sound
+to the clients that should hear it, which play it; the server plays nothing.
+Not to be confused with an [emission processor](#emission-processor), which
+changes the voices a client plays. See [Play a sound from the
+server](../guides/play-a-sound-from-the-server.md).
+
 ### Entity
 
 An object of the game world in the entity component system, identified by

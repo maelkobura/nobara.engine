@@ -30,6 +30,10 @@ and the chain of [emission processors](../../docs/explanation/glossary.md#emissi
 with [reverberation buses](../../docs/explanation/glossary.md#reverberation-bus).
 The layers are described in [the voices of nAudio](../../docs/explanation/audio-voices.md).
 
+On a server, nAudio plays nothing: its emission service sends the sounds of
+the world to the clients near them, which play them (see
+[Sounds from the server](#sounds-from-the-server)).
+
 nAudio knows nothing of blocks: the sounds of blocks are free properties that
 the modules that play them read.
 
@@ -63,9 +67,11 @@ nAudio:
 | Module | Versions | Kind |
 | --- | --- | --- |
 | `nobara.debug` | `^1.0` | Optional |
+| `nobara.entity` | `^1.0` | Optional |
 | `nobara.game` | `^1.0` | Optional |
 | `nobara.graphics` | `^1.0` | Optional |
 | `nobara.network` | `^1.0` | Optional |
+| `nobara.network.entities` | `^1.0` | Optional |
 | `nobara.renderer` | `^1.0` | Optional |
 
 Third-party libraries: `NVorbis` 0.10.5.
@@ -105,6 +111,9 @@ Each optional dependency is used by one isolation class:
 - nRenderer and nGraphics, with nDebug: the same window draws the sounds in
   the world with the debug drawing of nRenderer, while the window shows and
   the engine runs in development mode.
+- nNetwork, and nNetwork.Entities with nEntity for the sounds that follow an
+  entity (`NetworkSounds`): the session index table of the sound events and
+  the emission service. Without nNetwork, `IServerSounds` is inactive.
 
 ## Entry points
 
@@ -115,6 +124,7 @@ Each optional dependency is used by one isolation class:
 | `SoundInstance` | The handle of one play, a value: `IsActive`, `IsReal`, `SetVolume`, `FadeTo`, `SetPitch`, `SetPosition`, `Stop`. |
 | `AudioListener` | The listener: `Move`, `Teleport`; dispose it to give it back. |
 | `ISoundAnchor` | What a sound or an emitter follows: an entity, a moving grid. |
+| `IServerSounds`, `SoundEmission`, `ServerSoundStatistics` | The emission service: a server plays a sound for the clients near it (`Emit` at a position, or on a replicated entity), with a volume, a pitch, a seed, an initiator left out, and the reliable channel if asked; and its counts. |
 | `SoundEmitter`, `EmitterRepeat` | A persistent emitter, in a loop or at random intervals: `Volume`, `Pitch`, `IsActive`, `SetPosition`, `Suspend`, `Resume`. |
 | `IEmissionProcessor`, `EmissionContext`, `EmissionParameters`, `AudioRegistration` | The chain of emission processors. |
 | `ReverbBus`, `ReverbParameters` | A reverberation bus and its neutral parameters. |
@@ -366,10 +376,54 @@ with one context and maps what nAudio asks for onto OpenAL:
   `NotSupportedException` that says why; nAudio logs it as an error and the
   game runs without sound.
 
-### Network
+### Sounds from the server
 
 When nNetwork is present (an optional dependency), nAudio registers the
-[session index table](../nNetwork/README.md#session-index-tables) `audio.sounds`: every sound event, by its numeric identifier, written`nas its object identifier. A server sends it at each connection, and a client`ndecodes the sound identifiers of the server with it.
+[session index table](../nNetwork/README.md#session-index-tables)
+`audio.sounds`: every sound event, by its numeric identifier, written as its
+object identifier. A server sends it at each connection, and a client decodes
+the sound identifiers of the server with it.
+
+A server has no device. A module plays a sound of the world, such as an
+explosion or a machine, with the emission service, `IServerSounds`:
+
+```csharp
+IServerSounds sounds = context.Resolve<IServerSounds>();
+SoundEvent alarm = context.Resolve<ISoundRegistry>().Get("sound:example.machines.alarm");
+sounds.Emit(alarm, dimension, position, new SoundEmission { Reliable = true });
+```
+
+`Emit` at a position reaches the clients whose
+[area of interest](../nNetwork/README.md#areas-of-interest) holds the chunk
+of the position; `Emit` on a replicated entity, with an offset in its frame,
+reaches the clients that hold the entity, so that a
+[visibility filter](../nNetwork/README.md#entity-replication) that hides the
+entity hides its sounds too, and the client plays it attached to its copy of
+the entity. A spatial event reaches only the players within its maximum
+distance, measured from the position of their area. `SoundEmission` gives a
+factor of volume and of pitch (0 to 8), a seed, and the initiator, a player
+(`Initiator`) or the owner of an entity (`InitiatorEntity`), who played the
+sound already as a prediction and does not receive it. Its default value
+plays the event as it is.
+
+Each client receives a message `audio.sound`, on the channel of unreliable
+messages, or `audio.reliableSound`, on the reliable channel of messages when
+the emission asks for it (an alarm that must not be lost): the index of the
+event in the table of the server, the seed, the volume and the pitch to
+1/256 when they differ from 1, and either the position, as a chunk and a
+position in it to 1/256 of a block, or the identifier of the entity and the
+offset. The seed is drawn by the server when the module gives none, so that
+every client plays the same variant, volume, and pitch; an initiator that
+predicted the sound passes the seed it used. A client plays the sound
+through `IAudioSystem`; one it cannot play (an event it does not know, an
+entity it does not hold, a malformed message) is counted and ignored.
+
+`Statistics` counts, on a server, the emissions, the messages sent, the
+emissions no client heard, and those of an entity that is not replicated;
+on a client, the sounds received, played, and ignored. Once warm, an
+emission allocates no managed memory (checked by a test). The guide
+[Play a sound from the server](../../docs/guides/play-a-sound-from-the-server.md)
+walks through it.
 
 ## Events
 
@@ -455,9 +509,14 @@ with a warning and take effect at the next start.
   where they would be, and the part in between is not heard.
 - While no output exists after a loss, a sound that is already playing waits
   where it is, and a sound played in the meantime is ignored.
-- The server sends no sound to its clients, and a client does not play
-  ahead the sounds of its own actions for a server: both come with the
-  network.
+- The emission service finds the clients of a position by the chunk of the
+  position: a client whose area does not hold that chunk does not hear the
+  sound, however close the edge of its area is.
+- A sound that follows an entity reaches the clients that hold the entity
+  when it is emitted: a client that receives the entity a tick later misses
+  it.
+- Persistent emitters are not replicated: a server cannot create one on its
+  clients.
 - An anchor that teleports is interpolated across the jump, during one tick.
   When several ticks run in a frame, the previous position is that of the
   previous frame, not of the tick before the last one, as in the render world.
