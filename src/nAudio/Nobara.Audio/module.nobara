@@ -16,6 +16,8 @@
     <Module id="nobara.renderer" version="^1.0" optional="true" />
     <Module id="nobara.graphics" version="^1.0" optional="true" />
     <Module id="nobara.network" version="^1.0" optional="true" />
+    <Module id="nobara.network.entities" version="^1.0" optional="true" />
+    <Module id="nobara.entity" version="^1.0" optional="true" />
   </Dependencies>
 
   <RequiresBackend side="client" />
