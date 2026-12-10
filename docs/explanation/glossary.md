@@ -1555,12 +1555,22 @@ materials, and a transform, kept from frame to frame and changed by
 [extractors](#extractor). It keeps the last two states of each object to
 interpolate between ticks. See [the nRenderer module sheet](../../src/nRenderer/README.md#render-world-and-extraction).
 
+### Replicated object
+
+An object outside the ECS, such as an inventory, a quest, or a group, that a
+server sends through [nNetwork](#nnetwork) only to the connections
+[subscribed](#subscription) to it: its state once, then its changes in
+order, on a reliable channel. A client never changes it: it sends intents,
+which the server validates and settles. See [Replicate an object outside the
+ECS](../guides/replicate-an-object-outside-the-ecs.md).
+
 ### Request number
 
 The number, never zero, that a client gives to a [block
 request](#block-request) and to the [provisional
-changes](#provisional-change) it shows for it; the answer of the server names
-it, and settles those changes. See [the nVoxel module
+changes](#provisional-change) it shows for it, and to an intent on a
+[replicated object](#replicated-object); the answer of the server names it,
+and settles those changes or that intent. See [the nVoxel module
 sheet](../../src/nVoxel/README.md#provisional-changes).
 
 ### Required dependency
@@ -1784,6 +1794,13 @@ page](../../src/Core/README.md#reserved-phases-and-levers).
 Decoding a sound in blocks while it plays, in background jobs, instead of
 decoding it whole when it loads; for music and long ambiences. See
 [the nAudio module sheet](../../src/nAudio/README.md#decoding).
+
+### Subscription
+
+The link between a [replicated object](#replicated-object) and a connection
+that receives it, held by the server through a handle that a module
+disposes; it also ends when the connection closes or the object goes. A
+connection may hold several on the same object, and receives a single state.
 
 ### Support grid
 
