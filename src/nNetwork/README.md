@@ -124,7 +124,8 @@ nNetwork publishes two services in each context:
 | `INetwork` | Listen or connect, follow the connections, declare message types, subscribe handlers, and send messages. The guide [Send a message between client and server](../../docs/guides/send-a-message.md) shows it. |
 | `INetworkTransports` | Where a transport extension registers its transport. |
 
-`INetwork.Players` (`INetworkPlayers`) gives the players in the world and
+`INetwork.Objects` (`INetworkObjects`) replicates objects outside the ECS by
+subscription; `INetwork.Players` (`INetworkPlayers`) gives the players in the world and
 the hooks of the handshake; `INetwork.SessionTables` (`ISessionTables`) is
 where modules register their session index tables; `INetwork.Areas`
 (`IInterestAreas`) gives, on a server, the area of interest of each player
@@ -163,6 +164,10 @@ The types used with them:
 | `MessageType<T>`, `MessageDirection`, `MessageRate` | A declared message type, which side sends it, and the rate a server accepts. |
 | `ByteMessageType`, `ByteMessageHandler` | A declared byte message type, whose payload is an opaque block of bytes of a bounded length, and its handler; see [Typed messages](#typed-messages). |
 | `MessageHandler<T>`, `ConnectionHandler`, `NetworkSubscription` | The handlers of messages and of connections, and the handle that removes them. |
+| `INetworkObjects`, `ReplicatedObjectType<TState, TChange>`, `ReplicatedObjectId` | Replicated objects: their types, declared on both sides, and the identifier a server gives each object; see [Replicated objects](#replicated-objects). The guide [Replicate an object outside the ECS](../../docs/guides/replicate-an-object-outside-the-ecs.md) shows them. |
+| `ReplicatedObject<TState, TChange>`, `InitialStateWriter<TState, TChange>`, `InitialChanges<TChange>`, `ObjectSubscription` | An object on a server, the writer of its initial state, and the handle of a subscribed connection. |
+| `IReplicatedObjectReceiver<TState, TChange>` | What a client hears of the objects of a type: their state, their changes, their end, and the settlements of its intents. |
+| `ObjectIntentType<T>`, `IntentHandler<T>` | A type of intent of clients on a type of object, and the handler that validates it on a server. |
 | `[NetSerializable]` | Marks a partial struct that the generator serializes. The guide [Make a type serializable](../../docs/guides/make-a-type-serializable.md) shows it. |
 | `[NetIgnore]`, `[NetBits]`, `[NetRange]`, `[NetVarInt]`, `[NetQuantize]` | Choose the encoding of a field: left off the wire, a number of bits, bounds, a variable-length integer, a quantization. |
 | `NetSerializer` | Calls the generated members: `Write`, `Read`, `HasChanges`, `WriteDelta`, `ReadDelta`, `MaxBitCount`, `MaxDeltaBitCount`. |
@@ -776,6 +781,12 @@ On a server, players enter the world only while the world session is
 active: a client whose handshake is done waits for it, within the timeout of
 the step. When the session ends, every connection closes with `Closed`.
 
+At the end of a session, a server disposes the [replicated
+objects](#replicated-objects) still alive and numbers the objects of the
+next session from 1; a client releases the objects it holds and forgets its
+intents. In development mode, the counters `replicated objects`, `object
+subscriptions`, and `pending intents` are checked to be zero.
+
 ### Players and their entities
 
 The extension nNetwork.Entities (`nobara.network.entities`) links the players
@@ -1098,6 +1109,73 @@ valid during the call only: a handler copies what it keeps.
 A packet is a sequence of records: the identifier of the type on 4 bytes,
 little endian, the length of the message as a variable-length integer, then
 the message, starting on a byte boundary.
+
+### Replicated objects
+
+An object outside the ECS, such as an inventory, a quest, or a group, reaches
+only the connections subscribed to it. A module declares a type of object on
+both sides with two serializable structs, `Declare<TState, TChange>(name)`:
+the state, sent once to each new subscriber, and a change. An object of any
+size travels as a state followed by a list of changes, such as one per
+filled slot of an inventory. Type names are unique among the types of
+objects, prefixed with the short name of the module; a type is known on the
+wire by the hash of its name, as message types are.
+
+On a server, `Create(owner, type, writer)` gives an object a new identifier,
+valid for the world session. `Subscribe(connection)` calls the writer at
+once: it returns the state and adds the changes that rebuild the object, and
+both are queued for the connection. The returned `ObjectSubscription` ends
+the subscription when disposed. A connection may hold several on the same
+object, such as the owner of an inventory who also opens it as a container:
+it receives a single state, and stays subscribed until the last handle goes.
+A subscription also ends when the connection closes, silently, and when the
+object is disposed. The client hears every other end.
+
+`Publish(change)` sends a change to every subscriber, after the changes
+before it. The changes of a frame are kept per object and leave in the phase
+`PostSimulation`, before the other messages of nNetwork are handed to the
+transports: written once, then queued for each subscriber in one message,
+or several when they exceed 64 KiB. A subscriber that joined during the frame
+receives only the changes published after its state. An object without
+subscribers writes nothing.
+
+On a client, the receiver of the type, set with `Receive`, hears
+`OnSubscribed` with the state, then `OnChanged` for each change, in order,
+and `OnUnsubscribed` when the server ends the subscription, when the
+connection closes, or when the session ends. Without a receiver, the client
+holds the objects and drops what they carry. A message is checked whole
+before any of it is handed out: an unknown type or object, a state for an
+object already held, or a record that does not decode rejects it.
+
+A client never changes an object. `SendIntent(type, object, intent)` sends
+an intent, declared with `DeclareIntent<T>(objectType, name, rate)` as a
+message type of its own, with its rate, on an object the client holds; it
+returns the number of the request, or 0 when nothing was sent. On the
+server, the handler of the intent type, set with `HandleIntents`, runs in the
+phase `Input`, applies an accepted intent by publishing changes, and returns
+whether it accepted it. An intent on an object the client is not subscribed
+to, or no longer, or without a handler, is refused without calling a
+handler. An intent that does not decode, targets an object of another type,
+or exceeds the rate of its type is rejected like a message, and refused as
+soon as its request number reads. The client hears `OnIntentSettled` with the
+number and the answer, after the changes of the frame; it may come after
+`OnUnsubscribed`. An intent whose number does not read, which a client of
+nNetwork never sends, gets no answer, and the intents still waiting when the
+connection closes are dropped.
+
+Every message of the objects travels on `Messages`, reliable and ordered:
+
+| Message | Content |
+| --- | --- |
+| `network.object_state` | The object (variable-length integer), its type (hash of its name, 32 bits), the number of changes (variable-length integer), the state, then the changes. |
+| `network.object_changes` | The object, the number of changes, then the changes. |
+| `network.object_end` | The object. |
+| `network.intent_settled` | The number of the request, and whether it was accepted. |
+| A type of intent | The object and the number of the request (variable-length integers), then the intent. |
+
+The state, each change, and each intent start on a byte boundary, with zero
+padding bits after them; a message holds at most 65,536 changes. The changes
+of a state that do not fit in its message follow in change messages.
 
 ### Validation
 
@@ -1464,7 +1542,10 @@ None.
   connections have grown to the traffic. So do writing and reading, full or
   as a difference, and renting and returning buffers of a warm pool. So do
   moving an area of interest within its cell, and finding the areas of a cell
-  into a list that has grown to the result. Opening
+  into a list that has grown to the result. So do publishing the changes of
+  a replicated object, sending them, and handing them to a receiver, once the
+  buffers of the objects have grown.
+  Creating objects and subscribing connections allocate. Opening
   and closing connections, declaring types, and subscribing handlers
   allocate. The generated code calls only `BitWriter`, `BitReader`, and the
   helpers of the module, with no reflection, so it is compatible with

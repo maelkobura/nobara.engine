@@ -86,6 +86,34 @@ public sealed class SampleTests
     }
 
     [Fact]
+    public void The_silo_of_the_guide_shows_its_stock_and_checks_each_withdrawal()
+    {
+        Silo? atServer = null;
+        Silo? atClient = null;
+        using Pair pair = Pair.Udp(server: p => atServer = new Silo(p.Context), client: p => atClient = new Silo(p.Context));
+        pair.PumpUntil(() => pair.Server.Network.Objects.Count == 1);
+
+        atServer!.Store(Crop.Wheat, 200);
+        atServer.Open(pair.ServerConnection);
+        atServer.Store(Crop.Corn, 50);
+        pair.PumpUntil(() => atClient!.Stock[(int)Crop.Corn] == 50);
+        Assert.Equal(200, atClient!.Stock[(int)Crop.Wheat]);
+
+        Assert.NotEqual(0u, atClient.Take(Crop.Wheat, 120));
+        Assert.NotEqual(0u, atClient.Take(Crop.Wheat, 120));
+        pair.PumpUntil(() => atClient.Answers.Count == 2);
+
+        // The second withdrawal finds 80 left: refused, and the stock stays.
+        Assert.Equal([true, false], atClient.Answers);
+        Assert.Equal(80, atClient.Stock[(int)Crop.Wheat]);
+        Assert.Equal(80, atServer.Stock[(int)Crop.Wheat]);
+
+        atServer.Close(pair.ServerConnection);
+        pair.PumpUntil(() => pair.Client.Network.Objects.Count == 0);
+        Assert.Equal(0u, atClient.Take(Crop.Wheat, 1));
+    }
+
+    [Fact]
     public void A_fuller_tank_takes_the_bits_the_guide_announces()
     {
         HarvesterState acknowledged = State();

@@ -93,6 +93,9 @@ public abstract class MessageType
     /// <summary>Gets the position of the type among the types of the context, for tables per connection.</summary>
     internal int Index { get; }
 
+    /// <summary>Gets or sets what hears a message of the type that a server rejected before its handlers, such as an intent sent too often, which is settled all the same.</summary>
+    internal ByteMessageHandler? Rejected { get; set; }
+
     /// <inheritdoc/>
     public override string ToString() => Name;
 
