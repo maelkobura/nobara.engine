@@ -4,6 +4,7 @@
 
 using Nobara.Core;
 using Nobara.Core.Jobs;
+using Nobara.Core.Mathematics;
 using Nobara.Entity;
 using Nobara.Game;
 
@@ -66,14 +67,26 @@ internal sealed class NetworkEntities : INetworkEntities
         where TWire : unmanaged, IWireForm<T, TWire>, INetSerializable<TWire> =>
         Registry.Mark<T, TWire>(module, component, replication);
 
+    public void MarkPreciseTransform(ModuleContext module, ComponentType marker) => Registry.MarkPreciseTransform(module, marker);
+
     public void SetImportance(string definitionId, float importance) => RequireServer().SetImportance(definitionId, importance);
 
     public NetworkEntityId Replicate(DimensionId dimension, EntityId entity, EntityDefinition definition, NetworkConnection? owner = null) =>
         RequireServer().Replicate(dimension, entity, definition, owner);
 
+    public EntityFactory AddFactory(ModuleContext module, string name, IReplicatedEntityFactory factory) => Registry.AddFactory(module, name, factory);
+
+    public NetworkEntityId Replicate(DimensionId dimension, EntityId entity, EntityFactory factory, ReadOnlySpan<byte> data, NetworkConnection? owner = null) =>
+        RequireServer().Replicate(dimension, entity, factory, data, owner);
+
     public bool Unreplicate(DimensionId dimension, EntityId entity) => RequireServer().Unreplicate(dimension, entity);
 
     public void SetOwner(DimensionId dimension, EntityId entity, NetworkConnection? owner) => RequireServer().SetOwner(dimension, entity, owner);
+
+    public void SetBounds(DimensionId dimension, EntityId entity, in WorldPosition minimum, in WorldPosition maximum) =>
+        RequireServer().SetBounds(dimension, entity, minimum, maximum);
+
+    public void ClearBounds(DimensionId dimension, EntityId entity) => RequireServer().ClearBounds(dimension, entity);
 
     public bool TryGetNetworkId(DimensionId dimension, EntityId entity, out NetworkEntityId id)
     {
@@ -104,6 +117,8 @@ internal sealed class NetworkEntities : INetworkEntities
 
     public VisibilityFilterHandle AddVisibilityFilter(ModuleContext module, VisibilityFilter filter, ReadOnlySpan<JobData> reads = default) =>
         RequireServer().AddVisibilityFilter(module, filter, reads);
+
+    public EntityHoldingSubscription SubscribeHoldings(ModuleContext module, EntityHoldingHandler handler) => RequireServer().SubscribeHoldings(module, handler);
 
     public bool TryGetStatistics(NetworkConnection connection, out EntityReplicationStatistics statistics)
     {

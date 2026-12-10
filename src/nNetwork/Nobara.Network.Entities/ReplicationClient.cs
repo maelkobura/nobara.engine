@@ -34,6 +34,8 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
     private readonly ComponentType<ReplicatedEntity> _replicated;
     private readonly SessionTableRegistration _definitionsTable;
     private readonly SessionTableRegistration _componentsTable;
+    private readonly SessionTableRegistration _factoriesTable;
+    private readonly byte[] _factoryData = new byte[INetworkEntities.MaxFactoryData];
     private readonly Func<IReadOnlyList<string>> _definitionIds;
     private readonly ReceivedSnapshot[] _slots = new ReceivedSnapshot[SnapshotWire.HistorySize];
     private readonly List<IDisposable> _subscriptions = [];
@@ -53,8 +55,9 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
     private double _estimate;
     private EntityReceiveStatistics _statistics;
     private bool _warnedNoWorld;
+    private bool _warnedFactory;
 
-    public ReplicationClient(ModuleContext context, INetwork network, IEntityWorlds worlds, ReplicationRegistry registry, SnapshotWire wire, ComponentType<ReplicatedEntity> replicated, SessionTableRegistration definitionsTable, SessionTableRegistration componentsTable, Func<IReadOnlyList<string>> definitionIds)
+    public ReplicationClient(ModuleContext context, INetwork network, IEntityWorlds worlds, ReplicationRegistry registry, SnapshotWire wire, ComponentType<ReplicatedEntity> replicated, SessionTableRegistration definitionsTable, SessionTableRegistration componentsTable, SessionTableRegistration factoriesTable, Func<IReadOnlyList<string>> definitionIds)
     {
         _context = context;
         _logger = context.Logger;
@@ -65,6 +68,7 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
         _replicated = replicated;
         _definitionsTable = definitionsTable;
         _componentsTable = componentsTable;
+        _factoriesTable = factoriesTable;
         _definitionIds = definitionIds;
         InterpolationDelay = TimeSpan.FromMilliseconds(context.Settings.GetInt(NetworkEntitiesSettings.InterpolationDelay));
         for (int i = 0; i < _slots.Length; i++)
@@ -345,7 +349,38 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
         if (creation)
         {
             ushort generation = reader.ReadUInt16();
-            int definition = (int)reader.ReadVarUInt32();
+            bool fromFactory = reader.ReadBool();
+            int definition = -1;
+            EntityFactory? factory = null;
+            int dataLength = 0;
+            if (fromFactory)
+            {
+                int serverFactory = (int)reader.ReadVarUInt32();
+                dataLength = (int)reader.ReadVarUInt32();
+                if (reader.HasError || dataLength > _factoryData.Length)
+                {
+                    return false;
+                }
+
+                for (int i = 0; i < dataLength; i++)
+                {
+                    _factoryData[i] = reader.ReadByte();
+                }
+
+                int localFactory = _factoriesTable.GetTable(connection)?.ToLocal(serverFactory) ?? -1;
+                if (localFactory < 0 || localFactory >= _registry.Factories.Count)
+                {
+                    WarnUnknownFactory();
+                    return false;
+                }
+
+                factory = _registry.Factories[localFactory];
+            }
+            else
+            {
+                definition = (int)reader.ReadVarUInt32();
+            }
+
             bool owned = reader.ReadBool();
             int count = (int)reader.ReadVarUInt32();
             if (reader.HasError || count > _components.Length)
@@ -372,10 +407,23 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
 
             if (!entity.Exists)
             {
-                EntityDefinition? found = FindDefinition(connection, definition);
-                if (found is null)
+                EntityId created;
+                if (factory is not null)
                 {
-                    return false;
+                    if (!TryCreate(factory, world, _factoryData.AsSpan(0, dataLength), out created))
+                    {
+                        return false;
+                    }
+                }
+                else
+                {
+                    EntityDefinition? found = FindDefinition(connection, definition);
+                    if (found is null)
+                    {
+                        return false;
+                    }
+
+                    created = world.Instantiate(found);
                 }
 
                 // The buffers of an earlier entity of the index serve again.
@@ -385,7 +433,8 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
                 entity = default;
                 entity.Exists = true;
                 entity.Generation = generation;
-                entity.Local = world.Instantiate(found);
+                entity.Local = created;
+                entity.Factory = factory;
                 entity.Samples = samples ?? new TransformSample[ClientEntity.SampleCapacity];
                 entity.StateOffsets = stateOffsets ?? new int[SnapshotWire.HistorySize];
                 entity.StateSequences = stateSequences ?? new ushort[SnapshotWire.HistorySize];
@@ -515,17 +564,16 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
     private void Apply(EntityWorld world, ref ClientEntity entity, ulong tick)
     {
         IReadOnlyList<ComponentReplicator> replicators = _registry.Replicators;
-        int transformIndex = _registry.TransformIndex;
         fixed (byte* state = _state)
         {
             for (int c = 0; c < entity.Layout!.Length; c++)
             {
                 int component = entity.Layout[c];
                 byte* value = state + entity.Offsets![c];
-                if (component == transformIndex && !entity.Owned)
+                if (_registry.IsTransform(component) && !entity.Owned)
                 {
                     // The newest state joins the states to interpolate, changed or not: it says where the entity is at that tick.
-                    AddSample(ref entity, tick, ((TransformForm*)value)->ToTransform(), world);
+                    AddSample(ref entity, tick, _registry.ReadTransform(component, value), world);
                     continue;
                 }
 
@@ -552,7 +600,15 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
         else
         {
             // The first state places the entity at once, so that it does not show at the origin of its definition.
-            world.Set(entity.Local, _worlds.WorldTransform, transform);
+            // An entity of a factory may come without a transform.
+            if (world.Has(entity.Local, _worlds.WorldTransform.Untyped))
+            {
+                world.Set(entity.Local, _worlds.WorldTransform, transform);
+            }
+            else
+            {
+                world.Add(entity.Local, _worlds.WorldTransform, transform);
+            }
         }
 
         if (entity.SampleCount == ClientEntity.SampleCapacity)
@@ -609,7 +665,8 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
                 kept = _components[n] == entity.Layout[c];
             }
 
-            if (!kept)
+            // The transform only changes form: the entity keeps it.
+            if (!kept && !_registry.IsTransform(entity.Layout[c]))
             {
                 _registry.Replicators[entity.Layout[c]].Remove(world, entity.Local);
             }
@@ -655,14 +712,23 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
         _estimate += (tick - _estimate) * EstimateGain;
     }
 
-    [HotPath]
+    // Not on the hot path: a destruction through a factory runs the code of its module.
     private void Forget(int index, bool destroy)
     {
         ref ClientEntity entity = ref _entities[index];
-        if (destroy && _world is { IsDestroyed: false } world && world.IsAlive(entity.Local))
+        if (destroy && _world is { IsDestroyed: false } world)
         {
-            world.Destroy(entity.Local);
+            if (entity.Factory is { } factory)
+            {
+                DestroyThrough(factory, world, entity.Local);
+            }
+            else if (world.IsAlive(entity.Local))
+            {
+                world.Destroy(entity.Local);
+            }
         }
+
+        entity.Factory = null;
 
         entity.Exists = false;
         entity.SampleCount = 0;
@@ -671,6 +737,57 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
         if (destroy)
         {
             _statistics = _statistics with { Destroyed = _statistics.Destroyed + 1 };
+        }
+    }
+
+    /// <summary>Creates an entity through its factory; an exception is charged to the module of the factory.</summary>
+    private bool TryCreate(EntityFactory factory, EntityWorld world, ReadOnlySpan<byte> data, out EntityId entity)
+    {
+        bool created;
+        try
+        {
+            created = factory.Implementation.TryCreate(_dimension, world, data, out entity);
+        }
+        catch (Exception exception)
+        {
+            factory.Module.ReportFault(exception);
+            entity = default;
+            return false;
+        }
+
+        if (created && !world.IsAlive(entity))
+        {
+            _logger.Warning($"The {factory} of module '{factory.ModuleId}' said it created {entity}, which is not alive: the snapshot is dropped.");
+            return false;
+        }
+
+        return created;
+    }
+
+    private void DestroyThrough(EntityFactory factory, EntityWorld world, EntityId entity)
+    {
+        try
+        {
+            factory.Implementation.Destroy(_dimension, world, entity);
+        }
+        catch (Exception exception)
+        {
+            factory.Module.ReportFault(exception);
+        }
+
+        // Whatever the factory did, the client no longer holds the entity: it goes.
+        if (world.IsAlive(entity))
+        {
+            world.Destroy(entity);
+        }
+    }
+
+    private void WarnUnknownFactory()
+    {
+        if (!_warnedFactory)
+        {
+            _warnedFactory = true;
+            _logger.Warning("The server creates entities through a factory this client did not add: their snapshots are dropped.");
         }
     }
 
@@ -770,6 +887,7 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
         public ushort Generation;
         public ushort LastSequence;
         public EntityId Local;
+        public EntityFactory? Factory;
         public int[]? Layout;
         public int[]? Offsets;
         public int Size;

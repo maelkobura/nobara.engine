@@ -5,6 +5,7 @@
 using Nobara.Context;
 using Nobara.Core;
 using Nobara.Core.Jobs;
+using Nobara.Core.Mathematics;
 using Nobara.Entity;
 using Nobara.Game;
 
@@ -30,6 +31,12 @@ public interface INetworkEntities
 
     /// <summary>The name of the session index table of the marked components.</summary>
     const string ComponentsTable = "networkEntities.components";
+
+    /// <summary>The name of the session index table of the entity factories.</summary>
+    const string FactoriesTable = "networkEntities.factories";
+
+    /// <summary>The most bytes of data a server gives to create an entity through a factory.</summary>
+    const int MaxFactoryData = 256;
 
     /// <summary>Gets the component that marks a replicated entity, on both sides.</summary>
     ComponentType<ReplicatedEntity> Replicated { get; }
@@ -79,6 +86,21 @@ public interface INetworkEntities
         where TWire : unmanaged, IWireForm<T, TWire>, INetSerializable<TWire>;
 
     /// <summary>
+    /// Sends the world transform of the entities whose archetype holds a
+    /// component in a precise form, for large structures that turn, such as
+    /// the grids of nVoxel: the rotation on three components of 16 bits
+    /// rather than 12, which keeps the error of a point 128 blocks from the
+    /// origin of the entity under a centimeter. The position keeps its
+    /// precision, 1/1024 of a block. Call it on both sides while the module
+    /// initializes, as <see cref="Mark{T}"/>.
+    /// </summary>
+    /// <param name="module">The module that asks for it.</param>
+    /// <param name="marker">The component the entities hold.</param>
+    /// <exception cref="ArgumentException">The component was given already, or the handle is not valid in this context.</exception>
+    /// <exception cref="InvalidOperationException">An entity world exists, or the context started. Or the precise form is the 65th marked component.</exception>
+    void MarkPreciseTransform(ModuleContext module, ComponentType marker);
+
+    /// <summary>
     /// Sets the importance of the entities of a definition on a server: an
     /// entity twice as important gains priority twice as fast, so it is sent
     /// more often when the budget of a client is short. 1 by default.
@@ -103,12 +125,66 @@ public interface INetworkEntities
     /// <exception cref="ArgumentException">The dimension has no world, the entity is not alive, has no world transform, or is replicated already.</exception>
     NetworkEntityId Replicate(DimensionId dimension, EntityId entity, EntityDefinition definition, NetworkConnection? owner = null);
 
+    /// <summary>
+    /// Adds a factory of entities, on both sides, while the module
+    /// initializes: the client calls it to create the entities a server
+    /// replicates through it, which their module makes itself rather than from
+    /// a definition. The two sides agree on the factories by their names,
+    /// through the session index table <see cref="FactoriesTable"/>.
+    /// </summary>
+    /// <param name="module">The module that adds it: an exception of the factory is charged to it.</param>
+    /// <param name="name">A name unique in the distribution, prefixed with the short name of the module, such as <c>nobara.network.voxel.grid</c>.</param>
+    /// <param name="factory">What creates and destroys the entities on a client; a server never calls it.</param>
+    /// <returns>The factory, to give to <see cref="Replicate(DimensionId, EntityId, EntityFactory, ReadOnlySpan{byte}, NetworkConnection?)"/>.</returns>
+    /// <exception cref="ArgumentException">A factory of the same name exists.</exception>
+    /// <exception cref="InvalidOperationException">An entity world exists, or the context started.</exception>
+    EntityFactory AddFactory(ModuleContext module, string name, IReplicatedEntityFactory factory);
+
+    /// <summary>
+    /// Replicates an entity of a server that the clients create through a
+    /// factory, until it is destroyed or <see cref="Unreplicate"/> is called.
+    /// The client calls the factory of the same name with
+    /// <paramref name="data"/>, then applies the values of the marked
+    /// components; it destroys the entity through the factory.
+    /// </summary>
+    /// <param name="dimension">The dimension of the entity.</param>
+    /// <param name="entity">The entity, in the world of that dimension, with a world transform.</param>
+    /// <param name="factory">The factory, added on both sides.</param>
+    /// <param name="data">What the client needs to create the entity, at most <see cref="MaxFactoryData"/> bytes, copied: it does not change for the life of the entity.</param>
+    /// <param name="owner">The connection that controls the entity; when <see langword="null"/>, the player linked to the entity, if any.</param>
+    /// <returns>The identifier of the entity on the network.</returns>
+    /// <exception cref="InvalidOperationException">The context is not a server, or the world is locked by a running system.</exception>
+    /// <exception cref="ArgumentException">The dimension has no world, the entity is not alive, has no world transform, or is replicated already; the factory is not of this context; or the data is too long.</exception>
+    NetworkEntityId Replicate(DimensionId dimension, EntityId entity, EntityFactory factory, ReadOnlySpan<byte> data, NetworkConnection? owner = null);
+
     /// <summary>Stops replicating an entity, which stays on the server: the clients destroy their copy.</summary>
     /// <param name="dimension">The dimension of the entity.</param>
     /// <param name="entity">The entity.</param>
     /// <returns><see langword="false"/> when the entity was not replicated.</returns>
     /// <exception cref="InvalidOperationException">The world is locked by a running system.</exception>
     bool Unreplicate(DimensionId dimension, EntityId entity);
+
+    /// <summary>
+    /// Gives a replicated entity a box in the world on a server, for a large
+    /// entity such as a grid: the entity is then in the area of interest of a
+    /// client whenever its box meets the area, rather than when its position
+    /// is, and its distance to the area, which sets its priority, is that of
+    /// the box. The module keeps the box where the entity is, as it moves.
+    /// </summary>
+    /// <param name="dimension">The dimension of the entity.</param>
+    /// <param name="entity">The entity.</param>
+    /// <param name="minimum">The corner of the box with the smallest coordinates.</param>
+    /// <param name="maximum">The corner of the box with the largest coordinates.</param>
+    /// <exception cref="ArgumentException">The entity is not replicated, or <paramref name="minimum"/> is above <paramref name="maximum"/> on an axis.</exception>
+    /// <exception cref="InvalidOperationException">The context is not a server.</exception>
+    void SetBounds(DimensionId dimension, EntityId entity, in WorldPosition minimum, in WorldPosition maximum);
+
+    /// <summary>Takes the box of an entity away on a server: its position places it in the areas again.</summary>
+    /// <param name="dimension">The dimension of the entity.</param>
+    /// <param name="entity">The entity.</param>
+    /// <exception cref="ArgumentException">The entity is not replicated.</exception>
+    /// <exception cref="InvalidOperationException">The context is not a server.</exception>
+    void ClearBounds(DimensionId dimension, EntityId entity);
 
     /// <summary>Gives a replicated entity another owner on a server.</summary>
     /// <param name="dimension">The dimension of the entity.</param>
@@ -143,6 +219,22 @@ public interface INetworkEntities
     /// <returns>The handle; dispose it to remove the filter.</returns>
     /// <exception cref="InvalidOperationException">The context is not a server.</exception>
     VisibilityFilterHandle AddVisibilityFilter(ModuleContext module, VisibilityFilter filter, ReadOnlySpan<JobData> reads = default);
+
+    /// <summary>
+    /// Hears, on a server, each change in what a client holds of a replicated
+    /// entity: it holds the entity once it acknowledged its creation, and no
+    /// longer once it acknowledged its destruction, or as soon as the server
+    /// creates it again before that, since the client may have forgotten it.
+    /// A module that sends a client data about an entity, such as the blocks
+    /// of a grid, waits for the client to hold it. Nothing is heard for a
+    /// client that leaves, nor at the end of the world session: the handlers
+    /// of the connections and of the sessions see those.
+    /// </summary>
+    /// <param name="module">The module that subscribes: an exception of the handler is charged to it.</param>
+    /// <param name="handler">The handler, called on the loop thread after the step that found the change.</param>
+    /// <returns>The subscription; dispose it to remove the handler.</returns>
+    /// <exception cref="InvalidOperationException">The context is not a server.</exception>
+    EntityHoldingSubscription SubscribeHoldings(ModuleContext module, EntityHoldingHandler handler);
 
     /// <summary>Gets what a server sent to a client.</summary>
     /// <param name="connection">The connection of the client.</param>

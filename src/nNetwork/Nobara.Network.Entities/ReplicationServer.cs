@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
 using Nobara.Context;
 using Nobara.Core;
 using Nobara.Core.Jobs;
@@ -39,6 +40,10 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
     private readonly List<VisibilityFilterHandle> _filters = [];
     private bool _filtersRemoved;
     private readonly List<InterestArea> _areas = [];
+    private readonly HashSet<InterestArea> _boxAreas = [];
+    private readonly List<EntityHoldingSubscription> _holdingHandlers = [];
+    private readonly List<EntityHolding> _holdings = [];
+    private bool _holdingHandlersRemoved;
     private readonly Stack<int> _free = new();
     private readonly Dictionary<EntityWorld, WorldReader> _readers = [];
     private readonly List<WorldReader> _readerList = [];
@@ -141,6 +146,30 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
     public NetworkEntityId Replicate(DimensionId dimension, EntityId entity, EntityDefinition definition, NetworkConnection? owner)
     {
         ArgumentNullException.ThrowIfNull(definition);
+        EntityWorld world = RequireReplicable(dimension, entity);
+        int definitionIndex = DefinitionIndex(definition.ObjectId);
+        return Add(new ServerEntity(default, dimension, world, entity, definitionIndex, _importance.GetValueOrDefault(definition.ObjectId, 1f)), owner);
+    }
+
+    public NetworkEntityId Replicate(DimensionId dimension, EntityId entity, EntityFactory factory, ReadOnlySpan<byte> data, NetworkConnection? owner)
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        if (factory.Index >= Registry.Factories.Count || Registry.Factories[factory.Index] != factory)
+        {
+            throw new ArgumentException($"The {factory} was not added in this context.", nameof(factory));
+        }
+
+        if (data.Length > INetworkEntities.MaxFactoryData)
+        {
+            throw new ArgumentException($"The data of an entity of a factory is at most {INetworkEntities.MaxFactoryData} bytes, not {data.Length}.", nameof(data));
+        }
+
+        EntityWorld world = RequireReplicable(dimension, entity);
+        return Add(new ServerEntity(default, dimension, world, entity, -1, 1f) { Factory = factory, FactoryData = data.ToArray() }, owner);
+    }
+
+    private EntityWorld RequireReplicable(DimensionId dimension, EntityId entity)
+    {
         if (!_worlds.TryGet(dimension, out EntityWorld? world))
         {
             throw new ArgumentException($"The {dimension} has no entity world.", nameof(dimension));
@@ -166,7 +195,12 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
             throw new ArgumentException($"{entity} is replicated already.", nameof(entity));
         }
 
-        int definitionIndex = DefinitionIndex(definition.ObjectId);
+        return world;
+    }
+
+    private NetworkEntityId Add(ServerEntity added, NetworkConnection? owner)
+    {
+        EntityWorld world = added.World;
         GetReader(world);
         int index = _free.Count > 0 ? _free.Pop() : _nextIndex++;
         if (index >= _entities.Length)
@@ -180,13 +214,15 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
         }
 
         var id = new NetworkEntityId(index, _generations[index]);
-        var replicated = new ServerEntity(id, dimension, world, entity, definitionIndex, _importance.GetValueOrDefault(definition.ObjectId, 1f))
+        var replicated = new ServerEntity(id, added.Dimension, world, added.Entity, added.Definition, added.Importance)
         {
-            Owner = owner ?? _boundOwner(dimension, entity),
+            Factory = added.Factory,
+            FactoryData = added.FactoryData,
+            Owner = owner ?? _boundOwner(added.Dimension, added.Entity),
             ExplicitOwner = owner is not null,
         };
         _entities[index] = replicated;
-        world.Add(entity, _replicated, new ReplicatedEntity { Id = id });
+        world.Add(added.Entity, _replicated, new ReplicatedEntity { Id = id });
         return id;
     }
 
@@ -227,6 +263,22 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
         }
     }
 
+    public void SetBounds(DimensionId dimension, EntityId entity, in WorldPosition minimum, in WorldPosition maximum)
+    {
+        Vector3 size = maximum.RelativeTo(minimum);
+        if (!(size.X >= 0 && size.Y >= 0 && size.Z >= 0))
+        {
+            throw new ArgumentException($"The corner {minimum} of a box is not below its corner {maximum} on every axis.", nameof(maximum));
+        }
+
+        ServerEntity replicated = Require(dimension, entity);
+        replicated.HasBounds = true;
+        replicated.BoundsMinimum = minimum;
+        replicated.BoundsMaximum = maximum;
+    }
+
+    public void ClearBounds(DimensionId dimension, EntityId entity) => Require(dimension, entity).HasBounds = false;
+
     public bool TryGetNetworkId(DimensionId dimension, EntityId entity, out NetworkEntityId id)
     {
         bool found = TryFind(dimension, entity, out ServerEntity? replicated);
@@ -246,6 +298,25 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
         return handle;
     }
 
+    public EntityHoldingSubscription SubscribeHoldings(ModuleContext module, EntityHoldingHandler handler)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(handler);
+        var subscription = new EntityHoldingSubscription(module, handler, _ => _holdingHandlersRemoved = true);
+        _holdingHandlers.Add(subscription);
+        return subscription;
+    }
+
+    /// <summary>Keeps a change of what a client holds, heard once the step that found it is done.</summary>
+    [HotPath]
+    public void QueueHolding(NetworkConnection client, ServerEntity entity, bool held)
+    {
+        if (_holdingHandlers.Count > 0)
+        {
+            _holdings.Add(new EntityHolding(client, entity.Id, entity.Dimension, entity.Entity, held));
+        }
+    }
+
     public bool TryGetStatistics(NetworkConnection connection, out EntityReplicationStatistics statistics)
     {
         ArgumentNullException.ThrowIfNull(connection);
@@ -253,6 +324,9 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
         statistics = found ? view!.Statistics : default;
         return found;
     }
+
+    /// <summary>Skips sequence numbers of the snapshots of a client, for the tests of a long rest.</summary>
+    internal void SkipSequences(NetworkConnection connection, int count) => _views[connection].SkipSequences(count);
 
     [HotPath]
     public ServerEntity Get(int index) => _entities[index]!;
@@ -272,6 +346,7 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
         if (_viewList.Count > 0)
         {
             See();
+            DispatchHoldings();
             double budget = _rate * time.Delta.TotalSeconds;
             for (int i = 0; i < _viewList.Count; i++)
             {
@@ -497,11 +572,19 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
             }
 
             _areas.Clear();
-            areas.GetAreas(entity.Dimension, entity.Cell, _areas);
+            if (entity.HasBounds)
+            {
+                FindAreas(entity);
+            }
+            else
+            {
+                areas.GetAreas(entity.Dimension, entity.Cell, _areas);
+            }
+
             for (int a = 0; a < _areas.Count; a++)
             {
                 NetworkConnection client = _areas[a].Connection;
-                if (client == entity.Owner || !_views.TryGetValue(client, out ClientView? view) || !PassesFilters(client, entity))
+                if (client == entity.Owner || !_views.TryGetValue(client, out ClientView? view) || view.HasSeen(entity, _tick) || !PassesFilters(client, entity))
                 {
                     continue;
                 }
@@ -513,6 +596,60 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
         for (int i = 0; i < _viewList.Count; i++)
         {
             _viewList[i].EndVisibility(_tick);
+        }
+    }
+
+    /// <summary>
+    /// Finds the areas that meet the box of an entity, each once: through the
+    /// index of the cells while the box has fewer cells than there are areas,
+    /// otherwise by asking each area of the dimension whether it holds the
+    /// cell of the box closest to its center, which is in the area when any
+    /// cell of the box is.
+    /// </summary>
+    [HotPath]
+    private void FindAreas(ServerEntity entity)
+    {
+        IInterestAreas areas = _network.Areas;
+        AreaCell minimum = AreaCell.Of(entity.BoundsMinimum);
+        AreaCell maximum = AreaCell.Of(entity.BoundsMaximum);
+        long cells = ((long)maximum.X - minimum.X + 1) * ((long)maximum.Y - minimum.Y + 1) * ((long)maximum.Z - minimum.Z + 1);
+        IReadOnlyList<InterestArea> all = areas.Areas;
+        if (cells > all.Count)
+        {
+            for (int i = 0; i < all.Count; i++)
+            {
+                InterestArea area = all[i];
+                AreaCell center = area.Center;
+                var closest = new AreaCell(Math.Clamp(center.X, minimum.X, maximum.X), Math.Clamp(center.Y, minimum.Y, maximum.Y), Math.Clamp(center.Z, minimum.Z, maximum.Z));
+                if (area.Dimension == entity.Dimension && area.Contains(closest))
+                {
+                    _areas.Add(area);
+                }
+            }
+
+            return;
+        }
+
+        _boxAreas.Clear();
+        for (int x = minimum.X; x <= maximum.X; x++)
+        {
+            for (int y = minimum.Y; y <= maximum.Y; y++)
+            {
+                for (int z = minimum.Z; z <= maximum.Z; z++)
+                {
+                    int start = _areas.Count;
+                    areas.GetAreas(entity.Dimension, new AreaCell(x, y, z), _areas);
+
+                    // Keeps each area once: an area that holds several cells of the box is found for each.
+                    for (int a = _areas.Count - 1; a >= start; a--)
+                    {
+                        if (!_boxAreas.Add(_areas[a]))
+                        {
+                            _areas.RemoveAt(a);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -586,6 +723,44 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
         }
     }
 
+    /// <summary>Tells the handlers what the clients came to hold or stopped holding; an exception is charged to the module of its handler.</summary>
+    [HotPath]
+    private void DispatchHoldings()
+    {
+        if (_holdingHandlersRemoved)
+        {
+            _holdingHandlersRemoved = false;
+            _holdingHandlers.RemoveAll(static subscription => !subscription.IsActive);
+        }
+
+        for (int i = 0; i < _holdings.Count; i++)
+        {
+            EntityHolding holding = _holdings[i];
+            for (int h = 0; h < _holdingHandlers.Count; h++)
+            {
+                EntityHoldingSubscription subscription = _holdingHandlers[h];
+                if (!subscription.IsActive)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    subscription.Handler(holding);
+                }
+                catch (Exception exception)
+                {
+                    subscription.Module.ReportFault(exception);
+                }
+            }
+        }
+
+        _holdings.Clear();
+    }
+
+    private ServerEntity Require(DimensionId dimension, EntityId entity) =>
+        TryFind(dimension, entity, out ServerEntity? replicated) ? replicated : throw new ArgumentException($"{entity} of {dimension} is not replicated.", nameof(entity));
+
     private bool TryFind(DimensionId dimension, EntityId entity, [NotNullWhen(true)] out ServerEntity? replicated)
     {
         replicated = null;
@@ -639,6 +814,7 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
         if (_views.TryGetValue(sender, out ClientView? view))
         {
             view.Acknowledge(ack);
+            DispatchHoldings();
         }
     }
 

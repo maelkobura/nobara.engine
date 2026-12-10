@@ -63,6 +63,60 @@ public sealed class RobustnessTests
     }
 
     [Fact]
+    public void An_entity_at_rest_is_not_sent_again_once_its_acknowledged_state_left_the_history()
+    {
+        using var session = ReplicationSession.Start();
+        EntityId pig = session.Spawn(ReplicationEngine.PigId, default(WorldPosition));
+        session.PumpUntil(() => Matches(session, pig));
+        session.Frames(5);
+        long sent = Sent(session);
+
+        session.Frames(SnapshotWire.HistorySize * 3);
+
+        Assert.Equal(sent, Sent(session));
+
+        // A change afterward still reaches the client, in full since its base is gone.
+        session.Server.World.Write(pig, session.Server.Game.Health).Value += 7;
+        session.PumpUntil(() => Matches(session, pig), 30);
+        Assert.Equal(0, Received(session.Client).Rejected);
+        Assert.Equal(1, Received(session.Client).Created);
+    }
+
+    [Fact]
+    public void An_entity_at_rest_for_longer_than_the_sequence_numbers_last_still_rests_after_a_change()
+    {
+        using var session = ReplicationSession.Start();
+        EntityId pig = session.Spawn(ReplicationEngine.PigId, default(WorldPosition));
+        session.PumpUntil(() => Matches(session, pig));
+        session.Frames(5);
+        ReplicationServer server = session.Server.Extension.Replication.Server!;
+        NetworkConnection connection = session.ConnectionOf(session.Client);
+
+        for (int round = 0; round < 3; round++)
+        {
+            // A rest of 45,000 snapshots: past half the range of the sequence numbers, so they no longer order the
+            // base, and in steps the client still reads as newer. Three rounds make the numbers come round.
+            for (int step = 0; step < 3; step++)
+            {
+                server.SkipSequences(connection, 15_000);
+                session.Frames(2);
+            }
+
+            session.Server.World.Write(pig, session.Server.Game.Health).Value += 7;
+            session.PumpUntil(() => Matches(session, pig), 30);
+            session.Frames(5);
+
+            // Back at rest, the entity sends nothing more.
+            long sent = Sent(session);
+            session.Frames(SnapshotWire.HistorySize + 10);
+            Assert.Equal(sent, Sent(session));
+        }
+
+        Assert.Equal(0, Received(session.Client).Rejected);
+        Assert.Equal(1, Received(session.Client).Created);
+    }
+
+    [Fact]
     public void With_a_small_budget_no_entity_starves()
     {
         const int count = 2000;
@@ -286,6 +340,12 @@ public sealed class RobustnessTests
         Health expected = session.Server.World.Read(serverEntity, session.Server.Game.Health);
         Health actual = session.Client.World.Read(local, session.Client.Game.Health);
         return expected.Value == actual.Value && expected.Mood == actual.Mood;
+    }
+
+    private static long Sent(ReplicationSession session)
+    {
+        Assert.True(session.Server.Entities.TryGetStatistics(session.ConnectionOf(session.Client), out EntityReplicationStatistics statistics));
+        return statistics.EntitiesSent;
     }
 
     private static EntityReceiveStatistics Received(ReplicationEngine client)

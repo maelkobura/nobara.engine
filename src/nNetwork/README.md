@@ -728,7 +728,14 @@ for each marked component:
 A component that is not marked never travels: a client gets it from the
 definition it creates the entity from, or adds it itself. The extension marks
 `nobara.entity.transform` itself, through a form with the position to 1/1024
-of a block, chunk included, the rotation compressed, and the scale. Marking a
+of a block, chunk included, the rotation compressed on three components of 12
+bits, and the scale. For large structures that turn, where 12 bits would move
+a point far from the origin of the entity by centimeters, a module calls
+`MarkPreciseTransform` with a component, on both sides while it initializes:
+the entities whose archetype holds that component send their transform in a
+precise form, the rotation on three components of 16 bits, an error under
+5·10⁻⁵ rad, which keeps a point 128 blocks away within a centimeter. The
+precise form counts as one more marked component. Marking a
 component turns on the tracking of its changes in nEntity: the server finds
 what to send from the change versions. A context marks at most 64 components.
 The two sides agree on the marked components through the session index table
@@ -746,6 +753,23 @@ client, whether the client owns it. Replication stops when the entity is
 destroyed, which the server notices at the next tick, or with
 `Unreplicate`, which leaves it on the server.
 
+Some entities are made by their module rather than from a definition, such
+as the grids of nVoxel, which come with their storage. Their module adds an
+`IReplicatedEntityFactory` with `AddFactory`, by the same name on both sides
+while it initializes, and the server replicates them with
+`Replicate(dimension, entity, factory, data, owner)`: `data`, at most 256
+bytes, is what the client needs to create the entity, such as the bounds of
+a grid, and does not change for its life. The client calls the factory with
+that data instead of creating the entity from a definition, then applies the
+values of the marked components, the transform included even when the entity
+was created without one. It destroys the entity through the same factory
+when the server destroys it, when it stops seeing it, or when the
+connection closes. A factory that refuses the data, throws, or that the
+client did not add makes the client drop the snapshot, which the server then
+sends again; the exception is charged to the module of the factory. The two
+sides agree on the factories through the session index table
+`networkEntities.factories`.
+
 A `NetworkEntityId` is an index and a generation. An index is used again only
 once every client that held the entity acknowledged its destruction, with the
 next generation. `TryGetNetworkId` gives the identifier of an entity on both
@@ -762,6 +786,26 @@ to its module. The owner of an entity sees it whenever its area is in the
 dimension of the entity. An entity that a client stops seeing is destroyed on
 the client; when it is seen again, it is created again.
 
+A large entity, such as a grid, is placed by a box rather than by its
+position: `SetBounds` gives it a box in the world, which its module keeps
+where the entity is, and the entity is in an area whenever its box meets the
+area; its distance to the area, which sets its priority, is that of the box.
+`ClearBounds` takes the box away. A box of fewer cells than there are areas
+is looked up in the index of the cells, each area found once; a larger one
+asks each area of the dimension whether it holds the cell of the box closest
+to its center, so the cost follows the smaller of the two.
+
+A module that sends a client data about an entity, such as the blocks of a
+grid, waits until the client holds the entity: `SubscribeHoldings` hears, on
+a server, each `EntityHolding`. A client holds an entity once it
+acknowledged its creation, and stops holding it once it acknowledged its
+destruction, or as soon as the server creates it again before that, since
+the client may have forgotten it; it then holds it again at the next
+acknowledged creation. The handlers run on the loop thread, after the tick
+system or the acknowledgment that found the change; an exception is charged
+to the module of its handler. A client that leaves, and the end of the world
+session, are heard through the connections and the sessions, not here.
+
 **Snapshots.** Each tick, the tick system `nobara.network.entities.snapshots`
 (stage `Late`, after the areas of the players and the transforms of nEntity)
 reads the marked components that changed, then writes, in a job for each
@@ -774,8 +818,10 @@ each snapshot it read with `networkentities.ack` on the channel
 `UnreliableMessages`: the newest sequence number and the 64 before it. The
 server keeps, for each client, the last 64 snapshots it sent (about two
 seconds at 30 ticks per second, when one snapshot per tick suffices); an
-entity whose acknowledged state is older travels in full. A creation and a destruction are sent again until a
-snapshot that holds them is acknowledged. When nothing changes, a client still
+entity that changes after its acknowledged state left that history travels in
+full, and one that does not change sends nothing, however old the state the
+client holds. A creation and a destruction are sent again until a snapshot
+that holds them is acknowledged. When nothing changes, a client still
 receives one snapshot per tick, with no entity.
 
 **Priority and budget.** Each tick, every entity that changed since the state
@@ -1357,8 +1403,6 @@ None.
   too early, such as after the latency fell sharply: tick numbers then come
   again.
 - A client receives the entities of the dimension of its area only.
-- An entity that does not change is still sent in full again each time the
-  state its client acknowledged leaves the history of 64 snapshots.
 - The visibility filters run for each entity and each client of its area, on
   the loop thread: a costly filter costs each tick.
 - At most 64 marked components in a context.

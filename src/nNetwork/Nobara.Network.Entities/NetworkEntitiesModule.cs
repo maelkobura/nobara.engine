@@ -67,6 +67,8 @@ public sealed class NetworkEntitiesModule : IModule
         registry.MarkTransform(context);
         SessionTableRegistration components = network.SessionTables.Register(context, INetworkEntities.ComponentsTable, registry.ComponentNames);
         _subscriptions.Add(components);
+        SessionTableRegistration factories = network.SessionTables.Register(context, INetworkEntities.FactoriesTable, registry.FactoryNames);
+        _subscriptions.Add(factories);
         var wire = new SnapshotWire(network);
         ReplicationServer? server = null;
         ReplicationClient? client = null;
@@ -77,7 +79,7 @@ public sealed class NetworkEntitiesModule : IModule
         }
         else
         {
-            client = new ReplicationClient(context, network, worlds, registry, wire, replicated, entities.Definitions, components, entities.DefinitionIds);
+            client = new ReplicationClient(context, network, worlds, registry, wire, replicated, entities.Definitions, components, factories, entities.DefinitionIds);
         }
 
         _replication.Attach(registry, replicated, server, client);

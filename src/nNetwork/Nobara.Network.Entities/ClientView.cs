@@ -92,6 +92,10 @@ internal sealed unsafe class ClientView
         _visible.Clear();
     }
 
+    /// <summary>Tells whether the client was found to see an entity this tick already.</summary>
+    [HotPath]
+    public bool HasSeen(ServerEntity entity, ulong tick) => _links[entity.Id.Index].SeenTick == tick;
+
     /// <summary>Records that the client sees an entity this tick.</summary>
     [HotPath]
     public void See(ServerEntity entity, ulong tick)
@@ -119,6 +123,13 @@ internal sealed unsafe class ClientView
         {
             // Back before the client acknowledged that it forgot the entity: it is created again,
             // and a creation is welcome whether the client applied the destruction or not.
+            if (link.Held)
+            {
+                // The client may have forgotten it: it holds the entity again once the creation is acknowledged.
+                link.Held = false;
+                _server.QueueHolding(Connection, entity, held: false);
+            }
+
             link.PendingDestroy = false;
             link.State = LinkState.Creating;
             link.HasBase = false;
@@ -175,6 +186,13 @@ internal sealed unsafe class ClientView
                 link.Epoch++;
             }
 
+            if (link.HasBase && !link.BaseStale && !IsBaseValid(link))
+            {
+                // The snapshot of the base left the history: the client still holds that state, but no delta can
+                // start from it, and its sequence number will come round again.
+                link.BaseStale = true;
+            }
+
             if (link.HasBase)
             {
                 // How far behind the client is: nothing when the state it acknowledged is still the current one.
@@ -182,14 +200,16 @@ internal sealed unsafe class ClientView
                 acknowledged++;
             }
 
-            bool upToDate = link.State == LinkState.Created && link.HasBase && link.BaseTick >= entity.ChangeTick && IsBaseValid(link);
+            // The client holds the state it acknowledged, even once that snapshot left the history: an entity
+            // that has not changed since sends nothing. When it changes, it goes in full if its base is gone.
+            bool upToDate = link.State == LinkState.Created && link.HasBase && link.BaseTick >= entity.ChangeTick;
             if (upToDate)
             {
                 link.Priority = 0;
                 continue;
             }
 
-            float distance = entity.Position.RelativeTo(center).Length();
+            float distance = entity.DistanceTo(center);
             float gain = entity.Importance / (1f + (distance / WorldPosition.ChunkSize));
             if (owner)
             {
@@ -393,11 +413,17 @@ internal sealed unsafe class ClientView
             {
                 link.State = LinkState.Created;
                 creations++;
+                if (!link.Held && _server.TryGet(record.Index, out ServerEntity? created) && created.Id.Generation == record.Generation)
+                {
+                    link.Held = true;
+                    _server.QueueHolding(Connection, created, held: true);
+                }
             }
 
-            if (!link.HasBase || SnapshotWire.IsNewer(sequence, link.BaseSequence))
+            if (!link.HasBase || link.BaseStale || SnapshotWire.IsNewer(sequence, link.BaseSequence))
             {
                 link.HasBase = true;
+                link.BaseStale = false;
                 link.BaseSequence = sequence;
                 link.BaseTick = slot.Tick;
                 link.BaseOffset = record.Offset;
@@ -413,12 +439,18 @@ internal sealed unsafe class ClientView
                 continue;
             }
 
+            bool held = link.Held;
             ushort epoch = link.Epoch;
             link = default;
             link.Epoch = epoch;
             RemoveDestroy(destroy.Index);
             if (_server.TryGet(destroy.Index, out ServerEntity? entity) && entity.Id.Generation == destroy.Generation)
             {
+                if (held)
+                {
+                    _server.QueueHolding(Connection, entity, held: false);
+                }
+
                 entity.Holders--;
             }
 
@@ -455,7 +487,22 @@ internal sealed unsafe class ClientView
                 link.LayoutId = layout.Id;
                 link.AsOwner = owner;
                 writer.WriteUInt16(entity.Id.Generation);
-                writer.WriteVarUInt32((uint)entity.Definition);
+                writer.WriteBool(entity.Factory is not null);
+                if (entity.Factory is { } factory)
+                {
+                    // Byte by byte rather than aligned: the record is appended to the snapshot at any bit.
+                    writer.WriteVarUInt32((uint)factory.Index);
+                    writer.WriteVarUInt32((uint)entity.FactoryData.Length);
+                    for (int i = 0; i < entity.FactoryData.Length; i++)
+                    {
+                        writer.WriteByte(entity.FactoryData[i]);
+                    }
+                }
+                else
+                {
+                    writer.WriteVarUInt32((uint)entity.Definition);
+                }
+
                 writer.WriteBool(owner);
                 int received = 0;
                 for (int i = 0; i < layout.Components.Length; i++)
@@ -529,10 +576,13 @@ internal sealed unsafe class ClientView
         return writer.BitPosition;
     }
 
+    /// <summary>Skips sequence numbers, for the tests of a long rest: fewer than half the range at once.</summary>
+    internal void SkipSequences(int count) => _nextSequence = (ushort)(_nextSequence + count);
+
     [HotPath]
     private bool IsBaseValid(in Link link)
     {
-        if (!link.HasBase || SnapshotWire.Distance(link.BaseSequence, _nextSequence) >= SnapshotWire.HistorySize)
+        if (!link.HasBase || link.BaseStale || SnapshotWire.Distance(link.BaseSequence, _nextSequence) >= SnapshotWire.HistorySize)
         {
             return false;
         }
@@ -617,6 +667,12 @@ internal sealed unsafe class ClientView
         public LinkState State;
         public bool PendingDestroy;
         public bool HasBase;
+
+        // Whether the snapshot of the base left the history: its sequence number no longer orders it.
+        public bool BaseStale;
+
+        // Whether the client holds the entity, as its holders heard it.
+        public bool Held;
         public bool AsOwner;
         public ushort Generation;
 
