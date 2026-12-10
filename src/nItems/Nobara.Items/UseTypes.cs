@@ -263,9 +263,11 @@ public readonly struct ItemUse<T>
     /// <param name="value">The value of the component of the handler for this stack.</param>
     /// <param name="elapsed">The ticks elapsed since a prolonged use started; 0 otherwise.</param>
     /// <param name="duration">The duration of a prolonged use, in ticks; 0 otherwise.</param>
+    /// <param name="predicted">Whether a client connected to a server replays the use ahead of it.</param>
     [HotPath]
-    public ItemUse(ItemActor actor, ItemStackView stack, InteractionKind kind, UseTarget target, T value, ulong elapsed, long duration)
+    public ItemUse(ItemActor actor, ItemStackView stack, InteractionKind kind, UseTarget target, T value, ulong elapsed, long duration, bool predicted = false)
     {
+        IsPredicted = predicted;
         Actor = actor;
         Stack = stack;
         Kind = kind;
@@ -295,6 +297,16 @@ public readonly struct ItemUse<T>
 
     /// <summary>Gets the duration of the prolonged use, in ticks; 0 for an immediate use.</summary>
     public long Duration { get; }
+
+    /// <summary>
+    /// Gets whether the use is a prediction: a client connected to a server
+    /// replays a handler added as predicted, ahead of the server, which runs
+    /// the use for real. The handler shows the use (a sound, the start of a
+    /// prolonged use) and changes nothing the server owns, such as the
+    /// content of an inventory; what the server decides reaches the client by
+    /// replication.
+    /// </summary>
+    public bool IsPredicted { get; }
 }
 
 /// <summary>What a handler answers.</summary>
@@ -454,6 +466,9 @@ public sealed class ItemHandlerHandle : IDisposable
 
     /// <summary>Gets the priority of the handler.</summary>
     public int Priority => Entry.Priority;
+
+    /// <summary>Gets whether a client connected to a server replays the handler.</summary>
+    public bool IsPredicted => Entry.Predicted;
 
     /// <summary>Gets whether the handle was disposed.</summary>
     public bool IsRevoked => Entry.Revoked;

@@ -61,6 +61,7 @@ public sealed class ItemsModule : IModule
             // The registry freezes when the module starts; the table is read at each handshake, later.
             ItemRegistry registry = _registry!;
             NetworkTable.Register(context, () => registry.Items.Select(item => item.ObjectId).ToArray());
+            _usage.Connected = NetworkState.CreateProbe(context);
         }
     }
 
