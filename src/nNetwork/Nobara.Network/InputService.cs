@@ -322,20 +322,38 @@ internal sealed class InputService : INetworkInputs
     [HotPath]
     private void SendInputs()
     {
-        if (_stream is null || _server is not { State: ConnectionState.Connected } || _stream.Newest <= _stream.Sent)
+        if (_stream is null || _server is not { State: ConnectionState.Connected })
         {
             return;
         }
 
-        ulong newest = _stream.Newest;
-        ulong oldest = newest + 1 - (ulong)Math.Min((long)_redundancy, (long)newest);
-        if (_stream.Acknowledged >= oldest && _stream.Acknowledged < newest)
+        SendInputs(_server, _stream);
+    }
+
+    /// <summary>
+    /// Sends the inputs of a stream that the server has not acknowledged, up to
+    /// the redundancy, when the stream has a newer input than it sent: the
+    /// client sends its own, and each bot its stream.
+    /// </summary>
+    /// <param name="server">The connection to the server.</param>
+    /// <param name="stream">The inputs submitted on that connection.</param>
+    [HotPath]
+    internal void SendInputs(NetworkConnection server, ClientInputStream stream)
+    {
+        if (stream.Newest <= stream.Sent)
         {
-            oldest = _stream.Acknowledged + 1;
+            return;
+        }
+
+        ulong newest = stream.Newest;
+        ulong oldest = newest + 1 - (ulong)Math.Min((long)_redundancy, (long)newest);
+        if (stream.Acknowledged >= oldest && stream.Acknowledged < newest)
+        {
+            oldest = stream.Acknowledged + 1;
         }
 
         // The oldest tick with an input kept: a client that submitted only from a later tick starts there.
-        while (oldest < newest && !_stream.TryRead(oldest, out _))
+        while (oldest < newest && !stream.TryRead(oldest, out _))
         {
             oldest++;
         }
@@ -346,16 +364,46 @@ internal sealed class InputService : INetworkInputs
         writer.WriteByte((byte)count);
         for (ulong tick = oldest; tick <= newest; tick++)
         {
-            _stream.TryRead(tick, out ReadOnlySpan<byte> input);
+            stream.TryRead(tick, out ReadOnlySpan<byte> input);
             _codec!.Write(ref writer, input);
         }
 
-        _stream.Sent = newest;
+        stream.Sent = newest;
         if (!writer.HasError)
         {
-            _network.Send(_server, _packetType!, _packet.AsSpan(0, writer.BytesWritten));
+            _network.Send(server, _packetType!, _packet.AsSpan(0, writer.BytesWritten));
         }
     }
+
+    /// <summary>Gets the size of an input of the declared type, or 0 when no type is declared.</summary>
+    internal int InputSize
+    {
+        [HotPath]
+        get => _codec?.Size ?? 0;
+    }
+
+    /// <summary>Gets the feedback message, once the inputs are on.</summary>
+    internal MessageType<InputFeedback>? FeedbackType
+    {
+        [HotPath]
+        get => _feedbackType;
+    }
+
+    /// <summary>Gets what runs the ticks of the context, once the inputs are on.</summary>
+    internal IInputClockHost? Host
+    {
+        [HotPath]
+        get => _host;
+    }
+
+    /// <summary>Gets how many ticks ahead of the server a client aims to run.</summary>
+    internal double TargetLead => _targetLead;
+
+    /// <summary>Checks that an input type is the one of this context.</summary>
+    /// <param name="type">The input type.</param>
+    [HotPath]
+    internal void RequireType<TInput>(InputType<TInput> type)
+        where TInput : unmanaged, INetSerializable<TInput> => Require(type);
 
     private void OnPacket(NetworkConnection sender, ReadOnlySpan<byte> payload)
     {

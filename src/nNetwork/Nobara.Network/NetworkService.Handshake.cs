@@ -391,7 +391,11 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
         }
 
         connection.Refusal = new ConnectionRefusal(reason, subject, message, byPeer: true);
-        _logger.Warning($"{connection} was refused by the other side: {connection.Refusal}.");
+        if (connection.Bot is null)
+        {
+            _logger.Warning($"{connection} was refused by the other side: {connection.Refusal}.");
+        }
+
         Disconnect(connection, DisconnectReason.Refused);
     }
 
@@ -623,6 +627,13 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
 
         var identity = new ServerIdentity(identityKey, ServerIdentityKey.ComputeFingerprint(identityKey));
         connection.ServerIdentity = identity;
+        if (connection.Bot is not null)
+        {
+            // A bot trusts the server it was started against: it tests the server, not its identity.
+            GetCredentials(connection, state);
+            return;
+        }
+
         if (Active(_identityVerifier) is not { } hook)
         {
             if (!_warnedUnverified)
@@ -653,7 +664,9 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
     private void GetCredentials(NetworkConnection connection, HandshakeState state)
     {
         state.Enter(HandshakeStep.Credentials, Deadline);
-        if (Active(_credentialsProvider) is not { } hook)
+
+        // A bot connects in offline mode: its name is its identity.
+        if (connection.Bot is not null || Active(_credentialsProvider) is not { } hook)
         {
             SendCredentials(connection, state, []);
             return;
@@ -673,13 +686,14 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
 
     private void SendCredentials(NetworkConnection connection, HandshakeState state, byte[] credentials)
     {
-        if (Encoding.UTF8.GetByteCount(_playerName) > Handshake.MaxNameBytes)
+        string playerName = connection.Bot?.Name ?? _playerName;
+        if (Encoding.UTF8.GetByteCount(playerName) > Handshake.MaxNameBytes)
         {
             Refuse(connection, RefusalReason.AuthenticationFailed, string.Empty, $"The player name is longer than {Handshake.MaxNameBytes} bytes.");
             return;
         }
 
-        SendRecord(connection, Handshake.Authenticate, Handshake.WriteAuthenticate(_playerName, credentials));
+        SendRecord(connection, Handshake.Authenticate, Handshake.WriteAuthenticate(playerName, credentials));
         SendRecord(connection, Handshake.Manifest, Handshake.WriteManifest(Compatibility.Describe(_context)));
         state.Enter(HandshakeStep.Tables, Deadline);
     }
@@ -749,7 +763,10 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
         state.Tables.Clear();
         state.Enter(HandshakeStep.WorldEntry, Deadline);
         SendRecord(connection, Handshake.Ready, []);
-        ClientTablesReceived?.Invoke(connection);
+        if (connection.Bot is null)
+        {
+            ClientTablesReceived?.Invoke(connection);
+        }
     }
 
     // ---- Both sides ----
@@ -762,6 +779,13 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
         connection.Handshake = null;
         connection.Player = player;
         connection.State = ConnectionState.Connected;
+        if (connection.Bot is { } bot)
+        {
+            // The modules of the context never hear of a bot: it has no world to enter.
+            BotService.OnEntered(bot);
+            return;
+        }
+
         _players.Add(player);
         _logger.Info(_isServer
             ? $"{player} entered the world in {entry.Dimension} at {entry.Position}."
@@ -782,14 +806,21 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
     /// <summary>Moves the handshakes on: the work of modules that completed, the server waiting for its world, the deadlines, and the refusals whose grace ended.</summary>
     private void AdvanceHandshakes()
     {
-        for (int i = _connections.Count - 1; i >= 0; i--)
+        AdvanceHandshakes(_connections);
+        AdvanceHandshakes(_botConnections);
+    }
+
+    /// <summary>Moves the handshakes of a list of connections on; a connection that closes leaves the list.</summary>
+    private void AdvanceHandshakes(List<NetworkConnection> connections)
+    {
+        for (int i = connections.Count - 1; i >= 0; i--)
         {
-            if (i >= _connections.Count)
+            if (i >= connections.Count)
             {
                 continue;
             }
 
-            NetworkConnection connection = _connections[i];
+            NetworkConnection connection = connections[i];
             if (connection.Closing)
             {
                 if (_now >= connection.CloseTime)
@@ -842,7 +873,10 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
         }
 
         connection.Refusal = new ConnectionRefusal(reason, subject, message, byPeer: false);
-        _logger.Warning($"{connection} refused: {connection.Refusal}.");
+        if (connection.Bot is null)
+        {
+            _logger.Warning($"{connection} refused: {connection.Refusal}.");
+        }
         connection.Handshake?.Cancel();
         SendRecord(connection, Handshake.Refused, Handshake.WriteRefused(reason, subject, message));
         connection.Closing = true;

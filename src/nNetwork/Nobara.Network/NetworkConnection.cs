@@ -135,6 +135,9 @@ public sealed class NetworkConnection
     /// <summary>Gets or sets the inputs a server keeps for this client, from its first packet of inputs.</summary>
     internal ServerInputQueue? Inputs { get; set; }
 
+    /// <summary>Gets the bot of the connection, for a connection that a bot of a client context opened.</summary>
+    internal NetworkBot? Bot { get; init; }
+
     /// <summary>Gets the counters of nNetwork for one channel of this connection.</summary>
     /// <param name="channel">The channel.</param>
     /// <returns>The counters, since the connection began.</returns>
