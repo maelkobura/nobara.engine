@@ -129,7 +129,8 @@ subscription; `INetwork.Players` (`INetworkPlayers`) gives the players in the wo
 the hooks of the handshake; `INetwork.SessionTables` (`ISessionTables`) is
 where modules register their session index tables; `INetwork.Areas`
 (`IInterestAreas`) gives, on a server, the area of interest of each player
-and the areas that hold a cell.
+and the areas that hold a cell. `INetwork.Bots` (`INetworkBots`) starts, on a
+client context, lightweight clients driven by a script (see [Bots](#bots)).
 
 The types used with them:
 
@@ -1304,6 +1305,64 @@ target, the cadence, and the jumps of the numbers. `Inputs.GetStatistics(connect
 gives, on a server, the inputs received, repeated, late, and dropped of a
 client, the inputs in its queue, and its newest tick.
 
+### Bots
+
+A bot is a lightweight client: a full connection to a server, driven by a
+script of inputs, without a world. A client context hosts the bots:
+`INetwork.Bots.Start(type, script, options)` starts bots that connect to the
+address of the options, a few per frame (`StartsPerFrame`, 10 by default). A
+bot goes through the whole handshake, encrypted when the distribution
+encrypts, in offline mode under its name: `bot-0001`, `bot-0002`, and so on
+by default, or the names of the options. The identity of a bot is therefore the same from one
+run to the next. The server treats bots as players: nothing in the
+server tells them apart.
+
+The context gives its bots what its distribution has: the manifest of its
+modules, the fingerprints of its resources, its session tables, and its input
+type, so that the server admits them as it admits a client of the same
+distribution. The context itself does not connect: its world stays empty, and
+its modules never hear of a bot. No connection handler, no handler of
+messages, and no list of `INetwork` includes a bot. The connections of the bots
+are in a list of their own, and their messages reach no handler of the context.
+
+Once the clock of a bot follows its server, at each tick the bot asks its
+script (`IBotScript<TInput>.Next(bot, tick)`) for its input at its network
+tick. It sends the input with the redundancy of a client, and adjusts its
+numbers with the feedback of the server as a client does
+(see [Clock of a client](#clock-of-a-client)). It does not change the cadence
+of the context, which its bots share: a jump of the numbers corrects a
+drift instead. What a bot receives is counted by channel, not applied.
+An extension that a client must answer registers a handler with
+`Bots.Handle(module, type, handler)`. nNetwork.Entities acknowledges the
+snapshots of each bot this way, so that the server sends a bot the same
+deltas as a player. The chunks travel on a reliable channel and need no
+answer.
+
+`BotWander<TInput>` is a script of the engine: each bot heads for a point,
+the point of its index among the points given, or where it entered the world,
+then wanders at random within a radius. The distribution turns a horizontal
+direction into its input type. The guide [Write a bot script](../../docs/guides/write-a-bot-script.md)
+walks through it.
+
+`NetworkBot.Statistics` gives, for each bot:
+
+- the bytes received on the channels of snapshots, of chunks, of messages,
+  and of inputs (the feedback of the server);
+- the bytes sent;
+- the round trip;
+- the inputs sent;
+- the corrections of its clock;
+- the messages handled.
+
+`Bots.Measure()` gives them for every bot with their totals, and writes them
+as JSON (`BotMeasurements.WriteJson`) for the tools that check them.
+`Stop(bot)` and `StopAll()` disconnect bots.
+
+On a test machine, 200 bots and their server, in one process over the
+loopback, connect in about 1.3 s. At steady state, they cost the process
+about 0.03 to 0.06 ms of CPU per bot and per frame, server included, and about
+125 to 375 KiB of memory per bot, its connection on the server included.
+
 ### Game time
 
 The game time of the server has authority. When a client enters the world,
@@ -1536,7 +1595,9 @@ None.
   thread at a time. Each context has its own network and its own pool. The
   only thing shared between contexts is the process bridge of the memory
   transport, with its queues; each transport instance is called on the loop
-  thread of its own context.
+  thread of its own context. The bots of a context start no thread: each bot
+  has a UDP socket of its own, which LiteNetLib reads and writes in manual
+  mode on the loop thread, in the phases where nNetwork receives and sends.
 - No allocation: sending and receiving messages, grouping them, and
   dispatching them to handlers allocate nothing once the buffers of the
   connections have grown to the traffic. So do writing and reading, full or
@@ -1566,6 +1627,18 @@ None.
   in [the analyzer reference](../../docs/reference/analyzers.md#network-serialization).
 
 ## Known limitations
+
+- A bot does not decode its snapshots: a script knows where its bot entered
+  the world, not where the server moved it. `BotWander` estimates the
+  position from the directions it sent.
+- Bots connect over UDP only, one socket each: a bot does not use the
+  transport in memory.
+- A bot asks for no view: the server streams it the chunks of the default
+  view, which a player may have reduced.
+- The bots of a context share its cadence: a bot corrects the drift of its
+  clock by jumps of its numbers, not by a change of cadence.
+- A bot trusts the identity of the server it was started against, and gives
+  no credentials: it connects as an offline player.
 
 - A server measures the reach of a block request from the position of the
   entity of the player, not from its eyes, and does not check that a solid
