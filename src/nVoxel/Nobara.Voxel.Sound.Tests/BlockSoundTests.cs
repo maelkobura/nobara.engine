@@ -49,6 +49,35 @@ public sealed class BlockSoundTests : IDisposable
     }
 
     [Fact]
+    public void AClientPlaysAtOnceWhatItShowsAheadOfItsServerAndOnlyOnce()
+    {
+        _harness.Start();
+        var router = new Router();
+        IProvisionalBlocks provisional = _harness.Probe.Context.Resolve<IProvisionalBlocks>();
+        using IDisposable route = provisional.Route(_harness.Probe.Context, router);
+
+        List<TestVoice> placed = _harness.Started(() => _harness.Place(_harness.Probe.Plain, (new BlockCoordinate(3, 0, 0), _harness.State("stone"))));
+        Assert.True(provisional.IsProvisional(_harness.Probe.Plain, new BlockCoordinate(3, 0, 0)));
+        _harness.Frames(10);
+        int plays = _harness.Plays;
+
+        // The server accepts: its change goes under the cell, which shows the same block, and nothing sounds again.
+        var batch = new BlockBatch(1) { Cause = new BlockCause("network.diff") };
+        batch.Add(new BlockChange(new BlockPosition(_harness.Probe.Plain.Identifier, 3, 0, 0), 0, _harness.State("stone")));
+        List<TestVoice> settled = _harness.Started(() =>
+        {
+            _harness.Probe.Batches.SubmitTechnical(batch);
+            provisional.Settle(router.Last);
+        }, frames: 3);
+        List<TestVoice> broken = _harness.Started(() => _harness.Break(_harness.Probe.Plain, new BlockCoordinate(3, 0, 0)));
+
+        Assert.Equal(new Vector3(3.5f, 0.5f, 0.5f), Assert.Single(placed).Parameters.Position);
+        Assert.Empty(settled);
+        Assert.Equal(plays + 1, _harness.Plays);
+        Assert.Single(broken);
+    }
+
+    [Fact]
     public void BreakingABlockPlaysItsBreakSoundAndNotItsPlaceSound()
     {
         _harness.Start();
@@ -308,5 +337,17 @@ public sealed class BlockSoundTests : IDisposable
         }
 
         return error;
+    }
+
+    /// <summary>A router of a client whose requests go nowhere: the test settles them.</summary>
+    private sealed class Router : IBlockRequestRouter
+    {
+        public uint Last { get; private set; }
+
+        public bool CanSend => true;
+
+        public bool Routes(Grid grid) => true;
+
+        public void Send(in BlockRequest request) => Last = request.Number;
     }
 }
