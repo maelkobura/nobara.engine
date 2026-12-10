@@ -10,13 +10,16 @@ nVoxel owns the dimensions of a context and stores the terrain and other voxel g
 
 nVoxel.Renderer, on the client, turns the blocks of every grid into chunk geometry: cubes merged face by face with hidden faces removed, models placed and turned with their block, shapes of other modules through their meshers, and ambient occlusion and smooth light at each vertex. It remeshes chunks in background jobs, nearest the camera first, when their blocks change, when their light changes, or when they load. With [nLighting](../nLighting/README.md), it also gives each grid that is not the terrain the light of the terrain around it.
 
-nVoxel.Sound, on the client, plays the sounds of blocks that a player or a
-module places and breaks. It reads the sounds that blocks declare and starts
+nVoxel.Sound plays the sounds of blocks that a player or a module places and
+breaks. It reads the sounds that blocks declare and starts
 them with [nAudio](../nAudio/README.md) at the position of the block, in the
 frame of its grid. Neither nVoxel nor nAudio knows the other: the extension
 links them. With [nPhysics](../nPhysics/README.md), it also plays the steps
 of characters on blocks, their landings, and the impacts of bodies on blocks,
-those of [Motion](../Motion/README.md) grids first of all.
+those of [Motion](../Motion/README.md) grids first of all. Connected to a
+server, a client plays the changes of the other players from the display
+events of [nNetwork.Voxel](../nNetwork/README.md#chunk-differences), and the
+server emits to its clients the steps, landings, and impacts it simulates.
 
 ## Status
 
@@ -39,7 +42,7 @@ Platform module, on the client.
 nVoxel.Sound:
 
 <!-- nobara:generated:begin level nobara.voxel.sound -->
-Platform module, on the client.
+Platform module, on the client and on the server.
 <!-- nobara:generated:end -->
 
 ## Dependencies
@@ -84,6 +87,7 @@ nVoxel.Sound:
 | `nobara.blocks` | `^1.0` | Required |
 | `nobara.game` | `^1.0` | Required |
 | `nobara.voxel` | `^1.0` | Required |
+| `nobara.network.voxel` | `^1.0` | Optional |
 | `nobara.physics` | `^1.0` | Optional |
 <!-- nobara:generated:end -->
 
@@ -91,7 +95,8 @@ nVoxel.Sound reads the blocks of nBlocks and their hooks, the grids of
 nVoxel, and plays through nAudio. A distribution without it has no sound of
 blocks, and no module fails for that. nPhysics is optional: without it,
 nVoxel.Sound plays the sounds of placing and breaking only. No physics module
-depends on nAudio.
+depends on nAudio. nNetwork.Voxel is optional too: it is the isolation class
+`DisplaySounds` that reads its display events, on a client.
 
 ## Entry points
 
@@ -392,6 +397,28 @@ With nPhysics, nVoxel.Sound also observes the end of each physics step
 (`IPhysicsSystem.SubscribeStepEnd`) and reads its batches of character steps,
 character landings, and impacts, on the loop thread.
 
+**With a server.** nVoxel.Sound runs on both sides. A client connected to a
+server plays at once the sounds of what it predicts, as above. The changes
+the server sends are technical writes, which run no hook: nVoxel.Sound
+subscribes to the display events of nNetwork.Voxel
+(`INetworkChunks.SubscribeDisplayEvents`) and plays, for each cell an event
+lists, the `BreakSound` of its old state when it becomes air, and the
+`PlaceSound` of its new state otherwise, grouped by zone within the budget of
+the tick, as a batch is. An event of the local player
+(`ChunkDisplayEvent.IsLocalActor`) is skipped: the client predicted it and
+heard it already. A destruction, such as an explosion, is heard the same way:
+its sounds come with its changes, in the same message, and a mass change
+makes no more sounds than a batch.
+
+A server plays nothing. With nPhysics and the emission service of nAudio
+(`IServerSounds`), it emits the sounds of the steps, the landings, and the
+impacts it simulates, grouped the same way, to the clients near them: on the
+terrain at their position, on another grid attached to the entity of the
+grid. The steps and landings of a character leave out its owner, whose client
+predicts them and plays them itself (`SoundEmission.InitiatorEntity`). A
+client does not simulate the grids of the server, nor the characters of the
+other players, so these sounds come from the server only.
+
 ## Configuration
 
 nVoxel:
@@ -586,7 +613,7 @@ nVoxel.Renderer:
 
 nVoxel.Sound:
 
-- Client only; the hooks run on the loop thread of the client context, which is where nAudio is called.
+- On a client, the hooks and the display events run on the loop thread of the client context, which is where nAudio is called. On a server, the module emits through `IServerSounds` and subscribes to no hook of blocks.
 - The sound of every state is resolved once, when the module initializes: a hook reads a table, and a hot reload of the properties of blocks is not applied until a restart.
 - A batch makes no allocation once its sounds have played once: the grouping reuses its tables, and a grid gets its sound anchor at its first sound.
 - The sounds of physics make no allocation per step once each walking character has been seen: the walks are kept in a table that reuses its entries.
@@ -649,7 +676,9 @@ nVoxel.Sound:
 - An impact names one block, the one of the other part: a grid that hits another grid plays the sound of the block of the other only.
 - The rhythm of steps, the thresholds, and the volumes are constants, the same for every character, whatever its size or speed.
 - The sounds of impacts are the first 16 zones of the tick in the order of the impacts, not the nearest to the listener.
-- The client plays the sound of the blocks of its own world, and of what it shows ahead of its server; nothing is sent by a server, so a client connected to a server hears nothing of the actions of the other players.
+- A display event lists the first 32 cells of a change in a chunk: a larger change sounds from those cells only.
+- The clients do not draw the same variant for the sound of a change of blocks: the display event carries no seed.
+- An action of the local player that the server changes (a placement that a hook trims) is heard as it was predicted.
 - The sounds of a mass batch are the first 16 zones of the tick in the order of the batch, not the nearest to the listener.
 - The anchors of destroyed grids stay in memory, one small object each.
 - A sound attached to a grid stops when the grid is destroyed, as a merge does right after its removal batch.
