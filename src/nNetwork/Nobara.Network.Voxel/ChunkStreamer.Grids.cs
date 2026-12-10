@@ -168,7 +168,7 @@ internal sealed partial class ChunkStreamer
                 plan.GridKey = held.Key;
             }
 
-            plan.Recipients.Add(new Recipient(stream, before, false, 0));
+            plan.Recipients.Add(new Recipient(stream, before));
             held.Sent[coordinate] = plan.After;
         }
     }
@@ -263,7 +263,7 @@ internal sealed partial class ChunkStreamer
         if (Finish(plan, out DiffFlags flags, out ReadOnlySpan<byte> wire))
         {
             held.Sent[chunk.Coordinate] = chunk.Version;
-            SendDiff(plan, new Recipient(stream, 0, false, 0), flags, wire);
+            SendDiff(plan, new Recipient(stream, 0), flags, wire);
         }
         else
         {

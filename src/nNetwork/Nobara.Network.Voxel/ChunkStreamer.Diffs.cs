@@ -50,21 +50,6 @@ internal sealed partial class ChunkStreamer
     /// <summary>Gets the number of chunks that wait to be sent as differences; internal for the tests.</summary>
     internal int DirtyChunks => _dirty.Count;
 
-    /// <summary>
-    /// Makes the next difference of a chunk to a client carry the number of
-    /// the request it confirms, for that client alone.
-    /// </summary>
-    /// <param name="connection">The connection of the client that made the request.</param>
-    /// <param name="chunk">The chunk the request changes.</param>
-    /// <param name="request">The number of the request.</param>
-    internal void AttachRequest(NetworkConnection connection, ChunkCoordinate chunk, uint request)
-    {
-        if (_streams.TryGetValue(connection, out ClientStream? stream))
-        {
-            stream.Requests[chunk] = request;
-        }
-    }
-
     /// <summary>Marks the cells of a notification, and keeps what its cause tells of the effects.</summary>
     [HotPath]
     private void OnBatch(VoxelBatchNotification notification)
@@ -196,8 +181,7 @@ internal sealed partial class ChunkStreamer
             }
 
             plan ??= BuildPlan(grid, chunk, cell, dirty, allowFull: true);
-            bool hasRequest = stream.Requests.Remove(key.Chunk, out uint request);
-            plan.Recipients.Add(new Recipient(stream, before, hasRequest, request));
+            plan.Recipients.Add(new Recipient(stream, before));
             stream.Sent[cell] = plan.After;
             stream.SimulationDirty = true;
         }
@@ -509,11 +493,6 @@ internal sealed partial class ChunkStreamer
             return;
         }
 
-        if (recipient.HasRequest)
-        {
-            flags |= DiffFlags.HasRequest;
-        }
-
         if (plan.Grid is not null)
         {
             flags |= plan.IsFresh ? DiffFlags.OnGrid | DiffFlags.Fresh : DiffFlags.OnGrid;
@@ -521,7 +500,7 @@ internal sealed partial class ChunkStreamer
 
         int rawLength = plan.Payload.Length;
         _header.Clear();
-        ChunkDiffWire.WriteHeader(_header, new ChunkDiffHeader(plan.Chunk, recipient.Before, plan.After, flags, recipient.Request, rawLength, 0, wire.Length, plan.GridKey));
+        ChunkDiffWire.WriteHeader(_header, new ChunkDiffHeader(plan.Chunk, recipient.Before, plan.After, flags, rawLength, 0, wire.Length, plan.GridKey));
         _record.Clear();
         _record.WriteBytes(_header.Span);
         _record.WriteBytes(wire);
@@ -573,9 +552,9 @@ internal sealed partial class ChunkStreamer
     [HotPath]
     private readonly record struct DirtyKey(Grid Grid, ChunkCoordinate Chunk);
 
-    /// <summary>A client that gets a difference, with the version it has, and the request the difference confirms for it.</summary>
+    /// <summary>A client that gets a difference, with the version it has.</summary>
     [HotPath]
-    private readonly record struct Recipient(ClientStream Stream, uint Before, bool HasRequest, uint Request);
+    private readonly record struct Recipient(ClientStream Stream, uint Before);
 
     /// <summary>One cell an event lists, with the states of the server.</summary>
     private struct EventCell

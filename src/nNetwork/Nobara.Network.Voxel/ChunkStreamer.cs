@@ -707,7 +707,6 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
             return;
         }
 
-        stream.Requests.Remove(new ChunkCoordinate(cell.X, cell.Y, cell.Z));
         if (!stream.Sent.Remove(cell))
         {
             stream.Pending.Remove(cell);
@@ -962,8 +961,6 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         /// <summary>The chunks of grids that wait to be sent fresh, in order.</summary>
         public Queue<GridChunk> GridPending { get; } = new();
 
-        /// <summary>The numbers of the requests the next differences of chunks confirm, for this client alone.</summary>
-        public Dictionary<ChunkCoordinate, uint> Requests { get; } = [];
 
         /// <summary>Orders the cells: those of the simulation extent first, then by distance, a step along Y counting twice.</summary>
         [HotPath]

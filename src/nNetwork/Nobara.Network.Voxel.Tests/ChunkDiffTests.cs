@@ -360,32 +360,6 @@ public sealed class ChunkDiffTests
     }
 
     [Fact]
-    public void Carries_the_number_of_the_request_to_the_client_that_made_it_alone()
-    {
-        using var pair = new StreamPair();
-        StreamEngine first = Ready(pair);
-        StreamEngine second = pair.Connect("Bob");
-        pair.Settle();
-        World server = pair.Server.World;
-        uint stone = server.Blocks.Get(StreamEngine.StoneId).DefaultState;
-        pair.Server.Extension.Streamer!.AttachRequest(pair.ServerConnection(first), new ChunkCoordinate(0, 0, 0), 42);
-
-        server.Batches.Place(server.Terrain, BlockActor.OfCommand("test"), BlockCause.Hand, [new BlockPlacement(Cell, stone)]);
-        pair.RunUntil(() => first.World.Terrain.GetBlock(Cell) == stone && second.World.Terrain.GetBlock(Cell) == stone, "the block on both clients");
-
-        DiffSeen mine = Assert.Single(first.World.Received.Diffs);
-        Assert.True(mine.Header.HasRequest);
-        Assert.Equal(42u, mine.Header.Request);
-        DiffSeen theirs = Assert.Single(second.World.Received.Diffs);
-        Assert.False(theirs.Header.HasRequest);
-
-        // Used once.
-        server.Batches.Break(server.Terrain, BlockActor.OfCommand("test"), BlockCause.Hand, [Cell]);
-        pair.RunUntil(() => first.World.Received.Diffs.Count == 2, "the second difference");
-        Assert.False(first.World.Received.Diffs[1].Header.HasRequest);
-    }
-
-    [Fact]
     public void Asks_for_the_chunk_again_when_a_difference_continues_from_another_version()
     {
         using var pair = new StreamPair();
@@ -536,7 +510,7 @@ public sealed class ChunkDiffTests
         payload.WriteUInt16((ushort)VoxelCoordinates.ToIndex(Cell));
         payload.WriteVarUInt(state);
         var record = new DiffBuffer();
-        ChunkDiffWire.WriteHeader(record, new ChunkDiffHeader(chunk, before, after, 0, 0, payload.Length, 0, payload.Length));
+        ChunkDiffWire.WriteHeader(record, new ChunkDiffHeader(chunk, before, after, 0, payload.Length, 0, payload.Length));
         record.WriteBytes(payload.Span);
         byte[] message = [0, .. record.Span];
         Assert.True(pair.Server.Network.Send(pair.ServerConnection(client), pair.Server.Extension.Wire!.Diff, message));
