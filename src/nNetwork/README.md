@@ -572,8 +572,8 @@ Each connection follows these steps; each must end within
 1. The transport connects.
 2. Keys are exchanged, the server proves its identity, and encryption starts
    (skipped without encryption).
-3. The client sends its credentials and the list of its modules; the server
-   authenticates the player.
+3. The client sends its name, its credentials, and the list of its modules;
+   the server authenticates the player.
 4. The server compares the modules and the resources of both sides.
 5. The server sends its session index tables, and the client accepts them.
 6. Once the world session of the server is active, the server sends where
@@ -591,7 +591,7 @@ refused (`ByPeer`).
 | `ProtocolMismatch` | The two sides speak different versions of the handshake. |
 | `EncryptionMismatch` | One side encrypts and the other does not. |
 | `ServerIdentityRejected` | The server could not prove its identity, or the client does not trust it. |
-| `AuthenticationFailed` | The authentication module refused the player, with its own text. |
+| `AuthenticationFailed` | The authentication module refused the player, with its own text; in offline mode, the name is not valid. |
 | `ModuleMissing` | A module that runs on both sides is on one side only. |
 | `ModuleVersionMismatch` | A module has different versions on the two sides. |
 | `ContentMismatch` | The resources of a module differ; the subject names the resource when known. |
@@ -600,8 +600,8 @@ refused (`ByPeer`).
 | `Malformed` | A record of the handshake could not be read, or came at the wrong step. |
 | `HookFailed` | A module that takes part in the handshake threw, gave an invalid answer, or is disabled. |
 
-When a player connects again while a previous connection of the same
-identity is open, the previous connection closes with `Replaced`: a player
+When a player connects again while a previous connection with the same
+UUID is open, the previous connection closes with `Replaced`: a player
 back from a network cut does not wait for the old connection to time out.
 
 The handshake allocates; the exchange of messages that follows does not.
@@ -644,23 +644,35 @@ service, a list of known servers).
 
 ### Authentication
 
+A player is known by a `PlayerIdentity`: a UUID, the same at each
+connection and the key of the data kept for the player, and a name of 1 to
+64 characters, shown to other players. Two identities are equal when their
+UUIDs are.
+
 A game module authenticates players with an `IPlayerAuthenticator` on the
-server and an `ICredentialsProvider` on the client: the client sends at most
-4,096 bytes, and the server answers with a `PlayerIdentity` (a stable
-identifier of 1 to 64 characters, the key of the data kept for the player,
-and a name) or a refusal. An `IWorldEntryProvider` chooses where each player
-enters the world. Each hook takes one module, runs on the loop thread, and
+server and an `ICredentialsProvider` on the client. The client always sends
+its name (`network.playerName`) and, beside it, the credentials of the
+provider: at most 4,096 bytes, none without a provider. The authenticator
+receives both and answers with a `PlayerIdentity` or a refusal; the UUID and
+the name it gives win over the name the client declared. An
+`IWorldEntryProvider` chooses where each player enters the world. Each hook takes one module, runs on the loop thread, and
 may complete later (`ValueTask`): an `await` resumes on the loop thread, and
 the token is canceled when the connection closes or the step times out.
 
-Without an authentication module, the client sends `network.playerName`, and
-the server accepts it as the identity `dev:` followed by the name, with a
-warning at each connection: anyone may take any name, so this is for
-development and local networks only. Without an entry provider, players
-enter dimension 0 at the origin.
+Without an authentication module, the server is in **offline mode**: the
+identity is the name the client declares, and a UUID derived from it, a
+version 3 UUID (the MD5 of `nobara:offline:` followed by the name in UTF-8).
+The same name always gives the same UUID, and two names that differ only by
+case give two UUIDs. The name has 1 to 64 characters, no control character,
+and no space at its start or end; any other name is refused with
+`AuthenticationFailed`.
 
-The [NobAuth module](../NobAuth/README.md) is a game module
-that fills these hooks with signed tokens.
+> **Warning.** In offline mode, anyone may take any name, and with it the
+> UUID and the data of the player who had it. The server logs a warning at
+> each connection. Offline mode is for development, tests, and local
+> networks.
+
+Without an entry provider, players enter dimension 0 at the origin.
 
 ### Compatibility
 
@@ -1335,7 +1347,7 @@ nNetwork.Voxel:
 | `network.encryption` | Whether connections are encrypted. Client and server must agree. Read at initialization. |
 | `network.handshakeTimeout` | The time, in milliseconds, that each step of the handshake may take. Read at initialization. |
 | `network.identityKey` | The file of the identity key of a server, relative to the configuration folder; empty for `network-identity.pem` there. Read when a transport that encrypts starts listening. |
-| `network.playerName` | The name a client declares without an authentication module. Read at initialization. |
+| `network.playerName` | The name a client declares to the server at each connection; in offline mode, it gives the identity of the player. Read at initialization. |
 | `network.areaMargin` | How many cells beyond the view a cell stays in an area of interest before it leaves, along the radius and the height. Read at initialization. |
 | `network.inputRedundancy` | How many inputs a client sends in each packet: the newest, and those before it that the server has not acknowledged. Read at initialization. |
 | `network.inputQueue` | How many ticks ahead of the server the queue of inputs of each client holds; an input further ahead is dropped. Read at initialization. |
@@ -1422,7 +1434,7 @@ None.
   second; a transport that loses it leaves the other side with
   `ClosedByPeer`.
 - Without an authentication module, the identity is the name the client
-  declares; without a module that verifies servers, nothing proves the
+  declares (offline mode); without a module that verifies servers, nothing proves the
   identity of the server to the client.
 - A server whose transport refuses a connection, for example because it is
   full, gives no reason: the client sees `DisconnectReason.Rejected`.

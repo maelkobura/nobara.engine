@@ -27,10 +27,11 @@ public sealed class HandshakeTests
         Assert.True(server.IsEncrypted);
         Assert.NotNull(client.ServerIdentity);
         Assert.Equal(pair.Server.Service.IdentityFingerprint, client.ServerIdentity!.Fingerprint);
-        Assert.Equal(new PlayerIdentity("dev:Player", "Player"), server.Player!.Identity);
+        Assert.Equal(new PlayerIdentity(new Guid("118477d7-c9ef-39de-a68e-7a02dcdd59a3"), "Player"), server.Player!.Identity);
+        Assert.Equal("Player", server.Player.Identity.Name);
         Assert.Equal(server.Player.Identity, client.Player!.Identity);
         Assert.Equal(new WorldEntry(default, default), client.Player.Entry);
-        Assert.Same(server.Player, pair.Server.Network.Players.Find("dev:Player"));
+        Assert.Same(server.Player, pair.Server.Network.Players.Find(new Guid("118477d7-c9ef-39de-a68e-7a02dcdd59a3")));
         Assert.Equal([ConnectionState.Connected], opened);
         Assert.Contains(pair.Server.Log.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("no module authenticates players", StringComparison.Ordinal));
         Assert.Contains(pair.Client.Log.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("No module verifies the identity of servers", StringComparison.Ordinal));
@@ -104,17 +105,25 @@ public sealed class HandshakeTests
     public void Authenticates_through_the_module_and_sends_its_credentials()
     {
         byte[]? received = null;
+        string? declared = null;
+        var account = new Guid("2c5ea4c0-4067-11e9-8bad-9b1deb4d3b7d");
         using Pair pair = Pair.Udp(
-            server: p => p.Network.Players.SetAuthenticator(p.Context, new Authenticator(c =>
+            server: p => p.Network.Players.SetAuthenticator(p.Context, new Authenticator((name, c) =>
             {
+                declared = name;
                 received = c;
-                return AuthenticationResult.Accept(new PlayerIdentity("account:42", "Ada"));
+                return AuthenticationResult.Accept(new PlayerIdentity(account, "Ada"));
             })),
-            client: p => p.Network.Players.SetCredentialsProvider(p.Context, new Credentials([1, 2, 3])));
+            client: p => p.Network.Players.SetCredentialsProvider(p.Context, new Credentials([1, 2, 3])),
+            configureClient: c => c.Setting(NetworkSettings.PlayerName, "ada_the_farmer"));
 
+        // The identity of the module wins over the declared name, and over the UUID that name would give offline.
         Assert.Equal([1, 2, 3], received);
-        Assert.Equal("account:42", pair.ServerConnection.Player!.Identity.Id);
-        Assert.Equal("Ada", pair.ClientConnection!.Player!.Identity.Name);
+        Assert.Equal("ada_the_farmer", declared);
+        Assert.Equal(account, pair.ServerConnection.Player!.Identity.Uuid);
+        Assert.NotEqual(OfflineIdentity.DeriveUuid("ada_the_farmer"), account);
+        Assert.Equal(new PlayerIdentity(account, "Ada"), pair.ClientConnection!.Player!.Identity);
+        Assert.Equal("Ada", pair.ClientConnection.Player.Identity.Name);
         Assert.DoesNotContain(pair.Server.Log.Entries, e => e.Message.Contains("no module authenticates players", StringComparison.Ordinal));
     }
 
@@ -175,7 +184,7 @@ public sealed class HandshakeTests
             {
                 if (fault == "authentication")
                 {
-                    p.Network.Players.SetAuthenticator(p.Context, new Authenticator(_ => AuthenticationResult.Refuse("The token expired.")));
+                    p.Network.Players.SetAuthenticator(p.Context, new Authenticator((_, _) => AuthenticationResult.Refuse("The token expired.")));
                 }
 
                 if (fault.StartsWith("table", StringComparison.Ordinal))
@@ -263,7 +272,7 @@ public sealed class HandshakeTests
     public void Charges_a_failing_module_and_refuses_the_connection()
     {
         using Pair pair = Start(
-            server: p => p.Network.Players.SetAuthenticator(p.Context, new Authenticator(_ => throw new InvalidOperationException("The account service is down."))),
+            server: p => p.Network.Players.SetAuthenticator(p.Context, new Authenticator((_, _) => throw new InvalidOperationException("The account service is down."))),
             configure: h => h.GamePolicy = F.Policy.Log);
         NetworkConnection atClient = pair.Client.Network.Connections[0];
         pair.PumpUntil(() => atClient.State == ConnectionState.Disconnected);
@@ -284,9 +293,10 @@ public sealed class HandshakeTests
         }
 
         Assert.Equal(ConnectionState.Handshaking, pair.Client.Network.Connections[0].State);
-        pending.SetResult(AuthenticationResult.Accept(new PlayerIdentity("account:7", "Grace")));
+        var account = new Guid("6ba7b810-9dad-11d1-80b4-00c04fd430c8");
+        pending.SetResult(AuthenticationResult.Accept(new PlayerIdentity(account, "Grace")));
         pair.PumpUntil(() => pair.Client.Network.Connections[0].State == ConnectionState.Connected);
-        Assert.Equal("account:7", pair.ServerConnection.Player!.Identity.Id);
+        Assert.Equal(account, pair.ServerConnection.Player!.Identity.Uuid);
     }
 
     [Fact]
@@ -325,6 +335,69 @@ public sealed class HandshakeTests
         Assert.Equal(DisconnectReason.Replaced, first.DisconnectReason);
         Assert.Single(pair.Server.Network.Players.Players);
         Assert.NotSame(first, pair.Server.Network.Players.Players[0].Connection);
+    }
+
+    [Fact]
+    public void Replaces_by_uuid_whatever_the_name()
+    {
+        var account = new Guid("2c5ea4c0-4067-11e9-8bad-9b1deb4d3b7d");
+        string name = "Ada";
+        using Pair pair = Pair.Udp(server: p => p.Network.Players.SetAuthenticator(p.Context, new Authenticator((_, _) => AuthenticationResult.Accept(new PlayerIdentity(account, name)))));
+        NetworkConnection first = pair.ServerConnection;
+
+        // The account was renamed between the two connections: still the same player.
+        name = "Ada Lovelace";
+        using var again = new NetworkHarness(Side.Client).Start();
+        again.Network.Connect(pair.Address);
+        pair.PumpUntil(() =>
+        {
+            again.Frame();
+            return again.Network.Connections[0].State == ConnectionState.Connected && pair.ClientConnection is null;
+        });
+
+        Assert.Equal(DisconnectReason.Replaced, first.DisconnectReason);
+        NetworkPlayer player = Assert.Single(pair.Server.Network.Players.Players);
+        Assert.Equal("Ada Lovelace", player.Identity.Name);
+    }
+
+    [Fact]
+    public void Keeps_players_of_different_names_apart_offline()
+    {
+        using Pair pair = Pair.Udp(configureClient: c => c.Setting(NetworkSettings.PlayerName, "Ada"));
+        using var other = new NetworkHarness(Side.Client).Setting(NetworkSettings.PlayerName, "ada").Start();
+        other.Network.Connect(pair.Address);
+        pair.PumpUntil(() =>
+        {
+            other.Frame();
+            return pair.Server.Network.Players.Players.Count == 2;
+        });
+
+        Assert.Equal(ConnectionState.Connected, pair.ClientConnection!.State);
+        Assert.Equal(
+            [OfflineIdentity.DeriveUuid("Ada"), OfflineIdentity.DeriveUuid("ada")],
+            pair.Server.Network.Players.Players.Select(p => p.Identity.Uuid));
+    }
+
+    [Theory]
+    [InlineData(" Ada")]
+    [InlineData("Ada ")]
+    [InlineData("A\tda")]
+    [InlineData("A\u0000da")]
+    [InlineData("an-overly-long-player-name-that-goes-past-the-limit-of-64-characters")]
+    public void Refuses_an_invalid_name_offline(string name)
+    {
+        var server = new NetworkHarness(Side.Server);
+        var client = new NetworkHarness(Side.Client).Setting(NetworkSettings.PlayerName, name);
+        using var pair = new Pair(server.Start(), client.Start());
+        client.Network.Connect(server.Network.Listen(INetworkTransports.UdpName, "127.0.0.1:0"));
+        NetworkConnection atClient = client.Network.Connections[0];
+        pair.PumpUntil(() => atClient.State == ConnectionState.Disconnected);
+
+        Assert.Equal(DisconnectReason.Refused, atClient.DisconnectReason);
+        Assert.Equal(RefusalReason.AuthenticationFailed, atClient.Refusal!.Reason);
+        Assert.True(atClient.Refusal.ByPeer);
+        Assert.Contains("player name", atClient.Refusal.Message, StringComparison.Ordinal);
+        Assert.Empty(server.Network.Players.Players);
     }
 
     [Fact]
@@ -428,7 +501,7 @@ public sealed class HandshakeTests
         int game = modules.FindIndex(m => m.Id == NetworkHarness.GameId);
         modules[game] = modules[game] with { Content = new byte[32] };
         raw.Send(NetworkChannel.Messages, Handshake.Hello, Handshake.WriteHello(false, [], []));
-        raw.Send(NetworkChannel.Messages, Handshake.Authenticate, Handshake.WriteAuthenticate("Raw"u8.ToArray()));
+        raw.Send(NetworkChannel.Messages, Handshake.Authenticate, Handshake.WriteAuthenticate("Raw", []));
         raw.Send(NetworkChannel.Messages, Handshake.Manifest, Handshake.WriteManifest(modules));
         server.Frame();
         raw.Poll();
@@ -479,7 +552,7 @@ public sealed class HandshakeTests
     [Fact]
     public void Fails_the_session_of_the_client_with_the_refusal()
     {
-        using Pair pair = Start(server: p => p.Network.Players.SetAuthenticator(p.Context, new Authenticator(_ => AuthenticationResult.Refuse("Banned."))));
+        using Pair pair = Start(server: p => p.Network.Players.SetAuthenticator(p.Context, new Authenticator((_, _) => AuthenticationResult.Refuse("Banned."))));
         WorldSession session = pair.Client.Probe.Sessions.Start();
         pair.PumpUntil(() => session.State == SessionState.Ended);
 
@@ -554,7 +627,7 @@ public sealed class HandshakeTests
             pair.PumpUntil(() => events.Count == 1);
         }
 
-        Assert.Equal(new PlayerDisconnected(new PlayerIdentity("dev:Player", "Player"), id, timeout ? DisconnectReason.Timeout : DisconnectReason.ClosedByPeer), events[0]);
+        Assert.Equal(new PlayerDisconnected(new PlayerIdentity(OfflineIdentity.DeriveUuid("Player"), "Player"), id, timeout ? DisconnectReason.Timeout : DisconnectReason.ClosedByPeer), events[0]);
         Assert.Empty(pair.Server.Network.Players.Players);
     }
 
@@ -610,15 +683,15 @@ public sealed class HandshakeTests
 
     private sealed class Authenticator : IPlayerAuthenticator
     {
-        private readonly Func<byte[], AuthenticationResult>? _decide;
+        private readonly Func<string, byte[], AuthenticationResult>? _decide;
         private readonly Task<AuthenticationResult>? _task;
 
-        public Authenticator(Func<byte[], AuthenticationResult> decide) => _decide = decide;
+        public Authenticator(Func<string, byte[], AuthenticationResult> decide) => _decide = decide;
 
         public Authenticator(Task<AuthenticationResult> task) => _task = task;
 
-        public ValueTask<AuthenticationResult> AuthenticateAsync(NetworkConnection connection, ReadOnlyMemory<byte> credentials, CancellationToken cancellation) =>
-            _task is not null ? new ValueTask<AuthenticationResult>(_task) : ValueTask.FromResult(_decide!(credentials.ToArray()));
+        public ValueTask<AuthenticationResult> AuthenticateAsync(NetworkConnection connection, string playerName, ReadOnlyMemory<byte> credentials, CancellationToken cancellation) =>
+            _task is not null ? new ValueTask<AuthenticationResult>(_task) : ValueTask.FromResult(_decide!(playerName, credentials.ToArray()));
     }
 
     private sealed class Credentials(byte[] value) : ICredentialsProvider

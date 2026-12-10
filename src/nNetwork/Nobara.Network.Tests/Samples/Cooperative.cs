@@ -18,7 +18,7 @@ namespace Nobara.Network.Tests.Samples;
 internal static class Cooperative
 {
     /// <summary>Plugs the server side in; called when the module initializes.</summary>
-    public static void PlugServer(ModuleContext context, IReadOnlyDictionary<string, string> invitations)
+    public static void PlugServer(ModuleContext context, IReadOnlyDictionary<string, PlayerIdentity> invitations)
     {
         INetworkPlayers players = context.Resolve<INetwork>().Players;
         players.SetAuthenticator(context, new InvitationCheck(invitations));
@@ -35,18 +35,18 @@ internal static class Cooperative
 }
 
 /// <summary>Checks the code of an invitation on the server.</summary>
-internal sealed class InvitationCheck(IReadOnlyDictionary<string, string> invitations) : IPlayerAuthenticator
+internal sealed class InvitationCheck(IReadOnlyDictionary<string, PlayerIdentity> invitations) : IPlayerAuthenticator
 {
-    public ValueTask<AuthenticationResult> AuthenticateAsync(NetworkConnection connection, ReadOnlyMemory<byte> credentials, CancellationToken cancellation)
+    public ValueTask<AuthenticationResult> AuthenticateAsync(NetworkConnection connection, string playerName, ReadOnlyMemory<byte> credentials, CancellationToken cancellation)
     {
         string code = Encoding.UTF8.GetString(credentials.Span);
-        if (!invitations.TryGetValue(code, out string? farmer))
+        if (!invitations.TryGetValue(code, out PlayerIdentity farmer))
         {
             return ValueTask.FromResult(AuthenticationResult.Refuse("This invitation is unknown to the cooperative."));
         }
 
-        // The identifier stays the same at each connection: it keys the saved data of the farmer.
-        return ValueTask.FromResult(AuthenticationResult.Accept(new PlayerIdentity("invite:" + code, farmer)));
+        // The invitation names the farmer, whatever name the client declared: its UUID keys the saved data of the farmer.
+        return ValueTask.FromResult(AuthenticationResult.Accept(farmer));
     }
 }
 

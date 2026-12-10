@@ -119,9 +119,10 @@ internal static class Handshake
         return writer.ToArray();
     }
 
-    public static byte[] WriteAuthenticate(ReadOnlySpan<byte> credentials)
+    public static byte[] WriteAuthenticate(string playerName, ReadOnlySpan<byte> credentials)
     {
-        var writer = new RecordWriter(16 + credentials.Length);
+        var writer = new RecordWriter(16 + MaxNameBytes + credentials.Length);
+        writer.Bits.WriteString(playerName, MaxNameBytes);
         writer.Bits.WriteVarUInt32((uint)credentials.Length);
         writer.Bits.WriteBytes(credentials);
         return writer.ToArray();
@@ -237,8 +238,10 @@ internal static class Handshake
 
     public static byte[] WriteWorldEntry(PlayerIdentity identity, WorldEntry entry)
     {
-        var writer = new RecordWriter(64 + (2 * MaxNameBytes));
-        writer.Bits.WriteString(identity.Id, MaxNameBytes);
+        var writer = new RecordWriter(64 + MaxNameBytes);
+        Span<byte> uuid = stackalloc byte[16];
+        identity.Uuid.TryWriteBytes(uuid, bigEndian: true, out _);
+        writer.Bits.WriteBytes(uuid);
         writer.Bits.WriteString(identity.Name, MaxNameBytes);
         writer.Bits.WriteUInt32(entry.Dimension.Value);
         writer.Bits.WriteWorldPosition(entry.Position);
@@ -323,9 +326,10 @@ internal static class Handshake
         return End(ref reader);
     }
 
-    public static bool ReadAuthenticate(ReadOnlySpan<byte> payload, out byte[] credentials)
+    public static bool ReadAuthenticate(ReadOnlySpan<byte> payload, out string playerName, out byte[] credentials)
     {
         var reader = new BitReader(payload);
+        playerName = reader.ReadString(MaxNameBytes);
         uint length = reader.ReadVarUInt32();
         credentials = [];
         if (length > INetworkPlayers.MaxCredentialsSize)
@@ -461,7 +465,9 @@ internal static class Handshake
     public static bool ReadWorldEntry(ReadOnlySpan<byte> payload, out PlayerIdentity identity, out WorldEntry entry)
     {
         var reader = new BitReader(payload);
-        identity = new PlayerIdentity(reader.ReadString(MaxNameBytes), reader.ReadString(MaxNameBytes));
+        Span<byte> uuid = stackalloc byte[16];
+        reader.ReadBytes(uuid);
+        identity = new PlayerIdentity(new Guid(uuid, bigEndian: true), reader.ReadString(MaxNameBytes));
         uint dimension = reader.ReadUInt32();
         WorldPosition position = reader.ReadWorldPosition();
         entry = new WorldEntry(new DimensionId(dimension), position);

@@ -1269,6 +1269,14 @@ previous frame and the [visibility graph](#visibility-graph); [UNGP](#ungp)
 turns both on or off with `IUngp.OcclusionCulling`. See [GPU-driven chunk
 geometry](chunk-geometry.md#occlusion-culling).
 
+### Offline mode
+
+How a server with no authentication module identifies players: it takes the
+name the client declares and derives the UUID of the [player
+identity](#player-identity) from it. Anyone may take any name, so it is for
+development, tests, and local networks. See [the nNetwork module
+sheet](../../src/nNetwork/README.md#authentication).
+
 ### Open to the network
 
 Said of a server that listens on a transport that reaches other processes,
@@ -1358,9 +1366,11 @@ game module.
 
 ### Player identity
 
-Who a player is, as the server authenticated them: a stable identifier, the
-key of the data kept for the player, and a name to show. An authentication
-module gives it during the [handshake](#handshake). See [the nNetwork module
+Who a player is, as the server authenticated them: a UUID, the same at each
+connection and the key of the data kept for the player, and a name to show.
+An authentication module gives it during the [handshake](#handshake); in
+[offline mode](#offline-mode), the server derives it from the name the client
+declares. See [the nNetwork module
 sheet](../../src/nNetwork/README.md#authentication).
 
 ### Precise transform
@@ -1604,14 +1614,6 @@ The sources of a [shader](#shader) compiled with more macros, such as
 
 Where a module runs: client, server, or both.
 
-### Signed token
-
-Text that a player presents to a server to prove who they are. It holds the
-[player identity](#player-identity), the date it was issued, an optional expiry
-date, and an HMAC-SHA256 signature made with a [token secret](#token-secret).
-Whoever holds a token is the player it names until it expires. See [the
-NobAuth module sheet](../../src/NobAuth/README.md#tokens).
-
 ### Simulation radius
 
 The radius, in chunks, of the part of an [area of
@@ -1787,14 +1789,6 @@ Code that runs once per simulation tick, in a stage, registered with nGame
 under a qualified name, with its constraints and its declared accesses. All
 the code of the tick is made of tick systems. See [the nGame module
 sheet](../../src/nGame/README.md#tick-systems).
-
-### Token secret
-
-A random value that only a server holds, and that signs and verifies the
-[signed tokens](#signed-token) of its players. A server may hold several: the
-first signs, and all of them verify, so that a secret can be replaced without
-refusing the tokens signed with the previous one. See [the NobAuth
-module sheet](../../src/NobAuth/README.md#secrets).
 
 ### Tonemapping
 
