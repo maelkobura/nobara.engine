@@ -23,7 +23,9 @@ controller into three parts:
 | Character controller | nPhysics, both sides | moves the character after its intent, against the voxels and the static bodies |
 
 The same movement rules run on the client and on the server, so that the
-client can predict the movement of its player later.
+client can predict the movement of its player: the guide
+[Make a player controller predictable](make-a-player-controller-predictable.md)
+shows what the rules need for it.
 
 ## 1. Declare the input and the rules
 

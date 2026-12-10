@@ -64,7 +64,8 @@ public void Initialize(ModuleContext context)
 
 A context has one type of inputs. From then on, the client submits the
 component of the entity it owns at each tick, after the stage `Intents`, and
-the server writes it into the entity of the player before `Intents`, adding
+sets it to the input as the server reads it, rounded by its quantization.
+The server writes it into the entity of the player before `Intents`, adding
 the component when the entity lacks it.
 
 ## 3. Write the input on the client
@@ -152,7 +153,10 @@ private sealed class Rules(TractorDriving sample) : ITickSystem
 ```
 
 The input the rules read is the one the client sent for this tick, or the
-last one received when it did not arrive in time.
+last one received when it did not arrive in time. For the client to predict
+what the rules do, run them on both sides and give them to `LinkInputs`, as
+the guide [Make a player controller
+predictable](make-a-player-controller-predictable.md) shows.
 
 ## 5. Check the clock and the losses
 
