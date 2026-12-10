@@ -69,6 +69,7 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
         _isServer = context.Side == Side.Server;
         _handshakeReceiver = ReceiveDuringHandshake;
         InputService = new InputService(this, context);
+        ObjectService = new ObjectService(this, _isServer);
     }
 
     /// <summary>Gets the context of the network.</summary>
@@ -78,6 +79,11 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
     internal InputService InputService { get; }
 
     public INetworkInputs Inputs => InputService;
+
+    /// <summary>Gets the replicated objects.</summary>
+    internal ObjectService ObjectService { get; }
+
+    public INetworkObjects Objects => ObjectService;
 
     /// <summary>Gets or sets what sends the game time at the end of a frame, when the game time module is active.</summary>
     internal IFlushHook? GameTimeHook { get; set; }
@@ -103,7 +109,11 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
         get => _connections;
     }
 
-    public IReadOnlyList<MessageType> MessageTypes => _types;
+    public IReadOnlyList<MessageType> MessageTypes
+    {
+        [HotPath]
+        get => _types;
+    }
 
     IReadOnlyList<string> INetworkTransports.Names => _transportNames;
 
@@ -114,6 +124,7 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
         _rejectionLimit = _isServer ? _context.Settings.GetInt(NetworkSettings.RejectionLimit) : 0;
         _areas.Margin = _isServer ? _context.Settings.GetInt(NetworkSettings.AreaMargin) : InterestAreaService.DefaultMargin;
         InputService.Configure(_context.Settings);
+        ObjectService.Configure();
         ConfigureHandshake();
     }
 
@@ -388,6 +399,7 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
     public void Flush()
     {
         InputService.Flush();
+        ObjectService.Flush();
         GameTimeHook?.BeforeFlush();
         for (int i = 0; i < _connections.Count; i++)
         {
@@ -579,6 +591,7 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
             if (rejection is { } reason)
             {
                 Reject(connection, channel, type, id, reason);
+                type.Rejected?.Invoke(connection, payload);
                 continue;
             }
 
@@ -756,8 +769,9 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
             _players.Remove(player);
         }
 
-        // Before the handlers of connections: they hear a closed connection without an area.
+        // Before the handlers of connections: they hear a closed connection without an area, nor objects.
         _areas.Remove(connection, notify);
+        ObjectService.OnClosed(connection);
 
         _logger.Info(connection.Refusal is { } refusal
             ? $"Connection closed: {connection}, {reason}: {refusal}."

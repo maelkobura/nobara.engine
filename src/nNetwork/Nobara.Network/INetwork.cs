@@ -20,7 +20,7 @@ public enum NetworkRole
 }
 
 /// <summary>
-/// The network of a context: transports, connections, and typed and byte messages. A
+/// The network of a context: transports, connections, typed and byte messages, and replicated objects. A
 /// module resolves it with <c>context.Resolve&lt;INetwork&gt;()</c>, after
 /// declaring a dependency on <c>nobara.network</c>.
 /// </summary>
@@ -92,6 +92,13 @@ public interface INetwork
     /// of a client.
     /// </summary>
     INetworkInputs Inputs { get; }
+
+    /// <summary>
+    /// Gets the replicated objects: objects outside the ECS, such as an
+    /// inventory, that a server sends to the connections subscribed to them,
+    /// and the intents of clients on them.
+    /// </summary>
+    INetworkObjects Objects { get; }
 
     /// <summary>Starts listening with the UDP transport, on <c>network.address</c> and <c>network.port</c>.</summary>
     /// <returns>The address where the transport listens.</returns>

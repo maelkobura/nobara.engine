@@ -27,6 +27,11 @@ internal sealed class SessionBinding : IDisposable
     {
         _service = service;
         _sessions = sessions;
+        ObjectService objects = service.ObjectService;
+        _subscriptions.Add(sessions.SubscribeEnded(context, _ => objects.OnSessionEnded()));
+        _subscriptions.Add(sessions.RegisterWorldStateCounter(context, "replicated objects", () => objects.Count));
+        _subscriptions.Add(sessions.RegisterWorldStateCounter(context, "object subscriptions", () => objects.SubscriptionCount));
+        _subscriptions.Add(sessions.RegisterWorldStateCounter(context, "pending intents", () => objects.PendingIntentCount));
         if (context.Side == Side.Server)
         {
             service.IsWorldOpen = () => sessions.State == SessionState.Active;
