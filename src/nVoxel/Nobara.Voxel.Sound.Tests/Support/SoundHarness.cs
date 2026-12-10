@@ -355,6 +355,17 @@ internal sealed class SoundHarness : IDisposable
         return copy.ToArray();
     }
 
+    /// <summary>
+    /// Gives an embedded manifest both sides. Motion runs on the server only; these tests use it to move grids in
+    /// the world of a client, the side where sounds play, so that they hear what a moving grid does.
+    /// </summary>
+    private static byte[] OnBothSides(byte[] embedded)
+    {
+        F.ModuleManifest manifest = F.ModuleManifest.Parser.ParseFrom(embedded);
+        manifest.Side = F.Side.Both;
+        return manifest.ToByteArray();
+    }
+
     private byte[] GameManifest()
     {
         var manifest = new F.ModuleManifest { Format = 1, Id = Game, Version = "1.0.0", Level = F.Level.Game, Side = F.Side.Client };
@@ -421,7 +432,7 @@ internal sealed class SoundHarness : IDisposable
                 AudioModule.ModuleId => Embedded(typeof(AudioModule)),
                 VoxelSoundModule.ModuleId => Embedded(typeof(VoxelSoundModule)),
                 PhysicsModule.ModuleId => Embedded(typeof(PhysicsModule)),
-                MotionModule.ModuleId => Embedded(typeof(MotionModule)),
+                MotionModule.ModuleId => OnBothSides(Embedded(typeof(MotionModule))),
                 BepuModule.ModuleId => PhysicsBackendManifest(),
                 "example.audio" => BackendManifest(),
                 _ => harness.GameManifest(),

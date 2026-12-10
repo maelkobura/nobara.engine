@@ -144,7 +144,7 @@ internal sealed class MotionHarness : IDisposable
                 "nobara.voxel" => Manifest("nobara.voxel", "Voxel", "nobara.game", "nobara.items", "nobara.blocks", "nobara.entity", "nobara.context"),
                 PhysicsModule.ModuleId => Manifest(PhysicsModule.ModuleId, "Physics", "nobara.game", "nobara.context", "nobara.entity", "nobara.voxel", "nobara.blocks"),
                 BepuModule.ModuleId => BackendManifest(),
-                MotionModule.ModuleId => Manifest(MotionModule.ModuleId, "Motion", "nobara.game", "nobara.context", "nobara.entity", "nobara.blocks", "nobara.voxel", PhysicsModule.ModuleId),
+                MotionModule.ModuleId => ServerOnly(Manifest(MotionModule.ModuleId, "Motion", "nobara.game", "nobara.context", "nobara.entity", "nobara.blocks", "nobara.voxel", PhysicsModule.ModuleId)),
                 _ => GameManifest(),
             };
             return new ModuleImage(module.Id, "memory:" + module.Id, manifest.ToByteArray());
@@ -173,6 +173,13 @@ internal sealed class MotionHarness : IDisposable
             }
 
             manifest.States.Add(new F.StateDeclaration { Id = PlayStateId });
+            return manifest;
+        }
+
+        /// <summary>Gives a manifest the side of Motion: the server only.</summary>
+        private static F.ModuleManifest ServerOnly(F.ModuleManifest manifest)
+        {
+            manifest.Side = F.Side.Server;
             return manifest;
         }
 

@@ -31,7 +31,7 @@ sails of a windmill and slides a gate.
 ## Level
 
 <!-- nobara:generated:begin level -->
-Platform module, on the client and on the server.
+Platform module, on the server.
 <!-- nobara:generated:end -->
 
 ## Dependencies
@@ -48,9 +48,12 @@ Platform module, on the client and on the server.
 | `nobara.debug` | `^1.0` | Optional |
 <!-- nobara:generated:end -->
 
-Motion moves the grids of the world of its context, on both sides, until a
-network module makes the server the authority over the grids. Its code makes
-no assumption about its side and keeps no global state. The optional
+Motion runs on the server only, which is the authority over the grids: a
+client never simulates one. The server replicates its grids with their
+blocks through nNetwork.Voxel, and on a client nPhysics gives each a
+kinematic body that follows the transform it receives, interpolated, so that
+characters collide with it and ride it. Its code still makes no assumption
+about its side and keeps no global state. The optional
 dependency on nDebug is used by one isolation class, `MotionDebugWindow`: the
 "Motion" tool window, which lists the grids that Motion moves with their
 mode, mass, center of mass, blocks, whether they are small grids, and whether
@@ -347,8 +350,8 @@ Motion reads the free property `Weight` of the blocks, and its qualified form
 - The center of mass of a block whose shape depends on its instance is the
   middle of its collision boxes: a shape cannot give one of its own.
 - A small grid scans the chunks of its grid in memory each time it changes.
-- Motion moves the grids on both sides, each context its own world: there is
-  no replication, no prediction, and no API for the client alone yet.
+- A client does not predict the grids: the grid a player steers answers after
+  a round trip and the interpolation delay of the replicated entities.
 - Joints have no limits: a hinge turns all the way round, and a slider goes
   on until something stops its grid. They do not break under a force.
 - A joint between grids of two regions takes effect at the next step, once

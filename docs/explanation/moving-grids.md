@@ -146,3 +146,19 @@ cost fall further when the grid is heavy or the tick is late.
 
 A small grid takes none of this: its compound of boxes meets the voxels as
 any body does.
+
+## Over the network
+
+The server is the authority over the grids: Motion runs there only, and a
+client never simulates a grid. nNetwork.Voxel replicates every grid other
+than a terrain as an entity, with its bounds, and sends a client the blocks
+of the grids it sees, then their changes. The transform of a grid travels in
+a precise form, so that the far end of a long ship does not shake.
+
+On the client, nPhysics gives each replicated grid a kinematic body of its
+voxels, which follows the transform the replication writes: the grid moves
+interpolated, a little in the past, as the other entities do. The local
+character collides with it, stands on it, and is pushed by it, in the frame
+of the grid, so it stays on a deck that moves. A grid that rests sends
+nothing. See [the nNetwork module sheet](../../src/nNetwork/README.md) for
+the details of the replication.
