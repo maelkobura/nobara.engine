@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
@@ -21,8 +22,14 @@ namespace Nobara.Network;
 /// in a queue; <see cref="Poll"/> hands them over on the loop thread
 /// (<c>PollEvents</c>), so no code of nNetwork runs on those threads. No type
 /// of LiteNetLib leaves this class.
+/// <para>
+/// In manual mode, for the bots of a context, LiteNetLib starts no thread:
+/// <see cref="Poll"/> reads the socket and <see cref="Flush"/> sends and
+/// updates the peers, both on the loop thread.
+/// </para>
 /// </remarks>
-internal sealed class UdpTransport : NetworkTransport, INetEventListener
+/// <param name="manual">Whether LiteNetLib runs on the thread of the caller only, without threads of its own.</param>
+internal sealed class UdpTransport(bool manual = false) : NetworkTransport, INetEventListener
 {
     /// <summary>The key a client sends with its connection request: a server ignores other UDP traffic.</summary>
     internal const string ConnectionKey = "nobara.network/1";
@@ -32,6 +39,7 @@ internal sealed class UdpTransport : NetworkTransport, INetEventListener
     private ITransportEvents? _events;
     private bool _listening;
     private int _maxConnections;
+    private long _updated;
 
     /// <inheritdoc/>
     public override string Name => INetworkTransports.UdpName;
@@ -77,7 +85,7 @@ internal sealed class UdpTransport : NetworkTransport, INetEventListener
         RequireIdle();
         (string host, int port) = SplitAddress(address, allowEmptyHost: false);
         NetManager manager = Create(options, ipv6: true);
-        if (!manager.Start())
+        if (!(manual ? manager.StartInManualMode(0) : manager.Start()))
         {
             throw new SocketException((int)SocketError.AddressAlreadyInUse);
         }
@@ -90,6 +98,7 @@ internal sealed class UdpTransport : NetworkTransport, INetEventListener
         }
 
         _manager = manager;
+        _updated = Stopwatch.GetTimestamp();
         _peers[peer.Id] = peer;
         return peer.Id;
     }
@@ -149,7 +158,23 @@ internal sealed class UdpTransport : NetworkTransport, INetEventListener
 
     /// <inheritdoc/>
     [HotPath]
-    public override void Flush() => _manager?.TriggerUpdate();
+    public override void Flush()
+    {
+        if (_manager is not { } manager)
+        {
+            return;
+        }
+
+        if (!manual)
+        {
+            manager.TriggerUpdate();
+            return;
+        }
+
+        long now = Stopwatch.GetTimestamp();
+        manager.ManualUpdate((float)Stopwatch.GetElapsedTime(_updated, now).TotalMilliseconds);
+        _updated = now;
+    }
 
     /// <inheritdoc/>
     [HotPath]
