@@ -258,6 +258,7 @@ internal sealed class PhysicsHarness : IDisposable
                         manifest.Reserves.Add(GridTransformWriter.Reservation);
                     }
 
+                    manifest.Dependencies.Add(new F.Dependency { Id = "nobara.network", Range = "^1.0", Optional = true });
                     manifest.Dependencies.Add(new F.Dependency { Id = NetworkEntitiesModule.ModuleId, Range = "^1.0", Optional = true });
 
                     manifest.Settings.Add(Setting(PhysicsSettings.Backend, F.SettingDeclaration.Types.Type.String, harness.Value(PhysicsSettings.Backend, "auto")));
