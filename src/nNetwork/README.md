@@ -85,6 +85,7 @@ nNetwork.Voxel:
 <!-- nobara:generated:begin dependencies nobara.network.voxel -->
 | Module | Versions | Kind |
 | --- | --- | --- |
+| `nobara.blocks` | `^1.0` | Required |
 | `nobara.context` | `^1.0` | Required |
 | `nobara.entity` | `^1.0` | Required |
 | `nobara.game` | `^1.0` | Required |
@@ -153,6 +154,7 @@ The types used with them:
 | `EntityReplicationStatistics`, `EntityReceiveStatistics` (nNetwork.Entities) | What a server sent to a client, and what a client received. |
 | `NetworkVoxelModule`, `NetworkVoxelSettings`, `INetworkChunks`, `ChunkStreamStatistics`, `ChunkReceiveStatistics` (nNetwork.Voxel) | The identifier of the extension that streams chunks, its configuration keys, what a server sent to each client, and what a client received; see [Chunk streaming](#chunk-streaming). |
 | `INetworkChunks.SubscribeDisplayEvents`, `ChunkDisplayEvent`, `DisplayCell`, `DiffStreamStatistics`, `DiffReceiveStatistics` (nNetwork.Voxel) | The display events of the changes of a chunk on a client, and the measurements of the differences on both sides; see [Chunk differences](#chunk-differences). |
+| `INetworkChunks.TryGetRequestStatistics`, `BlockRequestStatistics` (nNetwork.Voxel) | What became of the block requests of the clients, on both sides; see [Block requests](#block-requests). |
 | `MemoryTransportModule`, `MemoryTransportSettings` (nNetwork.MemoryTransport) | The name of the memory transport, its conventional address, and its configuration keys; see [Transport in memory](#transport-in-memory). |
 | `INetworkInputs`, `InputType<T>` | The inputs of the players: their declaration, what a client submits at each tick, and what a server gives for the tick that runs; see [Inputs](#inputs). The guide [Declare the inputs of a player](../../docs/guides/declare-player-inputs.md) shows them. |
 | `InputStatistics`, `ClientClockStatistics` | What a server measured about the inputs of a client, and what the clock of a client measured; see [Clock of a client](#clock-of-a-client). |
@@ -319,6 +321,8 @@ message types as they initialize:
 | `networkvoxel.view` | `Messages` | client to server | The view the client asks for |
 | `networkvoxel.diff` | `Chunks` | server to client | One fragment of the changes of a chunk, in bytes |
 | `networkvoxel.resend` | `Messages` | client to server | A chunk the client asks for again, whole |
+| `networkvoxel.request` | `Messages` | client to server | A block request: to place, to break, or to use a block, in bytes |
+| `networkvoxel.settle` | `Chunks` | server to client | The answer to a block request, after the changes it caused |
 
 A chunk record holds the coordinate of the chunk, the lengths of its parts,
 the serialized chunk compressed with LZ4, and, when the server joins them,
@@ -523,6 +527,57 @@ not read, makes the client ask for the chunk again with
 client that no longer holds the grid is sent nothing more of it, and drops
 what still arrives. The display events of a grid carry it in
 `ChunkDisplayEvent.Grid`.
+
+### Block requests
+
+While a client is connected, nNetwork.Voxel routes the block actions of nVoxel
+on its terrain and on the grids its server replicates to the server: `Place`,
+`Break`, `Interact`, and the use of a block item, which places through them.
+The client shows a placement or a breaking at once, as a provisional change
+(see [Provisional changes](../nVoxel/README.md#provisional-changes)), and sends
+`networkvoxel.request` with the number of the request, its kind, the grid
+(none for the terrain), and its cells, with the state of each block to place
+in the indices of the server. A use is sent without a number: it shows
+nothing ahead.
+
+The server reads the request and checks it before any hook:
+
+- the request reads, and its number fits its kind; at most 256 cells;
+- the client sends no more than `networkvoxel.requestRate` requests each
+  second (20 by default), in bursts of twice as many;
+- the player has an entity in the world, in the dimension of the grid;
+- the client holds the grid, and the chunk of each cell of the terrain;
+- the center of each cell is within `networkvoxel.reach` blocks (8 by
+  default) of the position of the entity;
+- each state is a block of the registry, not air;
+- no other request changes one of its cells in the same tick: of two players
+  who place on one cell at once, the first is accepted, the second refused.
+
+It then calls the same action of `IVoxelBatches`, in the name of the entity of
+the player (`BlockActor.OfEntity`, its index in the low 32 bits and its
+generation in the high ones) with the cause `hand`: the hooks `Placing` and
+`Breaking` of the server decide as for any action, and a protection cancels
+the batch. An action that throws, for a cell already taken for example, is a
+refusal. A use runs `Interact` on the server, and is not answered.
+
+Once the batch of a request applied, or at once when it is refused, the
+server sends `networkvoxel.settle` to the client that made it alone: the
+number of the request, and whether the server applied it, if only in part. It
+goes on the channel `Chunks`, at the end of the tick, after the differences
+of that tick: the client applies the changes the server made first, then
+settles the request, and a cell the server confirmed shows the same state all
+along. A refused cell turns back to the state the server sent last, block data
+included.
+
+A client waits for 64 requests at most: past that, an action on a routed grid
+throws `InvalidOperationException`, and a use of an item passes. A request
+not answered within 5 seconds is settled all the same, and shows the blocks
+of the server; a disconnection settles every request. `TryGetRequestStatistics`
+gives, on a client, the requests sent, accepted, refused and expired on its
+last connection; on a server, those received, accepted, refused, and rejected
+unread (malformed or above the rate). A malformed request is logged as a
+warning and refused. On a server, the reasons of the refusals are logged at
+the level `Debug`.
 
 ### Channels
 
@@ -1363,6 +1418,8 @@ nNetwork.Voxel:
 | --- | --- | --- | --- | --- | --- |
 | `networkvoxel.diffCompressionThreshold` | distribution | int | `256` | 0 to 65536 | server |
 | `networkvoxel.rate` | distribution | int | `1024` | 16 to 1048576 | server |
+| `networkvoxel.reach` | distribution | int | `8` | 1 to 64 | server |
+| `networkvoxel.requestRate` | distribution | int | `20` | 1 to 1000 | server |
 <!-- nobara:generated:end -->
 
 | Key | Effect |
@@ -1384,6 +1441,8 @@ nNetwork.Voxel:
 | `memorytransport.loss` | The percentage of the packets of unreliable channels that the memory transport drops, each way. Development mode only. |
 | `networkvoxel.rate` | The rate, in KiB per second, at which a server sends chunks to each client. |
 | `networkvoxel.diffCompressionThreshold` | The size, in bytes, above which a server compresses the changes of a chunk. |
+| `networkvoxel.reach` | The farthest, in blocks, from the entity of a player to the center of a cell at which a server accepts a block request of the player. Read at initialization. |
+| `networkvoxel.requestRate` | The block requests a server accepts from one client each second, in bursts of twice as many; above it, a request is refused. Read at initialization. |
 
 ## Resources
 
@@ -1427,6 +1486,24 @@ None.
 
 ## Known limitations
 
+- A server measures the reach of a block request from the position of the
+  entity of the player, not from its eyes, and does not check that a solid
+  block stands between them.
+- A use and the placement that follows it are two requests: when the client
+  predicts that no subscriber of `Interact` consumes the use, for example
+  because the subscriber exists on the server alone, it sends the placement
+  too, and the server applies both.
+- Every block request is applied with the cause `hand`: a tool or a
+  projectile of the client is not named to the server.
+- A client settles a request as soon as its answer arrives: when the change
+  it caused reached the client as a whole chunk, which applies once loaded,
+  the cell may show the former block for the frames in between.
+- The cells a request claims guard against other requests only: an action of
+  a module of the server on the same cell in the same tick still applies after
+  it.
+- `IVoxelBatches.Submit` and the technical batches of a client are not
+  routed: they apply locally, and the next change of the chunk from the
+  server overwrites them.
 - The chunks of a replicated grid wait in the order the grid gives them,
   after the terrain: neither the distance of the grid nor its speed orders
   them.
