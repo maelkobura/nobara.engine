@@ -69,6 +69,9 @@ internal sealed class HandshakeState : IDisposable
 
     public byte[] ClientRandom { get; set; } = [];
 
+    /// <summary>Gets or sets the name the client declared, on a server.</summary>
+    public string PlayerName { get; set; } = string.Empty;
+
     /// <summary>Gets or sets the credentials of the client, on a server.</summary>
     public byte[]? Credentials { get; set; }
 

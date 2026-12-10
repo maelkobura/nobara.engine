@@ -78,10 +78,24 @@ public sealed class HandshakeCodecTests
     public void Reads_back_credentials(int length)
     {
         byte[] credentials = Bytes(length, 7);
-        byte[] payload = Handshake.WriteAuthenticate(credentials);
+        byte[] payload = Handshake.WriteAuthenticate("Ada", credentials);
 
-        Assert.True(Handshake.ReadAuthenticate(payload, out byte[] read));
+        Assert.True(Handshake.ReadAuthenticate(payload, out string name, out byte[] read));
+        Assert.Equal("Ada", name);
         Assert.Equal(credentials, read);
+    }
+
+    [Fact]
+    public void Refuses_a_player_name_longer_than_its_limit()
+    {
+        byte[] payload = Craft(Handshake.MaxNameBytes + 32, (ref BitWriter w) =>
+        {
+            w.WriteVarUInt32(Handshake.MaxNameBytes + 1);
+            w.WriteBytes(Bytes(Handshake.MaxNameBytes + 1, 65));
+            w.WriteVarUInt32(0);
+        });
+
+        Assert.False(Handshake.ReadAuthenticate(payload, out _, out _));
     }
 
     [Fact]
@@ -319,7 +333,7 @@ public sealed class HandshakeCodecTests
     [Fact]
     public void Reads_back_a_world_entry_a_billion_blocks_away()
     {
-        var identity = new PlayerIdentity("dev:Player", "Player");
+        var identity = new PlayerIdentity(new Guid("f328bd23-48ec-31fe-b7cb-0e316c215033"), "Ada");
         var entry = new WorldEntry(new DimensionId(7), new WorldPosition(31_250_000, -31_250_000, 31_250_000, new Vector3(0.5f, 31.75f, 12.125f)));
         byte[] payload = Handshake.WriteWorldEntry(identity, entry);
 
@@ -331,9 +345,9 @@ public sealed class HandshakeCodecTests
     }
 
     [Fact]
-    public void Refuses_a_world_entry_without_a_player_identifier()
+    public void Refuses_a_world_entry_without_a_player_uuid()
     {
-        byte[] payload = Handshake.WriteWorldEntry(new PlayerIdentity(string.Empty, "Player"), new WorldEntry(default, default));
+        byte[] payload = Handshake.WriteWorldEntry(new PlayerIdentity(Guid.Empty, "Player"), new WorldEntry(default, default));
 
         Assert.False(Handshake.ReadWorldEntry(payload, out _, out _));
     }
@@ -434,11 +448,12 @@ public sealed class HandshakeCodecTests
     {
         byte[] payload = Craft(INetworkPlayers.MaxCredentialsSize + 16, (ref BitWriter w) =>
         {
+            w.WriteString("Ada", Handshake.MaxNameBytes);
             w.WriteVarUInt32(INetworkPlayers.MaxCredentialsSize + 1);
             w.WriteBytes(Bytes(INetworkPlayers.MaxCredentialsSize + 1, 5));
         });
 
-        Assert.False(Handshake.ReadAuthenticate(payload, out _));
+        Assert.False(Handshake.ReadAuthenticate(payload, out _, out _));
     }
 
     [Fact]
@@ -486,13 +501,13 @@ public sealed class HandshakeCodecTests
         "encryptedHello" => Handshake.WriteHello(true, Bytes(Handshake.EphemeralKeySize, 1), Bytes(Handshake.RandomSize, 2)),
         "serverHello" => Handshake.WriteServerHello(false, [], [], [], []),
         "encryptedServerHello" => Handshake.WriteServerHello(true, Bytes(Handshake.EphemeralKeySize, 1), Bytes(Handshake.RandomSize, 2), Bytes(91, 3), Bytes(Handshake.SignatureSize, 4)),
-        "authenticate" => Handshake.WriteAuthenticate("token"u8),
+        "authenticate" => Handshake.WriteAuthenticate("Ada", "token"u8),
         "manifest" => Handshake.WriteManifest([new ModuleFingerprint("example.core", "1.0.0", Side.Both, Bytes(32, 1))]),
         "contentQuery" => Handshake.WriteContentQuery("example.blocks"),
         "contentList" => Handshake.WriteContentList("example.blocks", [new("example:stone", 1)])[0],
         "table" => Handshake.WriteTable("example.blocks", ["block:example.stone", "block:example.dirt"])[0],
         "tablesDone" => Handshake.WriteTablesDone(3),
-        "worldEntry" => Handshake.WriteWorldEntry(new PlayerIdentity("dev:Player", "Player"), new WorldEntry(new DimensionId(1), new WorldPosition(1, 2, 3, new Vector3(4, 5, 6)))),
+        "worldEntry" => Handshake.WriteWorldEntry(new PlayerIdentity(OfflineIdentity.DeriveUuid("Player"), "Player"), new WorldEntry(new DimensionId(1), new WorldPosition(1, 2, 3, new Vector3(4, 5, 6)))),
         "refused" => Handshake.WriteRefused(RefusalReason.Timeout, "authenticate", "Too slow."),
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
@@ -501,7 +516,7 @@ public sealed class HandshakeCodecTests
     {
         "hello" or "encryptedHello" => Handshake.ReadHello(payload, out _, out _, out _, out _),
         "serverHello" or "encryptedServerHello" => Handshake.ReadServerHello(payload, out _, out _, out _, out _, out _, out _),
-        "authenticate" => Handshake.ReadAuthenticate(payload, out _),
+        "authenticate" => Handshake.ReadAuthenticate(payload, out _, out _),
         "manifest" => Handshake.ReadManifest(payload, out _),
         "contentQuery" => Handshake.ReadContentQuery(payload, out _),
         "contentList" => Handshake.ReadContentList(payload, out _, out _, [], Compatibility.MaxResources),

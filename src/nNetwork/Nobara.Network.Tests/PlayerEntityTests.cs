@@ -42,7 +42,7 @@ public sealed class PlayerEntityTests
         session.Pair.PumpUntil(() => session.Pair.Server.Network.Players.Players.Count == 0);
 
         PlayerEntityReleasing e = Assert.Single(released);
-        Assert.Equal(new PlayerIdentity("dev:Player", "Player"), e.Player);
+        Assert.Equal(new PlayerIdentity(OfflineIdentity.DeriveUuid("Player"), "Player"), e.Player);
         Assert.Equal(farmer, e.Entity);
         Assert.Equal(DisconnectReason.ClosedByPeer, e.Reason);
         Assert.True(session.World.IsAlive(farmer));

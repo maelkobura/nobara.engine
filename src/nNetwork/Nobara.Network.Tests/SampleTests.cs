@@ -102,11 +102,13 @@ public sealed class SampleTests
     public void The_cooperative_of_the_guide_lets_an_invited_farmer_in_at_the_farm()
     {
         var known = new List<string>();
-        var invitations = new Dictionary<string, string> { ["oak-17"] = "Ada" };
+        var ada = new PlayerIdentity(new Guid("6f0d2c1e-4a7b-4c3d-9e8f-0a1b2c3d4e5f"), "Ada");
+        var invitations = new Dictionary<string, PlayerIdentity> { ["oak-17"] = ada };
         using Pair pair = Pair.Udp(server: p => Cooperative.PlugServer(p.Context, invitations), client: p => Cooperative.PlugClient(p.Context, "oak-17", known));
 
         NetworkPlayer player = pair.ServerConnection.Player!;
-        Assert.Equal(new PlayerIdentity("invite:oak-17", "Ada"), player.Identity);
+        Assert.Equal(ada, player.Identity);
+        Assert.Equal("Ada", player.Identity.Name);
         Assert.Equal(new WorldPosition(0, 2, 0, new Vector3(8.5f, 1f, 8.5f)), pair.ClientConnection!.Player!.Entry.Position);
         Assert.Equal([pair.ClientConnection.RemoteAddress + " " + pair.ClientConnection.ServerIdentity!.Fingerprint], known);
     }
@@ -115,7 +117,7 @@ public sealed class SampleTests
     public void The_cooperative_of_the_guide_refuses_an_unknown_invitation()
     {
         var pair = new Pair(
-            new NetworkHarness(Side.Server) { Setup = p => Cooperative.PlugServer(p.Context, new Dictionary<string, string>()) },
+            new NetworkHarness(Side.Server) { Setup = p => Cooperative.PlugServer(p.Context, new Dictionary<string, PlayerIdentity>()) },
             new NetworkHarness(Side.Client) { Setup = p => Cooperative.PlugClient(p.Context, "birch-3", new List<string>()) });
         using (pair)
         {

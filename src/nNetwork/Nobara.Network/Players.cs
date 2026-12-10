@@ -36,7 +36,7 @@ public sealed class NetworkPlayer
     public WorldEntry Entry { get; }
 
     /// <inheritdoc/>
-    public override string ToString() => $"player '{Identity.Id}' ({Connection})";
+    public override string ToString() => $"player {Identity} ({Connection})";
 }
 
 /// <summary>Why one side refused a connection during the handshake. Each value is stable, on the wire too: a game may show its own text for it.</summary>
@@ -142,7 +142,7 @@ public readonly struct AuthenticationResult
     public string Message { get; }
 
     /// <summary>Accepts the player.</summary>
-    /// <param name="identity">Who the player is: a stable identifier and a name.</param>
+    /// <param name="identity">Who the player is: a UUID and a name, which win over the name the client declared.</param>
     /// <returns>The answer.</returns>
     public static AuthenticationResult Accept(PlayerIdentity identity) => new(true, identity, string.Empty);
 
@@ -160,10 +160,11 @@ public interface IPlayerAuthenticator
 {
     /// <summary>Checks credentials. Called on the loop thread; an <see langword="await"/> resumes on it.</summary>
     /// <param name="connection">The connection of the client, in the handshake.</param>
+    /// <param name="playerName">The name the client declared (<c>network.playerName</c>), at most 256 bytes in UTF-8, not checked: the identity the module returns may have another name.</param>
     /// <param name="credentials">What the client sent, at most <see cref="INetworkPlayers.MaxCredentialsSize"/> bytes, valid until the task completes.</param>
     /// <param name="cancellation">Canceled when the connection closes or the step times out.</param>
     /// <returns>The identity of the player, or a refusal.</returns>
-    ValueTask<AuthenticationResult> AuthenticateAsync(NetworkConnection connection, ReadOnlyMemory<byte> credentials, CancellationToken cancellation);
+    ValueTask<AuthenticationResult> AuthenticateAsync(NetworkConnection connection, string playerName, ReadOnlyMemory<byte> credentials, CancellationToken cancellation);
 }
 
 /// <summary>Tells where a player enters the world, on a server. Implemented by a game module.</summary>
@@ -183,7 +184,7 @@ public interface ICredentialsProvider
     /// <summary>Gets the credentials. Called on the loop thread, once the connection is encrypted.</summary>
     /// <param name="connection">The connection to the server: its address, and <see cref="NetworkConnection.ServerIdentity"/>.</param>
     /// <param name="cancellation">Canceled when the connection closes or the step times out.</param>
-    /// <returns>At most <see cref="INetworkPlayers.MaxCredentialsSize"/> bytes, such as a signed token.</returns>
+    /// <returns>At most <see cref="INetworkPlayers.MaxCredentialsSize"/> bytes, such as a session ticket; the client sends <c>network.playerName</c> beside them.</returns>
     ValueTask<ReadOnlyMemory<byte>> GetCredentialsAsync(NetworkConnection connection, CancellationToken cancellation);
 }
 
@@ -215,16 +216,17 @@ public interface INetworkPlayers
     /// <summary>Gets the players who entered the world: on a server, one per connected client; on a client, the local player once connected.</summary>
     IReadOnlyList<NetworkPlayer> Players { get; }
 
-    /// <summary>Finds a player in the world by the identifier of their identity.</summary>
-    /// <param name="identityId">The identifier.</param>
+    /// <summary>Finds a player in the world by the UUID of their identity.</summary>
+    /// <param name="uuid">The UUID.</param>
     /// <returns>The player, or <see langword="null"/>.</returns>
-    NetworkPlayer? Find(string identityId);
+    NetworkPlayer? Find(Guid uuid);
 
     /// <summary>
     /// Sets the module that authenticates players, on a server. Without one,
-    /// a client declares its name (<c>network.playerName</c>) and the server
-    /// accepts it as the identity <c>dev:</c> followed by the name, with a
-    /// warning: for development and local networks only.
+    /// the server is in offline mode: it takes the name the client declares
+    /// (<c>network.playerName</c>), derives a UUID from it, and logs a warning
+    /// at each connection, since anyone may take any name and the data of its
+    /// player. Offline mode is for development, tests, and local networks.
     /// </summary>
     /// <param name="module">The module; an exception of the authenticator is charged to it, and refuses the connection.</param>
     /// <param name="authenticator">The authenticator.</param>
@@ -239,7 +241,7 @@ public interface INetworkPlayers
     /// <exception cref="InvalidOperationException">The context is not a server, or another module provides already.</exception>
     NetworkSubscription SetWorldEntryProvider(ModuleContext module, IWorldEntryProvider provider);
 
-    /// <summary>Sets the module that gives the credentials of the client. Without one, the client sends <c>network.playerName</c>.</summary>
+    /// <summary>Sets the module that gives the credentials of the client. Without one, the client sends none; it always sends <c>network.playerName</c>.</summary>
     /// <param name="module">The module.</param>
     /// <param name="provider">The provider.</param>
     /// <returns>The registration; dispose it to remove the provider.</returns>

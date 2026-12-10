@@ -26,7 +26,7 @@ internal sealed class PlayerEntities : IPlayerEntities, ITickSystem, IDisposable
     private readonly IEntityWorlds _worlds;
     private readonly bool _isServer;
     private readonly Dictionary<NetworkPlayer, (DimensionId Dimension, EntityId Entity)> _bound = [];
-    private readonly Dictionary<string, (DimensionId Dimension, EntityId Entity)> _kept = new(StringComparer.Ordinal);
+    private readonly Dictionary<Guid, (DimensionId Dimension, EntityId Entity)> _kept = [];
     private readonly List<IDisposable> _subscriptions = [];
 
     /// <summary>The linked players of the running tick, copied so that a handler of the areas may link or release players.</summary>
@@ -178,7 +178,7 @@ internal sealed class PlayerEntities : IPlayerEntities, ITickSystem, IDisposable
         if (connection.State == ConnectionState.Connected)
         {
             // The handlers of modules that depend on this extension run after this one: they see the entity taken back.
-            if (_kept.Remove(player.Identity.Id, out (DimensionId Dimension, EntityId Entity) kept))
+            if (_kept.Remove(player.Identity.Uuid, out (DimensionId Dimension, EntityId Entity) kept))
             {
                 _bound[player] = kept;
                 _logger.Info($"{player} takes back {kept.Entity} in {kept.Dimension}.");
@@ -195,7 +195,7 @@ internal sealed class PlayerEntities : IPlayerEntities, ITickSystem, IDisposable
         if (connection.DisconnectReason == DisconnectReason.Replaced)
         {
             // The same player is connected again: the new connection takes the entity once it enters the world.
-            _kept[player.Identity.Id] = link;
+            _kept[player.Identity.Uuid] = link;
             return;
         }
 
@@ -203,7 +203,7 @@ internal sealed class PlayerEntities : IPlayerEntities, ITickSystem, IDisposable
         bool keep = Releasing?.Invoke(e) ?? false;
         if (keep)
         {
-            _kept[player.Identity.Id] = link;
+            _kept[player.Identity.Uuid] = link;
             _logger.Info($"{player} left; a module keeps {link.Entity} in {link.Dimension} until they come back.");
             return;
         }

@@ -53,12 +53,11 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
 
     IReadOnlyList<SessionTableRegistration> ISessionTables.Registrations => _tables;
 
-    public NetworkPlayer? Find(string identityId)
+    public NetworkPlayer? Find(Guid uuid)
     {
-        ArgumentNullException.ThrowIfNull(identityId);
         foreach (NetworkPlayer player in _players)
         {
-            if (player.Identity.Id == identityId)
+            if (player.Identity.Uuid == uuid)
             {
                 return player;
             }
@@ -270,11 +269,12 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
 
         if (id == Handshake.Authenticate && state.Step == HandshakeStep.Authenticate && state.Credentials is null)
         {
-            if (!Handshake.ReadAuthenticate(payload, out byte[] credentials))
+            if (!Handshake.ReadAuthenticate(payload, out string playerName, out byte[] credentials))
             {
                 return false;
             }
 
+            state.PlayerName = playerName;
             state.Credentials = credentials;
             StartAuthentication(connection, state);
             return true;
@@ -451,13 +451,14 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
         }
 
         state.Enter(HandshakeStep.Authentication, Deadline);
+        string playerName = state.PlayerName;
         if (Active(_authenticator) is not { } hook)
         {
-            AcceptDeclaredName(connection, state, credentials);
+            AcceptOffline(connection, state, playerName);
             return;
         }
 
-        RunHook(connection, hook.Module, token => hook.Value.AuthenticateAsync(connection, credentials, token), result =>
+        RunHook(connection, hook.Module, token => hook.Value.AuthenticateAsync(connection, playerName, credentials, token), result =>
         {
             if (!result.IsAccepted)
             {
@@ -467,7 +468,7 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
 
             if (!result.Identity.IsValid)
             {
-                FailHook(connection, hook.Module, new InvalidOperationException($"The authentication module '{hook.Module.Module.Id}' accepted a player with an invalid identity: the identifier is 1 to {PlayerIdentity.MaxLength} characters, the name at most {PlayerIdentity.MaxLength}."));
+                FailHook(connection, hook.Module, new InvalidOperationException($"The authentication module '{hook.Module.Module.Id}' accepted a player with an invalid identity: the UUID is not empty, and the name has 1 to {PlayerIdentity.MaxNameLength} characters."));
                 return;
             }
 
@@ -475,26 +476,17 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
         });
     }
 
-    private void AcceptDeclaredName(NetworkConnection connection, HandshakeState state, byte[] credentials)
+    private void AcceptOffline(NetworkConnection connection, HandshakeState state, string playerName)
     {
-        string name;
-        try
+        if (OfflineIdentity.Validate(playerName) is { } reason)
         {
-            name = new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(credentials).Trim();
-        }
-        catch (DecoderFallbackException)
-        {
-            name = string.Empty;
-        }
-
-        if (name.Length is 0 or > PlayerIdentity.MaxLength - 4 || name.Any(char.IsControl))
-        {
-            Refuse(connection, RefusalReason.AuthenticationFailed, string.Empty, $"Without an authentication module, the server expects a player name of 1 to {PlayerIdentity.MaxLength - 4} characters.");
+            Refuse(connection, RefusalReason.AuthenticationFailed, string.Empty, reason);
             return;
         }
 
-        _logger.Warning($"{connection} declares the name '{name}': no module authenticates players, so anyone may take any name. For development and local networks only.");
-        Authenticated(connection, state, new PlayerIdentity("dev:" + name, name));
+        var identity = new PlayerIdentity(OfflineIdentity.DeriveUuid(playerName), playerName);
+        _logger.Warning($"{connection} enters offline as {identity}: no module authenticates players, so anyone may take any name, and the data of its player. For development, tests, and local networks only.");
+        Authenticated(connection, state, identity);
     }
 
     private void Authenticated(NetworkConnection connection, HandshakeState state, PlayerIdentity identity)
@@ -578,7 +570,7 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
     private void AdmitPlayer(NetworkConnection connection, PlayerIdentity identity, WorldEntry entry)
     {
         // The same player connected again: the newest connection wins, so a player back from a cut does not wait for the old one to time out.
-        if (Find(identity.Id) is { } previous)
+        if (Find(identity.Uuid) is { } previous)
         {
             _logger.Info($"{previous} connected again from {connection}; the previous connection closes.");
             Disconnect(previous.Connection, DisconnectReason.Replaced);
@@ -663,7 +655,7 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
         state.Enter(HandshakeStep.Credentials, Deadline);
         if (Active(_credentialsProvider) is not { } hook)
         {
-            SendCredentials(connection, state, Encoding.UTF8.GetBytes(_playerName));
+            SendCredentials(connection, state, []);
             return;
         }
 
@@ -681,13 +673,13 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
 
     private void SendCredentials(NetworkConnection connection, HandshakeState state, byte[] credentials)
     {
-        if (credentials.Length > INetworkPlayers.MaxCredentialsSize)
+        if (Encoding.UTF8.GetByteCount(_playerName) > Handshake.MaxNameBytes)
         {
-            Refuse(connection, RefusalReason.AuthenticationFailed, string.Empty, $"The player name is longer than {INetworkPlayers.MaxCredentialsSize} bytes.");
+            Refuse(connection, RefusalReason.AuthenticationFailed, string.Empty, $"The player name is longer than {Handshake.MaxNameBytes} bytes.");
             return;
         }
 
-        SendRecord(connection, Handshake.Authenticate, Handshake.WriteAuthenticate(credentials));
+        SendRecord(connection, Handshake.Authenticate, Handshake.WriteAuthenticate(_playerName, credentials));
         SendRecord(connection, Handshake.Manifest, Handshake.WriteManifest(Compatibility.Describe(_context)));
         state.Enter(HandshakeStep.Tables, Deadline);
     }
@@ -773,7 +765,7 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
         _players.Add(player);
         _logger.Info(_isServer
             ? $"{player} entered the world in {entry.Dimension} at {entry.Position}."
-            : $"Entered the world of {connection.RemoteAddress} as '{identity.Id}', in {entry.Dimension} at {entry.Position}.");
+            : $"Entered the world of {connection.RemoteAddress} as {identity}, in {entry.Dimension} at {entry.Position}.");
         if (_isServer)
         {
             // Before the handlers of connections, so that they find the area of the player, its cells entered.
