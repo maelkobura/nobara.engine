@@ -192,7 +192,9 @@ allocate nothing.
 ### Network
 
 When nNetwork is present (an optional dependency), nBlocks registers the
-[session index table](../nNetwork/README.md#session-index-tables) `blocks.states`: every block state, by its state index, written as`nits block and the values of its properties (`Describe`). A server sends it at`neach connection, and a client decodes the state indices of the server with it.
+[session index table](../nNetwork/README.md#session-index-tables) `blocks.states`: every block state, by its state index, written as
+its block and the values of its properties (`Describe`). A server sends it at
+each connection, and a client decodes the state indices of the server with it.
 
 ## Events
 
