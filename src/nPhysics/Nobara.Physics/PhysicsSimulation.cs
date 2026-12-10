@@ -371,6 +371,7 @@ internal sealed partial class PhysicsSimulation : IPhysicsSystem, IPhysicsBacken
         return _backends[0].Backend;
     }
 
+    [HotPath]
     private void RequireStarted()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);

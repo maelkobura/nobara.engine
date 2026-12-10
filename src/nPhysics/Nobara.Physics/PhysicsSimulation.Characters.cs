@@ -41,10 +41,12 @@ internal sealed partial class PhysicsSimulation
     private ComponentType<MovementIntent> _intentComponent;
     private ComponentType<CharacterState> _characterStateComponent;
     private ComponentType<LocalTransform> _localTransform;
+    private ComponentType<PredictionCorrection> _correctionComponent;
 
     /// <summary>Gets the number of characters.</summary>
     internal int CharacterCount => _characterCount;
 
+    [HotPath]   // a prediction that starts again from the state of a server makes its player a character again
     public void AddCharacter(DimensionId dimension, EntityId entity, in CharacterBody character)
     {
         RequireStarted();
@@ -136,6 +138,7 @@ internal sealed partial class PhysicsSimulation
         _characterComponent = entities.RegisterComponent<CharacterBody>(_context, "nobara.physics.character");
         _intentComponent = entities.RegisterComponent<MovementIntent>(_context, "nobara.physics.movement_intent");
         _characterStateComponent = entities.RegisterComponent<CharacterState>(_context, "nobara.physics.character_state");
+        _correctionComponent = entities.RegisterComponent<PredictionCorrection>(_context, "nobara.physics.prediction_correction");
     }
 
     /// <summary>
@@ -169,12 +172,13 @@ internal sealed partial class PhysicsSimulation
                 continue;
             }
 
-            MoveCharacter(ref record, delta);
+            MoveCharacter(ref record, delta, replay: false);
         }
     }
 
+    /// <summary>Moves one character for one step; a replay of a prediction neither reports steps and landings nor pushes bodies, which the step did once already.</summary>
     [HotPath]
-    private void MoveCharacter(ref CharacterRecord record, float delta)
+    private void MoveCharacter(ref CharacterRecord record, float delta, bool replay)
     {
         EntityWorld world = record.World!;
         EntityId entity = record.Entity;
@@ -317,6 +321,11 @@ internal sealed partial class PhysicsSimulation
         state.IsGrounded = grounded;
         state.Ground = ground;
         world.Set(entity, _characterStateComponent, state);
+        if (replay)
+        {
+            return;
+        }
+
         if (grounded)
         {
             float walked = MathF.Sqrt((moved.X * moved.X) + (moved.Z * moved.Z));
@@ -755,7 +764,13 @@ internal sealed partial class PhysicsSimulation
             && Vector3.Transform(Vector3.UnitY, Quaternion.Normalize(transform.Rotation)).Y >= SupportCosine;
     }
 
-    /// <summary>Tells whether a cube around a point reaches a chunk of the terrain of a dimension that is not loaded or not active.</summary>
+    /// <summary>
+    /// Tells whether a cube around a point reaches a chunk of the terrain of a
+    /// dimension that is not loaded or not active. On a client that follows
+    /// the entities of a server, loaded is enough: its chunks come from the
+    /// server and never tick there, and the character it predicts needs only
+    /// their blocks.
+    /// </summary>
     [HotPath]
     private bool TouchesInactive(DimensionId dimension, in WorldPosition center, float half)
     {
@@ -776,6 +791,7 @@ internal sealed partial class PhysicsSimulation
             return false;
         }
 
+        bool loadedEnough = _replicatedMarker is not null;
         for (int y = minimum.Y; y <= maximum.Y; y++)
         {
             for (int z = minimum.Z; z <= maximum.Z; z++)
@@ -783,7 +799,13 @@ internal sealed partial class PhysicsSimulation
                 for (int x = minimum.X; x <= maximum.X; x++)
                 {
                     var coordinate = new ChunkCoordinate(x, y, z);
-                    if (terrain.Storage.Overlaps(coordinate) && !_loading.GetStatus(terrain, coordinate).IsActive)
+                    if (!terrain.Storage.Overlaps(coordinate))
+                    {
+                        continue;
+                    }
+
+                    ChunkStatus status = _loading.GetStatus(terrain, coordinate);
+                    if (loadedEnough ? !status.IsLoaded : !status.IsActive)
                     {
                         return true;
                     }
@@ -948,6 +970,7 @@ internal sealed partial class PhysicsSimulation
         return body;
     }
 
+    [HotPath]
     private static void RequireCharacter(in CharacterBody body)
     {
         if (!(body.Size.X > 0) || !(body.Size.Y > 0) || !(body.Size.Z > 0) || !IsFinite(body.Size))
@@ -997,6 +1020,7 @@ internal sealed partial class PhysicsSimulation
         FreeCharacter(slot);
     }
 
+    [HotPath]
     private int AllocateCharacter()
     {
         int slot;
