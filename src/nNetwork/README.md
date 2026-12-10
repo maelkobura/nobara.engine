@@ -659,9 +659,6 @@ warning at each connection: anyone may take any name, so this is for
 development and local networks only. Without an entry provider, players
 enter dimension 0 at the origin.
 
-The [NobAuth module](../NobAuth/README.md) is a game module
-that fills these hooks with signed tokens.
-
 ### Compatibility
 
 The client sends, for each module of its context, its identifier, its
