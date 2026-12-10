@@ -6,6 +6,7 @@ using System.Numerics;
 using Nobara.Core;
 using Nobara.Core.Mathematics;
 using Nobara.Entity;
+using Nobara.Game;
 using Nobara.Network.Entities;
 using Nobara.Physics.Tests.Support;
 using Nobara.Voxel;
@@ -184,6 +185,95 @@ public sealed class ReplicatedBodyTests : IDisposable
         Assert.Equal(BodyFlags.None, probe.World.Read(entity, ComponentOf<PhysicsBody>()).Flags & BodyFlags.Frozen);
         AssertNear(new Vector3(6, 10, 0), probe.TransformOf(body).Position.RelativeTo(default));
         AssertNear(new Vector3(6, 10, 0), Assert.Single(Assert.Single(_harness.Backend.Worlds).Bodies).Position);
+    }
+
+    [Fact]
+    public void GivesAReplicatedGridAKinematicBodyThatFollowsItsTransform()
+    {
+        using Engine engine = _harness.Start();
+        PhysicsProbe probe = _harness.Probe;
+        Grid grid = probe.Voxels.CreateGrid(probe.Context, DimensionId.Default, new GridOptions { Transform = WorldTransform.At(WorldPosition.FromBlocks(0, 10, 0)) });
+        int shapes = probe.Physics.Statistics.Shapes;
+        MarkReplicated(grid.Entity);
+        _harness.Tick(engine);
+
+        Assert.True(probe.Physics.TryGetBody(DimensionId.Default, grid.Entity, out BodyHandle body));
+        Assert.Equal(BodyKind.Kinematic, probe.Physics.GetState(body).Kind);
+        Assert.Equal(ShapeKind.Voxels, probe.Physics.GetShape(probe.World.Read(grid.Entity, ComponentOf<BodyShape>()).Shape).Kind);
+        Assert.Equal(shapes + 1, probe.Physics.Statistics.Shapes);
+        Assert.Equal(1, ((PhysicsSimulation)probe.Physics).AdoptedGrids);
+
+        // The replication moves the grid: its body follows, and the grid goes where the index finds it.
+        Quaternion turned = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.4f);
+        probe.World.Set(grid.Entity, probe.Entities.WorldTransform, new WorldTransform(WorldPosition.FromBlocks(4, 10, 0), turned, Vector3.One));
+        _harness.Tick(engine);
+
+        AssertNear(new Vector3(4, 10, 0), probe.Physics.GetState(body).Transform.Position.RelativeTo(default));
+        AssertNear(new Vector3(4, 10, 0), grid.Transform.Position.RelativeTo(default));
+        AssertNear(new Vector3(120, 0, 0), probe.Physics.GetState(body).LinearVelocity);   // four blocks in a thirtieth of a second
+        Assert.Contains(grid, probe.Voxels.SpatialIndex.Query(WorldPosition.FromBlocks(4, 10, 0), new Vector3(0.5f)));
+        Assert.True(MathF.Abs(Quaternion.Dot(turned, grid.Transform.Rotation)) > 0.99999f);
+    }
+
+    [Fact]
+    public void LeavesTheGridsTheServerDoesNotReplicate()
+    {
+        using Engine engine = _harness.Start();
+        PhysicsProbe probe = _harness.Probe;
+        Grid grid = probe.Voxels.CreateGrid(probe.Context, DimensionId.Default, new GridOptions { Transform = WorldTransform.At(WorldPosition.FromBlocks(0, 10, 0)) });
+
+        _harness.Tick(engine, 2);
+
+        Assert.False(probe.Physics.TryGetBody(DimensionId.Default, grid.Entity, out _));
+    }
+
+    [Fact]
+    public void LeavesReplicatedGridsWithoutABodyOnAServer()
+    {
+        using var harness = new PhysicsHarness { Replication = true };
+        using Engine engine = harness.Start();
+        PhysicsProbe probe = harness.Probe;
+        Grid grid = probe.Voxels.CreateGrid(probe.Context, DimensionId.Default, new GridOptions { Transform = WorldTransform.At(WorldPosition.FromBlocks(0, 10, 0)) });
+        Assert.True(probe.Entities.TryGetComponent(out ComponentType<ReplicatedEntity> replicated));
+        probe.World.Add(grid.Entity, replicated, new ReplicatedEntity { Id = new NetworkEntityId(1, 1) });
+
+        harness.Tick(engine, 2);
+
+        Assert.False(probe.Physics.TryGetBody(DimensionId.Default, grid.Entity, out _));
+    }
+
+    [Fact]
+    public void ForgetsTheBodyAndTheShapeOfADestroyedReplicatedGrid()
+    {
+        using Engine engine = _harness.Start();
+        PhysicsProbe probe = _harness.Probe;
+        int shapes = probe.Physics.Statistics.Shapes;
+        Grid grid = probe.Voxels.CreateGrid(probe.Context, DimensionId.Default, new GridOptions { Transform = WorldTransform.At(WorldPosition.FromBlocks(0, 10, 0)) });
+        MarkReplicated(grid.Entity);
+        _harness.Tick(engine);
+        Assert.True(probe.Physics.TryGetBody(DimensionId.Default, grid.Entity, out BodyHandle body));
+
+        probe.Voxels.Destroy(probe.Context, grid);
+        _harness.Tick(engine);
+
+        Assert.False(probe.Physics.IsAlive(body));
+        Assert.Equal(shapes, probe.Physics.Statistics.Shapes);
+        Assert.Equal(0, ((PhysicsSimulation)probe.Physics).AdoptedGrids);
+    }
+
+    [Fact]
+    public void RefusesToJoinAReplicatedBody()
+    {
+        using Engine engine = _harness.Start();
+        PhysicsProbe probe = _harness.Probe;
+        BodyHandle local = probe.CreateBody(WorldPosition.FromBlocks(0, 10, 0));
+        BodyHandle replicated = probe.CreateBody(WorldPosition.FromBlocks(2, 10, 0));
+        MarkReplicated(probe.Physics.GetState(replicated).Entity);
+        BodyHandle other = probe.CreateBody(WorldPosition.FromBlocks(4, 10, 0));
+
+        Assert.Throws<InvalidOperationException>(() => probe.Physics.CreateJoint(local, replicated, new JointDescription(JointKind.Fixed, Vector3.Zero, Vector3.Zero, Vector3.Zero, Vector3.Zero)));
+        Assert.Throws<InvalidOperationException>(() => probe.Physics.CreateJoint(replicated, local, new JointDescription(JointKind.Fixed, Vector3.Zero, Vector3.Zero, Vector3.Zero, Vector3.Zero)));
+        probe.Physics.CreateJoint(local, other, new JointDescription(JointKind.Fixed, Vector3.Zero, Vector3.Zero, Vector3.Zero, Vector3.Zero));
     }
 
     private void MarkReplicated(EntityId entity)

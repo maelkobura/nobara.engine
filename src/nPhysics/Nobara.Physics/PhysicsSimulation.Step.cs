@@ -34,6 +34,7 @@ internal sealed partial class PhysicsSimulation
         _lastQueries = _queries;
         _queries = 0;
         RemoveOrphans();
+        _adoptReplicatedGrids();   // through a delegate: it creates a body when a grid arrives
         ApplyCommands(delta, time.Tick);
         FollowReplicated(delta, time.Tick);
         StopReachedTargets(time.Tick);

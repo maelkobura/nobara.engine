@@ -6,6 +6,7 @@ using System.Numerics;
 using Nobara.Core;
 using Nobara.Core.Mathematics;
 using Nobara.Entity;
+using Nobara.Voxel;
 
 namespace Nobara.Physics;
 
@@ -15,8 +16,10 @@ namespace Nobara.Physics;
 /// transforms. nPhysics never simulates them. A dynamic body becomes
 /// kinematic, and at each step it takes the transform of its entity as its
 /// target: it pushes the dynamic bodies it moves into, and its velocities
-/// follow from its targets. A body created static stays where it is. A grid is
-/// left alone.
+/// follow from its targets. A body created static stays where it is. A
+/// replicated grid other than a terrain gets a kinematic body of its voxels,
+/// which follows its transform as any other: characters collide with it,
+/// stand on it, and are pushed by it.
 /// </summary>
 internal sealed partial class PhysicsSimulation
 {
@@ -25,7 +28,12 @@ internal sealed partial class PhysicsSimulation
     private const float ReachedDistance = 1e-3f;
     private const float ReachedAlignment = 1f - 1e-6f;
 
+    private readonly Dictionary<Grid, PhysicsShape> _adoptedGrids = [];
+    private readonly List<Grid> _adoptedGone = [];
     private ComponentType? _replicatedMarker;
+
+    /// <summary>Gets the number of replicated grids that got a body; internal for the tests.</summary>
+    internal int AdoptedGrids => _adoptedGrids.Count;
 
     /// <summary>Follows the entities that carry a component, on a client: the marker of the replicated entities. Called before <see cref="Initialize"/>, so that the step declares that it reads it.</summary>
     /// <param name="marker">The component.</param>
@@ -33,6 +41,75 @@ internal sealed partial class PhysicsSimulation
 
     /// <summary>Stops following the replicated entities, when their module is disabled: their bodies stay kinematic where they are.</summary>
     public void StopFollowingReplicatedEntities() => _replicatedMarker = null;
+
+    /// <summary>Tells whether a body is the body of a replicated entity, on a client.</summary>
+    [HotPath]
+    private bool IsReplicated(in BodyRecord body) => _replicatedMarker is { } marker && body.EntityWorld is { IsDestroyed: false } world && world.Has(body.Entity, marker);
+
+    /// <summary>
+    /// Gives a kinematic body of its voxels to each replicated grid that has
+    /// none, and destroys the shapes of those that are gone. A grid whose body
+    /// code removed keeps none.
+    /// </summary>
+    private void AdoptReplicatedGrids()
+    {
+        if (_replicatedMarker is not { } marker || _voxels is null)
+        {
+            return;
+        }
+
+        IReadOnlyList<Grid> grids = _voxels.Grids;
+        for (int i = 0; i < grids.Count; i++)
+        {
+            Grid grid = grids[i];
+            if (grid.IsTerrain || grid.IsDestroyed || _adoptedGrids.ContainsKey(grid))
+            {
+                continue;
+            }
+
+            if (!_entities!.TryGet(grid.Dimension, out EntityWorld? world) || !world.IsAlive(grid.Entity) || !world.Has(grid.Entity, marker) || world.Has(grid.Entity, _bodyComponent))
+            {
+                continue;
+            }
+
+            PhysicsShape shape = CreateVoxels(grid, Vector3.Zero);
+            try
+            {
+                AddBody(grid.Dimension, grid.Entity, new BodyDescription { Kind = BodyKind.Kinematic, Shape = shape, Mass = 1 });
+            }
+            catch
+            {
+                DestroyShape(shape);
+                throw;
+            }
+
+            _adoptedGrids.Add(grid, shape);
+        }
+
+        if (_adoptedGrids.Count == 0)
+        {
+            return;
+        }
+
+        foreach (KeyValuePair<Grid, PhysicsShape> pair in _adoptedGrids)
+        {
+            if (pair.Key.IsDestroyed)
+            {
+                _adoptedGone.Add(pair.Key);
+            }
+        }
+
+        for (int i = 0; i < _adoptedGone.Count; i++)
+        {
+            // The body went with its grid, in the removal of the orphans before.
+            if (_adoptedGrids.Remove(_adoptedGone[i], out PhysicsShape shape) && IsShapeAlive(shape) && _shapes[shape.Index].Users == 0)
+            {
+                DestroyShape(shape);
+            }
+        }
+
+        _adoptedGone.Clear();
+    }
 
     /// <summary>Makes the bodies of the replicated entities kinematic, and gives each the transform of its entity as its target.</summary>
     [HotPath]
@@ -47,7 +124,7 @@ internal sealed partial class PhysicsSimulation
         {
             ref BodyRecord body = ref _bodies[i];
             EntityWorld? world = body.EntityWorld;
-            if (!body.Alive || body.Grid is not null || (body.Kind == BodyKind.Static && !body.Followed) || !world!.Has(body.Entity, marker))
+            if (!body.Alive || (body.Kind == BodyKind.Static && !body.Followed) || !world!.Has(body.Entity, marker))
             {
                 continue;
             }

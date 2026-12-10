@@ -333,7 +333,9 @@ where they are relative to each other.
 
 Each tick, in the stage `Physics`, `nobara.physics.step`:
 
-1. removes the bodies whose entity, entity world, or grid is gone;
+1. removes the bodies whose entity, entity world, or grid is gone, and on a
+   client gives a body to each replicated grid that has none (see
+   [Replicated entities](#replicated-entities));
 2. applies the queued commands, in order;
 3. on a client, makes the bodies of the replicated entities kinematic and
    gives each the transform of its entity as its target (see
@@ -377,8 +379,20 @@ replicates them. Once its entity stops, the body stops at the next step and
 may fall asleep. A frozen body takes the pose of its entity, which it keeps
 when a region holds it again. What code asks of the body is overridden at
 the same step: a change of kind, static included, velocities, a target. A
-body created static stays where it is, and a grid body is left alone. The
+body created static stays where it is. A client never joins the body of a
+replicated entity: `CreateJoint` throws `InvalidOperationException`. The
 server simulates the bodies of the entities it replicates as any other.
+
+A replicated grid other than a terrain that has no body gets one at the
+start of the step: a kinematic body of its voxels (`CreateVoxels` with its
+origin as the center, a mass of 1), whose shape nPhysics destroys once the
+grid is gone. It follows the transform of its grid as any replicated body,
+so the grid moves interpolated, with the delay of the other entities:
+characters collide with its voxels, take it as their support grid and ride
+it, and are pushed by it when it moves into them. The transform nPhysics
+writes back goes through the writer of the grid transforms, which keeps the
+grid where the spatial index of nVoxel finds it. A grid whose body code
+removed gets none again.
 
 After the step, nPhysics writes the transform of the body back to its
 entity, as for any body that moved: the same pose, give or take the rounding
@@ -998,9 +1012,9 @@ None.
 - The block of a contact with a grid body is found from where the parts
   touched at the start of the step, carried along with the grid over the
   step.
-- On a client, nPhysics follows neither the grid bodies nor the characters
-  of replicated entities: a character added to a replicated entity moves as
-  any other, against the transforms the replication writes. A static body
+- On a client, nPhysics does not follow the characters of replicated
+  entities: a character added to a replicated entity moves as any other,
+  against the transforms the replication writes. A static body
   of a replicated entity stays where it was made, even when the server
   moves the entity.
 - A voxel shape goes through meshes: a grid falls through a static body whose
