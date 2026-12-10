@@ -183,6 +183,14 @@ the whole chunk when that is shorter. A client checks the version it
 continues from, and asks for the chunk again when it differs. See [chunk
 differences](../../src/nNetwork/README.md#chunk-differences).
 
+### Fresh list
+
+A [chunk difference](#chunk-difference) of a replicated grid that names
+every cell of its chunk that is not air: the client makes air of the cells it
+does not name. A server sends each chunk of a grid this way first, and again
+when the client asks for it. See [the nNetwork module
+sheet](../../src/nNetwork/README.md#replicated-grids).
+
 ### Chunk group
 
 The geometry of one grid on the GPU, for nRenderer: the chunk sections of the

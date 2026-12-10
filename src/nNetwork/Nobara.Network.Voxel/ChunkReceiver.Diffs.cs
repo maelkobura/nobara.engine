@@ -232,6 +232,12 @@ internal sealed partial class ChunkReceiver
         }
 
         _diffsReceived++;
+        if (header.IsOnGrid)
+        {
+            OnGridDiff(record, header);
+            return;
+        }
+
         Grid? terrain = _terrain;
         if (terrain is null || terrain.IsDestroyed || _sessions.State is not (SessionState.Starting or SessionState.Active))
         {
@@ -506,15 +512,49 @@ internal sealed partial class ChunkReceiver
             return false;
         }
 
+        Submit(terrain, coordinate, chunk, diff, fresh: false);
+        _diffsApplied++;
+        return true;
+    }
+
+    /// <summary>
+    /// Submits the technical batches that write the cells of a difference to
+    /// a chunk of a grid; a fresh list also sets to air every cell of the
+    /// chunk in memory that it does not list.
+    /// </summary>
+    private void Submit(Grid grid, ChunkCoordinate coordinate, Chunk? chunk, ParsedDiff diff, bool fresh)
+    {
         var batch = new BlockBatch(diff.Cells.Count) { Cause = DiffCause };
         for (int i = 0; i < diff.Cells.Count; i++)
         {
             ParsedCell cell = diff.Cells[i];
-            BlockCoordinate position = VoxelCoordinates.ToBlock(coordinate, new LocalBlockCoordinate(cell.Index & 31, cell.Index >> 10, (cell.Index >> 5) & 31));
-            batch.Add(new BlockChange(new BlockPosition(terrain.Identifier, position.X, position.Y, position.Z), chunk.GetState(cell.Index), cell.State));
+            batch.Add(new BlockChange(PositionOf(grid, coordinate, cell.Index), chunk?.GetState(cell.Index) ?? 0, cell.State));
         }
 
-        _batches.SubmitTechnical(batch);
+        if (fresh && chunk is not null)
+        {
+            Array.Clear(_listed);
+            for (int i = 0; i < diff.Cells.Count; i++)
+            {
+                int index = diff.Cells[i].Index;
+                _listed[index >> 6] |= 1UL << (index & 63);
+            }
+
+            for (int index = 0; index < Chunk.Volume; index++)
+            {
+                uint state = chunk.GetState(index);
+                if (state != 0 && (_listed[index >> 6] & (1UL << (index & 63))) == 0)
+                {
+                    batch.Add(new BlockChange(PositionOf(grid, coordinate, index), state, 0));
+                }
+            }
+        }
+
+        if (batch.Changes.Length != 0)
+        {
+            _batches.SubmitTechnical(batch);
+        }
+
         int metadata = diff.Data.Count + diff.Channels.Count;
         if (metadata != 0)
         {
@@ -532,11 +572,14 @@ internal sealed partial class ChunkReceiver
                 writes[next++] = CellMetadataWrite.SetChannel(CellOf(coordinate, channel.Index), channel.Channel, channel.Value);
             }
 
-            _batches.WriteMetadata(terrain, default, DiffCause, writes);
+            _batches.WriteMetadata(grid, default, DiffCause, writes);
         }
+    }
 
-        _diffsApplied++;
-        return true;
+    private static BlockPosition PositionOf(Grid grid, ChunkCoordinate chunk, int index)
+    {
+        BlockCoordinate cell = CellOf(chunk, index);
+        return new BlockPosition(grid.Identifier, cell.X, cell.Y, cell.Z);
     }
 
     private static BlockCoordinate CellOf(ChunkCoordinate chunk, int index) =>

@@ -89,4 +89,8 @@ internal partial struct ChunkResendMessage
     /// <summary>The coordinate of the chunk along Z.</summary>
     [NetVarInt]
     public int Z;
+
+    /// <summary>The network identifier of the replicated grid of the chunk, its index shifted by 16 bits then its generation, or zero for the terrain.</summary>
+    [NetVarInt]
+    public ulong Grid;
 }

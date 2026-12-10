@@ -69,7 +69,7 @@ internal sealed partial class ChunkStreamer
     [HotPath]
     private void OnBatch(VoxelBatchNotification notification)
     {
-        if (_ordered.Count == 0 || !notification.Grid.IsTerrain)
+        if (_ordered.Count == 0 || (!notification.Grid.IsTerrain && !_gridHolders.ContainsKey(notification.Grid)))
         {
             return;
         }
@@ -101,6 +101,12 @@ internal sealed partial class ChunkStreamer
     {
         if (!_streams.TryGetValue(sender, out ClientStream? stream))
         {
+            return;
+        }
+
+        if (message.Grid != 0)
+        {
+            ResendGrid(stream, message);
             return;
         }
 
@@ -170,6 +176,12 @@ internal sealed partial class ChunkStreamer
             return;
         }
 
+        if (!grid.IsTerrain)
+        {
+            PlanGridChunk(grid, chunk, dirty);
+            return;
+        }
+
         var cell = new AreaCell(key.Chunk.X, key.Chunk.Y, key.Chunk.Z);
         _areaScratch.Clear();
         _areas.GetAreas(grid.Dimension, cell, _areaScratch);
@@ -183,7 +195,7 @@ internal sealed partial class ChunkStreamer
                 continue;
             }
 
-            plan ??= BuildPlan(grid, chunk, cell, dirty);
+            plan ??= BuildPlan(grid, chunk, cell, dirty, allowFull: true);
             bool hasRequest = stream.Requests.Remove(key.Chunk, out uint request);
             plan.Recipients.Add(new Recipient(stream, before, hasRequest, request));
             stream.Sent[cell] = plan.After;
@@ -191,9 +203,9 @@ internal sealed partial class ChunkStreamer
         }
     }
 
-    /// <summary>Chooses the encoding of the difference of a chunk and writes what its clients share.</summary>
+    /// <summary>Chooses the encoding of the difference of a chunk and writes what its clients share; a chunk of a grid is never sent as a whole chunk record, which only a terrain loads.</summary>
     [HotPath]
-    private DiffPlan BuildPlan(Grid grid, Chunk chunk, AreaCell cell, ChunkDirty dirty)
+    private DiffPlan BuildPlan(Grid grid, Chunk chunk, AreaCell cell, ChunkDirty dirty, bool allowFull)
     {
         DiffPlan plan = _plans.Rent();
         _diffPlans.Add(plan);
@@ -205,11 +217,11 @@ internal sealed partial class ChunkStreamer
 
         // The more compact: the list while it is smaller than the chunk, with no threshold to tune.
         int whole = EstimateWhole(grid, chunk);
-        bool full = dirty.Count * 4 > whole;
+        bool full = allowFull && dirty.Count * 4 > whole;
         if (!full)
         {
             WriteList(plan, chunk, dirty);
-            full = plan.Payload.Length - plan.EventsLength >= whole;
+            full = allowFull && plan.Payload.Length - plan.EventsLength >= whole;
             if (full)
             {
                 plan.Payload.Truncate(plan.EventsLength);
@@ -426,7 +438,14 @@ internal sealed partial class ChunkStreamer
                 // Without a difference that fits, the clients get the chunk again, whole.
                 for (int recipient = 0; recipient < plan.Recipients.Count; recipient++)
                 {
-                    Requeue(plan.Recipients[recipient].Stream, plan.Cell);
+                    if (plan.Grid is { } grid)
+                    {
+                        RequeueGrid(plan.Recipients[recipient].Stream, grid, plan.Chunk);
+                    }
+                    else
+                    {
+                        Requeue(plan.Recipients[recipient].Stream, plan.Cell);
+                    }
                 }
             }
 
@@ -495,9 +514,14 @@ internal sealed partial class ChunkStreamer
             flags |= DiffFlags.HasRequest;
         }
 
+        if (plan.Grid is not null)
+        {
+            flags |= plan.IsFresh ? DiffFlags.OnGrid | DiffFlags.Fresh : DiffFlags.OnGrid;
+        }
+
         int rawLength = plan.Payload.Length;
         _header.Clear();
-        ChunkDiffWire.WriteHeader(_header, new ChunkDiffHeader(plan.Chunk, recipient.Before, plan.After, flags, recipient.Request, rawLength, 0, wire.Length));
+        ChunkDiffWire.WriteHeader(_header, new ChunkDiffHeader(plan.Chunk, recipient.Before, plan.After, flags, recipient.Request, rawLength, 0, wire.Length, plan.GridKey));
         _record.Clear();
         _record.WriteBytes(_header.Span);
         _record.WriteBytes(wire);
@@ -629,6 +653,7 @@ internal sealed partial class ChunkStreamer
             return started;
         }
 
+        [HotPath]
         public void Reset()
         {
             Array.Clear(Mask);
@@ -657,10 +682,22 @@ internal sealed partial class ChunkStreamer
         public bool HasMetadata;
         public CacheEntry? Entry;
 
+        /// <summary>The replicated grid of the chunk, or <see langword="null"/> for the terrain.</summary>
+        public Grid? Grid;
+
+        /// <summary>The key of the network identifier of <see cref="Grid"/>.</summary>
+        public ulong GridKey;
+
+        /// <summary>Whether the list holds the whole chunk of a grid, from nothing.</summary>
+        public bool IsFresh;
+
         public void Reset()
         {
             Payload.Clear();
             Recipients.Clear();
+            Grid = null;
+            GridKey = 0;
+            IsFresh = false;
             IsFull = false;
             HasMetadata = false;
             Entry = null;

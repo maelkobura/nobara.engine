@@ -32,6 +32,37 @@ public sealed class ChunkDiffWireTests
         Assert.False(read.IsCompressed);
     }
 
+    [Theory]
+    [InlineData((byte)16, 1UL << 16)]
+    [InlineData((byte)(16 | 32 | 8), ((ulong)int.MaxValue << 16) | ushort.MaxValue)]
+    public void Reads_back_the_grid_of_a_header(byte bits, ulong grid)
+    {
+        var buffer = new DiffBuffer();
+        ChunkDiffWire.WriteHeader(buffer, new ChunkDiffHeader(new ChunkCoordinate(-1, 2, 3), 0, 7, (DiffFlags)bits, 0, 3, 0, 3, grid));
+        buffer.WriteBytes([1, 2, 3]);
+
+        Assert.True(ChunkDiffWire.TryReadHeader(buffer.Span, out ChunkDiffHeader read, out string? reason), reason);
+        Assert.True(read.IsOnGrid);
+        Assert.Equal(grid, read.Grid);
+        Assert.Equal((bits & 32) != 0, read.IsFresh);
+        Assert.Equal(7u, read.After);
+    }
+
+    [Theory]
+    [InlineData((byte)32, 1UL << 16)]
+    [InlineData((byte)(16 | 1), 1UL << 16)]
+    [InlineData((byte)16, 5UL)]
+    [InlineData((byte)16, ((ulong)int.MaxValue + 1) << 16)]
+    public void Refuses_a_grid_header_that_contradicts_itself(byte bits, ulong grid)
+    {
+        var buffer = new DiffBuffer();
+        ChunkDiffWire.WriteHeader(buffer, new ChunkDiffHeader(default, 0, 1, (DiffFlags)bits, 0, 3, 0, 3, grid));
+        buffer.WriteBytes([1, 2, 3]);
+
+        Assert.False(ChunkDiffWire.TryReadHeader(buffer.Span, out _, out string? reason));
+        Assert.NotNull(reason);
+    }
+
     [Fact]
     public void Gives_back_a_payload_that_was_compressed()
     {

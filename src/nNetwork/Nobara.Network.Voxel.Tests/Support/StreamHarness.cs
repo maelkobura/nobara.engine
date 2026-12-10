@@ -166,7 +166,7 @@ internal sealed class StreamEngine : IDisposable
     private static readonly string[] Modules =
     [
         "nobara.game", "nobara.context", "nobara.entity", "nobara.items", "nobara.blocks", "nobara.voxel",
-        "nobara.network", NetworkVoxelModule.ModuleId, GameId,
+        "nobara.network", "nobara.network.entities", NetworkVoxelModule.ModuleId, GameId,
     ];
 
     private static byte[] Embedded(Type module)
@@ -231,6 +231,7 @@ internal sealed class StreamEngine : IDisposable
             "nobara.blocks" => Embedded(typeof(BlocksModule)),
             "nobara.voxel" => Embedded(typeof(VoxelModule)),
             "nobara.network" => Embedded(typeof(NetworkModule)),
+            "nobara.network.entities" => Embedded(typeof(Nobara.Network.Entities.NetworkEntitiesModule)),
             NetworkVoxelModule.ModuleId => Embedded(typeof(NetworkVoxelModule)),
             _ => GameManifest(),
         });
@@ -244,6 +245,7 @@ internal sealed class StreamEngine : IDisposable
             "nobara.blocks" => new LoadedModule(typeof(BlocksModule).Assembly, () => new BlocksModule()),
             "nobara.voxel" => new LoadedModule(typeof(VoxelModule).Assembly, () => new VoxelModule()),
             "nobara.network" => new LoadedModule(typeof(NetworkModule).Assembly, () => new NetworkModule()),
+            "nobara.network.entities" => new LoadedModule(typeof(Nobara.Network.Entities.NetworkEntitiesModule).Assembly, () => new Nobara.Network.Entities.NetworkEntitiesModule()),
             NetworkVoxelModule.ModuleId => new LoadedModule(typeof(NetworkVoxelModule).Assembly, () => engine.Extension = new NetworkVoxelModule()),
             _ => new LoadedModule(
                 typeof(World).Assembly,

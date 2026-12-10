@@ -4,6 +4,7 @@
 
 using Nobara.Core;
 using Nobara.Core.Loop;
+using Nobara.Network.Entities;
 
 [assembly: ModuleEntry(typeof(Nobara.Network.Voxel.NetworkVoxelModule))]
 
@@ -33,6 +34,9 @@ public sealed class NetworkVoxelModule : IModule
     /// <summary>Gets the receiver of a client, once it initialized; internal for the tests.</summary>
     internal ChunkReceiver? Receiver => _chunks.Receiver;
 
+    /// <summary>Gets the replication of the grids, once it initialized; internal for the tests.</summary>
+    internal GridReplication? Grids { get; private set; }
+
     /// <inheritdoc/>
     public void Register(ModuleContext context)
     {
@@ -60,13 +64,16 @@ public sealed class NetworkVoxelModule : IModule
     {
         INetwork network = context.Resolve<INetwork>();
         Wire = new ChunkWire(network);
+        Grids = new GridReplication(context, context.Resolve<INetworkEntities>());
         if (context.Side == Side.Server)
         {
             _chunks.Streamer = new ChunkStreamer(context, network, Wire);
+            Grids.Streamer = _chunks.Streamer;
         }
         else
         {
-            _chunks.Receiver = new ChunkReceiver(context, network, Wire, _chunks.Raise);
+            _chunks.Receiver = new ChunkReceiver(context, network, Wire, _chunks.Raise) { Grids = Grids };
+            Grids.Receiver = _chunks.Receiver;
         }
     }
 
@@ -75,6 +82,8 @@ public sealed class NetworkVoxelModule : IModule
     {
         _update?.Dispose();
         _update = null;
+        Grids?.Dispose();
+        Grids = null;
         _chunks.Streamer?.Dispose();
         _chunks.Streamer = null;
         _chunks.Receiver?.Dispose();
