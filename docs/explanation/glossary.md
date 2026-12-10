@@ -404,6 +404,16 @@ modules, runs the loop, schedules jobs, manages configuration, and provides
 the service registry. The core is not a module and knows nothing about the
 game world.
 
+### Correction smoothing
+
+What hides a [reconciliation](#reconciliation) from the eye: the jump of the
+simulated position becomes an offset, `PredictionCorrection`, that the
+display adds to the position of the entity and that halves every 0.1 s.
+Only what is drawn slides; the simulation is already where the server put
+it. Past 4 blocks, such as after a teleport, the entity is shown at its new
+place at once. See [the nPhysics module
+sheet](../../src/nPhysics/README.md#prediction-of-the-player).
+
 ### Crash report
 
 A file that the core writes to the logs folder before a context stops on an
@@ -1381,6 +1391,15 @@ components of 16 bits instead of 12, so that the far end of a large grid
 does not shake. See [the nNetwork module
 sheet](../../src/nNetwork/README.md#entity-replication).
 
+### Prediction
+
+On a client, moving the entity of the local player from its inputs at once,
+with the same rules and the same [character
+controller](#character-controller) as the server, instead of waiting a round
+trip for the server to move it. The client keeps what it predicted for each
+tick, to compare with the states of the server. See [Make a player
+controller predictable](../guides/make-a-player-controller-predictable.md).
+
 ### Process bridge
 
 The one object that the contexts of a process share, such as a client and
@@ -1447,6 +1466,16 @@ module sheet](../../src/nFrames/README.md#raw-input).
 A [voice](#voice) that holds a voice of the audio device and is heard. The
 device mixes a limited number of them; nAudio gives them to the voices that
 matter most at each frame.
+
+### Reconciliation
+
+What a client does when the state the server computed for a tick differs
+from what it [predicted](#prediction) past a tolerance: it puts its player
+back in the state of the server and replays, within the same tick, the inputs
+the server has not confirmed yet. Taking a state with no prediction to
+compare, when the prediction starts or after a jump of the clock, is a
+[resynchronization](#resynchronization). See [the nPhysics module
+sheet](../../src/nPhysics/README.md#prediction-of-the-player).
 
 ### Reload handler
 
@@ -1532,6 +1561,13 @@ page](../../tools/Nobara.ResourceCompiler/README.md#plugins).
 A kind of resource, such as `Block`, defined by a message of a `.proto`
 schema marked with `(nobara.resource_type)`. See [the schema options
 reference](../reference/formats/proto-options.md).
+
+### Resynchronization
+
+A [reconciliation](#reconciliation) with no prediction of the confirmed
+tick to compare: when a client starts predicting its player, or after its
+clock jumped. The client takes the state of the server at once, without
+[smoothing](#correction-smoothing), and replays the inputs since.
 
 ### Reverberation bus
 

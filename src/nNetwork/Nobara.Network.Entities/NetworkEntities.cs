@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+using System.Diagnostics.CodeAnalysis;
 using Nobara.Core;
 using Nobara.Core.Jobs;
 using Nobara.Core.Mathematics;
@@ -46,9 +47,35 @@ internal sealed class NetworkEntities : INetworkEntities
     /// <summary>Gets or sets what links the inputs to a component.</summary>
     public InputLinker? Inputs { get; set; }
 
-    public InputLink LinkInputs<TInput>(ModuleContext module, InputType<TInput> type, ComponentType<TInput> component)
+    public bool HasInputRules { [HotPath] get => Inputs is { HasRules: true }; }
+
+    public InputLink LinkInputs<TInput>(ModuleContext module, InputType<TInput> type, ComponentType<TInput> component, IInputRules<TInput>? rules = null, ReadOnlySpan<JobData> ruleReads = default, ReadOnlySpan<JobData> ruleWrites = default)
         where TInput : unmanaged, INetSerializable<TInput> =>
-        (Inputs ?? throw NotReady()).Link(module, type, component);
+        (Inputs ?? throw NotReady()).Link(module, type, component, rules, ruleReads, ruleWrites);
+
+    public bool TryGetOwned(ComponentType component, [NotNullWhen(true)] out EntityWorld? world, out EntityId entity)
+    {
+        if (Client is { } client)
+        {
+            return client.TryGetOwned(component, out world, out entity);
+        }
+
+        world = null;
+        entity = default;
+        return false;
+    }
+
+    public bool SetPredicted(EntityWorld world, EntityId entity, bool predicted)
+    {
+        ArgumentNullException.ThrowIfNull(world);
+        return Client is { } client && client.SetPredicted(world, entity, predicted);
+    }
+
+    public bool ReplayInput(EntityWorld world, EntityId entity, ulong tick, in TickTime time)
+    {
+        ArgumentNullException.ThrowIfNull(world);
+        return Client is not null && Inputs is { } inputs && inputs.ReplayInput(world, entity, tick, time);
+    }
 
     public void Attach(ReplicationRegistry registry, ComponentType<ReplicatedEntity> replicated, ReplicationServer? server, ReplicationClient? client)
     {

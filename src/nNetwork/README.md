@@ -156,7 +156,8 @@ The types used with them:
 | `MemoryTransportModule`, `MemoryTransportSettings` (nNetwork.MemoryTransport) | The name of the memory transport, its conventional address, and its configuration keys; see [Transport in memory](#transport-in-memory). |
 | `INetworkInputs`, `InputType<T>` | The inputs of the players: their declaration, what a client submits at each tick, and what a server gives for the tick that runs; see [Inputs](#inputs). The guide [Declare the inputs of a player](../../docs/guides/declare-player-inputs.md) shows them. |
 | `InputStatistics`, `ClientClockStatistics` | What a server measured about the inputs of a client, and what the clock of a client measured; see [Clock of a client](#clock-of-a-client). |
-| `INetworkEntities.LinkInputs`, `InputLink` (nNetwork.Entities) | Carries the inputs in a component of the entity each player controls; see [Inputs](#inputs). |
+| `INetworkEntities.LinkInputs`, `InputLink`, `IInputRules<T>` (nNetwork.Entities) | Carries the inputs in a component of the entity each player controls, with the rules a prediction replays; see [Inputs](#inputs). |
+| `INetworkEntities.HasInputRules`, `TryGetOwned`, `SetPredicted`, `ReplayInput` (nNetwork.Entities) | Tells whether the inputs are linked with rules, finds the entity the local player owns, keeps the replication from writing its transform, and applies the rules again to the input of a past tick, for the prediction of nPhysics; see [Prediction](#prediction). |
 | `MessageType<T>`, `MessageDirection`, `MessageRate` | A declared message type, which side sends it, and the rate a server accepts. |
 | `ByteMessageType`, `ByteMessageHandler` | A declared byte message type, whose payload is an opaque block of bytes of a bounded length, and its handler; see [Typed messages](#typed-messages). |
 | `MessageHandler<T>`, `ConnectionHandler`, `NetworkSubscription` | The handlers of messages and of connections, and the handle that removes them. |
@@ -906,7 +907,8 @@ that was in the newest one read, and so was moving, goes on at its last
 velocity for at most 200 ms, then stops; an entity that the server no longer
 sends has not changed, and stays where it is.
 The other marked components, and the transform of an entity the client owns,
-are applied as they arrive.
+are applied as they arrive, except the transform of an entity the client
+predicts (see [Prediction](#prediction)).
 With nPhysics, the body of a replicated entity on a client is kinematic and
 follows that transform: nPhysics never simulates it (see
 [Replicated entities](../nPhysics/README.md#replicated-entities)).
@@ -1075,7 +1077,9 @@ inputs need nGame, which runs the ticks: without it, `Inputs.IsAvailable` is
 false and `Declare` throws.
 
 During each tick, the client gives the input of that tick with `Submit`; a
-second call in the same tick replaces the first. At the end of the frame,
+second call in the same tick replaces the first. The client keeps the input
+as the server reads it, quantized by its encoding, and `TryGetSubmitted(type,
+tick, out input)` gives it back for one of the last 64 ticks. At the end of the frame,
 nNetwork sends one packet on the channel `Inputs` with the newest input and
 those of the ticks before it that the server has not acknowledged, up to
 `network.inputRedundancy`: a lost packet costs nothing while a later one
@@ -1094,11 +1098,35 @@ comes after `Intents`, once the controller wrote the input.
 nNetwork.Entities carries the inputs in a component of the entity each
 player controls, with `INetworkEntities.LinkInputs(module, type,
 component)`: on a client, in the stage of the inputs, it submits the
-component of the replicated entity the local player owns; on a server,
-before `Intents`, it writes the input of each player into the component of
-the entity linked to them by `IPlayerEntities.Bind`, and adds the component
-when the entity lacks it. The controller writes the component, the rules of
-the game read it, and neither knows the network.
+component of the replicated entity the local player owns, then sets the
+component to the input as the server reads it; on a server, before
+`Intents`, it writes the input of each player into the component of the
+entity linked to them by `IPlayerEntities.Bind`, and adds the component when
+the entity lacks it. The controller writes the component, the rules of the
+game read it, and neither knows the network. Rules that run after the stage
+of the inputs, such as in `World`, read the same input on both sides.
+
+### Prediction
+
+The rules of the game given to `LinkInputs(module, type, component, rules,
+ruleReads, ruleWrites)`, an `IInputRules<T>`, turn the input of a tick and
+the input of the tick before into what the entity does, such as a movement
+intent. The game still applies them itself each tick, on both sides; on a
+client, `ReplayInput(world, entity, tick, time)` applies them again to the
+input submitted for a past tick, written into the component first, with the
+input of the tick before, or the same input when that one is gone. An
+exception of the rules is charged to the module that linked them. In
+development mode, a replay may touch only the structure of the entity
+worlds, the linked component, and the data of `ruleReads` and `ruleWrites`.
+
+nPhysics uses them to predict the movement of the local player (see
+[Prediction of the player](../nPhysics/README.md#prediction-of-the-player)):
+it predicts only when the inputs are linked with rules (`HasInputRules`).
+`TryGetOwned(component, out world, out entity)` finds the replicated entity
+the local player owns with a component, and `SetPredicted(world, entity,
+true)` keeps the snapshots from writing its transform, which the client then
+simulates. Only an owned entity can be predicted, and an entity is no longer
+predicted once it is no longer owned.
 
 A server checks each packet of inputs: a packet without inputs, with more
 inputs than ticks, with more than 32, that does not decode, or with bytes

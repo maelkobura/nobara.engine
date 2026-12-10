@@ -65,6 +65,7 @@ nPhysics:
 | `nobara.voxel` | `^1.0` | Required |
 | `nobara.debug` | `^1.0` | Optional |
 | `nobara.graphics` | `^1.0` | Optional |
+| `nobara.network` | `^1.0` | Optional |
 | `nobara.network.entities` | `^1.0` | Optional |
 | `nobara.renderer` | `^1.0` | Optional |
 <!-- nobara:generated:end -->
@@ -100,16 +101,19 @@ through `IDebugDraw`, the shapes of the bodies (colored by kind, sleep, and
 freezing) and the boxes of the characters, the contacts of the bodies that
 report them, and the boxes of the regions.
 
-The optional dependency on nNetwork.Entities is used by one isolation class,
-`ReplicatedBodies`, on a client only: it gives nPhysics the component that
-marks the entities a server replicates (see
-[Replicated entities](#replicated-entities)).
+The optional dependency on nNetwork.Entities is used by two isolation
+classes. `ReplicatedBodies`, on a client only, gives nPhysics the component
+that marks the entities a server replicates (see
+[Replicated entities](#replicated-entities)). `CharacterPrediction`, which
+also uses the optional dependency on nNetwork for its message, predicts the
+movement of the local player (see
+[Prediction of the player](#prediction-of-the-player)).
 
 ## Entry points
 
 | Member | Use |
 | --- | --- |
-| `IPhysicsSystem` | Shapes (`CreateSphere`, `CreateCapsule`, `CreateBox`, `CreateCylinder`, `CreateConvexHull`, `CreateCompound`, `CreateMesh`, `CreateVoxels`, `GetShape`, `DestroyShape`), the voxel collision of grid bodies (`SetVoxelCollision`), bodies (`AddBody`, `RemoveBody`, `IsAlive`, `TryGetBody`, `GetState`), commands, joints (`CreateJoint`, `SetMotor`, `DestroyJoint`), characters (`AddCharacter`, `RemoveCharacter`, `IsCharacter`, `SetCrushResolver`), queries (`RayCast`, `RayCastAll`, `Sweep`, `SweepAll`, `Overlap`, and the batches `RayCast` and `Sweep`), providers of medium, the end of the steps (`SubscribeStepEnd`), and the counts (`Regions`, `Worlds`, `Statistics`, `BackendName`, `Substeps`, `Gravity`). |
+| `IPhysicsSystem` | Shapes (`CreateSphere`, `CreateCapsule`, `CreateBox`, `CreateCylinder`, `CreateConvexHull`, `CreateCompound`, `CreateMesh`, `CreateVoxels`, `GetShape`, `DestroyShape`), the voxel collision of grid bodies (`SetVoxelCollision`), bodies (`AddBody`, `RemoveBody`, `IsAlive`, `TryGetBody`, `GetState`), commands, joints (`CreateJoint`, `SetMotor`, `DestroyJoint`), characters (`AddCharacter`, `RemoveCharacter`, `IsCharacter`, `SetCrushResolver`), the prediction of the player (`Prediction`), queries (`RayCast`, `RayCastAll`, `Sweep`, `SweepAll`, `Overlap`, and the batches `RayCast` and `Sweep`), providers of medium, the end of the steps (`SubscribeStepEnd`), and the counts (`Regions`, `Worlds`, `Statistics`, `BackendName`, `Substeps`, `Gravity`). |
 | `QueryShape`, `QueryFilter`, `PhysicsHit`, `PhysicsHitKind`, `RayQuery`, `SweepQuery` | The shapes, filters, and results of the queries. |
 | `ContactReporting`, `ContactEvent`, `ContactEvents` | How a body reports its contacts, the events, and their fixed rules. |
 | `GridVoxelCollision`, `VoxelContactMode`, `VoxelContactCounts` | How the body of a grid collides with the voxels of other grids: its surface cells, what they test, the budget of a pair, and the work done. |
@@ -118,6 +122,7 @@ marks the entities a server replicates (see
 | `PhysicsShape`, `ShapeKind`, `ShapeDescription`, `CompoundChild` | Shapes, shared by the bodies that use them. |
 | `JointDescription`, `JointKind`, `JointHandle`, `JointMotor` | Hinges, sliders, and fixed joints, with an optional motor. |
 | `CharacterBody`, `MovementIntent`, `CharacterState`, `CharacterGround`, `CharacterGroundKind`, `CharacterController` | The components of a character, what it stands on, and the fixed rules of the character controller. |
+| `PredictionCorrection`, `MovementPrediction`, `PredictionStatistics` | The offset of the last correction of the player that the display adds, the fixed rules of the prediction, and what it measured. |
 | `ICrushResolver`, `CharacterCrush`, `CrushResponse`, `CrushResponseKind`, `CrushResolverHandle` | What happens when a kinematic grid crushes a character. |
 | `IPhysicsStepObserver`, `PhysicsStepEnd`, `BodyPose`, `CharacterStep`, `CharacterLanding`, `PhysicsStepSubscription` | The end of each step, with the bodies whose transform it wrote, the contact events, and the steps and landings of the characters. |
 | `IMediumProvider`, `MediumSample`, `MediumProviderHandle` | What fills a point, as a fluid module describes it. |
@@ -400,7 +405,74 @@ of a physics world. If nNetwork.Entities is disabled, the bodies stay
 kinematic where they are, and nPhysics no longer follows the entities.
 
 The owner's entity is followed as the others are: its transform is the
-newest state the server sent.
+newest state the server sent, unless the client predicts it (see
+[Prediction of the player](#prediction-of-the-player)).
+
+### Prediction of the player
+
+When nNetwork and nNetwork.Entities are active, a client predicts the entity
+of its player: it moves it at once from its inputs, with the same rules and
+the same character controller as the server, and corrects it from the
+states the server sends. The prediction follows the entity the server binds
+to the player, once the game gives its rules to `INetworkEntities.LinkInputs`
+(`INetworkEntities.HasInputRules`; see [Make a player controller
+predictable](../../docs/guides/make-a-player-controller-predictable.md)).
+Without rules, the client cannot move the entity as the server does: the
+server sends no state, and the client shows the entity as the snapshots
+place it.
+
+On the server, after each step, `nobara.physics.prediction.authority` sends
+each player the state of its entity, as a byte message
+`physics.movement_authority` of the channel `UnreliableMessages`, at most
+160 bytes: the network tick the state belongs to, the position, whether the
+entity is a character, and for a character whether it stands on the ground,
+its steps in the air, its support grid and its position on it, its velocity
+in the frame of the grid, and its `CharacterBody`. The state goes at every
+tick, even when nothing changed, so that a state that does not change still
+confirms or corrects what the client predicted. It does not go through the
+snapshots: neither their budget nor their priorities delay it.
+
+On the client:
+
+- the replication no longer writes the transform of the entity
+  (`INetworkEntities.SetPredicted`), and nPhysics makes it a character from
+  the state of the server when it is one there;
+- after the step, `nobara.physics.prediction.record` keeps the state of the
+  entity for the tick, 64 ticks back;
+- before `Intents`, in the stage `nobara.physics.prediction`, the system
+  `nobara.physics.prediction.reconcile` compares the newest state received
+  with what was kept for its tick. A character differs when its support grid
+  or its contact with the ground differs, when its position is more than
+  `MovementPrediction.PositionTolerance` (0.01 block) away, in the frame of
+  its support grid when it has one, or its velocity more than
+  `MovementPrediction.VelocityTolerance` (0.05 block per second). An entity
+  that is not a character, such as a spectator the rules move themselves,
+  differs by its position only;
+- on a difference, the client puts the entity back in the state of the
+  server, then replays within the tick, for each tick the server has not
+  confirmed, the rules with the input of that tick
+  (`INetworkEntities.ReplayInput`) and the character controller alone. A
+  replay neither lists steps and landings nor pushes bodies: the step did
+  that once already;
+- the jump of the position becomes the offset of the component
+  `PredictionCorrection`, which the display adds to the position, and which
+  halves every `MovementPrediction.CorrectionHalfLife` (0.1 s) until it is
+  under 0.001 block. Past `MovementPrediction.SnapDistance` (4 blocks), the
+  offset is dropped and the entity is shown at its place at once.
+
+With no prediction of the confirmed tick to compare, when the prediction
+starts or after the clock of the client jumped, the client takes the state
+of the server at once, without an offset: a resynchronization. On a grid,
+the client compares positions in the frame of the grid, as it shows the grid
+interpolated in the past and its player in the present. A support grid the
+client does not hold places the entity by its position in the world.
+
+`IPhysicsSystem.Prediction` gives what the prediction measured, in
+`PredictionStatistics`: the states compared, the corrections and the
+resynchronizations, the ticks they replayed, the distance of the last and
+of the largest correction, and the states dropped because they did not read
+whole. The prediction stops when nNetwork or nNetwork.Entities is disabled,
+and when the connection closes.
 
 ### Physics worlds and positions
 
@@ -555,7 +627,9 @@ world.Set(farmer, intent, new MovementIntent { Velocity = new Vector3(4.3f, 0, 0
   bodies never push the character back.
 - **Freezing.** A character that reaches a chunk of the terrain that is not
   loaded or not active does not move, and keeps its velocity:
-  `CharacterState.IsFrozen` tells so.
+  `CharacterState.IsFrozen` tells so. On a client that follows the entities
+  of a server, a loaded chunk is enough: its chunks come from the server and
+  never become active there.
 - **Removal.** `RemoveCharacter`, or removing `CharacterBody` from the entity
   (seen at the next step), takes the character off its support grid where it
   is in the world, removes `CharacterBody` and `CharacterState`, and keeps
@@ -1072,3 +1146,11 @@ None.
   and can be thrown out of it.
 - nPhysics.Bepu depends on a beta of BEPUphysics, whose interface changes
   between betas.
+- The prediction rolls back the entity of the player only: the bodies it
+  pushed, the grids it rides, and the other entities are not replayed.
+- The prediction replays the rules the game linked and the character
+  controller; what the game does to the entity in other systems is not
+  replayed, and differs until the next correction.
+- The state of the player goes to its client at every tick, whether it
+  changed or not: about 70 bytes for a character on the terrain, and about
+  100 on a grid far from the origin.

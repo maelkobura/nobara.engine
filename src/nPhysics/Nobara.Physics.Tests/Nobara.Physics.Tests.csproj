@@ -37,6 +37,11 @@
     <!-- A client engine of the tests runs nNetwork and the replication of entities. -->
     <ProjectReference Include="..\..\nNetwork\Nobara.Network\Nobara.Network.csproj" />
     <ProjectReference Include="..\..\nNetwork\Nobara.Network.Entities\Nobara.Network.Entities.csproj" />
+    <!-- The tests of the prediction run a server and a client with the replication of chunks and grids, and serialize their inputs. -->
+    <ProjectReference Include="..\..\nNetwork\Nobara.Network.Voxel\Nobara.Network.Voxel.csproj" />
+    <ProjectReference Include="..\..\nNetwork\Nobara.Network.Generators\Nobara.Network.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\nItems\Nobara.Items.Build\Nobara.Items.Build.csproj" />
+    <ProjectReference Include="..\..\nBlocks\Nobara.Blocks.Build\Nobara.Blocks.Build.csproj" />
     <ProjectReference Include="..\..\..\tools\Nobara.ResourceCompiler\Nobara.ResourceCompiler.csproj" />
   </ItemGroup>
 

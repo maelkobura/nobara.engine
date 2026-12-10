@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using Nobara.Context;
+using System.Diagnostics.CodeAnalysis;
 using Nobara.Core;
 using Nobara.Core.Jobs;
 using Nobara.Core.Mathematics;
@@ -248,23 +249,79 @@ public interface INetworkEntities
     bool TryGetReceiveStatistics(out EntityReceiveStatistics statistics);
 
     /// <summary>
+    /// Gets whether the inputs are linked with rules
+    /// (<see cref="LinkInputs"/>), which a prediction can replay with
+    /// <see cref="ReplayInput"/>. nPhysics predicts the entity of the player
+    /// only then: without rules, the client cannot move it as the server
+    /// does, and shows it as the snapshots place it.
+    /// </summary>
+    bool HasInputRules { [HotPath] get; }
+
+    /// <summary>
     /// Links the inputs of the players to a component of the entity each one
     /// controls, at the initialization of the module that declared the
     /// inputs, on both sides. On a client, each tick, in the stage of the
     /// inputs, the component of the entity the local player owns is
-    /// submitted. On a server, before the logic of the tick, the input of
-    /// each player is written into the component of the entity bound to it
+    /// submitted, then set to the input as the server reads it, quantized.
+    /// On a server, before the logic of the tick, the input of each player is
+    /// written into the component of the entity bound to it
     /// (<see cref="IPlayerEntities.Bind"/>), which gets the component when it
-    /// lacks it.
+    /// lacks it. Rules that run after the stage of the inputs, such as in
+    /// <see cref="TickStages.World"/>, read on both sides the same input.
     /// </summary>
     /// <typeparam name="TInput">The type of the inputs, also the type of the component.</typeparam>
     /// <param name="module">The module that links them: the names of the tick systems start with its identifier.</param>
     /// <param name="type">The type of the inputs, declared with <see cref="INetworkInputs.Declare{TInput}"/>.</param>
     /// <param name="component">The component the controller of the player writes, and its logic reads.</param>
+    /// <param name="rules">The rules of the game that turn an input into what the entity does, which a prediction replays with <see cref="ReplayInput"/>; <see langword="null"/> when nothing is predicted. The game still applies them itself each tick.</param>
+    /// <param name="ruleReads">The data the rules only read besides the structure of the entity worlds, such as the <see cref="ComponentInfo.Data"/> of a component, which development mode checks while they replay.</param>
+    /// <param name="ruleWrites">The data the rules write besides the linked component, such as the intent of a character, or <see cref="IEntityWorlds.Structure"/> to add or remove components.</param>
     /// <returns>The link; dispose it to remove it.</returns>
     /// <exception cref="InvalidOperationException">The inputs are linked already, or the order of the tick is resolved.</exception>
-    InputLink LinkInputs<TInput>(ModuleContext module, InputType<TInput> type, ComponentType<TInput> component)
+    InputLink LinkInputs<TInput>(ModuleContext module, InputType<TInput> type, ComponentType<TInput> component, IInputRules<TInput>? rules = null, ReadOnlySpan<JobData> ruleReads = default, ReadOnlySpan<JobData> ruleWrites = default)
         where TInput : unmanaged, INetSerializable<TInput>;
+
+    /// <summary>
+    /// Gets, on a client, the replicated entity the local player owns that
+    /// holds a component, such as the entity a prediction moves.
+    /// </summary>
+    /// <param name="component">The component.</param>
+    /// <param name="world">The world of the entity, or <see langword="null"/>.</param>
+    /// <param name="entity">The entity, or the default value.</param>
+    /// <returns><see langword="false"/> when the context is not a client or no owned entity holds the component.</returns>
+    [HotPath]
+    bool TryGetOwned(ComponentType component, [NotNullWhen(true)] out EntityWorld? world, out EntityId entity);
+
+    /// <summary>
+    /// Sets, on a client, whether a prediction places an entity the local
+    /// player owns. The snapshots no longer write the transform of a
+    /// predicted entity, which is in the past of the client; they still write
+    /// its other components. An entity the player stops owning is no longer
+    /// predicted.
+    /// </summary>
+    /// <param name="world">The world of the entity.</param>
+    /// <param name="entity">The entity.</param>
+    /// <param name="predicted">Whether a prediction places it.</param>
+    /// <returns><see langword="false"/> when the context is not a client, or the entity is not a replicated entity the local player owns.</returns>
+    [HotPath]
+    bool SetPredicted(EntityWorld world, EntityId entity, bool predicted);
+
+    /// <summary>
+    /// Replays, on a client, the input of a past tick on the entity of the
+    /// local player, for a prediction that starts again from a state of the
+    /// server: writes the input submitted for that tick into the linked
+    /// component, then runs the rules of the link
+    /// (<see cref="IInputRules{TInput}.Apply"/>) with it and the input of the
+    /// tick before. An exception of the rules is charged to the module that
+    /// linked the inputs.
+    /// </summary>
+    /// <param name="world">The world of the entity.</param>
+    /// <param name="entity">The entity of the local player.</param>
+    /// <param name="tick">The number of the tick on the network (<see cref="INetworkInputs.Tick"/>).</param>
+    /// <param name="time">The tick given to the rules.</param>
+    /// <returns><see langword="false"/> when the context is not a client, the inputs are not linked, or no input was submitted for that tick, still kept (the last 64 ticks).</returns>
+    [HotPath]
+    bool ReplayInput(EntityWorld world, EntityId entity, ulong tick, in TickTime time);
 }
 
 /// <summary>What a server sent to one client.</summary>

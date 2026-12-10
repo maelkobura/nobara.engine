@@ -126,6 +126,14 @@ public interface IPhysicsSystem
     /// <summary>Gets the counts after the last step.</summary>
     PhysicsStatistics Statistics { get; }
 
+    /// <summary>
+    /// Gets what the prediction of the movement of the local player measured,
+    /// on a client of a server that replicates entities: the states of the
+    /// server compared, the corrections, and the ticks they replayed. All zero
+    /// elsewhere.
+    /// </summary>
+    PredictionStatistics Prediction { get; }
+
     /// <summary>Creates a sphere.</summary>
     /// <param name="radius">The radius, above 0.</param>
     /// <returns>The shape.</returns>

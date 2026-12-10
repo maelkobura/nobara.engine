@@ -190,6 +190,32 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
         return false;
     }
 
+    /// <summary>Sets whether a prediction places an entity the local player owns, so that the snapshots no longer write its transform.</summary>
+    /// <returns><see langword="false"/> when the entity is not a replicated entity the local player owns.</returns>
+    [HotPath]
+    public bool SetPredicted(EntityWorld world, EntityId entity, bool predicted)
+    {
+        if (world != _world || !world.IsAlive(entity) || !world.Has(entity, _replicated.Untyped))
+        {
+            return false;
+        }
+
+        NetworkEntityId id = world.Read(entity, _replicated).Id;
+        if ((uint)id.Index >= (uint)_entities.Length)
+        {
+            return false;
+        }
+
+        ref ClientEntity held = ref _entities[id.Index];
+        if (!held.Exists || held.Generation != id.Generation || held.Local != entity || !held.Owned)
+        {
+            return false;
+        }
+
+        held.Predicted = predicted;
+        return true;
+    }
+
     public void Dispose()
     {
         foreach (IDisposable subscription in _subscriptions)
@@ -450,6 +476,7 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
             }
 
             entity.Owned = owned;
+            entity.Predicted &= owned;
             SetLayout(ref entity, count);
             if (!ReadValues(ref reader, ref entity, null))
             {
@@ -570,6 +597,12 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
             {
                 int component = entity.Layout[c];
                 byte* value = state + entity.Offsets![c];
+                if (_registry.IsTransform(component) && entity.Predicted)
+                {
+                    // A prediction places the entity: the transform the server sends is in the past of the client.
+                    continue;
+                }
+
                 if (_registry.IsTransform(component) && !entity.Owned)
                 {
                     // The newest state joins the states to interpolate, changed or not: it says where the entity is at that tick.
@@ -883,6 +916,7 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
 
         public bool Exists;
         public bool Owned;
+        public bool Predicted;
         public bool IsCreation;
         public ushort Generation;
         public ushort LastSequence;
