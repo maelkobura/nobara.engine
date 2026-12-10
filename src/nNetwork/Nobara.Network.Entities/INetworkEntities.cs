@@ -207,6 +207,40 @@ public interface INetworkEntities
     /// <returns><see langword="true"/> when the client holds the entity.</returns>
     bool TryGetEntity(NetworkEntityId id, out EntityId entity);
 
+    /// <summary>Gets, on a client, the local entity of an identifier of the server, and the entity world that holds it.</summary>
+    /// <param name="id">The identifier on the network.</param>
+    /// <param name="world">The entity world of the replicated entities of the client, or <see langword="null"/>.</param>
+    /// <param name="entity">The entity of the client, or the default value.</param>
+    /// <returns><see langword="true"/> when the client holds the entity.</returns>
+    [HotPath]
+    bool TryGetEntity(NetworkEntityId id, [NotNullWhen(true)] out EntityWorld? world, out EntityId entity);
+
+    /// <summary>
+    /// Gets, on a server, the connection that owns a replicated entity: the
+    /// one given to <c>Replicate</c> or <see cref="SetOwner"/>, or else the
+    /// player linked to the entity by <see cref="IPlayerEntities.Bind"/>.
+    /// </summary>
+    /// <param name="dimension">The dimension of the entity.</param>
+    /// <param name="entity">The entity.</param>
+    /// <param name="owner">The connection of the owner, or <see langword="null"/>.</param>
+    /// <returns><see langword="false"/> on a client, and for an entity that is not replicated or has no owner.</returns>
+    [HotPath]
+    bool TryGetOwner(DimensionId dimension, EntityId entity, [NotNullWhen(true)] out NetworkConnection? owner);
+
+    /// <summary>
+    /// Tells, on a server, whether a client holds a replicated entity: it
+    /// acknowledged its creation, and has not acknowledged its destruction
+    /// since (<see cref="SubscribeHoldings"/>). A client holds only the
+    /// entities it sees, after the visibility filters: data sent to the
+    /// holders of an entity, such as a sound that follows it, reaches no
+    /// client the filters hide it from.
+    /// </summary>
+    /// <param name="client">The connection of the client.</param>
+    /// <param name="id">The identifier of the entity, generation included.</param>
+    /// <returns><see langword="false"/> on a client, and for a connection the server does not replicate to.</returns>
+    [HotPath]
+    bool IsHeldBy(NetworkConnection client, NetworkEntityId id);
+
     /// <summary>
     /// Adds a visibility filter on a server: a client sees an entity of its
     /// area of interest only when every filter lets it. The owner of an entity

@@ -286,6 +286,16 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
         return found;
     }
 
+    [HotPath]
+    public bool TryGetOwner(DimensionId dimension, EntityId entity, [NotNullWhen(true)] out NetworkConnection? owner)
+    {
+        owner = TryFind(dimension, entity, out ServerEntity? replicated) ? replicated.Owner : null;
+        return owner is not null;
+    }
+
+    [HotPath]
+    public bool IsHeldBy(NetworkConnection client, NetworkEntityId id) => _views.TryGetValue(client, out ClientView? view) && view.Holds(id);
+
     public VisibilityFilterHandle AddVisibilityFilter(ModuleContext module, VisibilityFilter filter, ReadOnlySpan<JobData> reads)
     {
         ArgumentNullException.ThrowIfNull(module);
@@ -761,6 +771,7 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
     private ServerEntity Require(DimensionId dimension, EntityId entity) =>
         TryFind(dimension, entity, out ServerEntity? replicated) ? replicated : throw new ArgumentException($"{entity} of {dimension} is not replicated.", nameof(entity));
 
+    [HotPath]
     private bool TryFind(DimensionId dimension, EntityId entity, [NotNullWhen(true)] out ServerEntity? replicated)
     {
         replicated = null;

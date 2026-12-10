@@ -891,7 +891,11 @@ sides agree on the factories through the session index table
 A `NetworkEntityId` is an index and a generation. An index is used again only
 once every client that held the entity acknowledged its destruction, with the
 next generation. `TryGetNetworkId` gives the identifier of an entity on both
-sides, and `TryGetEntity` the entity of an identifier on a client.
+sides, and `TryGetEntity` the entity of an identifier on a client, with the
+entity world that holds it if asked. On a server, `TryGetOwner` gives the
+connection that owns an entity, and `IsHeldBy` whether a client holds it (see
+below): data about an entity sent to its holders, such as a sound that
+follows it, reaches no client that a filter hides it from.
 
 **Who sees what.** A client sees the replicated entities whose cell is in the
 view of its area of interest (see [Areas of interest](#areas-of-interest)),
