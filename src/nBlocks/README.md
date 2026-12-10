@@ -42,7 +42,7 @@ registers with it the item component `nobara.blocks.placeable`.
 | `IBlockRegistry` | The types (`Get`, `TryGet`, `Types`, `Air`), the tags (`TryGetTag`, `Tags`), the states (`StateCount`, `TypeOf`, `GetOpacity`, `GetCollision`, `GetHardness`, `GetValue`, `With`, `Rotate`, `HasTag`, `Describe`, `TryParseState`), the free properties of each state (`ResolveProperty`), and the item component `Placeable`. |
 | `BlockType`, `StateProperty`, `BlockTag` | A type of block with its native fields, its range of states, and its properties; a state property and its values; a tag of the registry. |
 | `BlockCollision`, `BlockOpacity`, `BlockOrientations`, `BlockCell`, `StatePropertyKind` | The values of the native fields, and the kinds of state properties. |
-| `IBlockHooks` | The standard hooks (`Placing`, `Placed`, `Breaking`, `Broken`, `Interact`, `NeighborChanged`, `RandomTick`, `ScheduledTick`), the hooks declared by modules (`DeclareHook`), the subscriptions (`Subscribe`, `SubscribeAll`), and the firing (`HasSubscribers`, `Fire`). |
+| `IBlockHooks` | The standard hooks (`Placing`, `Placed`, `Breaking`, `Broken`, `Interact`, `NeighborChanged`, `RandomTick`, `ScheduledTick`, `PlacePredicted`, `BreakPredicted`), the hooks declared by modules (`DeclareHook`), the subscriptions (`Subscribe`, `SubscribeAll`), and the firing (`HasSubscribers`, `Fire`). |
 | `BlockBatch`, `BlockChange`, `BlockBatchView`, `IBlockBatchHandler` | A batch of blocks placed or broken, one block of it, what one subscriber sees of it, and the subscriber. `PreserveData` lets a technical owner keep metadata during a move. |
 | `BlockHook<TArgs>`, `IBlockHandler<TArgs>`, `BlockInteraction`, `NeighborChange`, `BlockTick` | A hook fired for one block, its subscriber, and the arguments of the standard ones. |
 | `BlockActor`, `BlockCause`, `BlockPosition` | Who acts, why, and where, in a neutral form. |
@@ -151,10 +151,19 @@ public sealed class KeepLitLamps : IBlockBatchHandler
 | `Interact` | An actor uses a block. A subscriber that answers `true` consumes it. | The state of the block. |
 | `NeighborChanged` | A direct neighbor of a block changed. | The state of the block. |
 | `RandomTick`, `ScheduledTick` | A random tick of a block, or a scheduled tick that falls due. | The state of the block. |
+| `PlacePredicted`, `BreakPredicted` | On a client connected to a server, once it shows a placement or a breaking it predicts, before the server decides. A subscriber cannot remove blocks nor cancel. | The new state (`PlacePredicted`) or the old state (`BreakPredicted`). |
 
 - A subscriber subscribes by type, by tag, or, for `Placing` and
   `Breaking`, to every type with `SubscribeAll`, such as a protection of
   areas.
+- The action hooks (`Placing` to `Broken`, `Interact`) are fired by the
+  context that decides the world: the server, or a context without a
+  connection. A client connected to a server fires `PlacePredicted` and
+  `BreakPredicted` instead, when nVoxel shows a placement or a breaking ahead
+  of the server (see
+  [provisional changes](../nVoxel/README.md#provisional-changes)): play its
+  sound there, at once. The server fires `Placing` and `Placed` for the same
+  action when it receives it.
 - A batch is grouped by subscriber in one pass; each subscriber is called
   once, with the blocks that concern it and that no earlier subscriber
   removed. Removing one cell of a block of several cells removes all of

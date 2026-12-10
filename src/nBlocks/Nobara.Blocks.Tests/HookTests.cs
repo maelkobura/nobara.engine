@@ -172,6 +172,37 @@ public sealed class HookTests : IDisposable
     }
 
     [Fact]
+    public void PredictedHooksRunAfterTheBatchAndChooseByTheirState()
+    {
+        Exception? error = null;
+        using Engine engine = Start(p =>
+        {
+            p.Hooks.Subscribe(p.Context, p.Hooks.PlacePredicted, p.Blocks.Get("block:example.blocks.lamp"), new BatchRecorder(_calls, "placed"));
+            p.Hooks.Subscribe(p.Context, p.Hooks.BreakPredicted, p.Blocks.Get("block:example.blocks.stone"), new BatchRecorder(_calls, "broken", view =>
+            {
+                try
+                {
+                    view.Cancel();
+                }
+                catch (InvalidOperationException e)
+                {
+                    error = e;
+                }
+            }));
+        });
+        BlockType lamp = Type("lamp");
+
+        Assert.True(_probe.Hooks.Fire(_probe.Hooks.PlacePredicted, Batch(new BlockChange(new BlockPosition(1, 1, 64, 0), 0, lamp.DefaultState), Break(2, Type("stone")))));
+        Assert.True(_probe.Hooks.Fire(_probe.Hooks.BreakPredicted, Batch(Break(3, lamp), Break(4, Type("stone")))));
+
+        Assert.Equal(["placed:1", "broken:4"], _calls);
+        Assert.IsType<InvalidOperationException>(error);
+        Assert.False(_probe.Hooks.PlacePredicted.IsBefore);
+        Assert.True(_probe.Hooks.BreakPredicted.UsesOldState);
+        Assert.Throws<ArgumentException>(() => _probe.Hooks.SubscribeAll(_probe.Context, _probe.Hooks.PlacePredicted, new BatchRecorder(_calls, "x")));
+    }
+
+    [Fact]
     public void ASubscriberOfATagIsCalledForItsTypes()
     {
         using Engine engine = Start(p =>

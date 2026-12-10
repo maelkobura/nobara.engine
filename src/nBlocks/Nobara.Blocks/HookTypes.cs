@@ -57,7 +57,9 @@ public abstract class BlockHookKind
 
 /// <summary>
 /// A hook fired for a batch of blocks: <c>Placing</c>, <c>Placed</c>,
-/// <c>Breaking</c>, and <c>Broken</c>. A single block is a batch of one.
+/// <c>Breaking</c>, and <c>Broken</c> where the world is decided, and
+/// <c>PlacePredicted</c> and <c>BreakPredicted</c> on a client that predicts.
+/// A single block is a batch of one.
 /// </summary>
 public sealed class BlockBatchHook : BlockHookKind
 {

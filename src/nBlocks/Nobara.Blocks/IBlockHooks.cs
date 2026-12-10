@@ -62,6 +62,24 @@ public interface IBlockHooks
     /// <summary>Gets the hook of a scheduled tick of a block that falls due.</summary>
     BlockHook<BlockTick> ScheduledTick { get; }
 
+    /// <summary>
+    /// Gets the hook when a client applies a placement it predicts, ahead of
+    /// its server, with the blocks it shows: play the sound of the placement
+    /// there, at once. Subscribers are chosen by the new state. The server
+    /// decides, and fires <see cref="Placing"/> and <see cref="Placed"/> on
+    /// its side; a subscriber can neither remove blocks nor cancel, and
+    /// changes no state that the server owns.
+    /// </summary>
+    BlockBatchHook PlacePredicted { get; }
+
+    /// <summary>
+    /// Gets the hook when a client applies a breaking it predicts, ahead of
+    /// its server, with the blocks it removes. Subscribers are chosen by the
+    /// old state. As for <see cref="PlacePredicted"/>, the server decides,
+    /// and a subscriber can neither remove blocks nor cancel.
+    /// </summary>
+    BlockBatchHook BreakPredicted { get; }
+
     /// <summary>Gets every kind of hook, standard and declared, in order of declaration.</summary>
     IReadOnlyList<BlockHookKind> Kinds { get; }
 
