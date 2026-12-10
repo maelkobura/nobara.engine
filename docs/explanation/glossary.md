@@ -71,6 +71,16 @@ The light channel that the blocks which emit light spread from block to
 block, from 0 to 15; with color, a red, a green, and a blue component. See
 [voxel lighting](voxel-lighting.md#two-channels-per-block).
 
+### Block request
+
+What a client connected to a server sends instead of acting on blocks
+itself: to place, to break, or to use a block, with a [request
+number](#request-number) for the first two. The server checks it (reach,
+rate, the chunks the client holds), applies it through the same actions and
+hooks as any action, then answers the client alone, which settles its
+[provisional change](#provisional-change). See [the nNetwork module
+sheet](../../src/nNetwork/README.md#block-requests).
+
 ### Block sound
 
 A sound that a block declares for what happens to it, such as `PlaceSound`,
@@ -1391,6 +1401,14 @@ components of 16 bits instead of 12, so that the far end of a large grid
 does not shake. See [the nNetwork module
 sheet](../../src/nNetwork/README.md#entity-replication).
 
+### Predicted handler
+
+A handler of the use of an item, registered with `predicted: true`, that a
+client connected to a server runs at once, ahead of the server, while the
+other handlers run on the server alone; on the server, every handler runs.
+The handler that places a block item is one. See [the nItems module
+sheet](../../src/nItems/README.md#predicted-handlers).
+
 ### Prediction
 
 On a client, moving the entity of the local player from its inputs at once,
@@ -1441,6 +1459,15 @@ lighting](voxel-lighting.md#spreading-by-queues).
 
 A namespace that the distribution protects: a module loaded dynamically,
 such as a mod, can neither define nor override a resource in it.
+
+### Provisional change
+
+A block that a client connected to a server shows at once, before the server
+has answered its [block request](#block-request): written in the chunk, so
+that reads, meshes, and collisions see it, while nVoxel keeps the state the
+server sent under it. Once the request is settled, the cell shows the state
+of the server, which is the same when the server accepted it. See [the nVoxel
+module sheet](../../src/nVoxel/README.md#provisional-changes).
 
 ### Qualified property
 
@@ -1527,6 +1554,14 @@ The copy of the scene that nRenderer draws from: objects made of a mesh,
 materials, and a transform, kept from frame to frame and changed by
 [extractors](#extractor). It keeps the last two states of each object to
 interpolate between ticks. See [the nRenderer module sheet](../../src/nRenderer/README.md#render-world-and-extraction).
+
+### Request number
+
+The number, never zero, that a client gives to a [block
+request](#block-request) and to the [provisional
+changes](#provisional-change) it shows for it; the answer of the server names
+it, and settles those changes. See [the nVoxel module
+sheet](../../src/nVoxel/README.md#provisional-changes).
 
 ### Required dependency
 
