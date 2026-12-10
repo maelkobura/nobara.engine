@@ -76,6 +76,16 @@ internal sealed partial class ChunkReceiver : IChunkContentProvider, IDisposable
 
     private NetworkConnection? _connection;
     private SessionStateMap? _states;
+
+    /// <summary>Gets the translation of the states of the client to those of its server, on a connection; <see langword="null"/> when both are the same.</summary>
+    internal IChunkStateMap? States => _states;
+
+    /// <summary>Gets the terrain the server streams to the client, once its area arrived.</summary>
+    internal Grid? Terrain
+    {
+        [HotPath]
+        get => _terrain;
+    }
     private LoadingTask? _task;
     private Grid? _terrain;
     private bool _hasArea;

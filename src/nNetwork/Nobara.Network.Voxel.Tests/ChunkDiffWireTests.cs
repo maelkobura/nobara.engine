@@ -11,14 +11,13 @@ namespace Nobara.Network.Voxel.Tests;
 public sealed class ChunkDiffWireTests
 {
     [Theory]
-    [InlineData(0, 0, 0, (byte)0, 0u)]
-    [InlineData(-3, 7, 1_000_000_000, (byte)8, 0u)]
-    [InlineData(5, -5, -1_000_000_000, (byte)4, 9u)]
-    public void Reads_back_the_header_it_wrote(int x, int y, int z, byte bits, uint request)
+    [InlineData(0, 0, 0, (byte)0)]
+    [InlineData(-3, 7, 1_000_000_000, (byte)8)]
+    public void Reads_back_the_header_it_wrote(int x, int y, int z, byte bits)
     {
         var flags = (DiffFlags)bits;
         var buffer = new DiffBuffer();
-        var written = new ChunkDiffHeader(new ChunkCoordinate(x, y, z), 10, 12, flags, request, 3, 0, 3);
+        var written = new ChunkDiffHeader(new ChunkCoordinate(x, y, z), 10, 12, flags, 3, 0, 3);
         ChunkDiffWire.WriteHeader(buffer, written);
         buffer.WriteBytes([1, 2, 3]);
 
@@ -27,7 +26,6 @@ public sealed class ChunkDiffWireTests
         Assert.Equal(10u, read.Before);
         Assert.Equal(12u, read.After);
         Assert.Equal(flags, read.Flags);
-        Assert.Equal(request, read.Request);
         Assert.Equal(3, read.RawLength);
         Assert.False(read.IsCompressed);
     }
@@ -38,7 +36,7 @@ public sealed class ChunkDiffWireTests
     public void Reads_back_the_grid_of_a_header(byte bits, ulong grid)
     {
         var buffer = new DiffBuffer();
-        ChunkDiffWire.WriteHeader(buffer, new ChunkDiffHeader(new ChunkCoordinate(-1, 2, 3), 0, 7, (DiffFlags)bits, 0, 3, 0, 3, grid));
+        ChunkDiffWire.WriteHeader(buffer, new ChunkDiffHeader(new ChunkCoordinate(-1, 2, 3), 0, 7, (DiffFlags)bits, 3, 0, 3, grid));
         buffer.WriteBytes([1, 2, 3]);
 
         Assert.True(ChunkDiffWire.TryReadHeader(buffer.Span, out ChunkDiffHeader read, out string? reason), reason);
@@ -56,7 +54,7 @@ public sealed class ChunkDiffWireTests
     public void Refuses_a_grid_header_that_contradicts_itself(byte bits, ulong grid)
     {
         var buffer = new DiffBuffer();
-        ChunkDiffWire.WriteHeader(buffer, new ChunkDiffHeader(default, 0, 1, (DiffFlags)bits, 0, 3, 0, 3, grid));
+        ChunkDiffWire.WriteHeader(buffer, new ChunkDiffHeader(default, 0, 1, (DiffFlags)bits, 3, 0, 3, grid));
         buffer.WriteBytes([1, 2, 3]);
 
         Assert.False(ChunkDiffWire.TryReadHeader(buffer.Span, out _, out string? reason));
@@ -75,7 +73,7 @@ public sealed class ChunkDiffWireTests
         byte[] packed = new byte[ChunkDiffWire.MaxCompressedLength(raw.Length)];
         int length = K4os.Compression.LZ4.LZ4Codec.Encode(raw, packed);
         var buffer = new DiffBuffer();
-        ChunkDiffWire.WriteHeader(buffer, new ChunkDiffHeader(default, 1, 2, DiffFlags.Compressed, 0, raw.Length, 0, length));
+        ChunkDiffWire.WriteHeader(buffer, new ChunkDiffHeader(default, 1, 2, DiffFlags.Compressed, raw.Length, 0, length));
         buffer.WriteBytes(packed.AsSpan(0, length));
 
         Assert.True(ChunkDiffWire.TryReadHeader(buffer.Span, out ChunkDiffHeader header, out string? reason), reason);
@@ -91,7 +89,7 @@ public sealed class ChunkDiffWireTests
         byte[] packed = new byte[ChunkDiffWire.MaxCompressedLength(raw.Length)];
         int length = K4os.Compression.LZ4.LZ4Codec.Encode(raw, packed);
         var buffer = new DiffBuffer();
-        ChunkDiffWire.WriteHeader(buffer, new ChunkDiffHeader(default, 1, 2, DiffFlags.Compressed, 0, raw.Length + 5, 0, length));
+        ChunkDiffWire.WriteHeader(buffer, new ChunkDiffHeader(default, 1, 2, DiffFlags.Compressed, raw.Length + 5, 0, length));
         buffer.WriteBytes(packed.AsSpan(0, length));
 
         Assert.True(ChunkDiffWire.TryReadHeader(buffer.Span, out ChunkDiffHeader header, out _));

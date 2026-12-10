@@ -20,6 +20,11 @@ The cycle has four boundaries:
 4. `Placed` or `Broken` runs after storage is visible. Direct neighbors are
    queued for the next tick, and the handle is marked complete.
 
+On a client connected to a server, the actions on the grids the server
+decides do not follow these steps: they are sent to the server and shown
+ahead as provisional changes, without the action hooks; see [Provisional
+changes](../../src/nVoxel/README.md#provisional-changes).
+
 Technical batches skip action hooks but still update storage, notifications,
 and neighbor queues. They carry their `BlockCause`, so persistence and network
 modules can distinguish generation, split, and merge work without inventing a

@@ -94,3 +94,14 @@ internal partial struct ChunkResendMessage
     [NetVarInt]
     public ulong Grid;
 }
+
+[NetSerializable]
+internal partial struct SettleMessage
+{
+    /// <summary>The number of the request of the client that the server settled.</summary>
+    [NetVarInt]
+    public uint Request;
+
+    /// <summary>Whether the server applied the request, if only in part; a refused request changed nothing.</summary>
+    public bool Accepted;
+}

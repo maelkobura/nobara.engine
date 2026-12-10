@@ -70,6 +70,12 @@ public interface IItemUsage
     /// their modules, then by the name of their component, then in the order
     /// they were added.
     /// </param>
+    /// <param name="predicted">
+    /// Whether a client connected to a server replays the handler, ahead of
+    /// the server: it shows the use at once, and <see cref="ItemUse{T}.IsPredicted"/>
+    /// tells it not to change what the server owns. A handler that is not
+    /// predicted runs only where the world is decided.
+    /// </param>
     /// <returns>The handle; dispose it to remove the handler.</returns>
     /// <exception cref="ArgumentException">The module neither registered the component type nor depends on the module that did, or the kind or the type belongs to another context.</exception>
     /// <remarks>
@@ -77,8 +83,17 @@ public interface IItemUsage
     /// items at once, outside the tick: add handlers while modules initialize
     /// when possible.
     /// </remarks>
-    ItemHandlerHandle AddHandler<T>(ModuleContext module, ItemComponentType<T> component, InteractionKind kind, IItemHandler<T> handler, int priority = 0)
+    ItemHandlerHandle AddHandler<T>(ModuleContext module, ItemComponentType<T> component, InteractionKind kind, IItemHandler<T> handler, int priority = 0, bool predicted = false)
         where T : notnull;
+
+    /// <summary>
+    /// Gets whether the context is a client connected to a server, which
+    /// predicts: <see cref="UseItem"/> then runs the handlers added as
+    /// predicted alone, with <see cref="ItemUse{T}.IsPredicted"/> set, and the
+    /// server runs the use for real. Without nNetwork, or without a
+    /// connection, every handler runs.
+    /// </summary>
+    bool IsPredicting { [HotPath] get; }
 
     /// <summary>Uses an item.</summary>
     /// <param name="actor">Who uses the item.</param>
@@ -93,6 +108,10 @@ public interface IItemUsage
     /// A stack with its default components takes the handlers that the
     /// registry computed for its item when it froze; a stack with its own
     /// components goes through every handler of the kind, which is slower.
+    /// </para>
+    /// <para>
+    /// On a client connected to a server (<see cref="IsPredicting"/>), only
+    /// the handlers added as predicted run.
     /// </para>
     /// <para>
     /// A handler that starts a prolonged use while the actor has one

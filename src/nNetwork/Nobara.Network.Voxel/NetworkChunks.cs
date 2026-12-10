@@ -38,6 +38,11 @@ public interface INetworkChunks
     /// <param name="handler">The handler. The event is its own: it may keep it.</param>
     /// <returns>The subscription; dispose it to stop.</returns>
     IDisposable SubscribeDisplayEvents(ModuleContext module, Action<ChunkDisplayEvent> handler);
+
+    /// <summary>Gets what became of the block requests: on a client, those of its last connection; on a server, those of all its clients.</summary>
+    /// <param name="statistics">Receives the measurements, or the default when the method returns <see langword="false"/>.</param>
+    /// <returns><see langword="false"/> on a client before its first connection.</returns>
+    bool TryGetRequestStatistics(out BlockRequestStatistics statistics);
 }
 
 /// <summary>One cell a display event reports, with the states as the client knows them.</summary>
@@ -90,6 +95,20 @@ public sealed class ChunkDisplayEvent
     public IReadOnlyList<DisplayCell> Cells { get; }
 }
 
+/// <summary>
+/// What became of the block requests: on a client, those it sent its server
+/// on its last connection; on a server, those its clients sent it since it
+/// started.
+/// </summary>
+/// <param name="Sent">The requests a client sent; zero on a server.</param>
+/// <param name="Received">The requests a server received; zero on a client.</param>
+/// <param name="Accepted">The requests the server applied, if only in part.</param>
+/// <param name="Refused">The requests the server refused: a check or a hook said no.</param>
+/// <param name="Expired">The requests a client stopped waiting for, without an answer of its server; zero on a server.</param>
+/// <param name="Rejected">The requests a server refused unread: malformed, or above the rate of <see cref="NetworkVoxelSettings.RequestRate"/>; zero on a client.</param>
+/// <param name="Pending">The requests that wait: for an answer on a client, for their batch on a server.</param>
+public readonly record struct BlockRequestStatistics(long Sent, long Received, long Accepted, long Refused, long Expired, long Rejected, int Pending);
+
 /// <summary>What a server sent to one client, since the client entered the world.</summary>
 /// <param name="ChunksSent">The number of chunk records sent.</param>
 /// <param name="BytesSent">The bytes of the messages that carried them, compressed, with the flag of each fragment.</param>
@@ -141,6 +160,12 @@ internal sealed class NetworkChunks : INetworkChunks
     /// <summary>Gets or sets the receiver of a client, once the extension initialized.</summary>
     public ChunkReceiver? Receiver { get; set; }
 
+    /// <summary>Gets or sets the block requests of a server.</summary>
+    public BlockRequestServer? Requests { get; set; }
+
+    /// <summary>Gets or sets the block requests of a client.</summary>
+    public BlockRequestRouter? Router { get; set; }
+
     /// <inheritdoc/>
     public bool TryGetStatistics(NetworkConnection connection, out ChunkStreamStatistics statistics)
     {
@@ -164,6 +189,24 @@ internal sealed class NetworkChunks : INetworkChunks
         }
 
         return Receiver.TryGetStatistics(out statistics);
+    }
+
+    /// <inheritdoc/>
+    public bool TryGetRequestStatistics(out BlockRequestStatistics statistics)
+    {
+        if (Requests is not null)
+        {
+            statistics = Requests.Statistics;
+            return true;
+        }
+
+        if (Router is not null)
+        {
+            return Router.TryGetStatistics(out statistics);
+        }
+
+        statistics = default;
+        return false;
     }
 
     /// <inheritdoc/>

@@ -142,6 +142,9 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         }));
     }
 
+    /// <summary>Gets or sets what sends the settlements of the block requests, after the changes of the tick.</summary>
+    public Action? Settled { get; set; }
+
     /// <summary>Gets what caps the views of the areas when the chunks in memory approach the limit; the module runs its update once a frame, out of the tick systems.</summary>
     public ViewReducer Reducer { get; }
 
@@ -214,6 +217,9 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         }
 
         SendGrids();
+
+        // After every change of the tick: a client settles a request once the changes it caused are applied.
+        Settled?.Invoke();
 
         for (int i = 0; i < _ordered.Count; i++)
         {
@@ -707,7 +713,6 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
             return;
         }
 
-        stream.Requests.Remove(new ChunkCoordinate(cell.X, cell.Y, cell.Z));
         if (!stream.Sent.Remove(cell))
         {
             stream.Pending.Remove(cell);
@@ -962,8 +967,6 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         /// <summary>The chunks of grids that wait to be sent fresh, in order.</summary>
         public Queue<GridChunk> GridPending { get; } = new();
 
-        /// <summary>The numbers of the requests the next differences of chunks confirm, for this client alone.</summary>
-        public Dictionary<ChunkCoordinate, uint> Requests { get; } = [];
 
         /// <summary>Orders the cells: those of the simulation extent first, then by distance, a step along Y counting twice.</summary>
         [HotPath]

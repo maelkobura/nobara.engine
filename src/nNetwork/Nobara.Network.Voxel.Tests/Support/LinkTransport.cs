@@ -29,7 +29,8 @@ internal sealed class LinkHub
 /// </summary>
 internal sealed class LinkTransport(LinkHub hub) : NetworkTransport
 {
-    private readonly Queue<Action<ITransportEvents>> _events = new();
+    private readonly Queue<(long Due, Action<ITransportEvents> Event)> _events = new();
+    private long _polls;
     private readonly Dictionary<int, (LinkTransport Remote, int RemotePeer)> _peers = [];
     private int _nextPeer;
     private bool _listening;
@@ -37,6 +38,12 @@ internal sealed class LinkTransport(LinkHub hub) : NetworkTransport
     public override string Name => "link";
 
     public override bool IsListening => _listening;
+
+    /// <summary>Gets or sets the receipts of the other side that a message this transport sends waits before it arrives.</summary>
+    public int Latency { get; set; }
+
+    /// <summary>Gets or sets which messages this transport loses, by their channel; none when <see langword="null"/>.</summary>
+    public Func<NetworkChannel, bool>? Drop { get; set; }
 
     /// <summary>Gets the peer of the last connection this transport started, on a client.</summary>
     public int LastPeer { get; private set; }
@@ -54,7 +61,7 @@ internal sealed class LinkTransport(LinkHub hub) : NetworkTransport
         int local = ++_nextPeer;
         int remote = server.Accept(this, local);
         _peers[local] = (server, remote);
-        _events.Enqueue(e => e.OnConnected(local, address));
+        Enqueue(e => e.OnConnected(local, address));
         LastPeer = local;
         return local;
     }
@@ -66,8 +73,13 @@ internal sealed class LinkTransport(LinkHub hub) : NetworkTransport
             return false;
         }
 
+        if (Drop?.Invoke(channel) == true)
+        {
+            return true;
+        }
+
         byte[] copy = payload.ToArray();
-        link.Remote._events.Enqueue(e => e.OnReceived(link.RemotePeer, channel, copy));
+        link.Remote.Enqueue(e => e.OnReceived(link.RemotePeer, channel, copy), Latency);
         return true;
     }
 
@@ -83,9 +95,13 @@ internal sealed class LinkTransport(LinkHub hub) : NetworkTransport
 
     public override void Poll(ITransportEvents events)
     {
-        while (_events.TryDequeue(out Action<ITransportEvents>? next))
+        _polls++;
+
+        // In order, as on a reliable channel: a message waits for those before it.
+        while (_events.TryPeek(out (long Due, Action<ITransportEvents> Event) next) && next.Due <= _polls)
         {
-            next(events);
+            _events.Dequeue();
+            next.Event(events);
         }
     }
 
@@ -106,11 +122,13 @@ internal sealed class LinkTransport(LinkHub hub) : NetworkTransport
     /// <summary>Sends raw bytes to the other side, as a client that does not follow the protocol would.</summary>
     public void SendRaw(int peer, NetworkChannel channel, byte[] payload) => Send(peer, channel, payload);
 
+    private void Enqueue(Action<ITransportEvents> next, int latency = 0) => _events.Enqueue((_polls + 1 + latency, next));
+
     private int Accept(LinkTransport client, int clientPeer)
     {
         int local = ++_nextPeer;
         _peers[local] = (client, clientPeer);
-        _events.Enqueue(e => e.OnConnected(local, "link:" + clientPeer));
+        Enqueue(e => e.OnConnected(local, "link:" + clientPeer));
         return local;
     }
 
@@ -118,7 +136,7 @@ internal sealed class LinkTransport(LinkHub hub) : NetworkTransport
     {
         if (_peers.Remove(peer))
         {
-            _events.Enqueue(e => e.OnDisconnected(peer, DisconnectReason.ClosedByPeer));
+            Enqueue(e => e.OnDisconnected(peer, DisconnectReason.ClosedByPeer));
         }
     }
 }

@@ -22,9 +22,6 @@ internal enum DiffFlags : byte
     /// <summary>The payload is one LZ4 block.</summary>
     Compressed = 2,
 
-    /// <summary>The record carries the number of the request that caused it, for the client that made it alone.</summary>
-    HasRequest = 4,
-
     /// <summary>The list carries a table of names, for cells that hold block data or channels.</summary>
     HasMetadata = 8,
 
@@ -35,7 +32,7 @@ internal enum DiffFlags : byte
     Fresh = 32,
 
     /// <summary>The flags a client knows.</summary>
-    All = Full | Compressed | HasRequest | HasMetadata | OnGrid | Fresh,
+    All = Full | Compressed | HasMetadata | OnGrid | Fresh,
 }
 
 /// <summary>The header of a record of a difference, checked against the length of its record.</summary>
@@ -43,14 +40,13 @@ internal enum DiffFlags : byte
 internal readonly struct ChunkDiffHeader
 {
     /// <summary>Initializes a header.</summary>
-    public ChunkDiffHeader(ChunkCoordinate chunk, uint before, uint after, DiffFlags flags, uint request, int rawLength, int payloadOffset, int payloadLength, ulong grid = 0)
+    public ChunkDiffHeader(ChunkCoordinate chunk, uint before, uint after, DiffFlags flags, int rawLength, int payloadOffset, int payloadLength, ulong grid = 0)
     {
         Chunk = chunk;
         Grid = grid;
         Before = before;
         After = after;
         Flags = flags;
-        Request = request;
         RawLength = rawLength;
         PayloadOffset = payloadOffset;
         PayloadLength = payloadLength;
@@ -71,9 +67,6 @@ internal readonly struct ChunkDiffHeader
     /// <summary>Gets the flags.</summary>
     public DiffFlags Flags { get; }
 
-    /// <summary>Gets the number of the request the difference confirms; meaningful with <see cref="DiffFlags.HasRequest"/>.</summary>
-    public uint Request { get; }
-
     /// <summary>Gets the length of the payload, uncompressed.</summary>
     public int RawLength { get; }
 
@@ -88,9 +81,6 @@ internal readonly struct ChunkDiffHeader
 
     /// <summary>Gets whether the payload is compressed.</summary>
     public bool IsCompressed => (Flags & DiffFlags.Compressed) != 0;
-
-    /// <summary>Gets whether the record carries a request number.</summary>
-    public bool HasRequest => (Flags & DiffFlags.HasRequest) != 0;
 
     /// <summary>Gets whether the list carries a table of names.</summary>
     public bool HasMetadata => (Flags & DiffFlags.HasMetadata) != 0;
@@ -111,9 +101,8 @@ internal readonly struct ChunkDiffHeader
 /// A record holds, in this order: the coordinate of the chunk (zigzag
 /// variable-length integers); the version of the chunk before and after, and a
 /// byte of <see cref="DiffFlags"/>; the network identifier of the grid when
-/// the chunk belongs to a replicated grid; the number of the request when it
-/// carries one; the length of the payload before compression, and its length on the
-/// wire when it is compressed (unsigned variable-length integers); then the
+/// the chunk belongs to a replicated grid; the length of the payload before
+/// compression, and its length on the wire when it is compressed (unsigned variable-length integers); then the
 /// payload. Records are cut into fragments like those of chunks.
 /// </para>
 /// <para>
@@ -162,11 +151,6 @@ internal static class ChunkDiffWire
             destination.WriteVarUInt(header.Grid);
         }
 
-        if (header.HasRequest)
-        {
-            destination.WriteVarUInt(header.Request);
-        }
-
         destination.WriteVarUInt((uint)header.RawLength);
         if (header.IsCompressed)
         {
@@ -190,7 +174,6 @@ internal static class ChunkDiffWire
         uint before = (uint)reader.ReadVarUInt();
         uint after = (uint)reader.ReadVarUInt();
         byte flagBits = reader.ReadByte();
-        uint request = 0;
         ulong grid = 0;
         var flags = (DiffFlags)flagBits;
         if ((flags & DiffFlags.OnGrid) != 0)
@@ -201,11 +184,6 @@ internal static class ChunkDiffWire
                 reason = "the grid of the difference is not a network identifier";
                 return false;
             }
-        }
-
-        if ((flags & DiffFlags.HasRequest) != 0)
-        {
-            request = (uint)reader.ReadVarUInt();
         }
 
         ulong rawLength = reader.ReadVarUInt();
@@ -249,7 +227,7 @@ internal static class ChunkDiffWire
             return false;
         }
 
-        header = new ChunkDiffHeader(new ChunkCoordinate(x, y, z), before, after, flags, request, (int)rawLength, headerLength, (int)wireLength, grid);
+        header = new ChunkDiffHeader(new ChunkCoordinate(x, y, z), before, after, flags, (int)rawLength, headerLength, (int)wireLength, grid);
         reason = null;
         return true;
     }

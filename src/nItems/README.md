@@ -42,7 +42,7 @@ actor, so the pause and a frozen dimension suspend them.
 | `IItemRegistry` | The items (`Get`, `TryGet`, `GetByIndex`, `Items`), the tags (`TryGetTag`, `Tags`), the default stack size, and the component types (`RegisterComponent`, `TryGetComponentType`). |
 | `ItemType`, `ItemVisual`, `ItemTag` | An item type with its native fields, its look, its resource, and its default components; a tag of the registry. |
 | `ItemComponentType<T>`, `ItemComponents`, `ComponentValues` | A type of item component; an immutable set of components and values; the values of a `.nof` file given to the reader of a type. |
-| `IItemUsage` | The kinds of interaction (`Use`, `UseOnBlock`, `UseOnEntity`, `Attack`, `DeclareInteraction`), the handlers (`AddHandler`), and the usage service (`UseItem`, `Interrupt`, `TryGetProlongedUse`). |
+| `IItemUsage` | The kinds of interaction (`Use`, `UseOnBlock`, `UseOnEntity`, `Attack`, `DeclareInteraction`), the handlers (`AddHandler`), the usage service (`UseItem`, `Interrupt`, `TryGetProlongedUse`), and whether the uses are predictions (`IsPredicting`). |
 | `IItemHandler<T>`, `ItemUse<T>`, `UseResult` | The code that runs when an item with a component is used, what it receives, and what it answers. |
 | `ItemActor`, `UseTarget`, `ItemStackView` | Who uses the item, on what (for a block, optionally the direction of the ray that hit it), and the item with the components of its stack, in a neutral form. |
 | `ItemLoadException`, `ItemProblem` | Why the items cannot be loaded. |
@@ -176,6 +176,39 @@ times it on the dimension clock of the actor, and calls the handler:
 An actor has one prolonged use at a time. The pause and a frozen dimension
 suspend it: its clock does not move.
 
+### Predicted handlers
+
+On a client connected to a server, the server decides the uses. A handler
+added with `predicted: true` is replayed by the client too, ahead of the
+server, to show the use at once: the start of a prolonged use, the sound of
+eating. `IsPredicting` tells that the context is such a client; `UseItem` then
+runs the predicted handlers alone, and `ItemUse<T>.IsPredicted` is set in
+every call, including the calls of a prolonged use the handler started:
+
+```csharp
+usage.AddHandler(context, _edible, usage.Use, new EatHandler(), predicted: true);
+
+public void UseFinished(in ItemUse<Edible> use)
+{
+    if (use.IsPredicted)
+    {
+        return;   // the server feeds the actor and consumes the item
+    }
+
+    // ...
+}
+```
+
+- A predicted handler changes nothing the server owns, such as a stack in
+  an inventory: what the server decides reaches the client by replication.
+- The game sends the use to its server by its own means, such as an input
+  that its rules read on the server, where every handler runs. The
+  placement of a block item is the exception: nVoxel adds the handler of
+  `nobara.blocks.placeable` as predicted, and turns the placement into a
+  request to the server ([nVoxel](../nVoxel/README.md#provisional-changes)).
+- Without nNetwork, on a server, or on a client without a connection, every
+  handler runs, and none is told it predicts.
+
 ### Tags
 
 Item tags are resolved by the core and turned into sets of indices.
@@ -185,7 +218,10 @@ Item tags are resolved by the core and turned into sets of indices.
 ### Network
 
 When nNetwork is present (an optional dependency), nItems registers the
-[session index table](../nNetwork/README.md#session-index-tables) `items.types`: every item type, by its index, written as its object`nidentifier. A server sends it at each connection, and a client decodes the item`nindices of the server with it.
+[session index table](../nNetwork/README.md#session-index-tables) `items.types`: every item type, by its index, written as its object
+identifier. A server sends it at each connection, and a client decodes the item
+indices of the server with it. nItems also reads from nNetwork whether its
+context is a client connected to a server ([predicted handlers](#predicted-handlers)).
 
 ## Events
 
@@ -230,8 +266,9 @@ refused with a warning and needs a restart of the context.
 - Icons and the rendering of items are not provided.
 - Component types provide their equality only: no network serialization and
   no persistence yet.
-- Uses are not predicted on the client, and the service sends no event on the
-  event bus.
+- A predicted use is not undone when the server refuses it: the handler
+  shows it, and the replication corrects what the server owns. The service
+  sends no event on the event bus.
 - An item added or removed by a reload needs a restart of the context.
 - Durations are converted at the tick rate of the time they are loaded: a
   change of the tick rate while the game runs does not convert them again.

@@ -44,6 +44,15 @@ internal sealed class ItemUsage : IItemUsage
     /// <summary>Gets or sets the game time of the context, which times the prolonged uses.</summary>
     public IGameTime? Time { get; set; }
 
+    /// <summary>Gets or sets what tells whether the context is a client connected to a server; <see langword="null"/> without nNetwork.</summary>
+    public Func<bool>? Connected { get; set; }
+
+    public bool IsPredicting
+    {
+        [HotPath]
+        get => Connected?.Invoke() == true;
+    }
+
     /// <summary>Gets the number of prolonged uses in progress.</summary>
     public int ActiveCount => _active.Count;
 
@@ -71,7 +80,7 @@ internal sealed class ItemUsage : IItemUsage
         return _kindsByName.TryGetValue(name, out kind);
     }
 
-    public ItemHandlerHandle AddHandler<T>(ModuleContext module, ItemComponentType<T> component, InteractionKind kind, IItemHandler<T> handler, int priority = 0)
+    public ItemHandlerHandle AddHandler<T>(ModuleContext module, ItemComponentType<T> component, InteractionKind kind, IItemHandler<T> handler, int priority = 0, bool predicted = false)
         where T : notnull
     {
         ArgumentNullException.ThrowIfNull(module);
@@ -92,7 +101,7 @@ internal sealed class ItemUsage : IItemUsage
                 nameof(module));
         }
 
-        var entry = new HandlerEntry<T>(module, component, kind, handler, priority, ++_sequence);
+        var entry = new HandlerEntry<T>(module, component, kind, handler, priority, ++_sequence, predicted);
         _entries.Add(entry);
         if (_registry.IsFrozen)
         {
@@ -115,11 +124,14 @@ internal sealed class ItemUsage : IItemUsage
         bool own = stack.HasOwnComponents;
         ItemComponents components = stack.Components;
         HandlerEntry[] entries = own ? _global[kind.Id] : item.Handlers[kind.Id];
-        var call = new UseCall(actor, stack, kind, target, 0, 0);
+        bool predicting = IsPredicting;
+        var call = new UseCall(actor, stack, kind, target, 0, 0, predicting);
         for (int i = 0; i < entries.Length; i++)
         {
             HandlerEntry entry = entries[i];
-            if ((own && !components.Contains(entry.Component)) || !entry.IsActive)
+
+            // A client connected to a server replays the predicted handlers alone: the server runs them all.
+            if ((own && !components.Contains(entry.Component)) || !entry.IsActive || (predicting && !entry.Predicted))
             {
                 continue;
             }
@@ -202,7 +214,7 @@ internal sealed class ItemUsage : IItemUsage
             }
 
             ulong elapsed = time.GetClock(dimension) - use.Start;
-            var call = new UseCall(use.Actor, use.Stack, use.Kind, use.Target, elapsed, use.Duration);
+            var call = new UseCall(use.Actor, use.Stack, use.Kind, use.Target, elapsed, use.Duration, use.Predicted);
             if (elapsed >= (ulong)use.Duration)
             {
                 _active.Remove(entity);
@@ -321,7 +333,7 @@ internal sealed class ItemUsage : IItemUsage
             Stop(entity, UseInterruption.Replaced);
         }
 
-        _active[entity] = new ActiveUse(++_nextUseId, call.Actor, call.Stack, call.Kind, call.Target, entry, time.GetClock(dimension), result.Duration, result.EveryTick);
+        _active[entity] = new ActiveUse(++_nextUseId, call.Actor, call.Stack, call.Kind, call.Target, entry, time.GetClock(dimension), result.Duration, result.EveryTick, call.Predicted);
         _order.Add(entity);
     }
 
@@ -336,7 +348,7 @@ internal sealed class ItemUsage : IItemUsage
         _order.Remove(entity);
         if (use.Entry.Module.IsModuleActive(use.Entry.Module.Module.Id))
         {
-            var call = new UseCall(use.Actor, use.Stack, use.Kind, use.Target, Elapsed(in use), use.Duration);
+            var call = new UseCall(use.Actor, use.Stack, use.Kind, use.Target, Elapsed(in use), use.Duration, use.Predicted);
             try
             {
                 use.Entry.Interrupt(in call, reason);
@@ -369,14 +381,15 @@ internal sealed class ItemUsage : IItemUsage
         HandlerEntry Entry,
         ulong Start,
         long Duration,
-        bool EveryTick);
+        bool EveryTick,
+        bool Predicted);
 }
 
 /// <summary>The arguments of a call to a handler.</summary>
 internal readonly struct UseCall
 {
     [HotPath]
-    public UseCall(ItemActor actor, ItemStackView stack, InteractionKind kind, UseTarget target, ulong elapsed, long duration)
+    public UseCall(ItemActor actor, ItemStackView stack, InteractionKind kind, UseTarget target, ulong elapsed, long duration, bool predicted)
     {
         Actor = actor;
         Stack = stack;
@@ -384,6 +397,7 @@ internal readonly struct UseCall
         Target = target;
         Elapsed = elapsed;
         Duration = duration;
+        Predicted = predicted;
     }
 
     public ItemActor Actor { get; }
@@ -397,18 +411,21 @@ internal readonly struct UseCall
     public ulong Elapsed { get; }
 
     public long Duration { get; }
+
+    public bool Predicted { get; }
 }
 
 /// <summary>A handler attached to a component type and a kind.</summary>
 internal abstract class HandlerEntry
 {
-    protected HandlerEntry(ModuleContext module, ItemComponentType component, InteractionKind kind, int priority, long sequence)
+    protected HandlerEntry(ModuleContext module, ItemComponentType component, InteractionKind kind, int priority, long sequence, bool predicted)
     {
         Module = module;
         Component = component;
         Kind = kind;
         Priority = priority;
         Sequence = sequence;
+        Predicted = predicted;
     }
 
     public ModuleContext Module { get; }
@@ -420,6 +437,9 @@ internal abstract class HandlerEntry
     public int Priority { get; }
 
     public long Sequence { get; }
+
+    /// <summary>Gets whether a client connected to a server replays the handler.</summary>
+    public bool Predicted { get; }
 
     public bool Revoked { get; set; }
 
@@ -450,8 +470,8 @@ internal sealed class HandlerEntry<T> : HandlerEntry
     private readonly ItemComponentType<T> _component;
     private readonly IItemHandler<T> _handler;
 
-    public HandlerEntry(ModuleContext module, ItemComponentType<T> component, InteractionKind kind, IItemHandler<T> handler, int priority, long sequence)
-        : base(module, component, kind, priority, sequence)
+    public HandlerEntry(ModuleContext module, ItemComponentType<T> component, InteractionKind kind, IItemHandler<T> handler, int priority, long sequence, bool predicted)
+        : base(module, component, kind, priority, sequence, predicted)
     {
         _component = component;
         _handler = handler;
@@ -490,5 +510,5 @@ internal sealed class HandlerEntry<T> : HandlerEntry
 
     [HotPath]
     private static ItemUse<T> Describe(in UseCall call, T value) =>
-        new(call.Actor, call.Stack, call.Kind, call.Target, value, call.Elapsed, call.Duration);
+        new(call.Actor, call.Stack, call.Kind, call.Target, value, call.Elapsed, call.Duration, call.Predicted);
 }

@@ -59,6 +59,10 @@ public sealed class VoxelSoundModule : IModule
         {
             _subscriptions.Add(hooks.Subscribe(context, hooks.Placed, type, placed));
             _subscriptions.Add(hooks.Subscribe(context, hooks.Broken, type, broken));
+
+            // Connected to a server, the client plays at once what it shows ahead; the hooks of actions run on the server alone.
+            _subscriptions.Add(hooks.Subscribe(context, hooks.PlacePredicted, type, placed));
+            _subscriptions.Add(hooks.Subscribe(context, hooks.BreakPredicted, type, broken));
         }
 
         context.Logger.Info($"{sounds.Types.Length} types of blocks have a sound when they are placed or broken.");

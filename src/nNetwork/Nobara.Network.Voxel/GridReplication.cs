@@ -134,6 +134,26 @@ internal sealed class GridReplication : IReplicatedEntityFactory, ITickSystem, I
         return _created.TryGetValue(entity, out grid) && !grid.IsDestroyed;
     }
 
+    /// <summary>Gets the key of the network identifier of a grid a client holds, which its requests name.</summary>
+    /// <param name="grid">The grid.</param>
+    /// <param name="key">Receives the key.</param>
+    /// <returns><see langword="false"/> when the grid is not one the server replicates to the client.</returns>
+    [HotPath]
+    public bool TryGetKey(Grid grid, out ulong key)
+    {
+        key = 0;
+        if (grid.IsDestroyed
+            || !_created.TryGetValue(grid.Entity, out Grid? created)
+            || !ReferenceEquals(created, grid)
+            || !_entities.TryGetNetworkId(grid.Dimension, grid.Entity, out NetworkEntityId id))
+        {
+            return false;
+        }
+
+        key = KeyOf(id);
+        return true;
+    }
+
     /// <inheritdoc/>
     public bool TryCreate(DimensionId dimension, EntityWorld world, ReadOnlySpan<byte> data, out EntityId entity)
     {

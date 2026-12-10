@@ -32,6 +32,8 @@ internal sealed class BlockHooks : IBlockHooks
         NeighborChanged = AddUnit<NeighborChange>("NeighborChanged", BlocksModule.ModuleId, consumable: false);
         RandomTick = AddUnit<BlockTick>("RandomTick", BlocksModule.ModuleId, consumable: false);
         ScheduledTick = AddUnit<BlockTick>("ScheduledTick", BlocksModule.ModuleId, consumable: false);
+        PlacePredicted = AddBatch("PlacePredicted", before: false, usesOldState: false);
+        BreakPredicted = AddBatch("BreakPredicted", before: false, usesOldState: true);
     }
 
     public BlockBatchHook Placing { get; }
@@ -49,6 +51,10 @@ internal sealed class BlockHooks : IBlockHooks
     public BlockHook<BlockTick> RandomTick { get; }
 
     public BlockHook<BlockTick> ScheduledTick { get; }
+
+    public BlockBatchHook PlacePredicted { get; }
+
+    public BlockBatchHook BreakPredicted { get; }
 
     public IReadOnlyList<BlockHookKind> Kinds => _kinds;
 

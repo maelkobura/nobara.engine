@@ -121,6 +121,13 @@ public sealed class VoxelBatchHandle
 
     /// <summary>Gets whether the batch was cancelled.</summary>
     public bool IsCancelled => Batch.IsCancelled;
+
+    /// <summary>
+    /// Gets the number of the request sent to the server when the action is
+    /// shown ahead of it, on a client connected to a server
+    /// (<see cref="IProvisionalBlocks"/>); 0 for an action the context decides.
+    /// </summary>
+    public uint Request { get; internal init; }
 }
 
 /// <summary>
@@ -235,14 +242,32 @@ public interface IVoxelBatches
     VoxelBatchHandle SubmitTechnical(BlockBatch batch);
 
     /// <summary>Queues a placing action, expanding multi-blocks atomically.</summary>
+    /// <remarks>
+    /// On a client connected to a server, for a grid the server decides, the
+    /// placement is a request: the blocks show at the next World tick as
+    /// provisional changes, <see cref="IBlockHooks.PlacePredicted"/> fires,
+    /// and the server decides (<see cref="IProvisionalBlocks"/>).
+    /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">A cell of a block is outside the bounds of the grid.</exception>
-    /// <exception cref="InvalidOperationException">A cell of a block does not hold air, or two blocks share a cell.</exception>
+    /// <exception cref="InvalidOperationException">A cell of a block does not hold air, two blocks share a cell, or too many requests wait for the server.</exception>
     VoxelBatchHandle Place(Grid grid, BlockActor actor, BlockCause cause, IReadOnlyList<BlockPlacement> placements);
 
     /// <summary>Queues a breaking action, expanding multi-blocks atomically.</summary>
+    /// <remarks>
+    /// On a client connected to a server, for a grid the server decides, the
+    /// breaking is a request, shown ahead as <see cref="Place"/> is, with
+    /// <see cref="IBlockHooks.BreakPredicted"/>.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">A block of several cells is incomplete, or too many requests wait for the server.</exception>
     VoxelBatchHandle Break(Grid grid, BlockActor actor, BlockCause cause, IReadOnlyList<BlockCoordinate> positions);
 
     /// <summary>Uses one block and fires the consumable interaction hook.</summary>
+    /// <remarks>
+    /// On a client connected to a server, for a grid the server decides, the
+    /// use is also sent to the server, which fires the hook for real; the
+    /// subscribers of the client tell whether the use is consumed, and change
+    /// no block.
+    /// </remarks>
     bool Interact(Grid grid, BlockActor actor, BlockCoordinate position, ItemBlockFace face);
 
     /// <summary>
@@ -265,7 +290,7 @@ public interface IVoxelBatches
     VoxelNotificationHandle Subscribe(ModuleContext module, Action<VoxelBatchNotification> handler, BlockType? type = null, BlockTag? tag = null, IBlockDataType? dataType = null);
 }
 
-internal sealed class VoxelBatches : IVoxelBatches, ITickSystem, IItemHandler<PlaceableBlock>, IDisposable
+internal sealed partial class VoxelBatches : IVoxelBatches, ITickSystem, IItemHandler<PlaceableBlock>, IDisposable
 {
     private readonly ModuleContext context;
     private readonly VoxelWorlds worlds;
@@ -297,11 +322,13 @@ internal sealed class VoxelBatches : IVoxelBatches, ITickSystem, IItemHandler<Pl
         _canPlaceCallback = CanPlace;
         _resolveGridCallback = worlds.ResolveOrNull;
         _notifyFillCallback = NotifyFill;
+        Provisional = new ProvisionalLayer(QueueSettle, QueueSettleAll);
     }
 
     internal void AttachLoading(ChunkLoader loader, params IVoxelChangeObserver[] observers)
     {
         _loader = loader;
+        _loader.Provisional = Provisional;
         _observers.AddRange(observers);
     }
 
@@ -314,7 +341,8 @@ internal sealed class VoxelBatches : IVoxelBatches, ITickSystem, IItemHandler<Pl
         this.hooks = hooks;
         this.multiBlocks = multiBlocks;
         schedule.AddSystem(context, "nobara.voxel.batches", TickStages.World, this, new TickSystemOptions { Writes = [worlds.ChunkAccess, worlds.EntityStructure] });
-        _placeableHandler = usage.AddHandler(context, blocks.Placeable, usage.UseOnBlock, this);
+        // Predicted: a client connected to a server shows the placement ahead, and sends it as a request.
+        _placeableHandler = usage.AddHandler(context, blocks.Placeable, usage.UseOnBlock, this, predicted: true);
     }
 
     public void Dispose()
@@ -350,7 +378,7 @@ internal sealed class VoxelBatches : IVoxelBatches, ITickSystem, IItemHandler<Pl
         uint state = _orientCallback(grid, use.Value.State, use.Target.Face, use.Target.Direction);
 
         // A player can aim at a cell that cannot take the block: the use does nothing instead of throwing.
-        if (!_canPlaceCallback(grid, placement, state)) return UseResult.Pass;
+        if (!_canPlaceCallback(grid, placement, state) || !CanRequest(grid)) return UseResult.Pass;
         _placeOneCallback(grid, BlockActor.OfEntity(use.Actor.Entity), BlockCause.Hand, new BlockPlacement(placement, state));
         return UseResult.Handled;
     }
@@ -469,6 +497,11 @@ internal sealed class VoxelBatches : IVoxelBatches, ITickSystem, IItemHandler<Pl
             }
         }
 
+        if (Provisional.Routes(grid, out IBlockRequestRouter router))
+        {
+            return Request(router, batch, BatchAction.ProvisionalPlace, BlockRequest.Place(OpenRequest(router), grid, placements));
+        }
+
         return Enqueue(batch, technical: false, BatchAction.Placing);
     }
 
@@ -499,6 +532,11 @@ internal sealed class VoxelBatches : IVoxelBatches, ITickSystem, IItemHandler<Pl
             }
         }
 
+        if (batch.Count > 0 && Provisional.Routes(grid, out IBlockRequestRouter router))
+        {
+            return Request(router, batch, BatchAction.ProvisionalBreak, BlockRequest.Break(OpenRequest(router), grid, positions));
+        }
+
         return Enqueue(batch, technical: false, BatchAction.Breaking);
     }
 
@@ -507,7 +545,11 @@ internal sealed class VoxelBatches : IVoxelBatches, ITickSystem, IItemHandler<Pl
         ArgumentNullException.ThrowIfNull(grid);
         ValidateCell(grid, position);
         uint state = grid.GetBlock(position);
-        if (state == blocks.Air.DefaultState || !hooks.HasSubscribers(hooks.Interact, state)) return false;
+        if (state == blocks.Air.DefaultState) return false;
+
+        // The server fires the hook for real; the subscribers of the client predict whether the use is consumed.
+        if (Provisional.Routes(grid, out IBlockRequestRouter router)) router.Send(BlockRequest.Interact(grid, position, face));
+        if (!hooks.HasSubscribers(hooks.Interact, state)) return false;
         return hooks.Fire(hooks.Interact, state, new BlockInteraction(actor, ToPosition(grid, position), state, face));
     }
 
@@ -535,7 +577,7 @@ internal sealed class VoxelBatches : IVoxelBatches, ITickSystem, IItemHandler<Pl
             PendingBatch pending = _pending[i];
 
             // A batch that writes in a chunk a provider is producing waits for it, so it applies over the generated blocks.
-            if (pending.Fill is null && WaitsForLoading(pending.Batch)) _waiting.Add(pending);
+            if (pending.Action is BatchAction.Placing or BatchAction.Breaking or BatchAction.Technical && WaitsForLoading(pending.Batch)) _waiting.Add(pending);
             else Process(pending);
         }
 
@@ -582,6 +624,19 @@ internal sealed class VoxelBatches : IVoxelBatches, ITickSystem, IItemHandler<Pl
             return;
         }
 
+        switch (pending.Action)
+        {
+            case BatchAction.ProvisionalPlace or BatchAction.ProvisionalBreak:
+                ProcessProvisional(pending);
+                return;
+            case BatchAction.Settle:
+                ProcessSettle(pending.Request);
+                return;
+            case BatchAction.SettleAll:
+                ProcessSettleAll();
+                return;
+        }
+
         BlockBatch batch = pending.Batch;
         if (pending.Metadata is { } metadata)
         {
@@ -618,6 +673,9 @@ internal sealed class VoxelBatches : IVoxelBatches, ITickSystem, IItemHandler<Pl
             BlockCoordinate position = new(change.Position.X, change.Position.Y, change.Position.Z);
             grid.Storage.Contains(position);
             ChunkCoordinate chunkCoordinate = VoxelCoordinates.ToChunk(position);
+
+            // A cell a client shows ahead of its server keeps what it shows: the state the server sends goes under it.
+            if (Absorb(grid, chunkCoordinate, position, change.NewState, batch.PreserveData)) continue;
             Chunk chunk = grid.Storage.GetOrCreateChunk(chunkCoordinate);
             var key = (change.Position.Grid, chunkCoordinate);
             if (!operations.TryGetValue(key, out ChunkOperation? operation))
@@ -851,9 +909,13 @@ internal sealed class VoxelBatches : IVoxelBatches, ITickSystem, IItemHandler<Pl
         Technical,
         Fill,
         Metadata,
+        ProvisionalPlace,
+        ProvisionalBreak,
+        Settle,
+        SettleAll,
     }
 
-    private readonly record struct PendingBatch(BlockBatch Batch, bool Technical, BatchAction Action, VoxelBatchHandle Handle, ProductionSlot? Fill, MetadataWrites? Metadata = null);
+    private readonly record struct PendingBatch(BlockBatch Batch, bool Technical, BatchAction Action, VoxelBatchHandle Handle, ProductionSlot? Fill, MetadataWrites? Metadata = null, uint Request = 0);
 
     private sealed record MetadataWrites(Grid Grid, CellMetadataWrite[] Writes);
 

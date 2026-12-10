@@ -193,6 +193,34 @@ public sealed class VoxelTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void BodiesMeetTheBlocksAClientShowsAheadOfItsServerAtTheNextStep()
+    {
+        using var scene = new VoxelScene(Small);
+        BodyHandle crate = scene.Add(scene.At(16.5, 1, 16.5), scene.Physics.CreateBox(new Vector3(0.8f)));
+        scene.Tick(120);
+        Assert.True(scene.State(crate).IsAsleep);
+
+        // A client connected to a server: its actions on the terrain become requests, shown ahead as provisional changes.
+        var router = new Router();
+        IProvisionalBlocks provisional = scene.Probe.Context.Resolve<IProvisionalBlocks>();
+        using IDisposable route = provisional.Route(scene.Probe.Context, router);
+        scene.Break(scene.Block(16, -1, 16));
+        scene.Place((scene.Block(20, 0, 16), scene.State("stone")));
+        scene.Tick();
+
+        Assert.Equal(2, router.Sent);
+        Assert.Equal(2, provisional.Count);
+        Assert.False(scene.State(crate).IsAsleep);
+        Assert.True(scene.State(crate).LinearVelocity.Y < 0);
+
+        // The player stands on the block it placed before the server answers.
+        BodyHandle box = scene.Add(scene.At(20.5, 3, 16.5), scene.Physics.CreateBox(Vector3.One));
+        scene.Tick(90);
+        Assert.InRange(scene.Height(crate), -0.62, -0.58);
+        Assert.InRange(scene.Height(box), 1.48, 1.52);
+    }
+
+    [Fact]
     public void ABodyNearAChunkThatIsNotLoadedIsFrozenThenFreedOnceItLoads()
     {
         using var scene = new VoxelScene(Small);   // the chunk (1, 0, 1) is out of the circle of the ticket, so not loaded
@@ -345,5 +373,17 @@ public sealed class VoxelTests(ITestOutputHelper output)
         {
             scene.Physics.SetVelocity(box, velocity, Vector3.Zero);
         }
+    }
+
+    /// <summary>A server that never answers: the changes stay provisional.</summary>
+    private sealed class Router : IBlockRequestRouter
+    {
+        public int Sent { get; private set; }
+
+        public bool CanSend => true;
+
+        public bool Routes(Grid grid) => grid.IsTerrain;
+
+        public void Send(in BlockRequest request) => Sent++;
     }
 }

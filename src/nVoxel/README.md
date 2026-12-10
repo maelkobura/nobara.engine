@@ -108,6 +108,7 @@ depends on nAudio.
 | `IMultiBlockRegistry`, `MultiBlockCell` | Rotated footprints, part indices, and calculated origins. |
 | `BlockRotation` | Quarter-turn transformations for block states and block-data values. |
 | `IVoxelBatches`, `CellMetadataWrite` | Tick-aligned placement, breaking, interaction, technical batches, writes of block data and dense channels (`WriteMetadata`), and chunk notifications. |
+| `IProvisionalBlocks`, `IBlockRequestRouter`, `BlockRequest`, `ProvisionalStatistics` | The [provisional changes](#provisional-changes) of a client connected to a server: the router that sends its actions as requests, their settlement, and the state the server gave a cell shown ahead of it. |
 | `VoxelBatchNotification`, `VoxelBlockChange`, `RemovedBlockData` | Per-chunk results with the cause and the actor of the batch, removed block data, and optional notification filters. |
 | `IChunkLoading` | Chunk tickets, area and viewer tickets (`AreaTickets` lists the area tickets in effect), the chunk provider chain, `Reload` of a chunk in memory, residency subscriptions, chunk status, and the chunk limit of the context (`ChunkLimit`). |
 | `ChunkTicket`, `AreaTicket`, `ViewerTicket`, `TicketLevel`, `ChunkArea` | Revocable tickets that hold chunks loaded, active, or active at a reduced frequency. |
@@ -280,6 +281,56 @@ batch cannot cascade inside the current application pass. Action batches fire
 the nBlocks `Placing`, `Breaking`, `Placed`, `Broken`, and `Interact` hooks;
 technical batches used by generation, split, and merge do not fire action hooks.
 
+### Provisional changes
+
+On a client connected to a server, the server decides the blocks of its
+terrain and of the grids it replicates, and the client shows ahead what its
+player does. The network installs a router with
+`IProvisionalBlocks.Route` while the client is connected (nNetwork.Voxel
+does); from then on, on a grid the router routes:
+
+- `Place` and `Break` number the action, send it to the server as a
+  request (`IBlockRequestRouter.Send`), and return a handle whose `Request`
+  is that number. At the next `World` tick, the cells show the new blocks as
+  **provisional changes**, the chunks are notified (cause and actor of the
+  action, not technical), and nBlocks fires `PlacePredicted` or
+  `BreakPredicted`. `Placing`, `Placed`, `Breaking`, `Broken`, and
+  `NeighborChanged` are not fired: the server fires them, and its changes
+  bring the effects of the action, such as light.
+- `Interact` sends the use; the subscribers of `Interact` on the client
+  still run, to predict whether the use is consumed: they must change no
+  block, since a block they write on the client is not sent to the server.
+- `UseItem` on an item of block places it the same way: nVoxel adds the
+  handler of `nobara.blocks.placeable` as predicted
+  ([nItems](../nItems/README.md#predicted-handlers)).
+- When the router cannot send more (`CanSend`), `Place` and `Break` throw
+  `InvalidOperationException`, and the handler of `nobara.blocks.placeable`
+  passes.
+
+A provisional change is written in the chunk: every read sees it at no cost,
+`Grid.GetBlock`, the queries, the collision of a character that walks on the
+block it placed, the meshing. The layer keeps, for each cell, the number of
+the last request that wrote it and the state the server gave it
+(`TryGetAuthoritative`). The block data of the cell stays: it belongs to that
+state.
+
+- A batch the server sends, such as a difference of a chunk, that writes a
+  provisional cell keeps what the cell shows: the state goes under it, and
+  the block data of the cell is reset if that state changed. A chunk that
+  the server sends whole keeps its provisional cells the same way; a chunk
+  that loads anew forgets them.
+- `Settle(request)` queues the settlement at the next `World` tick, after the
+  batches submitted before: each cell the request still holds takes back the
+  state the server gave it. When the server accepted, that state is the one
+  shown, and nothing changes: no notification, no remesh. When it refused,
+  the cell is written back, with its data, and its chunk is notified with
+  the cause `voxel.settle` (a technical batch), so it is remeshed. A cell
+  that a later request wrote again waits for that one. `SettleAll` settles
+  every request, such as when the connection closes.
+- On a grid the router does not route (a grid of the client alone), and in a
+  context without a router, the actions apply as before. `Submit` and
+  `SubmitTechnical` are never routed.
+
 Chunk loading runs at the `World` stage, in the system
 `nobara.voxel.loading`, before the batches: it collects the results of the
 providers, which then apply in the order of batches as technical batches of
@@ -329,8 +380,11 @@ sections leave the chunk geometry at the next frame. Its world state counter,
 "meshed chunks", counts the chunks it follows and its remeshes.
 
 nVoxel.Sound subscribes to the nBlocks hooks `Placed` and `Broken`, after
-a batch is applied, and only for the types of blocks that have a sound in at
-least one state: a batch without such a block costs nothing. The guide
+a batch is applied, and to `PlacePredicted` and `BreakPredicted`, when a
+client connected to a server shows its action ahead: the sound plays at once,
+and once, since the change the server sends for the same block shows nothing
+new. It subscribes only for the types of blocks that have a sound in at least
+one state: a batch without such a block costs nothing. The guide
 [Give sounds to a block](../../docs/guides/give-sounds-to-a-block.md) walks
 through it.
 
@@ -571,6 +625,8 @@ nVoxel:
 - Random ticks draw cells uniformly: a block of a subscribed type is ticked about `voxel.randomTicksPerChunk` / 32,768 times per tick, whatever the other blocks of its chunk.
 - The transform of a grid entity written directly in its entity world, rather than through `GridTransformWriter`, is not refused, and the spatial index does not see it.
 - An unbounded grid is always a candidate in the spatial index; finite grids use transformed axis-aligned bounds.
+- A provisional change in a chunk of the terrain that the client does not hold shows nothing. A refused action is not told to the game: its blocks turn back.
+- A settlement that arrives while the client waits for a chunk the server sends whole again may show the former state of a cell until the chunk lands.
 
 nVoxel.Renderer:
 
@@ -593,7 +649,7 @@ nVoxel.Sound:
 - An impact names one block, the one of the other part: a grid that hits another grid plays the sound of the block of the other only.
 - The rhythm of steps, the thresholds, and the volumes are constants, the same for every character, whatever its size or speed.
 - The sounds of impacts are the first 16 zones of the tick in the order of the impacts, not the nearest to the listener.
-- The client plays the sound of the blocks of its own world and nothing is sent by a server.
+- The client plays the sound of the blocks of its own world, and of what it shows ahead of its server; nothing is sent by a server, so a client connected to a server hears nothing of the actions of the other players.
 - The sounds of a mass batch are the first 16 zones of the tick in the order of the batch, not the nearest to the listener.
 - The anchors of destroyed grids stay in memory, one small object each.
 - A sound attached to a grid stops when the grid is destroyed, as a merge does right after its removal batch.
