@@ -217,8 +217,8 @@ public sealed class IntegratedServerTests : IDisposable
         using (engine)
         {
             driver.Create();
-            driver.RunUntil(() => done.Started >= 2 && clientDone.Started >= 2, "jobs of both contexts in flight");
-            Assert.True(clientDone.InFlight > 0);
+            // Waits on the jobs in flight too: a frame may last longer than a job, so its jobs may all be done when it ends.
+            driver.RunUntil(() => done.Started >= 2 && clientDone.Started >= 2 && clientDone.InFlight > 0, "jobs of both contexts in flight");
             driver.Destroy();
             int before = Volatile.Read(ref clientJobs);
             driver.Run(TimeSpan.FromMilliseconds(100));

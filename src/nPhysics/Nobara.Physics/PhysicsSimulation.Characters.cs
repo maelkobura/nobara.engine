@@ -199,7 +199,7 @@ internal sealed partial class PhysicsSimulation
         var half = new Vector3(body.Size.X / 2, 0, body.Size.Z / 2);
         Vector3 v = record.Velocity;
         float reachHorizontal = MathF.Sqrt((v.X * v.X) + (v.Z * v.Z)) * delta;
-        if (TouchesInactive(record.Dimension, frame.ToWorld(feet + new Vector3(0, body.Size.Y / 2, 0)), MathF.Max(half.X, MathF.Max(half.Z, body.Size.Y / 2)) + reachHorizontal + MathF.Abs(v.Y * delta)))
+        if (TouchesInactive(record.Dimension, frame.ToWorld(feet + new Vector3(0, body.Size.Y / 2, 0)), MathF.Max(half.X, MathF.Max(half.Z, body.Size.Y / 2)) + reachHorizontal + MathF.Abs(v.Y * delta) + FreezeMargin))
         {
             state.IsFrozen = true;
             world.Set(entity, _characterStateComponent, state);
