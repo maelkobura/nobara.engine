@@ -1,0 +1,19 @@
+<!--
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+-->
+<NobaraScenario format="1">
+  <Description>The dedicated server counts its ticks, then stops itself.</Description>
+  <Timeout>120</Timeout>
+  <Run>
+    <Process name="server" target="server">
+      <Expect>speed 3</Expect>
+      <Expect>ASSERT PASS the ticker counts every tick</Expect>
+      <Expect>stopping after 5 ticks</Expect>
+      <!-- A tick of the server takes at most 60% of its duration: 20 ms at 30 ticks per second. -->
+      <Budget measure="profiler.server.phase.Simulation.meanMs" max="60%" />
+      <Budget measure="ticker.ticks" min="5" max="5" />
+    </Process>
+  </Run>
+</NobaraScenario>

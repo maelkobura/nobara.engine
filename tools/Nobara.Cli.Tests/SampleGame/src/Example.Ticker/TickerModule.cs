@@ -69,7 +69,10 @@ public sealed class TickerModule : IModule
         _ticks++;
         if (_speed == 7 || _ticks >= (ulong)_stopAfter)
         {
-            _context!.Logger.Info("stopping after " + _ticks + " ticks");
+            // Lines that nobara test reads: an assertion, then a measure.
+            _context!.Logger.Info("ASSERT PASS the ticker counts every tick");
+            _context.Logger.Info("MEASURE ticker.ticks " + _ticks.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            _context.Logger.Info("stopping after " + _ticks + " ticks");
             _context.RequestStop();
         }
     }
