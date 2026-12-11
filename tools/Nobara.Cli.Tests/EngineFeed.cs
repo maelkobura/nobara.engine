@@ -102,7 +102,7 @@ internal static class EngineFeed
     }
 
     // The configuration this test project, and so the engine, was built with.
-    private static string BuildConfiguration =>
+    internal static string BuildConfiguration =>
         typeof(EngineFeed).Assembly.GetCustomAttribute<AssemblyConfigurationAttribute>()?.Configuration is { Length: > 0 } configuration ? configuration : "Debug";
 
     private static string FindRepositoryRoot()
