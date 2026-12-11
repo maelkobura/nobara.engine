@@ -124,6 +124,47 @@ public sealed class GridReplicationTests
     }
 
     [Fact]
+    public void A_grid_of_the_server_goes_with_the_world_session_of_the_client()
+    {
+        using var pair = new StreamPair();
+        StreamEngine client = Ready(pair);
+        World server = pair.Server.World;
+        Grid grid = server.Worlds.CreateGrid(server.Context, DimensionId.Default, new GridOptions { Transform = At(Origin) });
+        Place(server, grid, new BlockCoordinate(1, 1, 1));
+        Grid copy = WaitForGrid(pair, client, g => g.GetBlock(new BlockCoordinate(1, 1, 1)) != 0);
+
+        client.World.Sessions.End();
+        pair.Frame();
+
+        // The session ended while the client is still connected: its copy went with it, entity and grid.
+        Assert.True(copy.IsDestroyed);
+        AssertEveryGridHasItsEntity(client);
+
+        client.Network.Disconnect(client.Network.Connections[0]);
+        pair.Frame();
+        AssertEveryGridHasItsEntity(client);
+    }
+
+    [Fact]
+    public void A_grid_of_the_server_goes_when_the_client_disconnects_before_its_session_ends()
+    {
+        using var pair = new StreamPair();
+        StreamEngine client = Ready(pair);
+        World server = pair.Server.World;
+        Grid grid = server.Worlds.CreateGrid(server.Context, DimensionId.Default, new GridOptions { Transform = At(Origin) });
+        Place(server, grid, new BlockCoordinate(1, 1, 1));
+        Grid copy = WaitForGrid(pair, client, g => g.GetBlock(new BlockCoordinate(1, 1, 1)) != 0);
+
+        client.World.Sessions.End();
+        client.Network.Disconnect(client.Network.Connections[0]);
+        AssertEveryGridHasItsEntity(client);
+        pair.Frame();
+
+        Assert.True(copy.IsDestroyed);
+        AssertEveryGridHasItsEntity(client);
+    }
+
+    [Fact]
     public void A_grid_enters_and_leaves_the_area_of_a_client_by_its_box()
     {
         using var pair = new StreamPair();
@@ -296,6 +337,16 @@ public sealed class GridReplicationTests
         IEntityWorlds worlds = server.Context.Resolve<IEntityWorlds>();
         Assert.True(worlds.TryGet(grid.Dimension, out EntityWorld? world));
         world.Write(grid.Entity, worlds.WorldTransform) = transform;
+    }
+
+    /// <summary>A grid that is not destroyed has an entity alive: the physics and the rendering read its transform there.</summary>
+    private static void AssertEveryGridHasItsEntity(StreamEngine client)
+    {
+        IEntityWorlds worlds = client.World.Context.Resolve<IEntityWorlds>();
+        foreach (Grid grid in ClientGrids(client))
+        {
+            Assert.True(worlds.TryGet(grid.Dimension, out EntityWorld? world) && world.IsAlive(grid.Entity), $"Grid {grid.Identifier} is not destroyed, but its entity is gone.");
+        }
     }
 
     private static List<Grid> ClientGrids(StreamEngine client) => client.World.Worlds.Grids.Where(g => !g.IsTerrain && !g.IsDestroyed).ToList();
