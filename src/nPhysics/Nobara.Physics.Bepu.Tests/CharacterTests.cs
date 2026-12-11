@@ -185,6 +185,25 @@ public sealed class CharacterTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void ACharacterOnAChunkWhoseGroundIsNotLoadedIsFrozenThenStandsOnceItLoads()
+    {
+        using var scene = new CharacterScene(new ChunkArea(1, 0));   // the chunks under y = 0 are not loaded: the feet touch them
+        EntityId character = scene.AddCharacter(scene.Voxels.At(16.5, 0, 16.5));
+        scene.Voxels.Tick(15);
+
+        Assert.True(scene.State(character).IsFrozen);
+        Assert.Equal(0f, scene.Offset(character).Y);   // neither gravity nor motion
+
+        scene.Voxels.Probe.Activate(scene.Voxels.At(16, 0, 16), Small);
+        scene.Voxels.Tick(30);
+
+        CharacterState state = scene.State(character);
+        Assert.False(state.IsFrozen);
+        Assert.True(state.IsGrounded);
+        Assert.Equal(0f, scene.Offset(character).Y, 4);
+    }
+
+    [Fact]
     public void ACharacterStopsAtAStaticBody()
     {
         using var scene = new CharacterScene(Small);

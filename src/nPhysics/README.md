@@ -626,8 +626,11 @@ world.Set(farmer, intent, new MovementIntent { Velocity = new Vector3(4.3f, 0, 0
   the speed of a character of 80; a block of 2 tonnes, almost none. Dynamic
   bodies never push the character back.
 - **Freezing.** A character that reaches a chunk of the terrain that is not
-  loaded or not active does not move, and keeps its velocity:
-  `CharacterState.IsFrozen` tells so. On a client that follows the entities
+  loaded or not active, within its box, its velocity over a step, and 1
+  block, as a body does, does not move, and keeps its velocity:
+  `CharacterState.IsFrozen` tells so. The block of margin takes in the chunk
+  under feet that stand on the top of a chunk, so that a character does not
+  fall through ground that is still loading. On a client that follows the entities
   of a server, a loaded chunk is enough: its chunks come from the server and
   never become active there.
 - **Removal.** `RemoveCharacter`, or removing `CharacterBody` from the entity
