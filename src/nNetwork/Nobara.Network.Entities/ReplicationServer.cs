@@ -56,6 +56,7 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
     private int _nextIndex = 1;
     private byte[] _scratch = new byte[256];
     private LoopAccess? _captureAccess;
+    private LoopAccess? _lookupAccess;
     private ulong _tick;
 
     public ReplicationServer(ModuleContext context, INetwork network, IEntityWorlds worlds, ReplicationRegistry registry, SnapshotWire wire, ComponentType<ReplicatedEntity> replicated, Func<DimensionId, EntityId, NetworkConnection?> boundOwner, Func<IReadOnlyList<string>> definitionIds)
@@ -130,6 +131,10 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
         }
 
         _captureAccess = _context.Jobs.DeclareLoopAccess($"tick system '{SystemName}' reading the marked components", [.. reads], []);
+
+        // A lookup by entity, such as the owner of an entity, may run inside the tick system of another
+        // module, which does not know the component of the replication: it declares its own read.
+        _lookupAccess = _context.Jobs.DeclareLoopAccess("lookup of a replicated entity", [_worlds.Structure, _worlds.GetComponent(_replicated).Data], []);
     }
 
     public void SetImportance(string definitionId, float importance)
@@ -774,6 +779,7 @@ internal sealed unsafe class ReplicationServer : ITickSystem, IDisposable
     [HotPath]
     private bool TryFind(DimensionId dimension, EntityId entity, [NotNullWhen(true)] out ServerEntity? replicated)
     {
+        using LoopAccessScope scope = _lookupAccess?.Enter() ?? default;
         replicated = null;
         if (!_worlds.TryGet(dimension, out EntityWorld? world) || !world.IsAlive(entity) || !world.Has(entity, _replicated.Untyped))
         {
