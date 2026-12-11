@@ -2,7 +2,8 @@
 
 `Nobara.Cli` is the command-line tool `nobara`. It turns the folder of a game
 into a generated solution, then into an installed game and a zip archive for
-each build target, and refuses any composition of modules that cannot run. In
+each build target, refuses any composition of modules that cannot run, and
+runs the automated scenarios of the game. In
 the engine repository, it generates the solution and keeps the generated
 sections of the module sheets up to date. Every command is described in [the
 command-line reference](../../docs/reference/cli.md).
@@ -36,6 +37,7 @@ the same entry to its own manifest, and the feed of the clone to its
 | `build` | Runs `generate`, then, for each target: checks the target, publishes its modules and the entry assembly, arranges the installed game in `out/<target>/`, records the hashes in the distribution manifest, and packs `out/<target>.zip`. |
 | `package` | Packs a built target again. |
 | `docs` | Rewrites the generated sections of `src/*/README.md`. |
+| `test` | Reads the scenarios, then, for each: builds the targets it uses when out of date, starts its processes, stops them, and checks their output and their measures; writes `out/test/report.json`. |
 
 ### Resolution of the modules
 
@@ -102,6 +104,33 @@ integrated server, and is checked on both sides. A server target ships the
 modules of the server side. The modules that the target disables are left
 out of both.
 
+### Up-to-date targets
+
+A successful build writes `obj/nobara/targets/<target>/inputs.stamp`: a hash
+of the path, size, and time of every input file, the kind of build, and the
+version and time of the tool. The input files are those of the game, but
+`bin/`, `obj/`, `out/`, and `scenarios/`; those of each module built from a
+project outside the game, the whole folder of its module in a clone of the
+engine; and the core and the hot reload library of that clone. `nobara test`
+builds a target again when its stamp differs.
+
+### Scenario runs
+
+`nobara test` reads every selected `scenario.nobara` before it runs one, and
+runs the scenarios one after the other. For a run, it chooses its ports by
+binding a UDP and a TCP socket of the loopback to the same port, all held
+until each port is chosen. Each process gets its data folder,
+`out/test/<scenario>/<process>/`, with `--data`; its `measurements/` folder
+is emptied before it starts. With `--test`, the generated `main()` watches
+the standard input on a thread of its own and asks the main context to stop
+when it closes; it writes the profiler at exit, once `Engine.Run` returns.
+
+The tool polls the processes every 20 ms: it starts those whose process is
+ready, asks to stop those whose companion ended, and kills every process,
+with its children, past the timeout of the scenario. The outputs are merged
+by the time stamp of each entry once the process has ended. A process
+killed by the tool has no exit code.
+
 ## Errors
 
 Errors name the file, with its line and column when they are known, or the
@@ -114,9 +143,10 @@ compiler](../Nobara.ResourceCompiler/README.md#diagnostics); the tool adds:
 | `NCLI002` | Two modules need versions of a library that no single version satisfies. |
 | `NCLI003` | A module folder has no project file named after the module. |
 | `NCLI004` | The module packages cannot be restored. |
+| `NCLI005` | A scenario file cannot be read or is not valid. |
 
-The exit code is 0 on success, 1 when problems were found, and 2 when the
-command line cannot be understood.
+The exit code is 0 on success, 1 when problems were found or a scenario
+failed, and 2 when the command line cannot be understood.
 
 ## Building and testing
 
@@ -125,11 +155,14 @@ dotnet build tools/Nobara.Cli
 dotnet test tools/Nobara.Cli.Tests
 ```
 
-The tests of generation, refusals, and module sheets run in scratch folders.
+The tests of generation, refusals, module sheets, and scenarios run in
+scratch folders. The tests of `test` install a stand-in executable,
+`tools/Nobara.Cli.Tests/FakeGame/`, as the executables of a game, and give
+it what to do through its environment: log, write measures, wait, crash.
 The tests of a whole build pack the core, the resource compiler, and the hot
 reload library into a scratch feed, build the sample game of
 `tools/Nobara.Cli.Tests/SampleGame/` for its two targets, and run the server
-executable. They need the SDK in `artifacts/packages` and, once, the .NET
+executable and a scenario of the game. They need the SDK in `artifacts/packages` and, once, the .NET
 runtime packs from nuget.org.
 
 ## Known limitations
@@ -146,3 +179,9 @@ runtime packs from nuget.org.
   in their default `Resources/` folder, with the plugins of their
   dependencies as built in the `Debug` configuration.
 - `package` packs the last build of a target; it does not build it.
+- `test` runs one scenario at a time, on this machine. It stops a process
+  cleanly only by closing its standard input, which the generated `main()`
+  watches under `--test`; another executable is killed past the timeout.
+- `test` finds a target out of date by its files only: a change of the SDK,
+  or of a package of the same version, needs `--rebuild`.
+- `test` runs scenarios only; it does not run unit tests.

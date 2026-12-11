@@ -28,6 +28,8 @@
     <ProjectReference Include="..\Nobara.Cli\Nobara.Cli.csproj" />
     <!-- Built before the tests, which pack them for the sample game. -->
     <ProjectReference Include="..\Nobara.HotReload\Nobara.HotReload.csproj" ReferenceOutputAssembly="false" />
+    <!-- Built before the tests, which install it as the executables of a game. -->
+    <ProjectReference Include="FakeGame\FakeGame.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <!--
@@ -38,6 +40,12 @@
     <Compile Remove="SampleGame/**" />
     <None Remove="SampleGame/**" />
     <None Include="SampleGame/**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- The stand-in executable, a project of its own. -->
+  <ItemGroup>
+    <Compile Remove="FakeGame/**" />
+    <None Remove="FakeGame/**" />
   </ItemGroup>
 
 </Project>

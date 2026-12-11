@@ -121,6 +121,44 @@ public sealed class EndToEndTests : IClassFixture<ReleaseBuild>
     }
 
     [Fact]
+    public void Runs_a_scenario_on_the_built_server_without_building_it_again()
+    {
+        CliResult result = _build.Game.Run("test", "ticks");
+
+        Assert.True(result.ExitCode == 0, result.ToString());
+        Assert.Contains("PASS ticks", result.Output, StringComparison.Ordinal);
+        Assert.DoesNotContain("  build server", result.Output, StringComparison.Ordinal);
+
+        // The server ran with its own data folder: its log, and the measures of its profiler.
+        string data = _build.Game.Path_("out/test/ticks/server");
+        Assert.NotEmpty(Directory.EnumerateFiles(Path.Combine(data, "logs"), "*.log"));
+        using JsonDocument profile = JsonDocument.Parse(File.ReadAllText(Path.Combine(data, "measurements", "profiler.json")));
+        Assert.True(profile.RootElement.GetProperty("server").GetProperty("phase").GetProperty("Simulation").GetProperty("calls").GetInt64() >= 5);
+
+        using JsonDocument report = JsonDocument.Parse(File.ReadAllText(_build.Game.Path_("out/test/report.json")));
+        JsonElement scenario = report.RootElement.GetProperty("results")[0];
+        Assert.True(scenario.GetProperty("builds")[0].GetProperty("upToDate").GetBoolean());
+        JsonElement measures = scenario.GetProperty("runs")[0].GetProperty("processes")[0].GetProperty("measures");
+        Assert.Equal(5, measures.GetProperty("ticker.ticks").GetDouble());
+        Assert.True(measures.TryGetProperty("profiler.server.phase.Simulation.meanMs", out _));
+    }
+
+    [Fact]
+    public void Stops_cleanly_when_its_standard_input_closes_under_a_test_run()
+    {
+        string data = Path.Combine(Path.GetTempPath(), "nobara-cli-tests", "data-" + Guid.NewGuid().ToString("N"));
+        using RunningGame client = SampleGameCopy.Start(Out("client/Sample Game.exe"), "--data", data, "--test");
+        client.WaitFor("context is running", Timeout);
+        client.CloseInput();
+        int exit = client.Exit(Timeout);
+
+        Assert.True(exit == 0, client.Output);
+        Assert.True(File.Exists(Path.Combine(data, "measurements", "profiler.json")), client.Output);
+        Assert.NotEmpty(Directory.EnumerateFiles(Path.Combine(data, "logs"), "*.log"));
+        Directory.Delete(data, recursive: true);
+    }
+
+    [Fact]
     public void Refuses_to_start_when_an_assembly_changed_after_the_build()
     {
         string install = Path.Combine(Path.GetTempPath(), "nobara-cli-tests", "server-" + Guid.NewGuid().ToString("N"));

@@ -57,15 +57,23 @@ internal sealed class TargetBuilder
 
         foreach (BuildTarget target in targets)
         {
+            BuildStamp.Clear(_files, target.Name);
             if (!BuildTarget(target))
             {
                 _reporter.Error($"target '{target.Name}' was not built.");
                 return false;
             }
+
+            BuildStamp.Record(_files, _resolution, target.Name, Development);
         }
 
         return true;
     }
+
+    /// <summary>Gets whether a target was built, of this kind, from the inputs it has now.</summary>
+    public bool IsUpToDate(BuildTarget target) =>
+        File.Exists(Path.Combine(InstallDirectory(target), ExecutableName(target) + ".exe"))
+        && BuildStamp.IsUpToDate(_files, _resolution, target.Name, Development);
 
     /// <summary>The folder of the installed game of a target.</summary>
     public string InstallDirectory(BuildTarget target) => Path.Combine(OutputDirectory, target.Name);

@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+using Nobara.Cli.Testing;
 using Nobara.ResourceCompiler;
 using Nobara.ResourceCompiler.Manifests;
 
@@ -30,6 +31,9 @@ internal static class CommandLine
                                 out/<target>/, and pack it into out/<target>.zip.
           package [target]      Pack a built target, or every target, into out/<target>.zip.
           docs                  Update the generated sections of the module sheets.
+          test [scenario...]    Run the scenarios of scenarios/, or those named (* matches
+                                any text): build their targets when out of date, start
+                                their processes, check their output and their measures.
 
         Options:
           -C, --directory <dir> Run in this folder instead of the current one.
@@ -37,6 +41,13 @@ internal static class CommandLine
                                 is out of date, without changing it.
           --development         build: a development build (debug, no ReadyToRun, no
                                 archive) whose executable accepts --hot-reload.
+          --without <name>      test: skip what needs this capability, such as gpu;
+                                repeat it, or separate names with commas.
+          --no-build            test: run the targets as they are, never build them.
+          --rebuild             test: build every target that a run uses once, even
+                                when it is up to date.
+          --report <file>       test: write the report there instead of
+                                out/test/report.json.
           -h, --help            Show this help.
           --version             Show the version of the tool.
         """;
@@ -53,6 +64,11 @@ internal static class CommandLine
         string directory = currentDirectory;
         bool check = false;
         bool development = false;
+        bool noBuild = false;
+        bool rebuild = false;
+        string? report = null;
+        var without = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var scenarios = new List<string>();
         for (int i = 0; i < args.Length; i++)
         {
             switch (args[i])
@@ -69,6 +85,28 @@ internal static class CommandLine
                 case "--development":
                     development = true;
                     break;
+                case "--no-build":
+                    noBuild = true;
+                    break;
+                case "--rebuild":
+                    rebuild = true;
+                    break;
+                case "--without" or "--report":
+                    if (++i == args.Length)
+                    {
+                        return UsageError(reporter, $"{args[i - 1]} needs a {(args[i - 1] == "--report" ? "file" : "capability")}.");
+                    }
+
+                    if (args[i - 1] == "--report")
+                    {
+                        report = args[i];
+                    }
+                    else
+                    {
+                        without.UnionWith(args[i].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+                    }
+
+                    break;
                 case "-C" or "--directory":
                     if (++i == args.Length)
                     {
@@ -84,6 +122,9 @@ internal static class CommandLine
                     break;
                 case var word when target is null && command is "build" or "package":
                     target = word;
+                    break;
+                case var word when command == "test":
+                    scenarios.Add(word);
                     break;
                 default:
                     return UsageError(reporter, $"unexpected argument '{args[i]}'.");
@@ -106,16 +147,27 @@ internal static class CommandLine
             return UsageError(reporter, $"{(check ? "--check" : "--development")} does not apply to '{command}'.");
         }
 
+        if (command != "test" && (noBuild || rebuild || report is not null || without.Count > 0))
+        {
+            return UsageError(reporter, $"--without, --no-build, --rebuild, and --report apply to 'test' only.");
+        }
+
+        if (noBuild && rebuild)
+        {
+            return UsageError(reporter, "--no-build and --rebuild cannot be used together.");
+        }
+
         bool ok = command switch
         {
             "generate" => Generate(directory, check, reporter),
             "build" => Build(directory, target, development, reporter),
             "package" => Package(directory, target, reporter),
             "docs" => ModuleSheets.Update(directory, check, reporter),
+            "test" => TestCommand.Run(directory, scenarios, new TestOptions { Without = without, NoBuild = noBuild, Rebuild = rebuild }, report, reporter),
             _ => UsageCommand(reporter, command),
         };
 
-        return command is "generate" or "build" or "package" or "docs" ? (ok ? Success : Failure) : Usage;
+        return command is "generate" or "build" or "package" or "docs" or "test" ? (ok ? Success : Failure) : Usage;
     }
 
     private static bool Generate(string directory, bool check, Reporter reporter)

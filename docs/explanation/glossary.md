@@ -1654,6 +1654,13 @@ The physical position of a key on the keyboard, whatever character the
 layout gives it. Bindings use scancodes; the name shown to the player follows
 the layout.
 
+### Scenario
+
+An automated check of a game: builds to check, then processes of its built
+targets to start, with what their output and their measures must show.
+`nobara test` runs the scenarios of the folder `scenarios/` of a game. See
+[the `scenario.nobara` reference](../reference/formats/scenario-nobara.md).
+
 ### Scheduled task
 
 Code that the scheduler of nGame runs later: at a tick of a dimension clock,
@@ -1864,6 +1871,14 @@ ship, read at the center and the eight corners of the grid. The renderer
 scales the light of the grid by it, so that a ship that enters a cave grows
 darker, while each grid keeps its own light. See [voxel
 lighting](voxel-lighting.md#grids).
+
+### Test capability
+
+A name that a [scenario](#scenario), one of its processes, or one of its
+budgets needs from the machine that runs it, such as `gpu`.
+`nobara test --without` skips what needs a capability that the machine
+lacks. See [the `scenario.nobara`
+reference](../reference/formats/scenario-nobara.md#root-element).
 
 ### Text focus
 
