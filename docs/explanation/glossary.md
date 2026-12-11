@@ -112,6 +112,12 @@ and nPhysics writes its position. A body is static (it never moves on its
 own), [kinematic](#kinematic-body), or dynamic (gravity, forces, and
 collisions move it). See [the physics of nPhysics](physics.md).
 
+### Bot
+
+A lightweight client that a client context hosts: a full connection to a
+server, driven by a script of inputs, without a world. The server treats it
+as a player. See [Write a bot script](../guides/write-a-bot-script.md).
+
 ### Brightness query
 
 The service of nLighting that gives the light at a block, channel by

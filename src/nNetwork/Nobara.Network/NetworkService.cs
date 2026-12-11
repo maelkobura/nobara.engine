@@ -50,6 +50,9 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
     private readonly List<string> _transportNames = [];
     private readonly List<NetworkConnection> _connections = [];
     private readonly List<NetworkConnection> _pendingCuts = [];
+    private readonly List<NetworkConnection> _botConnections = [];
+    private readonly List<TransportBinding> _botBindings = [];
+    private readonly List<TransportBinding> _retiredBindings = [];
     private readonly List<MessageType> _types = [];
     private readonly Dictionary<uint, MessageType> _typesById = [];
     private readonly Dictionary<string, MessageType> _typesByName = new(StringComparer.Ordinal);
@@ -70,7 +73,13 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
         _handshakeReceiver = ReceiveDuringHandshake;
         InputService = new InputService(this, context);
         ObjectService = new ObjectService(this, _isServer);
+        BotService = new BotService(this, context);
     }
+
+    /// <summary>Gets the bots of the context.</summary>
+    internal BotService BotService { get; }
+
+    public INetworkBots Bots => BotService;
 
     /// <summary>Gets the context of the network.</summary>
     internal ModuleContext Context => _context;
@@ -219,11 +228,14 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
     /// <param name="notify">Whether the handlers of connections hear the closings; not while modules stop.</param>
     public void Shutdown(bool notify)
     {
-        foreach (NetworkConnection connection in _connections.ToArray())
+        BotService.StopAll();
+        foreach (NetworkConnection connection in _connections.Concat(_botConnections).ToArray())
         {
             connection.Binding.Peers.Remove(connection.Peer);
             Close(connection, DisconnectReason.Closed, notify);
         }
+
+        RetireBindings();
 
         foreach (TransportBinding binding in _bindings)
         {
@@ -389,9 +401,69 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
     public void Receive(TimeSpan elapsed)
     {
         _now += elapsed.TotalSeconds;
+        BotService.StartWaiting();
         Poll();
         AdvanceHandshakes();
         ProcessCuts();
+        RetireBindings();
+    }
+
+    /// <summary>
+    /// Starts the connection of a bot: a UDP transport of its own, which
+    /// LiteNetLib runs on the loop thread, and a connection that the modules
+    /// of the context do not see.
+    /// </summary>
+    /// <param name="bot">The bot.</param>
+    /// <param name="address">The address of the server.</param>
+    /// <returns>The connection, connecting.</returns>
+    internal NetworkConnection ConnectBot(NetworkBot bot, string address)
+    {
+        var transport = new UdpTransport(manual: true);
+        int peer;
+        try
+        {
+            peer = transport.Connect(address, new TransportOptions(1, _timeout));
+        }
+        catch
+        {
+            transport.Dispose();
+            throw;
+        }
+
+        var binding = new TransportBinding(this, transport);
+        var connection = new NetworkConnection(++_nextConnectionId, binding, peer, address, ConnectionState.Connecting) { Bot = bot };
+        binding.Peers[peer] = connection;
+        _botBindings.Add(binding);
+        _botConnections.Add(connection);
+        _logger.Debug($"{bot} connecting to {address}.");
+        return connection;
+    }
+
+    /// <summary>Stops the transports of the bots that closed, outside of their own events.</summary>
+    private void RetireBindings()
+    {
+        foreach (TransportBinding binding in _retiredBindings)
+        {
+            // A last update sends what the bot queued, its notice of disconnection first.
+            binding.Peers.Clear();
+            binding.Transport.Flush();
+            binding.Transport.Dispose();
+        }
+
+        _retiredBindings.Clear();
+    }
+
+    /// <summary>Logs a step of a connection: at the information level for the connection of the client, at the debug level for a bot.</summary>
+    private void Note(NetworkConnection connection, string message)
+    {
+        if (connection.Bot is null)
+        {
+            _logger.Info(message);
+        }
+        else
+        {
+            _logger.Debug(message);
+        }
     }
 
     /// <summary>Hands the queued packets to the transports.</summary>
@@ -399,17 +471,26 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
     public void Flush()
     {
         InputService.Flush();
+        BotService.Flush();
         ObjectService.Flush();
         GameTimeHook?.BeforeFlush();
-        for (int i = 0; i < _connections.Count; i++)
+        FlushConnections(_connections);
+        FlushConnections(_botConnections);
+        FlushTransports();
+    }
+
+    /// <summary>Hands the queued packets of connections to their transports.</summary>
+    [HotPath]
+    private static void FlushConnections(List<NetworkConnection> connections)
+    {
+        for (int i = 0; i < connections.Count; i++)
         {
-            NetworkConnection connection = _connections[i];
+            NetworkConnection connection = connections[i];
             if (connection.State != ConnectionState.Connected)
             {
                 continue;
             }
 
-            NetworkTransport transport = connection.Binding.Transport;
             for (int c = 0; c < NetworkChannels.Count; c++)
             {
                 var channel = (NetworkChannel)c;
@@ -434,8 +515,6 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
                 outbox.Clear();
             }
         }
-
-        FlushTransports();
     }
 
     /// <summary>Asks every transport to send what it queued.</summary>
@@ -445,6 +524,11 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
         for (int i = 0; i < _bindings.Count; i++)
         {
             _bindings[i].Transport.Flush();
+        }
+
+        for (int i = 0; i < _botBindings.Count; i++)
+        {
+            _botBindings[i].Transport.Flush();
         }
     }
 
@@ -471,7 +555,7 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
             if (waiting.State == ConnectionState.Connecting)
             {
                 waiting.State = ConnectionState.Handshaking;
-                _logger.Info($"Reached the server at {remoteAddress} ({waiting}); the handshake starts.");
+                Note(waiting, $"Reached the server at {remoteAddress} ({waiting}); the handshake starts.");
                 StartClientHandshake(waiting);
             }
 
@@ -592,6 +676,19 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
             {
                 Reject(connection, channel, type, id, reason);
                 type.Rejected?.Invoke(connection, payload);
+                continue;
+            }
+
+            if (connection.Bot is { } bot)
+            {
+                // A bot applies nothing: the handlers of the modules never see its messages.
+                if (!BotService.Receive(bot, type, payload))
+                {
+                    Reject(connection, channel, type, id, Rejection.Malformed);
+                    continue;
+                }
+
+                statistics.MessagesReceived++;
                 continue;
             }
 
@@ -722,6 +819,16 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
             TransportBinding binding = _bindings[i];
             binding.Transport.Poll(binding);
         }
+
+        // Backward: a bot that closes during its poll leaves the list.
+        for (int i = _botBindings.Count - 1; i >= 0; i--)
+        {
+            if (i < _botBindings.Count)
+            {
+                TransportBinding binding = _botBindings[i];
+                binding.Transport.Poll(binding);
+            }
+        }
     }
 
     private void ProcessCuts()
@@ -756,6 +863,22 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
     {
         bool wasConnected = connection.State == ConnectionState.Connected;
         connection.Close(reason);
+        if (connection.Bot is { } bot)
+        {
+            _botConnections.Remove(connection);
+            if (_botBindings.Remove(connection.Binding))
+            {
+                _retiredBindings.Add(connection.Binding);
+            }
+
+            Note(connection, connection.Refusal is { } refused
+                ? $"Connection closed: {connection}, {reason}: {refused}."
+                : $"Connection closed: {connection}, {reason}.");
+            ObjectService.OnClosed(connection);
+            BotService.OnClosed(bot, wasConnected, reason);
+            return;
+        }
+
         _connections.Remove(connection);
         FailOpening(connection);
         if (_connections.Count == 0 && !_isServer)

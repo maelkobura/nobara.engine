@@ -80,6 +80,7 @@ public sealed class NetworkEntitiesModule : IModule
         else
         {
             client = new ReplicationClient(context, network, worlds, registry, wire, replicated, entities.Definitions, components, factories, entities.DefinitionIds);
+            _subscriptions.Add(BotSnapshots.Register(context, network, wire));
         }
 
         _replication.Attach(registry, replicated, server, client);

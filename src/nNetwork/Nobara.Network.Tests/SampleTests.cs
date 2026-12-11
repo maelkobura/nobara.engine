@@ -256,4 +256,36 @@ public sealed class SampleTests
             Thread.Sleep(1);
         }
     }
+
+    [Fact]
+    public void The_picker_of_the_guide_walks_its_row_back_and_forth_and_picks_at_each_end()
+    {
+        var script = new PickerScript(rowLength: 90);
+        var even = new NetworkBot(0, "bot-0001");
+        var odd = new NetworkBot(1, "bot-0002");
+
+        Assert.Equal(1, script.Next(even, 1).WalkX);
+        Assert.Equal(-1, script.Next(even, 91).WalkX);
+        Assert.Equal(-1, script.Next(odd, 1).WalkX);
+        Assert.True(script.Next(even, 180).Pick);
+        Assert.False(script.Next(even, 181).Pick);
+    }
+
+    [Fact]
+    public void The_bots_of_the_guide_start_under_their_names_and_report_as_json()
+    {
+        InputType<OrchardInput>? type = null;
+        using NetworkHarness host = new NetworkHarness(Side.Client) { WithGameTime = true, Setup = p => type = p.Network.Inputs.Declare<OrchardInput>("example.orchard.input") }.Start();
+
+        OrchardBots.Start(host.Network, type!, "127.0.0.1:" + NetworkHarness.FreeUdpPort());
+        using var stream = new MemoryStream();
+        OrchardBots.Report(host.Network, stream);
+
+        Assert.Equal(200, host.Network.Bots.Bots.Count);
+        Assert.Equal("bot-0150", host.Network.Bots.Bots[149].Name);
+        Assert.Equal("visitor-0001", host.Network.Bots.Bots[150].Name);
+        using var document = System.Text.Json.JsonDocument.Parse(stream.ToArray());
+        Assert.Equal(200, document.RootElement.GetProperty("each").GetArrayLength());
+        host.Network.Bots.StopAll();
+    }
 }

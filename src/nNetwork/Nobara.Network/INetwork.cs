@@ -100,6 +100,12 @@ public interface INetwork
     /// </summary>
     INetworkObjects Objects { get; }
 
+    /// <summary>
+    /// Gets the bots of a client context: lightweight clients that connect to
+    /// a server and send scripted inputs, without a world.
+    /// </summary>
+    INetworkBots Bots { get; }
+
     /// <summary>Starts listening with the UDP transport, on <c>network.address</c> and <c>network.port</c>.</summary>
     /// <returns>The address where the transport listens.</returns>
     /// <exception cref="InvalidOperationException">The context is not a server, or the UDP transport listens already.</exception>
