@@ -515,7 +515,8 @@ replicates it through its factory `nobara.network.voxel.grid`, whose data are
 the bounds of the grid. A client that sees it creates an empty grid with the
 same bounds, kept in memory (`GridResidency.Kept`), whose transform follows
 the server as the transform of any replicated entity, interpolated with the
-same delay; it destroys that grid with its entity. A grid that a module
+same delay; it destroys that grid with its entity, and every such grid when
+its world session ends, connected or not. A grid that a module
 replicated by itself before keeps its replication, and its blocks are not
 sent.
 

@@ -81,7 +81,7 @@ internal sealed class GridReplication : IReplicatedEntityFactory, ITickSystem, I
         entities.MarkPreciseTransform(context, _worlds.GridComponent);
         if (context.Side != Side.Server)
         {
-            _subscriptions.Add(context.Resolve<IWorldSessions>().SubscribeEnding(context, _ => _created.Clear()));
+            _subscriptions.Add(context.Resolve<IWorldSessions>().SubscribeEnding(context, _ => DestroyCreated()));
             return;
         }
 
@@ -404,6 +404,24 @@ internal sealed class GridReplication : IReplicatedEntityFactory, ITickSystem, I
         {
             Streamer.ReleaseGrid(holding.Client, grid);
         }
+    }
+
+    /// <summary>
+    /// Destroys the grids the client made for the entities of the server, when its world session
+    /// ends: the grid and its entity go together, whether or not the connection closes first.
+    /// </summary>
+    private void DestroyCreated()
+    {
+        foreach (Grid grid in _created.Values)
+        {
+            if (!grid.IsDestroyed)
+            {
+                Receiver?.ForgetGrid(grid);
+                _worlds.Destroy(_context, grid);
+            }
+        }
+
+        _created.Clear();
     }
 
     private void Clear()
