@@ -39,6 +39,9 @@ internal sealed class ChunkEntry
     public ChunkLoadState State;
     public long ZeroSince = -1;
     public int Priority = int.MaxValue;
+
+    // The order of the request among those of the same level and priority: the oldest is asked first.
+    public long RequestSequence;
     public int ActiveIndex = -1;
     public bool IsCandidate;
     public bool IsRequested;
@@ -100,6 +103,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
     private readonly Dictionary<string, long> _ticketsByOwner = new(StringComparer.Ordinal);
     private readonly HashSet<string> _countedOwners = new(StringComparer.Ordinal);
     private readonly RequestOrder _requestOrder = new();
+    private long _requestSequence;
     private VoxelBatches _batches = null!;
     private HeightMaps _heightMaps = null!;
     private IMultiBlockRegistry _multiBlocks = null!;
@@ -225,6 +229,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         if (!entry.IsRequested && entry.Slot is null && entry.WaitingFor is null)
         {
             entry.IsRequested = true;
+            entry.RequestSequence = ++_requestSequence;
             _requests.Add(entry);
         }
 
@@ -246,6 +251,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
             if ((entry.State == ChunkLoadState.Loading && entry.Total > 0) || (entry.Reload && entry.State == ChunkLoadState.Loaded))
             {
                 entry.IsRequested = true;
+                entry.RequestSequence = ++_requestSequence;
                 _requests.Add(entry);
             }
             else
@@ -413,6 +419,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         {
             // Asked again while it was produced: the newer content follows.
             entry.IsRequested = true;
+            entry.RequestSequence = ++_requestSequence;
             _requests.Add(entry);
         }
     }
@@ -651,6 +658,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
                 if (!entry.IsRequested && entry.WaitingFor is null)
                 {
                     entry.IsRequested = true;
+                    entry.RequestSequence = ++_requestSequence;
                     _requests.Add(entry);
                 }
             }
@@ -1066,7 +1074,8 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
             int levelX = x!.Active > 0 ? 2 : x.Reduced > 0 ? 1 : 0;
             int levelY = y!.Active > 0 ? 2 : y.Reduced > 0 ? 1 : 0;
             if (levelX != levelY) return levelY.CompareTo(levelX);
-            return x.Priority.CompareTo(y.Priority);
+            int priority = x.Priority.CompareTo(y.Priority);
+            return priority != 0 ? priority : x.RequestSequence.CompareTo(y.RequestSequence);
         }
     }
 

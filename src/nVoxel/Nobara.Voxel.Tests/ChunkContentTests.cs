@@ -142,6 +142,42 @@ public sealed class ChunkContentTests : IDisposable
     }
 
     [Fact]
+    public void ChunksOfTheSameLevelAndPriorityAreOfferedInTheOrderOfTheirTickets()
+    {
+        using Engine engine = Start();
+        Probe probe = _harness.Owner;
+        Grid terrain = Terrain(probe);
+        using var gate = new ManualResetEventSlim(false);
+        _provider.Gate = gate;
+        var tickets = new List<ChunkTicket>();
+        var expected = new List<ChunkCoordinate>();
+        try
+        {
+            // Two waves while the productions wait: each dispatch sorts the requests that wait, and the later ones must not pass them.
+            for (int wave = 0; wave < 2; wave++)
+            {
+                for (int i = 0; i < 40; i++)
+                {
+                    var chunk = new ChunkCoordinate(i % 8, 0, (wave * 5) + (i / 8));
+                    expected.Add(chunk);
+                    tickets.Add(probe.Loading.AddTicket(probe.Context, terrain, chunk, TicketLevel.Loaded));
+                }
+
+                _harness.Tick(engine, 2);
+            }
+
+            gate.Set();
+            RunUntil(engine, () => probe.Loading.PendingChunks == 0);
+            Assert.Equal(expected, _provider.Offered);
+        }
+        finally
+        {
+            gate.Set();
+            foreach (ChunkTicket ticket in tickets) ticket.Dispose();
+        }
+    }
+
+    [Fact]
     public void LaterKeepsTheChunkLoadingUntilTheProviderWakes()
     {
         using Engine engine = Start();
@@ -477,10 +513,13 @@ public sealed class ChunkContentTests : IDisposable
 
         public int Offers { get; private set; }
 
+        public List<ChunkCoordinate> Offered { get; } = [];
+
         public ChunkOffer Offer(in ChunkRequest request)
         {
             if (!request.IsTerrain) return ChunkOffer.Declined;
             Offers++;
+            Offered.Add(request.Chunk);
             _plan = new Plan(stone(), Layers, Version, Throws, Gate, Decoration);
             return Answer;
         }
