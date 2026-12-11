@@ -81,7 +81,12 @@ internal static class EntryAssembly
         // </auto-generated>
 
         using System;
+        using System.IO;
+        using System.Linq;
+        using System.Text.Json;
+        using System.Threading;
         using Nobara.Core;
+        using Nobara.Core.Profiling;
 
         namespace Nobara.Entry;
 
@@ -103,15 +108,38 @@ internal static class EntryAssembly
         {
             private const string HotReloadOption = "--hot-reload";
             private const string ProfileOption = "--profile";
+            private const string DataOption = "--data";
+            private const string TestOption = "--test";
 
             public static int Run(Side side, string[] args)
             {
                 bool profiling = Array.IndexOf(args, ProfileOption) >= 0;
+                bool test = Array.IndexOf(args, TestOption) >= 0;
+                EnginePaths? paths = null;
+                int data = Array.IndexOf(args, DataOption);
+                if (data >= 0)
+                {
+                    if (data + 1 == args.Length || args[data + 1].StartsWith("--", StringComparison.Ordinal))
+                    {
+                        Console.Error.WriteLine(DataOption + " needs a folder.");
+                        return 1;
+                    }
+
+                    paths = EnginePaths.At(args[data + 1]);
+                }
+
+                Engine? loaded = null;
+                Action<Engine>? onLoaded = test ? engine => { loaded = engine; TestRun.StopWhenInputCloses(engine); } : null;
+                int code;
         #if NOBARA_DEVELOPMENT
                 if (Array.IndexOf(args, HotReloadOption) >= 0)
                 {
                     using var hotReload = new Nobara.HotReload.HotReloadHost(typeof(EntryPoint).Assembly);
-                    return Engine.Run(new EngineOptions { Side = side, DevelopmentMode = true, Profiling = profiling, OnLoaded = hotReload.Attach });
+                    code = Engine.Run(new EngineOptions { Side = side, DevelopmentMode = true, Profiling = profiling || test, Paths = paths, OnLoaded = onLoaded + hotReload.Attach });
+                }
+                else
+                {
+                    code = Engine.Run(new EngineOptions { Side = side, Profiling = profiling || test, Paths = paths, OnLoaded = onLoaded });
                 }
         #else
                 if (Array.IndexOf(args, HotReloadOption) >= 0)
@@ -119,9 +147,98 @@ internal static class EntryAssembly
                     Console.Error.WriteLine(HotReloadOption + " needs a development build: nobara build --development.");
                     return 1;
                 }
-        #endif
 
-                return Engine.Run(new EngineOptions { Side = side, Profiling = profiling });
+                code = Engine.Run(new EngineOptions { Side = side, Profiling = profiling || test, Paths = paths, OnLoaded = onLoaded });
+        #endif
+                if (loaded is not null)
+                {
+                    TestRun.WriteProfile(loaded);
+                }
+
+                return code;
+            }
+        }
+
+        /// <summary>What a run under nobara test adds: a clean stop when the standard input closes, and the measures of the profiler.</summary>
+        internal static class TestRun
+        {
+            public static void StopWhenInputCloses(Engine engine)
+            {
+                var watcher = new Thread(() =>
+                {
+                    try
+                    {
+                        while (Console.In.ReadLine() is not null)
+                        {
+                        }
+
+                        engine.MainContext.RequestStop();
+                    }
+                    catch (Exception exception) when (exception is IOException or ObjectDisposedException or InvalidOperationException)
+                    {
+                        // The game ended first.
+                    }
+                })
+                {
+                    IsBackground = true,
+                    Name = "Nobara test input",
+                };
+                watcher.Start();
+            }
+
+            // measurements/profiler.json: context, kind, module (none for a phase), name, then the figures.
+            public static void WriteProfile(Engine engine)
+            {
+                try
+                {
+                    string folder = Path.Combine(engine.Paths.Root, "measurements");
+                    Directory.CreateDirectory(folder);
+                    using FileStream file = File.Create(Path.Combine(folder, "profiler.json"));
+                    using var writer = new Utf8JsonWriter(file, new JsonWriterOptions { Indented = true });
+                    writer.WriteStartObject();
+                    foreach (IGrouping<string, ProfileEntry> context in engine.Profiler.Snapshot().GroupBy(e => e.Context))
+                    {
+                        writer.WriteStartObject(context.Key);
+                        foreach (IGrouping<ProfileKind, ProfileEntry> kind in context.GroupBy(e => e.Kind))
+                        {
+                            writer.WriteStartObject(kind.Key.ToString().ToLowerInvariant());
+                            foreach (IGrouping<string, ProfileEntry> module in kind.GroupBy(e => e.Module))
+                            {
+                                if (module.Key.Length > 0)
+                                {
+                                    writer.WriteStartObject(module.Key);
+                                }
+
+                                foreach (ProfileEntry entry in module)
+                                {
+                                    writer.WriteStartObject(entry.Name);
+                                    writer.WriteNumber("calls", entry.Calls);
+                                    writer.WriteNumber("totalMs", entry.Time.TotalMilliseconds);
+                                    writer.WriteNumber("meanMs", entry.Time.TotalMilliseconds / entry.Calls);
+                                    writer.WriteNumber("maxMs", entry.MaxTime.TotalMilliseconds);
+                                    writer.WriteNumber("allocatedBytes", entry.AllocatedBytes);
+                                    writer.WriteNumber("gcMs", entry.GcPause.TotalMilliseconds);
+                                    writer.WriteEndObject();
+                                }
+
+                                if (module.Key.Length > 0)
+                                {
+                                    writer.WriteEndObject();
+                                }
+                            }
+
+                            writer.WriteEndObject();
+                        }
+
+                        writer.WriteEndObject();
+                    }
+
+                    writer.WriteEndObject();
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    Console.Error.WriteLine("The measures of the profiler cannot be written: " + exception.Message);
+                }
             }
         }
 

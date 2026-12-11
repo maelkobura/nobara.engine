@@ -61,6 +61,7 @@ internal sealed class RunningGame : IDisposable
         var start = new ProcessStartInfo(executable)
         {
             WorkingDirectory = Path.GetDirectoryName(executable)!,
+            RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
@@ -90,6 +91,9 @@ internal sealed class RunningGame : IDisposable
             Thread.Sleep(50);
         }
     }
+
+    /// <summary>Closes the standard input of the process.</summary>
+    public void CloseInput() => _process.StandardInput.Close();
 
     /// <summary>Waits for the process to end and returns its exit code.</summary>
     public int Exit(TimeSpan timeout)
