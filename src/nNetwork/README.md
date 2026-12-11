@@ -903,7 +903,10 @@ sides, and `TryGetEntity` the entity of an identifier on a client, with the
 entity world that holds it if asked. On a server, `TryGetOwner` gives the
 connection that owns an entity, and `IsHeldBy` whether a client holds it (see
 below): data about an entity sent to its holders, such as a sound that
-follows it, reaches no client that a filter hides it from.
+follows it, reaches no client that a filter hides it from. These lookups
+declare their own read of the component `nobara.network.entities.replicated`:
+a tick system may call them, directly or through a service such as the
+emission of sounds, without declaring that component.
 
 **Who sees what.** A client sees the replicated entities whose cell is in the
 view of its area of interest (see [Areas of interest](#areas-of-interest)),

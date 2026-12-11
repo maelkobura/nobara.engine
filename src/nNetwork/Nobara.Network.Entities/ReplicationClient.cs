@@ -5,6 +5,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Nobara.Context;
 using Nobara.Core;
+using Nobara.Core.Jobs;
 using Nobara.Core.Logging;
 using Nobara.Core.Mathematics;
 using Nobara.Entity;
@@ -56,6 +57,7 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
     private EntityReceiveStatistics _statistics;
     private bool _warnedNoWorld;
     private bool _warnedFactory;
+    private LoopAccess? _lookupAccess;
 
     public ReplicationClient(ModuleContext context, INetwork network, IEntityWorlds worlds, ReplicationRegistry registry, SnapshotWire wire, ComponentType<ReplicatedEntity> replicated, SessionTableRegistration definitionsTable, SessionTableRegistration componentsTable, SessionTableRegistration factoriesTable, Func<IReadOnlyList<string>> definitionIds)
     {
@@ -119,8 +121,17 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
         return false;
     }
 
+    /// <summary>Declares the read of the lookups, once every component is registered.</summary>
+    public void Start()
+    {
+        // A lookup by entity may run inside the tick system of another module, which does not know the
+        // component of the replication: it declares its own read.
+        _lookupAccess = _context.Jobs.DeclareLoopAccess("lookup of a replicated entity", [_worlds.Structure, _worlds.GetComponent(_replicated).Data], []);
+    }
+
     public bool TryGetNetworkId(DimensionId dimension, EntityId entity, out NetworkEntityId id)
     {
+        using LoopAccessScope scope = _lookupAccess?.Enter() ?? default;
         if (_worlds.TryGet(dimension, out EntityWorld? world) && world.IsAlive(entity) && world.Has(entity, _replicated.Untyped))
         {
             id = world.Read(entity, _replicated).Id;

@@ -93,6 +93,7 @@ public sealed class NetworkEntitiesModule : IModule
         // Every module that marks components initialized: the marked components are known for the life of the context.
         _registry!.Closed = true;
         _replication.Server?.Start();
+        _replication.Client?.Start();
     }
 
     /// <inheritdoc/>
