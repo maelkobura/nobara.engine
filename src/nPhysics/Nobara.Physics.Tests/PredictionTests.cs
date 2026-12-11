@@ -349,11 +349,14 @@ public sealed class PredictionTests(ITestOutputHelper output)
                 w.WriteUInt32(0xDEADBEEF);   // bytes after the end
             }),
         ];
+        // The states travel on an unreliable channel: none may be lost, or the count below is never reached.
+        pair.SetNetwork(OneWay, Jitter);
         foreach (byte[] message in messages)
         {
             prediction.SendRaw(message);
         }
 
+        pair.SetNetwork(OneWay, Jitter, loss: 0.05);
         pair.RunUntil(() => pair.Prediction.Rejected - rejected >= messages.Length, "the malformed states");
         pair.Client.Game.Input = new Walk { Z = 1 };
         pair.Frames(60);
