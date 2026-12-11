@@ -66,6 +66,43 @@ public sealed class BlockRequestTests
     }
 
     [Fact]
+    public void Tells_the_client_of_a_player_that_a_change_is_its_own()
+    {
+        var factories = new Dictionary<World, PlayerFactory>();
+        using var pair = new StreamPair(server: world => AddFactory(world, factories), client: world => AddFactory(world, factories));
+        StreamEngine alice = Join(pair, "Alice");
+        StreamEngine bob = Join(pair, "Bob");
+        World server = pair.Server.World;
+        Assert.True(server.Context.Resolve<IPlayerEntities>().TryGetEntity(pair.ServerConnection(alice).Player!, out DimensionId dimension, out EntityId entity));
+        NetworkEntityId id = server.Context.Resolve<INetworkEntities>().Replicate(dimension, entity, factories[server].Handle!, []);
+        pair.RunUntil(() => Holds(alice, id) && Holds(bob, id), "the entity of Alice on both clients");
+        var seenByAlice = new List<ChunkDisplayEvent>();
+        var seenByBob = new List<ChunkDisplayEvent>();
+        using IDisposable aliceSubscription = alice.World.Chunks.SubscribeDisplayEvents(alice.World.Context, seenByAlice.Add);
+        using IDisposable bobSubscription = bob.World.Chunks.SubscribeDisplayEvents(bob.World.Context, seenByBob.Add);
+
+        Place(alice, Cell);
+        pair.RunUntil(() => seenByAlice.Count != 0 && seenByBob.Count != 0, "the display events of the placement");
+
+        ChunkDisplayEvent atAlice = Assert.Single(seenByAlice);
+        ChunkDisplayEvent atBob = Assert.Single(seenByBob);
+        Assert.Equal(id, atAlice.ActorNetworkId);
+        Assert.Equal(id, atBob.ActorNetworkId);
+        Assert.True(atAlice.IsLocalActor);
+        Assert.False(atBob.IsLocalActor);
+
+        // A change of the server, without the entity of a player, is no one's own.
+        seenByAlice.Clear();
+        var other = new BlockCoordinate(Cell.X + 1, Cell.Y, Cell.Z);
+        server.Batches.Place(server.Terrain, BlockActor.OfCommand("test"), BlockCause.Hand, [new BlockPlacement(other, Stone(pair.Server))]);
+        pair.RunUntil(() => seenByAlice.Count != 0, "the display event of the server");
+
+        ChunkDisplayEvent fromServer = Assert.Single(seenByAlice);
+        Assert.Equal(default, fromServer.ActorNetworkId);
+        Assert.False(fromServer.IsLocalActor);
+    }
+
+    [Fact]
     public void Takes_back_a_placement_a_hook_of_the_server_cancels()
     {
         using var pair = new StreamPair(server: world => world.Context.Resolve<IBlockHooks>().SubscribeAll(world.Context, world.Context.Resolve<IBlockHooks>().Placing, new Protection()));
@@ -301,6 +338,32 @@ public sealed class BlockRequestTests
     {
         Assert.True(pair.Server.World.Chunks.TryGetRequestStatistics(out BlockRequestStatistics statistics));
         return statistics;
+    }
+
+    /// <summary>Adds the factory of the entities of the players, on both sides, while the module of the test initializes.</summary>
+    private static void AddFactory(World world, Dictionary<World, PlayerFactory> factories)
+    {
+        var factory = new PlayerFactory();
+        factory.Handle = world.Context.Resolve<INetworkEntities>().AddFactory(world.Context, "example.player", factory);
+        factories.Add(world, factory);
+    }
+
+    /// <summary>Tells whether a client holds a replicated entity.</summary>
+    private static bool Holds(StreamEngine client, NetworkEntityId id) =>
+        client.World.Context.Resolve<INetworkEntities>().TryGetEntity(id, out EntityId _);
+
+    /// <summary>Creates the entity of a player on a client: an entity with nothing of its own.</summary>
+    private sealed class PlayerFactory : IReplicatedEntityFactory
+    {
+        public EntityFactory? Handle { get; set; }
+
+        public bool TryCreate(DimensionId dimension, EntityWorld world, ReadOnlySpan<byte> data, out EntityId entity)
+        {
+            entity = world.Create();
+            return true;
+        }
+
+        public void Destroy(DimensionId dimension, EntityWorld world, EntityId entity) => world.Destroy(entity);
     }
 
     private sealed class Counter : IBlockBatchHandler

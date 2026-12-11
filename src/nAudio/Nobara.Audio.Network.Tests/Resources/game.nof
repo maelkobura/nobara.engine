@@ -1,0 +1,36 @@
+<!--
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+-->
+<Nobara version="1.0.0" namespace="Example/Game">
+  <Sound>
+    <Name>Bark</Name>
+    <Content>
+      <Category>bus:nobara.audio.effects</Category>
+      <Spatial refDistance="2" maxDistance="16" rolloff="Linear"/>
+      <Variants>
+        <Variant file="Sounds/step.wav"/>
+        <Variant file="Sounds/bell.flac"/>
+        <Variant file="Sounds/click.ogg"/>
+      </Variants>
+    </Content>
+  </Sound>
+
+  <Sound>
+    <Name>Siren</Name>
+    <Content>
+      <Category>bus:nobara.audio.effects</Category>
+      <Variants>
+        <Variant file="Sounds/bell.flac"/>
+      </Variants>
+    </Content>
+  </Sound>
+
+  <Entity>
+    <Name>Pig</Name>
+    <Content>
+      <Component ref="nobara.entity.transform" />
+    </Content>
+  </Entity>
+</Nobara>

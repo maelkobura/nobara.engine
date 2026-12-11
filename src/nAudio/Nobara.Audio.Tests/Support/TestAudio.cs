@@ -82,6 +82,9 @@ internal sealed class TestAudioDevice(AudioCapabilities capabilities, HrtfMode h
 
     public override void DestroyBuffer(AudioBuffer buffer) => _bufferFrames.Remove(buffer.Id);
 
+    /// <summary>Gets the length of a buffer, in frames: a test tells the variants of an event apart by it.</summary>
+    public int FramesOf(AudioBuffer buffer) => _bufferFrames[buffer.Id];
+
     public override void Play(int voice, AudioBuffer buffer, bool loop, int startFrame)
     {
         if (Voices[voice].Playing)

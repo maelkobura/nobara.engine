@@ -16,8 +16,9 @@ namespace Nobara.Audio;
 /// <c>Bus</c>, provides the default tree of buses, numbers the sound events,
 /// and, on a client, decodes them with NVorbis in background jobs and plays
 /// them on the device of the chosen backend. It publishes
-/// <see cref="ISoundRegistry"/>, <see cref="IAudioSystem"/>, and
-/// <see cref="IAudioBackends"/>.
+/// <see cref="ISoundRegistry"/>, <see cref="IAudioSystem"/>,
+/// <see cref="IAudioBackends"/>, and <see cref="IServerSounds"/>, the
+/// emission service by which a server plays sounds to its clients.
 /// </summary>
 public sealed class AudioModule : IModule
 {
@@ -35,6 +36,8 @@ public sealed class AudioModule : IModule
 
     private SoundRegistry? _registry;
     private AudioMixer? _mixer;
+    private ServerSounds? _serverSounds;
+    private ISoundLink? _network;
     private SettingSubscription? _settings;
     private LoopSubscription? _render;
     private IDisposable? _debug;
@@ -52,6 +55,8 @@ public sealed class AudioModule : IModule
         _mixer = new AudioMixer(context, _registry);
         context.Publish<IAudioSystem>(_mixer);
         context.Publish<IAudioBackends>(_mixer);
+        _serverSounds = new ServerSounds(_registry);
+        context.Publish<IServerSounds>(_serverSounds);
 
         // The mixer runs in the phase where frames are drawn; it does nothing before the device opens.
         if (context.Side == Side.Client && context.Loop.FindPhase(AudioMixer.Phase) is not null)
@@ -71,10 +76,12 @@ public sealed class AudioModule : IModule
         _registry!.Freeze(context.Resources.GetAll<BusDefinition>(BusType), context.Resources.GetAll<SoundDefinition>(SoundType));
         context.Logger.Info($"The sound registry holds {_registry.Sounds.Count} sounds and {_registry.Buses.Count} buses.");
         _mixer!.Initialize(context.IsModuleActive(GamePause.GameModuleId) ? CreatePause(context) : null);
-        if (context.IsModuleActive("nobara.network"))
+        if (context.IsModuleActive(NetworkSounds.NetworkModuleId))
         {
             SoundRegistry registry = _registry;
-            NetworkTable.Register(context, () => registry.Sounds.Select(sound => sound.ObjectId).ToArray());
+            bool entities = context.IsModuleActive(NetworkSounds.EntitiesModuleId) && context.IsModuleActive(NetworkSounds.EntityModuleId);
+            _network = CreateNetwork(context, registry, _mixer, () => registry.Sounds.Select(sound => sound.ObjectId).ToArray(), entities);
+            _serverSounds!.Connect(_network, emits: context.Side == Side.Server);
         }
 
         if (context.Side == Side.Client)
@@ -96,6 +103,9 @@ public sealed class AudioModule : IModule
     {
         _debug?.Dispose();
         _render?.Dispose();
+        _serverSounds?.Disconnect();
+        _network?.Dispose();
+        _network = null;
         _settings?.Dispose();
         _mixer?.Release();
     }
@@ -103,7 +113,13 @@ public sealed class AudioModule : IModule
     /// <inheritdoc/>
     public void OnDependencyDisabled(ModuleContext context, ModuleInfo dependency)
     {
-        if (dependency.Id == GamePause.GameModuleId)
+        if (dependency.Id is NetworkSounds.NetworkModuleId or NetworkSounds.EntitiesModuleId or NetworkSounds.EntityModuleId)
+        {
+            _serverSounds?.Disconnect();
+            _network?.Dispose();
+            _network = null;
+        }
+        else if (dependency.Id == GamePause.GameModuleId)
         {
             _mixer?.DropPause();
         }
@@ -116,6 +132,9 @@ public sealed class AudioModule : IModule
 
     // Methods of their own, so that the types of the optional dependencies load only when they run.
     private static IPauseSource? CreatePause(ModuleContext context) => GamePause.Create(context);
+
+    private static ISoundLink CreateNetwork(ModuleContext context, SoundRegistry registry, AudioMixer mixer, Func<IReadOnlyList<string>> identifiers, bool entities) =>
+        NetworkSounds.Create(context, registry, mixer, identifiers, entities);
 
     private static IDisposable? AddDebugWindow(ModuleContext context, AudioMixer mixer, SoundRegistry registry, bool hasRenderer) =>
         AudioDebugWindow.Add(context, mixer, registry, hasRenderer);

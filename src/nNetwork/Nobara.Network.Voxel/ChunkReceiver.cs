@@ -8,6 +8,7 @@ using Nobara.Core;
 using Nobara.Core.Logging;
 using Nobara.Core.Memory;
 using Nobara.Game;
+using Nobara.Network.Entities;
 using Nobara.Voxel;
 
 namespace Nobara.Network.Voxel;
@@ -117,6 +118,7 @@ internal sealed partial class ChunkReceiver : IChunkContentProvider, IDisposable
         _serialization = context.Resolve<IChunkSerialization>();
         _sessions = context.Resolve<IWorldSessions>();
         _batches = context.Resolve<IVoxelBatches>();
+        _networkEntities = context.Resolve<INetworkEntities>();
         _landings = new ObjectPool<Landing>(() => new Landing(this), capacity: 1024);
         _logger = context.Logger;
         _isMeshed = context.IsModuleActive(RendererId) ? VoxelMeshingProbe.Create(context) : null;

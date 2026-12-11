@@ -92,6 +92,13 @@ internal sealed unsafe class ClientView
         _visible.Clear();
     }
 
+    /// <summary>Tells whether the client holds an entity: it acknowledged its creation, and not since its destruction.</summary>
+    /// <param name="id">The identifier of the entity.</param>
+    /// <returns><see langword="true"/> when the client holds that life of the entity.</returns>
+    [HotPath]
+    public bool Holds(NetworkEntityId id) =>
+        (uint)id.Index < (uint)_links.Length && _links[id.Index].Held && _links[id.Index].Generation == id.Generation;
+
     /// <summary>Tells whether the client was found to see an entity this tick already.</summary>
     [HotPath]
     public bool HasSeen(ServerEntity entity, ulong tick) => _links[entity.Id.Index].SeenTick == tick;

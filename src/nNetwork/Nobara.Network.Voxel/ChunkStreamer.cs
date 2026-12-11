@@ -9,7 +9,9 @@ using Nobara.Core;
 using Nobara.Core.Jobs;
 using Nobara.Core.Logging;
 using Nobara.Core.Memory;
+using Nobara.Entity;
 using Nobara.Game;
+using Nobara.Network.Entities;
 using Nobara.Voxel;
 
 namespace Nobara.Network.Voxel;
@@ -110,6 +112,8 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         _loading = context.Resolve<IChunkLoading>();
         _serialization = context.Resolve<IChunkSerialization>();
         _heightMaps = context.Resolve<IHeightMaps>();
+        _networkEntities = context.Resolve<INetworkEntities>();
+        _playerEntities = context.Resolve<IPlayerEntities>();
         _logger = context.Logger;
         _dirtyPool = CreateDirtyPool();
         _fresh = new ChunkDirty(_eventPool);
@@ -133,11 +137,14 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         _subscriptions.Add(_loading.SubscribeResidency(context, OnResidency));
         IWorldSessions sessions = context.Resolve<IWorldSessions>();
         _subscriptions.Add(sessions.SubscribeEnding(context, _ => Clear()));
+        IEntityWorlds entityWorlds = context.Resolve<IEntityWorlds>();
         _subscriptions.Add(context.Resolve<ITickSchedule>().AddSystem(context, SystemName, TickStages.Late, this, new TickSystemOptions
         {
             // The areas are where the players are at the end of this tick.
             After = [AreasSystem],
-            Reads = [_worlds.ChunkAccess],
+
+            // The marker of the replicated entities gives the network identifiers of the actors of the display events.
+            Reads = [_worlds.ChunkAccess, entityWorlds.GetComponent(_networkEntities.Replicated).Data],
             Side = Side.Server,
         }));
     }

@@ -7,6 +7,7 @@ using Nobara.Audio;
 using Nobara.Blocks;
 using Nobara.Core;
 using Nobara.Core.Mathematics;
+using Nobara.Entity;
 using Nobara.Game;
 
 namespace Nobara.Voxel.Sound;
@@ -16,7 +17,10 @@ namespace Nobara.Voxel.Sound;
 /// broken or those that grids hit in a step, into the few sounds that are
 /// worth playing: one per sound event and per zone of <see cref="ZoneSize"/>
 /// blocks, at most <see cref="MaxSoundsPerTick"/> in a tick for each player,
-/// each at the middle of the blocks of its zone.
+/// each at the middle of the blocks of its zone. On a server, it has no
+/// device: it emits each sound to the clients near it
+/// (<see cref="IServerSounds"/>), on the terrain at its position, on another
+/// grid attached to the entity of the grid.
 /// </summary>
 internal sealed class BlockSoundPlayer
 {
@@ -32,6 +36,7 @@ internal sealed class BlockSoundPlayer
     private readonly IVoxelWorlds _worlds;
     private readonly IMultiBlockRegistry _multiBlocks;
     private readonly IGameTime _time;
+    private readonly IServerSounds? _server;
     private readonly Dictionary<ZoneKey, int> _zoneIndices = new(MaxSoundsPerTick);
     private readonly Zone[] _zones = new Zone[MaxSoundsPerTick];
     private readonly Dictionary<ulong, GridAnchor> _anchors = [];
@@ -42,12 +47,19 @@ internal sealed class BlockSoundPlayer
     private int _started;
     private int _zoneCount;
 
-    public BlockSoundPlayer(IAudioSystem audio, IVoxelWorlds worlds, IMultiBlockRegistry multiBlocks, IGameTime time)
+    /// <summary>Creates a player.</summary>
+    /// <param name="audio">Plays the sounds, on a client.</param>
+    /// <param name="worlds">The grids.</param>
+    /// <param name="multiBlocks">Tells the origin of a block of several cells.</param>
+    /// <param name="time">Gives the tick, for the budget.</param>
+    /// <param name="server">Emits the sounds to the clients, on a server; <see langword="null"/> on a client.</param>
+    public BlockSoundPlayer(IAudioSystem audio, IVoxelWorlds worlds, IMultiBlockRegistry multiBlocks, IGameTime time, IServerSounds? server = null)
     {
         _audio = audio;
         _worlds = worlds;
         _multiBlocks = multiBlocks;
         _time = time;
+        _server = server;
     }
 
     /// <summary>Plays the sounds of the blocks of a batch.</summary>
@@ -154,9 +166,25 @@ internal sealed class BlockSoundPlayer
     /// <param name="sound">The sound.</param>
     /// <param name="position">The point, in the world.</param>
     /// <param name="volume">The volume.</param>
+    /// <param name="initiator">On a server, the entity whose owner played the sound already, such as the character whose steps its client predicts; <see langword="null"/> for none.</param>
     [HotPath]
-    public void PlayOn(Grid grid, SoundEvent sound, in WorldPosition position, float volume)
+    public void PlayOn(Grid grid, SoundEvent sound, in WorldPosition position, float volume, EntityId? initiator = null)
     {
+        if (_server is not null)
+        {
+            var emission = new SoundEmission { Volume = volume, InitiatorEntity = initiator };
+            if (grid.IsTerrain)
+            {
+                _server.Emit(sound, grid.Dimension, position, emission);
+            }
+            else
+            {
+                _server.Emit(sound, grid.Dimension, grid.Entity, grid.Transform.InverseTransformPoint(position), emission);
+            }
+
+            return;
+        }
+
         if (grid.IsTerrain)
         {
             _audio.PlayAt(sound, position, volume);
@@ -182,7 +210,21 @@ internal sealed class BlockSoundPlayer
         if (grid.IsTerrain)
         {
             // The terrain is not moved: its coordinates are those of the world, which a float cannot hold far from the origin.
-            _audio.PlayAt(zone.Sound!, WorldPosition.FromBlocks(x, y, z), zone.Volume);
+            if (_server is not null)
+            {
+                _server.Emit(zone.Sound!, grid.Dimension, WorldPosition.FromBlocks(x, y, z), new SoundEmission { Volume = zone.Volume });
+            }
+            else
+            {
+                _audio.PlayAt(zone.Sound!, WorldPosition.FromBlocks(x, y, z), zone.Volume);
+            }
+
+            return;
+        }
+
+        if (_server is not null)
+        {
+            _server.Emit(zone.Sound!, grid.Dimension, grid.Entity, new Vector3((float)x, (float)y, (float)z), new SoundEmission { Volume = zone.Volume });
             return;
         }
 

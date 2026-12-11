@@ -122,7 +122,7 @@ internal sealed class PhysicsSounds : IDisposable
             return;
         }
 
-        PlayOnGround(landing.Dimension, landing.Ground, _sounds.Fall, landing.Position, VolumeAt(landing.Speed, FallSpeed, LoudFallSpeed, QuietFallVolume));
+        PlayOnGround(landing.Dimension, landing.Entity, landing.Ground, _sounds.Fall, landing.Position, VolumeAt(landing.Speed, FallSpeed, LoudFallSpeed, QuietFallVolume));
     }
 
     // A walk that starts sounds after half a stride, then at each stride; at most one sound per step.
@@ -144,7 +144,7 @@ internal sealed class PhysicsSounds : IDisposable
         }
 
         walk.Distance %= StepDistance;
-        PlayOnGround(step.Dimension, step.Ground, _sounds.Step, step.Position, 1f);
+        PlayOnGround(step.Dimension, step.Entity, step.Ground, _sounds.Step, step.Position, 1f);
     }
 
     // A character that did not walk during the step stopped: its next walk starts again with half a stride.
@@ -168,7 +168,7 @@ internal sealed class PhysicsSounds : IDisposable
     }
 
     [HotPath]
-    private void PlayOnGround(DimensionId dimension, in CharacterGround ground, SoundEvent?[] sounds, in WorldPosition feet, float volume)
+    private void PlayOnGround(DimensionId dimension, EntityId character, in CharacterGround ground, SoundEvent?[] sounds, in WorldPosition feet, float volume)
     {
         if (ground.Kind != CharacterGroundKind.Block || ground.State >= (uint)sounds.Length || sounds[ground.State] is not { } sound)
         {
@@ -177,7 +177,8 @@ internal sealed class PhysicsSounds : IDisposable
 
         if (_worlds.TryGet(dimension, ground.Grid, out Grid? grid) && !grid!.IsDestroyed)
         {
-            _player.PlayOn(grid, sound, in feet, volume);
+            // On a server, the client of the character predicts its steps: it heard them already.
+            _player.PlayOn(grid, sound, in feet, volume, character);
         }
     }
 

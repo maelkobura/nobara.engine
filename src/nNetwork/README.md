@@ -484,6 +484,13 @@ from them (particles, sounds, an animation of break). The callback runs on the
 loop thread, before the blocks of the record are applied, and its
 `ChunkDisplayEvent` is the handler's own: it may keep it. A record may
 carry several events. The entity of an actor is the identifier it has on the server.
+When that entity is the entity of a player (`IPlayerEntities.Bind`) and the
+server replicates it, the event also carries its network identifier,
+`ActorNetworkId`, and the client sets `IsLocalActor` when it owns that
+entity: the change was caused by the local player, and the client predicted it
+when it came from one of its block requests. A game checks `IsLocalActor` so
+as not to play twice an effect, such as a sound, that it played at the
+prediction.
 
 The client applies a record on the loop thread, once the chunk it belongs to
 holds the last record it received. When the version before the record is not
@@ -891,7 +898,11 @@ sides agree on the factories through the session index table
 A `NetworkEntityId` is an index and a generation. An index is used again only
 once every client that held the entity acknowledged its destruction, with the
 next generation. `TryGetNetworkId` gives the identifier of an entity on both
-sides, and `TryGetEntity` the entity of an identifier on a client.
+sides, and `TryGetEntity` the entity of an identifier on a client, with the
+entity world that holds it if asked. On a server, `TryGetOwner` gives the
+connection that owns an entity, and `IsHeldBy` whether a client holds it (see
+below): data about an entity sent to its holders, such as a sound that
+follows it, reaches no client that a filter hides it from.
 
 **Who sees what.** A client sees the replicated entities whose cell is in the
 view of its area of interest (see [Areas of interest](#areas-of-interest)),
@@ -1579,6 +1590,10 @@ None.
 - A client settles a request as soon as its answer arrives: when the change
   it caused reached the client as a whole chunk, which applies once loaded,
   the cell may show the former block for the frames in between.
+- A display event carries the network identifier of its actor only when the
+  actor is the entity of a player: the entity of another actor, such as a
+  creature, is not translated, and its `ActorNetworkId` is the default value
+  even when the server replicates it.
 - The cells a request claims guard against other requests only: an action of
   a module of the server on the same cell in the same tick still applies after
   it.

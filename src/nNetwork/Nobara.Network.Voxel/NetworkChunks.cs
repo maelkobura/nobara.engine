@@ -4,6 +4,7 @@
 
 using Nobara.Blocks;
 using Nobara.Core;
+using Nobara.Network.Entities;
 using Nobara.Voxel;
 
 namespace Nobara.Network.Voxel;
@@ -59,12 +60,13 @@ public readonly record struct DisplayCell(int LocalIndex, uint OldState, uint Ne
 /// </summary>
 public sealed class ChunkDisplayEvent
 {
-    internal ChunkDisplayEvent(ChunkCoordinate chunk, string cause, BlockActorKind actorKind, ulong actorEntity, string actorName, int cellCount, IReadOnlyList<DisplayCell> cells)
+    internal ChunkDisplayEvent(ChunkCoordinate chunk, string cause, BlockActorKind actorKind, ulong actorEntity, NetworkEntityId actorNetworkId, string actorName, int cellCount, IReadOnlyList<DisplayCell> cells)
     {
         Chunk = chunk;
         Cause = cause;
         ActorKind = actorKind;
         ActorEntity = actorEntity;
+        ActorNetworkId = actorNetworkId;
         ActorName = actorName;
         CellCount = cellCount;
         Cells = cells;
@@ -84,6 +86,22 @@ public sealed class ChunkDisplayEvent
 
     /// <summary>Gets the identifier of the entity of the actor on the server, for <see cref="BlockActorKind.Entity"/>; it names no entity of the client.</summary>
     public ulong ActorEntity { get; }
+
+    /// <summary>
+    /// Gets the network identifier of the entity of the actor when it is the
+    /// entity of a player and the server replicates it; the default value
+    /// otherwise, including for the entities of other actors, which the
+    /// server does not translate.
+    /// </summary>
+    public NetworkEntityId ActorNetworkId { get; }
+
+    /// <summary>
+    /// Gets whether the actor is a replicated entity the local player owns:
+    /// the change was caused by the local player, and the client already
+    /// predicted it when the change came from one of its requests. A game uses
+    /// it not to play twice an effect it played at the prediction.
+    /// </summary>
+    public bool IsLocalActor { get; internal set; }
 
     /// <summary>Gets the name of the command or of the plugin of the actor; empty otherwise.</summary>
     public string ActorName { get; }

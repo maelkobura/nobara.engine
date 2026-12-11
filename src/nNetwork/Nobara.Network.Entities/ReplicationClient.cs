@@ -93,6 +93,7 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
 
     public EntityReceiveStatistics Statistics => _statistics with { Entities = _count };
 
+    [HotPath]
     public bool TryGetEntity(NetworkEntityId id, out EntityId entity)
     {
         if ((uint)id.Index < (uint)_entities.Length && _entities[id.Index] is { Exists: true } held && held.Generation == id.Generation && _world is { IsDestroyed: false } world && world.IsAlive(held.Local))
@@ -102,6 +103,19 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
         }
 
         entity = default;
+        return false;
+    }
+
+    [HotPath]
+    public bool TryGetEntity(NetworkEntityId id, [NotNullWhen(true)] out EntityWorld? world, out EntityId entity)
+    {
+        if (TryGetEntity(id, out entity))
+        {
+            world = _world!;
+            return true;
+        }
+
+        world = null;
         return false;
     }
 

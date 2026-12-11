@@ -142,6 +142,31 @@ internal sealed class NetworkEntities : INetworkEntities
         return false;
     }
 
+    public bool TryGetEntity(NetworkEntityId id, [NotNullWhen(true)] out EntityWorld? world, out EntityId entity)
+    {
+        if (Client is not null)
+        {
+            return Client.TryGetEntity(id, out world, out entity);
+        }
+
+        world = null;
+        entity = default;
+        return false;
+    }
+
+    public bool TryGetOwner(DimensionId dimension, EntityId entity, [NotNullWhen(true)] out NetworkConnection? owner)
+    {
+        if (Server is not null)
+        {
+            return Server.TryGetOwner(dimension, entity, out owner);
+        }
+
+        owner = null;
+        return false;
+    }
+
+    public bool IsHeldBy(NetworkConnection client, NetworkEntityId id) => Server is not null && Server.IsHeldBy(client, id);
+
     public VisibilityFilterHandle AddVisibilityFilter(ModuleContext module, VisibilityFilter filter, ReadOnlySpan<JobData> reads = default) =>
         RequireServer().AddVisibilityFilter(module, filter, reads);
 
