@@ -18,4 +18,7 @@ internal static class CliCodes
 
     /// <summary>The module packages cannot be restored.</summary>
     public const string Restore = "NCLI004";
+
+    /// <summary>A scenario file cannot be read or is not valid.</summary>
+    public const string Scenario = "NCLI005";
 }
