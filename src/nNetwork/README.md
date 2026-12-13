@@ -623,6 +623,10 @@ a connected one closes, on the loop thread; `Disconnect` and `Stop` call them
 before they return. A connection refused during the handshake never opened
 for them.
 
+A client has one connection at a time. Once it is `Disconnected`, for any
+reason, a failed attempt included, the client may `Connect` again, to the
+same server or to another, on the same transport or another one.
+
 Messages of modules flow only between `Connected` sides: `Send` returns
 `false` before, and a server rejects a message of a module that arrives
 before the end of the handshake.
