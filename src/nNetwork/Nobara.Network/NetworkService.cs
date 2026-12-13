@@ -53,6 +53,7 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
     private readonly List<NetworkConnection> _botConnections = [];
     private readonly List<TransportBinding> _botBindings = [];
     private readonly List<TransportBinding> _retiredBindings = [];
+    private readonly List<TransportBinding> _idleClientBindings = [];
     private readonly List<MessageType> _types = [];
     private readonly Dictionary<uint, MessageType> _typesById = [];
     private readonly Dictionary<string, MessageType> _typesByName = new(StringComparer.Ordinal);
@@ -206,6 +207,7 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
         }
 
         TransportBinding binding = FindTransport(transport);
+        StopIdleClientTransports();
         int peer = binding.Transport.Connect(address, new TransportOptions(1, _timeout));
         _opening = null;
         var connection = new NetworkConnection(++_nextConnectionId, binding, peer, address, ConnectionState.Connecting);
@@ -244,6 +246,7 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
         }
 
         _pendingCuts.Clear();
+        _idleClientBindings.Clear();
         ClosedToNetwork();
         Role = NetworkRole.None;
     }
@@ -406,6 +409,7 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
         AdvanceHandshakes();
         ProcessCuts();
         RetireBindings();
+        StopIdleClientTransports();
     }
 
     /// <summary>
@@ -451,6 +455,29 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
         }
 
         _retiredBindings.Clear();
+    }
+
+    /// <summary>
+    /// Stops the transports of a client whose last connection closed, outside of
+    /// their own events, so that the client can connect again: a transport
+    /// connects once until it stops.
+    /// </summary>
+    private void StopIdleClientTransports()
+    {
+        if (_idleClientBindings.Count == 0)
+        {
+            return;
+        }
+
+        foreach (TransportBinding binding in _idleClientBindings)
+        {
+            if (binding.Peers.Count == 0)
+            {
+                binding.Transport.Stop();
+            }
+        }
+
+        _idleClientBindings.Clear();
     }
 
     /// <summary>Logs a step of a connection: at the information level for the connection of the client, at the debug level for a bot.</summary>
@@ -884,6 +911,10 @@ internal sealed partial class NetworkService : INetwork, INetworkTransports
         if (_connections.Count == 0 && !_isServer)
         {
             Role = NetworkRole.None;
+            if (!_idleClientBindings.Contains(connection.Binding))
+            {
+                _idleClientBindings.Add(connection.Binding);
+            }
         }
 
         NetworkPlayer? player = connection.Player;

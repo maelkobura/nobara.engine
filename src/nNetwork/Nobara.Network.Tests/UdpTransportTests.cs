@@ -211,6 +211,57 @@ public sealed class UdpTransportTests
     }
 
     [Fact]
+    public void Connects_again_after_a_connection_that_failed()
+    {
+        using var server = new NetworkHarness(Side.Server).Start();
+        using var client = new NetworkHarness(Side.Client).Setting(NetworkSettings.Timeout, "1000").Start();
+        var pair = new Pair(server, client);
+        NetworkConnection failed = client.Network.Connect("127.0.0.1:" + NetworkHarness.FreeUdpPort());
+        pair.PumpUntil(() => failed.State == ConnectionState.Disconnected, 30000);
+        Assert.Equal(NetworkRole.None, client.Network.Role);
+
+        string address = server.Network.Listen(INetworkTransports.UdpName, "127.0.0.1:0");
+        NetworkConnection connection = client.Network.Connect(address);
+        pair.PumpUntil(() => connection.State == ConnectionState.Connected);
+
+        Assert.Single(server.Network.Connections);
+    }
+
+    [Fact]
+    public void Connects_again_after_leaving_the_server()
+    {
+        using Pair pair = Pair.Udp();
+        pair.Client.Network.Disconnect(pair.ClientConnection!);
+        pair.PumpUntil(() => pair.Server.Network.Connections.Count == 0);
+
+        NetworkConnection connection = pair.Client.Network.Connect(pair.Address);
+        pair.PumpUntil(() => connection.State == ConnectionState.Connected && pair.Server.Network.Connections.Count == 1);
+    }
+
+    [Fact]
+    public void Connects_again_in_the_frame_it_leaves()
+    {
+        using Pair pair = Pair.Udp();
+        pair.Client.Network.Disconnect(pair.ClientConnection!);
+
+        NetworkConnection connection = pair.Client.Network.Connect(pair.Address);
+        pair.PumpUntil(() => connection.State == ConnectionState.Connected && pair.Server.Network.Connections.Count == 1);
+    }
+
+    [Fact]
+    public void Connects_again_after_the_server_stopped()
+    {
+        using Pair pair = Pair.Udp();
+        NetworkConnection first = pair.ClientConnection!;
+        pair.Server.Network.Stop();
+        pair.PumpUntil(() => first.State == ConnectionState.Disconnected);
+
+        string address = pair.Server.Network.Listen(INetworkTransports.UdpName, "127.0.0.1:0");
+        NetworkConnection connection = pair.Client.Network.Connect(address);
+        pair.PumpUntil(() => connection.State == ConnectionState.Connected);
+    }
+
+    [Fact]
     public void Ignores_stray_datagrams_and_keeps_serving()
     {
         var received = new List<int>();
