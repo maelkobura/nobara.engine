@@ -672,9 +672,14 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
             if (entry.State == ChunkLoadState.Loaded && usesTickets) MarkCandidate(entry);
             if (entry.State == ChunkLoadState.Loading && entry.Slot is null)
             {
-                // No longer held: a provider that kept it for later no longer waits for it.
+                // No longer held: a provider that kept it for later no longer waits for it, and the request leaves the count; its place in the queue is skipped.
                 entry.State = ChunkLoadState.NotLoaded;
                 StopWaiting(entry);
+                if (entry.IsRequested)
+                {
+                    entry.IsRequested = false;
+                    _requestCount--;
+                }
             }
 
             if (entry.State == ChunkLoadState.Failed) entry.State = ChunkLoadState.NotLoaded;
@@ -956,7 +961,12 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
 
     private void Dispatch()
     {
-        if (_requestCount == 0) return;
+        if (_requestCount == 0)
+        {
+            // Only places of requests no ticket holds any longer are left.
+            _requests.Clear();
+            return;
+        }
 
         // Two productions per worker under way; the results that apply at this tick hold no worker, those of an earlier tick still waiting do.
         int capacity = Math.Max(2, _module.Jobs.WorkerCount * 2) - _inFlight.Count - (_pending - _collected);

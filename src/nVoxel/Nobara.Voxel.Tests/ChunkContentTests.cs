@@ -264,6 +264,38 @@ public sealed class ChunkContentTests : IDisposable
     }
 
     [Fact]
+    public void ChunksNoTicketHoldsLeaveThePendingCountAtOnce()
+    {
+        using Engine engine = Start();
+        Probe probe = _harness.Owner;
+        Grid terrain = Terrain(probe);
+        using var gate = new ManualResetEventSlim(false);
+        _provider.Gate = gate;
+        var tickets = new List<ChunkTicket>();
+        try
+        {
+            for (int i = 0; i < 200; i++) tickets.Add(probe.Loading.AddTicket(probe.Context, terrain, new ChunkCoordinate(i, 0, 0), TicketLevel.Loaded));
+            _harness.Tick(engine, 2);
+            int producing = _provider.Offers;
+            Assert.Equal(200, probe.Loading.PendingChunks);
+
+            // The requests still in the queue go at once; the productions under way stay until they end.
+            foreach (ChunkTicket ticket in tickets) ticket.Dispose();
+            tickets.Clear();
+            Assert.Equal(producing, probe.Loading.PendingChunks);
+
+            gate.Set();
+            RunUntil(engine, () => probe.Loading.PendingChunks == 0);
+            Assert.Equal(producing, _provider.Offers);
+        }
+        finally
+        {
+            gate.Set();
+            foreach (ChunkTicket ticket in tickets) ticket.Dispose();
+        }
+    }
+
+    [Fact]
     public void LaterKeepsTheChunkLoadingUntilTheProviderWakes()
     {
         using Engine engine = Start();
