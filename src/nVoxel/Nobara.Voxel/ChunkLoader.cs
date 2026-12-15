@@ -42,6 +42,9 @@ internal sealed class ChunkEntry
 
     // The order of the request among those of the same level and priority: the oldest is asked first.
     public long RequestSequence;
+
+    // The place of the request in the queue; an older place left behind when the request moved is skipped.
+    public RequestKey Queued;
     public int ActiveIndex = -1;
     public bool IsCandidate;
     public bool IsRequested;
@@ -90,7 +93,11 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
     private readonly List<ChunkEntry> _active = [];
     private readonly Dictionary<DimensionId, int> _activeByDimension = [];
     private readonly HashSet<DimensionId> _frozenByVoxel = [];
-    private readonly List<ChunkEntry> _requests = [];
+    // The requests by level, then distance, then age; a request that moves leaves its old place behind.
+    private readonly PriorityQueue<ChunkEntry, RequestKey> _requests = new();
+    private readonly List<(ChunkEntry, RequestKey)> _compaction = [];
+    private int _requestCount;
+    private long _queueStamp;
     private readonly List<ChunkEntry> _waiting = [];
     private readonly List<ProductionSlot> _inFlight = [];
     private readonly Stack<ProductionSlot> _slots = new();
@@ -102,7 +109,6 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
     private AreaTicketList? _areaView;
     private readonly Dictionary<string, long> _ticketsByOwner = new(StringComparer.Ordinal);
     private readonly HashSet<string> _countedOwners = new(StringComparer.Ordinal);
-    private readonly RequestOrder _requestOrder = new();
     private long _requestSequence;
     private VoxelBatches _batches = null!;
     private HeightMaps _heightMaps = null!;
@@ -141,7 +147,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         }
     }
 
-    public int PendingChunks => _requests.Count + _inFlight.Count + _waiting.Count;
+    public int PendingChunks => _requestCount + _inFlight.Count + _waiting.Count;
 
     public int ChunkLimit => _module.Settings.GetInt(VoxelSettings.ChunkLimit);
 
@@ -228,9 +234,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         // A production under way, or a provider that keeps the chunk for later, asks again once it is done.
         if (!entry.IsRequested && entry.Slot is null && entry.WaitingFor is null)
         {
-            entry.IsRequested = true;
-            entry.RequestSequence = ++_requestSequence;
-            _requests.Add(entry);
+            Request(entry);
         }
 
         return true;
@@ -250,9 +254,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
             if (!asked || entry.IsRequested || entry.Grid.IsDestroyed) continue;
             if ((entry.State == ChunkLoadState.Loading && entry.Total > 0) || (entry.Reload && entry.State == ChunkLoadState.Loaded))
             {
-                entry.IsRequested = true;
-                entry.RequestSequence = ++_requestSequence;
-                _requests.Add(entry);
+                Request(entry);
             }
             else
             {
@@ -418,9 +420,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         if (entry.Reload && !entry.IsRequested && entry.WaitingFor is null)
         {
             // Asked again while it was produced: the newer content follows.
-            entry.IsRequested = true;
-            entry.RequestSequence = ++_requestSequence;
-            _requests.Add(entry);
+            Request(entry);
         }
     }
 
@@ -455,7 +455,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         if (_sessions.State is not (SessionState.Starting or SessionState.Active)) return;
 
         // Loading allocates (chunks, entries, notifications); a world that loads nothing does not reach it.
-        if (_inFlight.Count > 0 || _candidates.Count > 0 || _requests.Count > 0 || _loadingTask is not null) _loadCallback();
+        if (_inFlight.Count > 0 || _candidates.Count > 0 || _requestCount > 0 || _loadingTask is not null) _loadCallback();
         ApplyFreezePolicy();
     }
 
@@ -531,10 +531,11 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         }
 
         _inFlight.Clear();
-        foreach (ChunkEntry entry in _requests) entry.IsRequested = false;
+        foreach ((ChunkEntry entry, RequestKey _) in _requests.UnorderedItems) entry.IsRequested = false;
         foreach (ChunkEntry entry in _candidates) entry.IsCandidate = false;
         foreach (ChunkEntry entry in _active) entry.ActiveIndex = -1;
         _requests.Clear();
+        _requestCount = 0;
         _candidates.Clear();
         _active.Clear();
         _activeByDimension.Clear();
@@ -657,9 +658,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
                 entry.State = ChunkLoadState.Loading;
                 if (!entry.IsRequested && entry.WaitingFor is null)
                 {
-                    entry.IsRequested = true;
-                    entry.RequestSequence = ++_requestSequence;
-                    _requests.Add(entry);
+                    Request(entry);
                 }
             }
         }
@@ -681,8 +680,42 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         SetActive(entry, resident && (entry.Active > 0 || entry.Reduced > 0));
         bool hold = resident && usesTickets && entry.Tickets > 0;
         if (hold != entry.HoldsLinks) SetLinks(entry, hold);
+        if (entry.IsRequested && !RequestKey.Of(entry).SamePlace(entry.Queued)) Enqueue(entry);
         if (!resident && entry.Total == 0 && entry.Slot is null) Forget(entry);
     }
+
+    // Queues a chunk for the providers, behind the requests of a higher level or a shorter distance.
+    private void Request(ChunkEntry entry)
+    {
+        entry.IsRequested = true;
+        entry.RequestSequence = ++_requestSequence;
+        _requestCount++;
+        Enqueue(entry);
+    }
+
+    // Gives the request its place for its level and distance; the place it had, if any, is skipped from now on.
+    private void Enqueue(ChunkEntry entry)
+    {
+        entry.Queued = RequestKey.Of(entry) with { Stamp = ++_queueStamp };
+        _requests.Enqueue(entry, entry.Queued);
+
+        // Requests that move leave places behind: past twice the requests that wait, the queue keeps only the current places.
+        if (_requests.Count > 64 && _requests.Count > 2 * _requestCount) Compact();
+    }
+
+    private void Compact()
+    {
+        foreach ((ChunkEntry entry, RequestKey key) in _requests.UnorderedItems)
+        {
+            if (IsCurrent(entry, key)) _compaction.Add((entry, key));
+        }
+
+        _requests.Clear();
+        _requests.EnqueueRange(_compaction);
+        _compaction.Clear();
+    }
+
+    private static bool IsCurrent(ChunkEntry entry, RequestKey key) => entry.IsRequested && entry.Queued.Stamp == key.Stamp;
 
     private void MarkCandidate(ChunkEntry entry)
     {
@@ -917,15 +950,16 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
 
     private void Dispatch()
     {
-        if (_requests.Count == 0) return;
+        if (_requestCount == 0) return;
         int capacity = Math.Max(2, _module.Jobs.WorkerCount * 2) - _inFlight.Count - _pending;
         if (capacity <= 0) return;
-        _requests.Sort(_requestOrder);
-        int taken = 0;
-        while (taken < _requests.Count && capacity > 0)
+
+        // Only the requests dispatched leave the queue: the others keep their place, with no sort of the whole queue.
+        while (capacity > 0 && _requests.TryDequeue(out ChunkEntry? entry, out RequestKey key))
         {
-            ChunkEntry entry = _requests[taken++];
+            if (!IsCurrent(entry, key)) continue;
             entry.IsRequested = false;
+            _requestCount--;
             bool reload = entry.Reload && entry.State == ChunkLoadState.Loaded;
             if ((!reload && entry.State != ChunkLoadState.Loading) || entry.Slot is not null || entry.WaitingFor is not null || entry.Grid.IsDestroyed)
             {
@@ -963,7 +997,8 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
             capacity--;
         }
 
-        _requests.RemoveRange(0, taken);
+        // What is left are places that requests left behind.
+        if (_requestCount == 0) _requests.Clear();
     }
 
     private ChunkProviderHandle? Choose(in ChunkRequest request, out ChunkOffer offer)
@@ -1067,18 +1102,6 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         }
     }
 
-    private sealed class RequestOrder : IComparer<ChunkEntry>
-    {
-        public int Compare(ChunkEntry? x, ChunkEntry? y)
-        {
-            int levelX = x!.Active > 0 ? 2 : x.Reduced > 0 ? 1 : 0;
-            int levelY = y!.Active > 0 ? 2 : y.Reduced > 0 ? 1 : 0;
-            if (levelX != levelY) return levelY.CompareTo(levelX);
-            int priority = x.Priority.CompareTo(y.Priority);
-            return priority != 0 ? priority : x.RequestSequence.CompareTo(y.RequestSequence);
-        }
-    }
-
     private readonly struct ProduceJob : IJob
     {
         private readonly ProductionSlot _slot;
@@ -1125,4 +1148,19 @@ internal sealed class AreaTicketList(List<AreaTicket> tickets) : IReadOnlyList<A
     }
 
     System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+}
+
+/// <summary>The place of a chunk request in the queue of the loader: the higher level first, then the shorter distance, then the older request.</summary>
+internal readonly record struct RequestKey(int Level, int Priority, long Sequence, long Stamp) : IComparable<RequestKey>
+{
+    public static RequestKey Of(ChunkEntry entry) => new(entry.Active > 0 ? 2 : entry.Reduced > 0 ? 1 : 0, entry.Priority, entry.RequestSequence, 0);
+
+    public bool SamePlace(RequestKey other) => Level == other.Level && Priority == other.Priority && Sequence == other.Sequence;
+
+    public int CompareTo(RequestKey other)
+    {
+        if (Level != other.Level) return other.Level.CompareTo(Level);
+        int priority = Priority.CompareTo(other.Priority);
+        return priority != 0 ? priority : Sequence.CompareTo(other.Sequence);
+    }
 }
