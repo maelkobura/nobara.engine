@@ -231,6 +231,39 @@ public sealed class ChunkContentTests : IDisposable
     }
 
     [Fact]
+    public void ChunksProducedAtATickLeaveTheirWorkersToTheNextRequestsAtThatTick()
+    {
+        using Engine engine = Start();
+        Probe probe = _harness.Owner;
+        Grid terrain = Terrain(probe);
+        int capacity = Math.Max(2, probe.Context.Jobs.WorkerCount * 2);
+        var tickets = new List<ChunkTicket>();
+        try
+        {
+            for (int i = 0; i < capacity * 4; i++) tickets.Add(probe.Loading.AddTicket(probe.Context, terrain, new ChunkCoordinate(i, 0, 0), TicketLevel.Loaded));
+
+            // Each tick once the productions of the previous one are done: their results apply at the tick, and their places go to the next requests.
+            var dispatched = new List<int>();
+            for (int tick = 0; tick < 3; tick++)
+            {
+                int before = _provider.Offers;
+                _harness.Tick(engine, 1);
+                dispatched.Add(_provider.Offers - before);
+                Assert.True(SpinWait.SpinUntil(() => _provider.Produced == _provider.Offers, TimeSpan.FromSeconds(10)));
+
+                // A job ends just after its provider returns.
+                Thread.Sleep(50);
+            }
+
+            Assert.Equal([capacity, capacity, capacity], dispatched);
+        }
+        finally
+        {
+            foreach (ChunkTicket ticket in tickets) ticket.Dispose();
+        }
+    }
+
+    [Fact]
     public void LaterKeepsTheChunkLoadingUntilTheProviderWakes()
     {
         using Engine engine = Start();
@@ -568,6 +601,10 @@ public sealed class ChunkContentTests : IDisposable
 
         public int Offers { get; private set; }
 
+        private int _produced;
+
+        public int Produced => Volatile.Read(ref _produced);
+
         public List<ChunkCoordinate> Offered { get; } = [];
 
         public ChunkOffer Offer(in ChunkRequest request)
@@ -589,6 +626,7 @@ public sealed class ChunkContentTests : IDisposable
             content.Version = plan.Version;
             content.Applied = Applied;
             plan.Decoration?.Apply(content);
+            Interlocked.Increment(ref _produced);
         }
 
         private readonly record struct Plan(uint Stone, int Layers, uint? Version, bool Throws, ManualResetEventSlim? Gate, Decoration? Decoration);
