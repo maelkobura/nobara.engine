@@ -492,7 +492,7 @@ public interface IChunkLoading
     /// <summary>Gets the number of chunks in memory in every grid of the context.</summary>
     int LoadedChunks { get; }
 
-    /// <summary>Gets the number of chunks that providers are producing, or that a content provider keeps for later.</summary>
+    /// <summary>Gets the number of chunks that a ticket holds and that are not loaded yet: asked of the providers, being produced, or kept for later by a content provider. A chunk that no ticket holds any longer leaves the count at once, unless it is being produced.</summary>
     int PendingChunks { get; }
 
     /// <summary>
