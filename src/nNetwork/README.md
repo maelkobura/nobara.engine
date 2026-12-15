@@ -384,10 +384,14 @@ The actual size of the records is taken from the tokens, which may go below
 zero: the client then waits. Sending a chunk allocates nothing once the
 traffic is steady.
 
-A server shrinks the views of its clients when its chunks in memory approach
-the limit of nVoxel (`voxel.chunkLimit`), and widens them back when the load
-falls. Every 30 ticks, in the next frame and before its simulation, the
-extension compares the chunks in memory (`LoadedChunks`) with `ChunkLimit`:
+A server shrinks the views of its clients when the chunks its tickets hold
+approach the limit of nVoxel (`voxel.chunkLimit`), and widens them back when
+the load falls. Every 30 ticks, in the next frame and before its simulation,
+the extension compares the chunks in memory and those still to load
+(`LoadedChunks` plus `PendingChunks`) with `ChunkLimit`. Counting the chunks
+still to load lets a server that loads more slowly than its clients ask
+shrink the views before the chunks reach memory, instead of loading and
+unloading in turn below the limit:
 
 - From 90% of the limit, the view radius of the most isolated areas loses
   one cell, through `LimitView`. An area is more isolated when fewer areas of

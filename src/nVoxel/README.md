@@ -451,7 +451,7 @@ nVoxel:
 | `voxel.reducedTickInterval` | A chunk held at `ReducedActive` ticks once every this many ticks. |
 | `voxel.unloadDelay` | The ticks a chunk stays in memory once no ticket holds it. |
 | `voxel.freezeInactiveDimensions` | When `true`, nVoxel freezes the clock of a dimension that has no active chunk during a session, and unfreezes it when a chunk becomes active again. A dimension frozen by another module stays frozen. A context without authority over game time, such as a client connected to a server, freezes nothing: its server sends the freezes. |
-| `voxel.chunkLimit` | The number of chunks in memory that the context aims to stay under, in all its grids, given by `IChunkLoading.ChunkLimit`. nVoxel refuses no chunk beyond it: the modules that place tickets for players hold fewer as `LoadedChunks` approaches it. |
+| `voxel.chunkLimit` | The number of chunks in memory that the context aims to stay under, in all its grids, given by `IChunkLoading.ChunkLimit`. nVoxel refuses no chunk beyond it: the modules that place tickets for players hold fewer as `LoadedChunks` and `PendingChunks` approach it. |
 
 The keys are read when a world session starts, except the view and
 simulation areas, which `AddViewer` reads when it is called, and
