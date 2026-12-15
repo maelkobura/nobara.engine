@@ -99,6 +99,25 @@ public sealed class ChunkStreamerTests
     }
 
     [Fact]
+    public void Sends_every_chunk_of_a_view_wider_than_the_cells_a_tick_passes_while_they_load()
+    {
+        // More cells than the selection passes in a tick while their chunks load: the farther ones come at later ticks, none twice.
+        var view = new AreaExtent(7, 2);
+        using var pair = new StreamPair(s => s
+            .Setting(VoxelSettings.ViewRadius, view.Radius.ToString(System.Globalization.CultureInfo.InvariantCulture), distribution: false)
+            .Setting(VoxelSettings.ViewHeight, view.Height.ToString(System.Globalization.CultureInfo.InvariantCulture), distribution: false));
+        pair.Connect();
+        HashSet<ChunkCoordinate> expected = Cells(pair.Area.Center, view);
+        Assert.True(expected.Count > ChunkStreamer.MaxUnloadedPerTick);
+        pair.RunUntil(() => pair.Statistics(pair.Client).ChunksSent >= expected.Count && pair.Statistics(pair.Client).PendingChunks == 0, "the view", seconds: 60);
+        pair.Settle();
+
+        Received received = pair.Client.World.Received;
+        Assert.Equal(expected, received.Held);
+        Assert.Equal(expected.Count, received.Records.Count);
+    }
+
+    [Fact]
     public void Moving_the_area_sends_the_chunks_that_enter_and_forgets_only_those_beyond_the_margin()
     {
         using var pair = new StreamPair();

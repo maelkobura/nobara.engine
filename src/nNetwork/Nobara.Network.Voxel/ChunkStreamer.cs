@@ -56,6 +56,9 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
     /// <summary>The most chunks sent to one client in one tick.</summary>
     public const int MaxChunksPerTick = 64;
 
+    /// <summary>The most waiting cells whose chunk is not loaded yet that the selection of one client passes in one tick.</summary>
+    public const int MaxUnloadedPerTick = 256;
+
     /// <summary>The fewest bytes a client may receive in a burst, whatever its rate.</summary>
     public const int MinimumBurst = 64 * 1024;
 
@@ -327,7 +330,10 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         double budget = stream.Tokens;
         int taken = 0;
         int scanned = 0;
-        for (; scanned < order.Count && taken < MaxChunksPerTick && budget > 0; scanned++)
+        int unloaded = 0;
+
+        // The nearest cells first: past a few hundred cells that wait for their chunk, the farther ones wait for a later tick.
+        for (; scanned < order.Count && taken < MaxChunksPerTick && budget > 0 && unloaded < MaxUnloadedPerTick; scanned++)
         {
             AreaCell cell = order[scanned];
             if (!stream.Pending.Contains(cell))
@@ -345,6 +351,7 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
 
             if (!terrain.Storage.TryGetChunk(coordinate, out Chunk? chunk) || !_loading.GetStatus(terrain, coordinate).IsLoaded)
             {
+                unloaded++;
                 continue;
             }
 
@@ -356,18 +363,18 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
             taken++;
         }
 
-        // Keep the order of the cells still waiting, without those taken or gone.
+        // Keep the order of the cells still waiting, without those taken or gone; the cells past the scan are left as they are.
         int kept = 0;
-        for (int i = 0; i < order.Count; i++)
+        for (int i = 0; i < scanned; i++)
         {
             AreaCell cell = order[i];
-            if (i >= scanned || stream.Pending.Contains(cell))
+            if (stream.Pending.Contains(cell))
             {
                 order[kept++] = cell;
             }
         }
 
-        order.RemoveRange(kept, order.Count - kept);
+        order.RemoveRange(kept, scanned - kept);
     }
 
     /// <summary>Sorts the waiting cells of a client again, after its center moved or cells entered.</summary>
