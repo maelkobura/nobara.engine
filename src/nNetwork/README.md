@@ -369,7 +369,10 @@ Each tick, at the stage `Late`, the tick system
 64 KiB. A client with tokens left takes its waiting chunks in order: those of
 the simulation extent first, then by distance, a step along Y counting
 twice; the direction the player looks in plays no part, since the server
-does not know it; at most 64 per tick, until their estimated size spends its tokens. The
+does not know it; at most 64 per tick, until their estimated size spends its tokens. A
+chunk that is not loaded yet keeps its place; past 256 such chunks in a tick, the
+farther ones wait for a later tick, so a server that loads slowly does not pass
+over every waiting chunk of every client at each tick. The
 chunks that no client was sent at their current version are serialized
 (`ReplicatedOnly`, with their dense channels and block data) and compressed
 in a job that reads `IVoxelWorlds.ChunkAccess`, once for every client: the
