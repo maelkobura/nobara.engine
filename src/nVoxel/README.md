@@ -343,7 +343,9 @@ cause `generation`; unloads the chunks that no ticket held for
 `voxel.unloadDelay` ticks; and asks the providers for the next chunks,
 nearest chunks of the highest level first, and, between chunks of the same
 level and distance, such as those of single chunk tickets, the longest
-waiting first. `IChunkLoading.SubscribeResidency`
+waiting first. The requests wait in a priority queue: a dispatch takes only
+the chunks it asks for, so its cost does not grow with the number of chunks
+that wait. `IChunkLoading.SubscribeResidency`
 reports a chunk once it is loaded with its blocks, and before it leaves
 memory, including when its grid is destroyed. The systems
 `nobara.voxel.scheduled_ticks` and `nobara.voxel.random_ticks` run after the

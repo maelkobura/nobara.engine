@@ -7,6 +7,7 @@ using Nobara.Blocks;
 using Nobara.Context;
 using Nobara.Core;
 using Nobara.Core.Logging;
+using Nobara.Core.Mathematics;
 using Nobara.Game;
 
 namespace Nobara.Voxel.Tests;
@@ -174,6 +175,58 @@ public sealed class ChunkContentTests : IDisposable
         {
             gate.Set();
             foreach (ChunkTicket ticket in tickets) ticket.Dispose();
+        }
+    }
+
+    [Fact]
+    public void AnAreaThatMovesWhileItsChunksWaitIsServedFromItsLastCenter()
+    {
+        using Engine engine = Start();
+        Probe probe = _harness.Owner;
+        Grid terrain = Terrain(probe);
+        using var gate = new ManualResetEventSlim(false);
+        _provider.Gate = gate;
+        var area = new ChunkArea(4, 1);
+        AreaTicket ticket = probe.Loading.AddAreaTicket(probe.Context, terrain, CenterOf(0), area, TicketLevel.Loaded);
+        try
+        {
+            _harness.Tick(engine, 2);
+            int first = _provider.Offered.Count;
+
+            // Back and forth while the productions wait: each move leaves the requests of the area at a new distance.
+            for (int i = 1; i <= 21; i++)
+            {
+                ticket.Move(CenterOf(i % 2 == 0 ? 0 : 2));
+                _harness.Tick(engine, 1);
+            }
+
+            Assert.Equal(new ChunkCoordinate(2, 0, 0), ticket.Center);
+            gate.Set();
+            RunUntil(engine, () => probe.Loading.PendingChunks == 0);
+
+            List<ChunkCoordinate> later = _provider.Offered[first..];
+            var expected = new HashSet<ChunkCoordinate>();
+            for (int y = -area.Height; y <= area.Height; y++)
+            {
+                for (int z = -area.Radius; z <= area.Radius; z++)
+                {
+                    for (int x = -area.Radius; x <= area.Radius; x++)
+                    {
+                        var chunk = new ChunkCoordinate(2 + x, y, z);
+                        if (area.Contains(x, y, z) && terrain.Storage.Overlaps(chunk) && !_provider.Offered[..first].Contains(chunk)) expected.Add(chunk);
+                    }
+                }
+            }
+
+            Assert.Equal(expected.Count, later.Count);
+            Assert.True(expected.SetEquals(later));
+            int[] distances = [.. later.Select(static chunk => ((chunk.X - 2) * (chunk.X - 2)) + (chunk.Y * chunk.Y) + (chunk.Z * chunk.Z))];
+            Assert.Equal(distances.Order(), distances);
+        }
+        finally
+        {
+            gate.Set();
+            ticket.Dispose();
         }
     }
 
@@ -471,6 +524,8 @@ public sealed class ChunkContentTests : IDisposable
     }
 
     private void RunUntil(Engine engine, Func<bool> condition) => LoadingTests.RunUntil(_harness, engine, condition);
+
+    private static WorldPosition CenterOf(int chunkX) => WorldPosition.FromBlocks((chunkX * VoxelCoordinates.ChunkSize) + 0.5, 0.5, 0.5);
 
     private static Grid Terrain(Probe probe)
     {
