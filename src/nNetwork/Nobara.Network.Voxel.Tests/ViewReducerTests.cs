@@ -129,6 +129,29 @@ public sealed class ViewReducerTests
     }
 
     [Fact]
+    public void Counts_the_chunks_still_to_load_with_those_in_memory()
+    {
+        using var pair = Start(out InterestArea[] areas, server => server.Loading.AddProvider(server.Context, new Withheld(), priority: 1));
+        World server = pair.Server.World;
+
+        // Chunks that tickets hold but that never load: only those still to load take the load to the threshold.
+        List<ChunkTicket> filler = Fill(server, 1000);
+        RunWatching(pair, areas, () => areas.Any(a => a.ViewLimit is not null), "a capped view");
+        Assert.True(server.Loading.LoadedChunks < Limit * ViewReducer.RestoreAt, $"The server holds {server.Loading.LoadedChunks} chunks.");
+        Assert.True(server.Loading.PendingChunks >= 1000);
+        WaitForLog(pair.Server, "waits for 1000", 1);
+
+        // Released, they leave the count at once, and the views widen back.
+        foreach (ChunkTicket ticket in filler)
+        {
+            ticket.Dispose();
+        }
+
+        RunWatching(pair, areas, () => areas.All(a => a.ViewLimit is null), "every cap lifted");
+        Assert.Equal(0, server.Loading.PendingChunks);
+    }
+
+    [Fact]
     public void Looks_at_the_load_without_allocating_while_no_view_changes()
     {
         using var pair = Start(out InterestArea[] areas);
@@ -136,9 +159,9 @@ public sealed class ViewReducerTests
     }
 
     /// <summary>Starts the server with a small limit of chunks, and Alice, Bob and Carol with every chunk of their areas sent.</summary>
-    private static StreamPair Start(out InterestArea[] areas)
+    private static StreamPair Start(out InterestArea[] areas, Action<World>? server = null)
     {
-        var pair = new StreamPair(s => s
+        var pair = new StreamPair(server: server, configure: s => s
             .Setting(VoxelSettings.ViewRadius, View.Radius.ToString(System.Globalization.CultureInfo.InvariantCulture), distribution: false)
             .Setting(VoxelSettings.ChunkLimit, Limit.ToString(System.Globalization.CultureInfo.InvariantCulture)));
         try
@@ -243,4 +266,14 @@ public sealed class ViewReducerTests
 
     /// <summary>The position of the entry moved by whole cells along X and Z.</summary>
     private static WorldPosition Cells(int x, int z) => WorldPosition.FromBlocks(16 + (32 * x), 16, 16 + (32 * z));
+
+    /// <summary>Keeps for later every chunk of the terrain far on the negative side, where the filler chunks lie, so that they never load.</summary>
+    private sealed class Withheld : IChunkContentProvider
+    {
+        public ChunkOffer Offer(in ChunkRequest request) => request.IsTerrain && request.Chunk.X < -400 ? ChunkOffer.Later : ChunkOffer.Declined;
+
+        public void Produce(in ChunkRequest request, ChunkContent content)
+        {
+        }
+    }
 }

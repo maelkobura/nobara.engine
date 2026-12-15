@@ -15,8 +15,12 @@ namespace Nobara.Network.Voxel;
 /// <remarks>
 /// <para>
 /// Every <see cref="Interval"/> ticks of the streamer, in the next frame and
-/// before its simulation, the reducer compares the chunks in
-/// memory with <see cref="IChunkLoading.ChunkLimit"/>. From
+/// before its simulation, the reducer compares the chunks the tickets hold,
+/// those in memory and those still to load (<see cref="IChunkLoading.LoadedChunks"/>
+/// and <see cref="IChunkLoading.PendingChunks"/>), with
+/// <see cref="IChunkLoading.ChunkLimit"/>: a server that loads more slowly
+/// than its clients ask still shrinks the views before the chunks are in
+/// memory, instead of loading and unloading in turn below the limit. From
 /// <see cref="ReduceAt"/> of it, it lowers by one cell the cap
 /// (<see cref="InterestArea.LimitView"/>) of the most isolated areas: those
 /// with the fewest other areas of their dimension whose center lies closer
@@ -101,14 +105,15 @@ internal sealed class ViewReducer
         }
 
         int loaded = _loading.LoadedChunks;
-        double load = (double)loaded / limit;
+        int waiting = _loading.PendingChunks;
+        double load = ((double)loaded + waiting) / limit;
         if (load >= ReduceAt)
         {
-            Reduce(loaded, limit);
+            Reduce(loaded, waiting, limit);
         }
         else if (load <= RestoreAt)
         {
-            Restore(loaded, limit);
+            Restore(loaded, waiting, limit);
         }
     }
 
@@ -166,7 +171,7 @@ internal sealed class ViewReducer
 
     /// <summary>Lowers by one cell the cap of the most isolated areas above their floor.</summary>
     [HotPath]
-    private void Reduce(int loaded, int limit)
+    private void Reduce(int loaded, int waiting, int limit)
     {
         IReadOnlyList<InterestArea> areas = _areas.Areas;
         _candidates.Clear();
@@ -197,12 +202,12 @@ internal sealed class ViewReducer
         }
 
         _candidates.Clear();
-        _logger.Info($"The server holds {loaded} chunks of a limit of {limit}: the view radius of {count} area(s) lost one cell, down to {lowest} at the lowest.");
+        _logger.Info($"The server holds {loaded} chunks and waits for {waiting}, of a limit of {limit}: the view radius of {count} area(s) lost one cell, down to {lowest} at the lowest.");
     }
 
     /// <summary>Raises by one cell the cap of the most reduced areas, and lifts it where it meets the wanted view.</summary>
     [HotPath]
-    private void Restore(int loaded, int limit)
+    private void Restore(int loaded, int waiting, int limit)
     {
         IReadOnlyList<InterestArea> areas = _areas.Areas;
         _candidates.Clear();
@@ -240,7 +245,7 @@ internal sealed class ViewReducer
 
         int capped = _candidates.Count - lifted;
         _candidates.Clear();
-        _logger.Info($"The server holds {loaded} chunks of a limit of {limit}: the view radius of {count} area(s) gained one cell; {capped} area(s) remain capped.");
+        _logger.Info($"The server holds {loaded} chunks and waits for {waiting}, of a limit of {limit}: the view radius of {count} area(s) gained one cell; {capped} area(s) remain capped.");
     }
 
     /// <summary>An area that a step may change: its score (neighbors when shrinking, the cut from its wanted view when widening), its view radius or cap, and its index among the areas.</summary>
