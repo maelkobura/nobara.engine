@@ -123,6 +123,9 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
     private int _providerSequence;
     private long _tick;
     private int _pending;
+
+    // The productions collected at this tick: their results apply at this tick, after the loading, so they no longer hold a worker.
+    private int _collected;
     private readonly Action _loadCallback;
 
     public ChunkLoader(ModuleContext module, VoxelWorlds worlds)
@@ -540,6 +543,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         _active.Clear();
         _activeByDimension.Clear();
         _pending = 0;
+        _collected = 0;
         foreach (LoadingRegistration ticket in _tickets) ticket.IsDetached = true;
         _areas.Clear();
         foreach (DimensionId dimension in _frozenByVoxel)
@@ -843,6 +847,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
 
     private void CollectProductions()
     {
+        _collected = 0;
         for (int i = _inFlight.Count - 1; i >= 0; i--)
         {
             ProductionSlot slot = _inFlight[i];
@@ -876,6 +881,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
 
             entry.Slot = slot;
             _pending++;
+            _collected++;
             _batches.SubmitFill(slot);
         }
     }
@@ -951,7 +957,9 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
     private void Dispatch()
     {
         if (_requestCount == 0) return;
-        int capacity = Math.Max(2, _module.Jobs.WorkerCount * 2) - _inFlight.Count - _pending;
+
+        // Two productions per worker under way; the results that apply at this tick hold no worker, those of an earlier tick still waiting do.
+        int capacity = Math.Max(2, _module.Jobs.WorkerCount * 2) - _inFlight.Count - (_pending - _collected);
         if (capacity <= 0) return;
 
         // Only the requests dispatched leave the queue: the others keep their place, with no sort of the whole queue.
