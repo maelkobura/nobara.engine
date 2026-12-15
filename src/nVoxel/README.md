@@ -341,6 +341,8 @@ Chunk loading runs at the `World` stage, in the system
 providers, which then apply in the order of batches as technical batches of
 cause `generation`; unloads the chunks that no ticket held for
 `voxel.unloadDelay` ticks; and asks the providers for the next chunks,
+at most two per worker under way (a result that applies at the tick no
+longer counts),
 nearest chunks of the highest level first, and, between chunks of the same
 level and distance, such as those of single chunk tickets, the longest
 waiting first. The requests wait in a priority queue: a dispatch takes only
