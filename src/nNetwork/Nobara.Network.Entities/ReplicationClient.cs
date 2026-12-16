@@ -93,6 +93,9 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
 
     public TimeSpan InterpolationDelay { get; set; }
 
+    /// <summary>Gets the tick of the server at which the last run placed the entities the client does not own; 0 before the first snapshot.</summary>
+    public double InterpolationTick { get; private set; }
+
     public EntityReceiveStatistics Statistics => _statistics with { Entities = _count };
 
     [HotPath]
@@ -166,6 +169,7 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
         _estimate += 1;
         double tickSeconds = time.Delta.TotalSeconds;
         double renderTick = _estimate - (tickSeconds > 0 ? InterpolationDelay.TotalSeconds / tickSeconds : 0);
+        InterpolationTick = Math.Max(renderTick, 0);
         double maxExtrapolation = tickSeconds > 0 ? MaxExtrapolation.TotalSeconds / tickSeconds : 0;
         ComponentType<WorldTransform> transform = _worlds.WorldTransform;
         bool extrapolated = false;
@@ -914,6 +918,7 @@ internal sealed unsafe class ReplicationClient : ITickSystem, IDisposable
         _hasSequence = false;
         _ackPending = false;
         _hasEstimate = false;
+        InterpolationTick = 0;
         _definitions = [];
         _warnedNoWorld = false;
     }

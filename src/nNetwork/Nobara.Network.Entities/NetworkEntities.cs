@@ -42,6 +42,8 @@ internal sealed class NetworkEntities : INetworkEntities
         }
     }
 
+    public double InterpolationTick => Client?.InterpolationTick ?? 0;
+
     private ReplicationRegistry Registry => _registry ?? throw NotReady();
 
     /// <summary>Gets or sets what links the inputs to a component.</summary>

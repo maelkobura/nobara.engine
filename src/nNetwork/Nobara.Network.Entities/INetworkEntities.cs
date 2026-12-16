@@ -55,6 +55,16 @@ public interface INetworkEntities
     TimeSpan InterpolationDelay { get; set; }
 
     /// <summary>
+    /// Gets, on a client, the tick of the server, with its fraction, at which
+    /// the interpolation last placed the entities the client does not own:
+    /// its estimate of the tick of the server, less the interpolation delay.
+    /// A prediction that runs ahead of the server measures from it how far in
+    /// the past these entities are shown. 0 on a server, and before the
+    /// first snapshot.
+    /// </summary>
+    double InterpolationTick { get; }
+
+    /// <summary>
     /// Marks a component for replication: a struct marked
     /// <c>[NetSerializable]</c>, whose fields carry their own quantization.
     /// The module that registers the component marks it, on both sides, while
