@@ -22,6 +22,13 @@ namespace Nobara.Network;
 /// stall, moves the tick numbers at once.
 /// </para>
 /// <para>
+/// A client that sends no inputs gets feedback without a margin. The clock
+/// then only checks that its numbers are not behind the tick the server ran:
+/// after a stall of a client with nothing to send, such as one whose entity
+/// has not arrived yet, no margin would ever bring them back, and every input
+/// it sends later would be late.
+/// </para>
+/// <para>
 /// After a jump, the margins already in flight describe the old numbers: the
 /// clock ignores them for a round trip.
 /// </para>
@@ -77,20 +84,24 @@ internal sealed class ClockController(double targetLead)
     {
         if (!IsSynchronized)
         {
-            // The feedback is half a round trip old, and an input sent now arrives half a round trip later: the next
-            // tick of the context gets the number the server will reach then, plus the target.
-            long next = (long)serverTick + (long)Math.Ceiling(roundTripTicks + TargetLead) + 1;
-            Offset = next - ((long)localTick + 1);
-            Lead = TargetLead;
-            Cadence = 1;
+            Synchronize(serverTick, localTick, roundTripTicks);
             IsSynchronized = true;
-            Jumps++;
-            Settle(localTick, roundTripTicks);
             return;
         }
 
-        if (!measured || localTick < _ignoreUntil)
+        if (localTick < _ignoreUntil)
         {
+            return;
+        }
+
+        if (!measured)
+        {
+            // No margin to measure: numbers behind the tick the server ran are wrong whatever the latency.
+            if ((long)ToNetwork(localTick) < (long)serverTick)
+            {
+                Synchronize(serverTick, localTick, roundTripTicks);
+            }
+
             return;
         }
 
@@ -109,6 +120,20 @@ internal sealed class ClockController(double targetLead)
 
         // Too far ahead (positive error): slow down; too late: speed up.
         Cadence = 1 - Math.Clamp(error * Gain, -MaxAdjustment, MaxAdjustment);
+    }
+
+    /// <summary>Sets the tick numbers from the tick of the server, as at the first feedback: a jump.</summary>
+    [HotPath]
+    private void Synchronize(ulong serverTick, ulong localTick, double roundTripTicks)
+    {
+        // The feedback is half a round trip old, and an input sent now arrives half a round trip later: the next
+        // tick of the context gets the number the server will reach then, plus the target.
+        long next = (long)serverTick + (long)Math.Ceiling(roundTripTicks + TargetLead) + 1;
+        Offset = next - ((long)localTick + 1);
+        Lead = TargetLead;
+        Cadence = 1;
+        Jumps++;
+        Settle(localTick, roundTripTicks);
     }
 
     [HotPath]
