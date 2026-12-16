@@ -216,6 +216,25 @@ public sealed class ReplicatedBodyTests : IDisposable
     }
 
     [Fact]
+    public void MovesAFrozenReplicatedGridWhereTheIndexFindsIt()
+    {
+        _harness.ActiveArea = null;
+        using Engine engine = _harness.Start();
+        PhysicsProbe probe = _harness.Probe;
+        Grid grid = probe.Voxels.CreateGrid(probe.Context, DimensionId.Default, new GridOptions { Transform = WorldTransform.At(WorldPosition.FromBlocks(0, 10, 0)), Bounds = new GridBounds(new BlockCoordinate(0, 0, 0), new BlockCoordinate(1, 0, 1)) });
+        MarkReplicated(grid.Entity);
+        _harness.Tick(engine);
+        Assert.True(probe.Physics.TryGetBody(DimensionId.Default, grid.Entity, out _));
+
+        // No region holds the grid: the replication moves it, and characters must still find it.
+        probe.World.Set(grid.Entity, probe.Entities.WorldTransform, WorldTransform.At(WorldPosition.FromBlocks(40, 10, 0)));
+        _harness.Tick(engine);
+
+        Assert.Contains(grid, probe.Voxels.SpatialIndex.Query(WorldPosition.FromBlocks(40, 10, 0), new Vector3(0.5f)));
+        Assert.DoesNotContain(grid, probe.Voxels.SpatialIndex.Query(WorldPosition.FromBlocks(0, 10, 0), new Vector3(0.5f)));
+    }
+
+    [Fact]
     public void LeavesTheGridsTheServerDoesNotReplicate()
     {
         using Engine engine = _harness.Start();

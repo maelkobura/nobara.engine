@@ -396,8 +396,10 @@ so the grid moves interpolated, with the delay of the other entities:
 characters collide with its voxels, take it as their support grid and ride
 it, and are pushed by it when it moves into them. The transform nPhysics
 writes back goes through the writer of the grid transforms, which keeps the
-grid where the spatial index of nVoxel finds it. A grid whose body code
-removed gets none again.
+grid where the spatial index of nVoxel finds it. A frozen grid, which no
+region holds, is not stepped: when the replication moves it, nPhysics passes
+its new transform through the same writer, so that characters still find
+it where the server put it. A grid whose body code removed gets none again.
 
 After the step, nPhysics writes the transform of the body back to its
 entity, as for any body that moved: the same pose, give or take the rounding

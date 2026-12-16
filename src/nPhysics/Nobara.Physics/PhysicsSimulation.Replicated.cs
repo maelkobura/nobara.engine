@@ -139,7 +139,13 @@ internal sealed partial class PhysicsSimulation
             WorldPosition center = transform.Position.Offset(Vector3.Transform(body.Center, transform.Rotation));
             if (body.World is null)
             {
-                // Frozen: it enters a region with the pose of its entity. Its entity has that pose already, so nothing is written.
+                // Frozen: it enters a region with the pose of its entity, which has that pose already.
+                if (body.Grid is not null && (center.RelativeTo(body.Position).LengthSquared() > 0 || body.Rotation != transform.Rotation))
+                {
+                    // The replication wrote the transform of the grid itself: the writer keeps the grid where the spatial index finds it.
+                    _gridWriter!.Set(body.Grid, transform);
+                }
+
                 body.Position = center;
                 body.Rotation = transform.Rotation;
                 body.Linear = body.Angular = Vector3.Zero;
