@@ -804,6 +804,10 @@ internal sealed partial class PhysicsSimulation
         public Vector3 Linear;
         public Vector3 Angular;
 
+        /// <summary>On a client, the velocities of the pose the replication gives a followed grid, from its pose at the step before: frozen or not, how the grid is seen to move.</summary>
+        public Vector3 ShownLinear;
+        public Vector3 ShownAngular;
+
         /// <summary>Whether a teleport set <see cref="Position"/> since the last pass on the bodies.</summary>
         public bool Teleported;
 

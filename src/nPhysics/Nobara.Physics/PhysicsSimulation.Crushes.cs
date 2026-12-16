@@ -25,6 +25,7 @@ internal sealed partial class PhysicsSimulation
     private int _pusherCount;
     private CrushResolverHandle? _crushResolver;
     private Grid? _ignoredGrid;
+    private bool _pushingLead;
     private int _crushes;
     private int _crushBlocks;
 
@@ -72,13 +73,13 @@ internal sealed partial class PhysicsSimulation
         _pushers[_pusherCount++] = new Pusher { Slot = slot, Position = position, Rotation = rotation, Pose = pose };
     }
 
-    /// <summary>Lets every kinematic grid that moved push the characters it went into.</summary>
+    /// <summary>Lets every kinematic grid that moved push the characters it went into; the predicted character, the replicated grids carried by its lead.</summary>
     [HotPath]
-    private void PushCharacters()
+    private void PushCharacters(float delta)
     {
         _crushes = 0;
         _crushBlocks = 0;
-        if (_pusherCount == 0 || _characterCount == 0)
+        if (_characterCount == 0 || (_pusherCount == 0 && _leadSeconds == 0))
         {
             return;
         }
@@ -86,7 +87,31 @@ internal sealed partial class PhysicsSimulation
         for (int i = 0; i < _characterHigh; i++)
         {
             ref CharacterRecord record = ref _characters[i];
-            if (record.Alive && !record.World!.IsDestroyed && record.World.IsAlive(record.Entity) && record.World.Has(record.Entity, _characterComponent))
+            if (!record.Alive || record.World!.IsDestroyed || !record.World.IsAlive(record.Entity) || !record.World.Has(record.Entity, _characterComponent))
+            {
+                continue;
+            }
+
+            if (IsLeadCharacter(record))
+            {
+                if (_pusherCount > 0)
+                {
+                    _pushingLead = true;   // the grids of the client push it as they moved; the replicated ones, by its lead below
+                    PushCharacter(ref record);
+                    _pushingLead = false;
+                }
+
+                BeginLead(_leadSeconds);
+                try
+                {
+                    PushLeadCharacter(ref record, delta);
+                }
+                finally
+                {
+                    EndLead();
+                }
+            }
+            else if (_pusherCount > 0)
             {
                 PushCharacter(ref record);
             }
@@ -125,7 +150,7 @@ internal sealed partial class PhysicsSimulation
 
             ref BodyRecord grid = ref _bodies[pusher.Slot];
             Grid voxels = grid.Grid!;
-            if (voxels == support || grid.Dimension != record.Dimension || voxels.IsDestroyed || !body.Filter.CollidesWith(grid.Filter))
+            if (voxels == support || grid.Dimension != record.Dimension || voxels.IsDestroyed || !body.Filter.CollidesWith(grid.Filter) || (_pushingLead && IsReplicated(grid)))
             {
                 continue;
             }

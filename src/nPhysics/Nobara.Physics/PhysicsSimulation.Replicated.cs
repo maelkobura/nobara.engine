@@ -28,6 +28,10 @@ internal sealed partial class PhysicsSimulation
     private const float ReachedDistance = 1e-3f;
     private const float ReachedAlignment = 1f - 1e-6f;
 
+    // The longest move and turn of a replicated grid in one step that are a motion: past them, the replication made it jump, and it is seen at rest.
+    private const float ShownJumpDistance = 2f;
+    private const float ShownJumpAngle = 0.5f;
+
     private readonly Dictionary<Grid, PhysicsShape> _adoptedGrids = [];
     private readonly List<Grid> _adoptedGone = [];
     private ComponentType? _replicatedMarker;
@@ -137,6 +141,15 @@ internal sealed partial class PhysicsSimulation
 
             WorldTransform transform = world.Read(body.Entity, _transform);
             WorldPosition center = transform.Position.Offset(Vector3.Transform(body.Center, transform.Rotation));
+            if (body.Grid is not null && delta > 0)
+            {
+                Vector3 moved = center.RelativeTo(body.Position);
+                Vector3 angular = AngularVelocity(body.Rotation, transform.Rotation, delta);
+                bool jumped = moved.Length() > ShownJumpDistance || angular.Length() * delta > ShownJumpAngle;
+                body.ShownLinear = jumped ? Vector3.Zero : moved / delta;
+                body.ShownAngular = jumped ? Vector3.Zero : angular;
+            }
+
             if (body.World is null)
             {
                 // Frozen: it enters a region with the pose of its entity, which has that pose already.

@@ -42,7 +42,7 @@ internal sealed partial class PhysicsSimulation
         StepWorlds(delta);
         int written = WriteTransforms();
         GatherContacts(time.Tick, delta);
-        PushCharacters();
+        PushCharacters(delta);
         MoveCharacters(delta);
         Publish(time, written);
         _steps++;
@@ -262,7 +262,17 @@ internal sealed partial class PhysicsSimulation
         backend.ReadBody(body.BackendId, out BackendBodyState state);
         Vector3 target = PhysicsFrame.ToLocal(body.World.Origin, position) + Vector3.Transform(body.Center, rotation);
         Vector3 linear = (target - state.Position) / delta;
-        Quaternion turn = rotation * Quaternion.Conjugate(Quaternion.Normalize(state.Rotation));
+        Vector3 angular = AngularVelocity(state.Rotation, rotation, delta);
+        backend.SetVelocity(body.BackendId, linear, angular);
+        body.TargetPending = true;
+        body.TargetTick = tick;
+    }
+
+    /// <summary>Gets the angular velocity, along the axes of the world, that turns a rotation into another in some time: the shorter way.</summary>
+    [HotPath]
+    private static Vector3 AngularVelocity(Quaternion from, Quaternion to, float delta)
+    {
+        Quaternion turn = to * Quaternion.Conjugate(Quaternion.Normalize(from));
         if (turn.W < 0)
         {
             turn = Quaternion.Negate(turn);
@@ -270,12 +280,9 @@ internal sealed partial class PhysicsSimulation
 
         var axis = new Vector3(turn.X, turn.Y, turn.Z);
         float sine = axis.Length();
-        Vector3 angular = sine < 1e-6f
+        return sine < 1e-6f
             ? axis * (2f / delta)
             : axis / sine * (2f * MathF.Atan2(sine, turn.W) / delta);
-        backend.SetVelocity(body.BackendId, linear, angular);
-        body.TargetPending = true;
-        body.TargetTick = tick;
     }
 
     /// <summary>Stops the kinematic bodies that reached their target at the last step and got no new one.</summary>

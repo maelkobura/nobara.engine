@@ -159,6 +159,10 @@ On the client, nPhysics gives each replicated grid a kinematic body of its
 voxels, which follows the transform the replication writes: the grid moves
 interpolated, a little in the past, as the other entities do. The local
 character collides with it, stands on it, and is pushed by it, in the frame
-of the grid, so it stays on a deck that moves. A grid that rests sends
+of the grid, so it stays on a deck that moves. As the client predicts its
+character ahead of the server, the character meets a grid that moves where
+the grid will be at the predicted tick, carried by the velocities the client
+sees it move at: it walks a deck that turns, and is pushed by its corners,
+as the server has it. A grid that rests sends
 nothing. See [the nNetwork module sheet](../../src/nNetwork/README.md) for
 the details of the replication.
