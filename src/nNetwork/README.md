@@ -1317,7 +1317,8 @@ After that, the client smooths the margins and compares them with
 proportion, by 2% per tick of difference and at most 5% either way, through
 the game time it follows (see [Game time](#game-time)): a change of latency
 fades in a few seconds, with no visible jump. A difference beyond 10 ticks
-moves the numbers at once.
+moves the numbers at once, by the newest margin: after a stall, one jump
+brings the inputs back on time.
 
 A client that sends no inputs gets no margin: its entity has not arrived, or
 it has nothing to submit. Its numbers then only follow the tick of the
