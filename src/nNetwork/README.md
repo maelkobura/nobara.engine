@@ -1319,6 +1319,14 @@ the game time it follows (see [Game time](#game-time)): a change of latency
 fades in a few seconds, with no visible jump. A difference beyond 10 ticks
 moves the numbers at once.
 
+A client that sends no inputs gets no margin: its entity has not arrived, or
+it has nothing to submit. Its numbers then only follow the tick of the
+server: when they fall behind it, such as after a stall of the client, they
+are set again as at the first feedback. Without that, the inputs it sends
+later would all arrive late, and its prediction, which only replays states
+older than its own tick, would never start. `Inputs.Clock` counts that among
+the jumps.
+
 The margin also gives the copies of a lost input the time to arrive: with a
 margin of n ticks, n - 1 packets lost in a row cost nothing. A redundancy
 larger than the margin only covers late acknowledgments. Under 20% loss and a
