@@ -109,8 +109,9 @@ internal sealed class ClockController(double targetLead)
         double error = Lead - TargetLead;
         if (Math.Abs(error) > JumpThreshold)
         {
-            // Too far: move the numbers at once, so that the next margins land on the target.
-            Offset -= (long)Math.Round(error);
+            // Too far: move the numbers at once, so that the next margins land on the target. The smoothed margin only
+            // started to move: the newest one measures how far, or a stall would take a jump for each part of it.
+            Offset -= (long)Math.Round(margin - TargetLead);
             Lead = TargetLead;
             Cadence = 1;
             Jumps++;

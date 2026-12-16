@@ -58,6 +58,25 @@ public sealed class ClockControllerTests
     }
 
     [Fact]
+    public void Inputs_late_after_a_stall_bring_the_clock_back_in_one_jump()
+    {
+        var clock = new ClockController(Target);
+        clock.OnFeedback(serverTick: 100, margin: 0, measured: false, localTick: 10, roundTripTicks: RoundTrip);
+
+        // The client stalls and skips 60 ticks: its inputs now reach the server 58 ticks after their tick.
+        ulong localTick = 20;
+        ulong before = clock.ToNetwork(localTick);
+        for (int i = 0; i < 3; i++)
+        {
+            clock.OnFeedback(serverTick: 170, margin: -58, measured: true, localTick, RoundTrip);
+        }
+
+        // The smoothed margin alone would jump a part of the way, then wait a round trip for each further part.
+        Assert.Equal(2, clock.Jumps);
+        Assert.Equal(before + 60, clock.ToNetwork(localTick));
+    }
+
+    [Fact]
     public void Feedback_without_a_margin_waits_for_a_round_trip_after_a_jump()
     {
         var clock = new ClockController(Target);
