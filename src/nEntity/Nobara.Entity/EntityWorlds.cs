@@ -221,6 +221,14 @@ internal sealed class EntityWorlds : IEntityWorlds, IDisposable
 
     public ComponentInfo GetComponent(ComponentType component) => Registry.Info(component);
 
+    public unsafe T GetDefault<T>(ComponentType<T> component)
+        where T : unmanaged
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        Registry.Require(component);
+        return *(T*)Registry[component.Untyped.Index].Default;
+    }
+
     public EntitySystemHandle AddSystem(ModuleContext module, string name, IEntitySystem system, EntitySystemOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(module);
