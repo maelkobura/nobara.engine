@@ -83,8 +83,10 @@ than recording commands itself. From these declarations, nRenderer:
 - creates the [transient resources](glossary.md#transient-resource) of the
   frame, and shares a texture between passes that do not use it at the same
   time, which saves GPU memory;
-- inserts the barriers that make writes of compute shaders visible to the
-  passes that read them, which a pipeline would otherwise place by hand;
+- inserts the [resource barriers](glossary.md#resource-barrier) that move
+  each resource from the usage of one pass to the usage of the next, which a
+  pipeline would otherwise place by hand, and which an explicit graphics API
+  needs for every change, not only after compute shaders;
 - lets other modules add passes at the
   [insertion points](glossary.md#insertion-point) of any pipeline. The user
   interface and debug drawing are drawn this way, and work with every
