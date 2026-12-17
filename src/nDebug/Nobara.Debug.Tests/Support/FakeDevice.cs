@@ -122,9 +122,6 @@ internal sealed class FakeDevice : GraphicsDevice
                     case CommandKind.ResourceBarrier:
                         Trace.Add($"barrier {commands.GetObject<GraphicsResource>(command.Object).Name} {(ResourceUsage)command.A} {(ResourceUsage)command.B}");
                         break;
-                    case CommandKind.ResourceBarrier:
-                        Trace.Add($"barrier {commands.GetObject<GraphicsResource>(command.Object).Name} {(ResourceUsage)command.A} {(ResourceUsage)command.B}");
-                        break;
                     case CommandKind.BeginRenderPass:
                         Framebuffer framebuffer = commands.GetObject<Framebuffer>(command.Object);
                         RenderPassDescription pass = commands.GetRenderPass(command.A);
