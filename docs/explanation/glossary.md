@@ -1002,6 +1002,13 @@ The name of a piece of data that jobs read or write, such as the storage of a
 component. Jobs declare the job data they touch, so that the job system orders
 conflicting jobs, and checks the declarations in development mode.
 
+### Journal
+
+The file `journal.nbj` of a world in nSave.Disk, which records the new root
+of every container that a commit changes before any of them is written, so
+that a crash leaves the commit either whole or absent. See [the journal
+format](../reference/formats/save-journal.md).
+
 ### Kinematic body
 
 A [body](#body) that code moves, through velocities or a target to reach at
@@ -1728,6 +1735,13 @@ server sends during the [handshake](#handshake), so that both sides name each
 entry by its index for the rest of the session. The client maps the indices
 of the server to its own. Indices are never saved. See [the nNetwork module
 sheet](../../src/nNetwork/README.md#session-index-tables).
+
+### Session lock
+
+The file `session.lock` that nSave.Disk holds open without sharing while a
+world is open, so that no other process opens it. The system releases it
+when the process ends. See [the nSave module
+sheet](../../src/nSave/README.md#session-lock).
 
 ### Service
 

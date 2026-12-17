@@ -152,6 +152,46 @@ container format](../../docs/reference/formats/save-container.md).
 
 The largest blob is 64 MiB. The room left is the free space of the drive.
 
+#### Atomicity
+
+A commit that changes several containers, or creates one, goes through the
+[journal](../../docs/explanation/glossary.md#journal) of the world,
+`journal.nbj`, in four steps:
+
+1. each container has its new blobs and its new directory written, then
+   flushed to the medium;
+2. the journal records the new root of each container and is flushed: the
+   batch is committed;
+3. each new container takes its final name, and each container has its new
+   root written and flushed;
+4. the journal is emptied.
+
+Opening a world replays a complete journal, which is idempotent, and
+ignores a torn one: after a crash at any instant, the world is the one of
+the last committed batch, never a mix. A commit that changes one existing
+container needs no journal, since a container publishes atomically by
+itself. The layout of the journal is in [the journal
+format](../../docs/reference/formats/save-journal.md).
+
+A new container is created under a temporary name, `.nbw.tmp` or
+`.nbr.tmp`, and takes its final name in the commit that first publishes it:
+opening a world deletes the containers that no commit published. Folders and
+renamed files are flushed with their folder, so that a commit finds them
+after a crash.
+
+When the medium fails before the journal is flushed, the batch fails with
+its reason and the committed data is intact. When it fails after, the batch
+is committed: the world then refuses every call with `IOError` until it is
+opened again, which completes the commit.
+
+#### Session lock
+
+A world holds its [session lock](../../docs/explanation/glossary.md#session-lock),
+the file `session.lock` open without sharing, for as long as it is open.
+Opening the world again, in this process or another one, fails with
+`WorldLocked`, and so does deleting it. The system releases the lock when the
+process ends, even when it crashes: the next opening takes it.
+
 ## Events
 
 None.
@@ -193,18 +233,18 @@ None.
 - nSave writes no game data yet: no records of worlds, chunks, entities, or
   players, no save point, no loading, and no API to create or duplicate a
   world for a game.
-- nSave.Disk commits a batch file by file: each container is published
-  atomically, but a crash in the middle of a commit that spans several files
-  leaves some published and others not. A journal will make the commit atomic
-  over every file.
-- A world is open once within a process; nothing yet keeps another process
-  from opening it.
-- When the medium fails while nSave.Disk writes the root of a container, the
-  outcome of the commit is unknown: the new version may or may not be
-  committed. The container then frees nothing and refuses writes until the
-  world is opened again.
-- A crash while a container file is created can leave it empty or with part
-  of its header: the group is then refused as truncated.
+- When the medium fails while nSave.Disk writes the root of the one
+  container of a commit, the outcome of the commit is unknown: the new
+  version may or may not be committed. The container then frees nothing and
+  refuses writes until the world is opened again.
+- Opening a world reads every name of its folder to find the containers that
+  no commit published.
+- On macOS, flushing a file or a folder asks the system to write it, but
+  the drive may still hold it in its cache for a while: a power cut can lose
+  the last commit.
+- The session lock relies on the locks of the system: on Linux and macOS,
+  .NET takes an advisory lock, which a process that does not ask for it
+  ignores.
 - nSave.Disk keeps every container it opened open until the world closes,
   and listing the groups opens them all: a large world can reach the limit of
   open files of the process.
