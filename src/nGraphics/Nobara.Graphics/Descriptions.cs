@@ -733,41 +733,6 @@ public enum ResourceUsage : byte
     CopyDestination,
 }
 
-/// <summary>What a barrier makes visible: writes by shaders that later commands read.</summary>
-[Flags]
-public enum BarrierScope
-{
-    /// <summary>Nothing.</summary>
-    None = 0,
-
-    /// <summary>Later reads as vertex or index buffers.</summary>
-    VertexInput = 1,
-
-    /// <summary>Later reads as uniform buffers.</summary>
-    Uniform = 2,
-
-    /// <summary>Later reads and writes of storage buffers.</summary>
-    StorageBuffer = 4,
-
-    /// <summary>Later samples of textures.</summary>
-    Texture = 8,
-
-    /// <summary>Later reads and writes of storage textures.</summary>
-    StorageTexture = 16,
-
-    /// <summary>Later reads as indirect arguments.</summary>
-    Indirect = 32,
-
-    /// <summary>Later copies and reads back to the CPU.</summary>
-    Transfer = 64,
-
-    /// <summary>Later uses as render targets.</summary>
-    RenderTarget = 128,
-
-    /// <summary>Everything.</summary>
-    All = VertexInput | Uniform | StorageBuffer | Texture | StorageTexture | Indirect | Transfer | RenderTarget,
-}
-
 /// <summary>A region of a texture: one mip level, and a box of texels across layers or slices.</summary>
 /// <param name="MipLevel">The mip level.</param>
 /// <param name="X">The first column.</param>

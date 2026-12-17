@@ -125,9 +125,6 @@ internal sealed class FakeDevice : GraphicsDevice
                     case CommandKind.PushDebugGroup:
                         Trace.Add($"pass {commands.GetObject<string>(command.Object)}");
                         break;
-                    case CommandKind.Barrier:
-                        Trace.Add($"barrier {(BarrierScope)command.A}");
-                        break;
                     case CommandKind.ResourceBarrier:
                         Trace.Add($"barrier {commands.GetObject<GraphicsResource>(command.Object).Name} {(ResourceUsage)command.A} {(ResourceUsage)command.B}");
                         break;

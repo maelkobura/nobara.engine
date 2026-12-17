@@ -83,7 +83,7 @@ public sealed class CommandBufferTests
         Assert.Throws<InvalidOperationException>(() => _commands.DrawIndexed(3)); // no index buffer
         _commands.Draw(3);
         Assert.Throws<InvalidOperationException>(() => _commands.Dispatch(1));
-        Assert.Throws<InvalidOperationException>(() => _commands.Barrier(BarrierScope.All));
+        Assert.Throws<InvalidOperationException>(() => _commands.Barrier(_device.CreateBuffer(new BufferDescription(16, BufferUsage.Uniform)), ResourceUsage.CopyDestination, ResourceUsage.Uniform));
         Assert.Throws<InvalidOperationException>(_commands.End);
         _commands.EndRenderPass();
 
@@ -209,7 +209,7 @@ public sealed class CommandBufferTests
         _commands.SetResourceSet(0, set);
         Assert.Throws<ArgumentOutOfRangeException>(() => _commands.Dispatch(70000));
         _commands.Dispatch(4);
-        _commands.Barrier(BarrierScope.StorageBuffer | BarrierScope.Transfer);
+        _commands.Barrier(data, ResourceUsage.StorageWrite, ResourceUsage.CopySource);
         _commands.End();
     }
 }

@@ -54,9 +54,6 @@ public enum CommandKind : byte
     /// <summary>Dispatches with arguments in <see cref="Command.Object"/> at byte <see cref="Command.X"/>.</summary>
     DispatchIndirect,
 
-    /// <summary>Makes earlier shader writes visible to later commands: <see cref="Command.A"/> is the <see cref="BarrierScope"/>.</summary>
-    Barrier,
-
     /// <summary>Writes bytes to a buffer: <see cref="Command.Object"/> at byte <see cref="Command.X"/>, data of length <see cref="Command.A"/> at <see cref="Command.Y"/> in the data of the command buffer.</summary>
     UpdateBuffer,
 
@@ -589,15 +586,6 @@ public sealed class CommandBuffer
         CheckDispatch();
         CheckIndirect(arguments, offset);
         Add(new Command(CommandKind.DispatchIndirect, AddObject(arguments), x: offset));
-    }
-
-    /// <summary>Makes writes of earlier shaders visible to later commands, outside render passes.</summary>
-    /// <param name="scope">The uses of the later commands that read the written data.</param>
-    [HotPath]
-    public void Barrier(BarrierScope scope)
-    {
-        CheckOutsidePass();
-        Add(new Command(CommandKind.Barrier, a: (int)scope));
     }
 
     /// <summary>
