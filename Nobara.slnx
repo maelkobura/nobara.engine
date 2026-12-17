@@ -104,6 +104,7 @@
   </Folder>
   <Folder Name="/src/nSave/">
     <Project Path="src/nSave/Nobara.Save/Nobara.Save.csproj" />
+    <Project Path="src/nSave/Nobara.Save.Tests/Nobara.Save.Tests.csproj" />
   </Folder>
   <Folder Name="/src/nVoxel/">
     <Project Path="src/nVoxel/Nobara.Voxel/Nobara.Voxel.csproj" />
