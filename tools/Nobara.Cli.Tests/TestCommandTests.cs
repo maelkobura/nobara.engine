@@ -19,8 +19,8 @@ public sealed class TestCommandTests : IDisposable
     {
         _game.Project("""<Local path="src/Example.Mobs" />""").Engine("""<Loop tickRate="20"><Phase name="Simulation" fixed="true" /></Loop>""").Build();
         _game.Module("src/Example.Mobs", "Example.Mobs");
-        InstallFake("client", "Example Game.exe");
-        InstallFake("server", "Example GameServer.exe");
+        InstallFake(_game, "client", "Example Game.exe");
+        InstallFake(_game, "server", "Example GameServer.exe");
     }
 
     public void Dispose() => _game.Dispose();
@@ -284,11 +284,11 @@ public sealed class TestCommandTests : IDisposable
         return DateTime.ParseExact(line[..23], "yyyy-MM-dd HH:mm:ss.fff", System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    // The stand-in, installed as the executable of a target: its launcher finds FakeGame.dll next to it.
-    private void InstallFake(string target, string executable)
+    /// <summary>Installs the stand-in as the executable of a target: its launcher finds FakeGame.dll next to it.</summary>
+    internal static void InstallFake(GameFolder game, string target, string executable)
     {
         string source = Path.Combine(EngineFeed.Repository, "tools", "Nobara.Cli.Tests", "FakeGame", "bin", EngineFeed.BuildConfiguration, "net10.0");
-        string folder = Path.Combine(_game.Root, "out", target);
+        string folder = Path.Combine(game.Root, "out", target);
         Directory.CreateDirectory(folder);
         foreach (string file in new[] { "FakeGame.dll", "FakeGame.runtimeconfig.json", "FakeGame.deps.json" })
         {
