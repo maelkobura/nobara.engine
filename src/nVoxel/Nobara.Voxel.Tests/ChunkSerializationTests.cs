@@ -258,6 +258,91 @@ public sealed class ChunkSerializationTests : IDisposable
     }
 
     [Fact]
+    public void AReadThatKeepsUnknownTypesWritesThemAgainByteForByte()
+    {
+        using Engine engine = Start();
+        byte[] written = UnknownChunk();
+        Assert.False(_serialization.TryRead(written, new ChunkContent(), default, out string? strict));
+        Assert.Contains("example.gone.wetness", strict);
+
+        ChunkContent content = Read(written, new ChunkReadOptions(KeepUnknown: true));
+        using Chunk chunk = Apply(content);
+        var buffer = new ChunkBuffer();
+        _serialization.Write(Grid, chunk, buffer, new ChunkWriteOptions(ChunkSections.Channels | ChunkSections.BlockData));
+
+        Assert.Equal(written, buffer.WrittenSpan.ToArray());
+        DenseChannelDefinition wetness = Assert.Single(content.ChannelList).Definition;
+        Assert.True(wetness.IsUnknown);
+        Assert.Equal(7u, wetness.DefaultValue);
+        Assert.Equal(200u, chunk.GetChannel(wetness, 5));
+        Assert.Equal(7u, chunk.GetChannel(wetness, 6));
+        Assert.False(_light.IsUnknown);
+    }
+
+    [Fact]
+    public void UnknownTypesAreSharedByTheChunksOfAContext()
+    {
+        using Engine engine = Start();
+        ChunkContent first = Read(UnknownChunk(), new ChunkReadOptions(KeepUnknown: true));
+        ChunkContent second = Read(UnknownChunk(), new ChunkReadOptions(KeepUnknown: true));
+
+        Assert.Same(first.ChannelList[0].Definition, second.ChannelList[0].Definition);
+        Assert.Same(first.BlockDataList[0].Type, second.BlockDataList[0].Type);
+        Assert.False(_serialization.TryGetChannel("example.gone.wetness", out _));
+    }
+
+    [Fact]
+    public void AReplacedBlockResetsTheUnknownValuesOfItsCell()
+    {
+        using Engine engine = Start();
+        using Chunk chunk = Apply(Read(UnknownChunk(), new ChunkReadOptions(KeepUnknown: true)));
+        DenseChannelDefinition wetness = chunk.Channels.Single().Definition;
+
+        Assert.True(chunk.SetState(5, Level(3)));
+        Assert.True(chunk.SetState(8, Level(3)));
+
+        Assert.Equal(7u, chunk.GetChannel(wetness, 5));
+        Assert.Empty(chunk.BlockDataTable);
+    }
+
+    [Fact]
+    public void UnknownTypesStayOnTheServer()
+    {
+        using Engine engine = Start();
+        using Chunk chunk = Apply(Read(UnknownChunk(), new ChunkReadOptions(KeepUnknown: true)));
+        var buffer = new ChunkBuffer();
+
+        _serialization.Write(Grid, chunk, buffer, new ChunkWriteOptions(ChunkSections.Channels | ChunkSections.BlockData, ReplicatedOnly: true));
+        ChunkContent content = Read(buffer.WrittenSpan, new ChunkReadOptions(ReplicatedOnly: true));
+
+        Assert.Empty(content.ChannelList);
+        Assert.Empty(content.BlockDataList);
+        Assert.Throws<ArgumentException>(() => _serialization.TryRead(buffer.WrittenSpan, new ChunkContent(), new ChunkReadOptions(ReplicatedOnly: true, KeepUnknown: true), out _));
+    }
+
+    [Theory]
+    [InlineData("bits", "which no channel has")]
+    [InlineData("default", "does not fit")]
+    [InlineData("width", "bits per value")]
+    [InlineData("natural", "not declared")]
+    public void AnUnknownChannelIsCheckedWhenKept(string kind, string reason)
+    {
+        using Engine engine = Start();
+        var bytes = new Bytes();
+        bytes.Byte(2).Byte((byte)ChunkSections.Channels).UInt32(0).Varint(1).Varint(0).Varint(1);
+        byte[] input = kind switch
+        {
+            "bits" => bytes.Name("example.gone").Byte(4).Varint(0).Words(2048, 0).ToArray(),
+            "default" => bytes.Name("example.gone").Byte(8).Varint(256).Words(4096, 0).ToArray(),
+            "width" => bytes.Name("example.light").Byte(16).Varint(3).Words(8192, 0).ToArray(),
+            _ => bytes.Name(Chunk.NaturalChannelName).Byte(1).Varint(1).Words(512, 0).ToArray(),
+        };
+
+        Assert.False(_serialization.TryRead(input, new ChunkContent(), new ChunkReadOptions(KeepUnknown: true), out string? error));
+        Assert.Contains(reason, error);
+    }
+
+    [Fact]
     public void WriteAddsToTheBuffer()
     {
         using Engine engine = Start();
@@ -354,6 +439,25 @@ public sealed class ChunkSerializationTests : IDisposable
         return chunk;
     }
 
+    // A chunk of air that holds a channel and block data of a module this context does not have, as a save keeps them.
+    private static byte[] UnknownChunk()
+    {
+        var bytes = new Bytes();
+        bytes.Byte(2).Byte((byte)(ChunkSections.Channels | ChunkSections.BlockData)).UInt32(0).Varint(1).Varint(0);
+        bytes.Varint(1).Name("example.gone.wetness").Byte(8).Varint(7);
+        for (int w = 0; w < 4096; w++) bytes.Word(w == 0 ? 0x0707_C807_0707_0707UL : 0x0707_0707_0707_0707UL);
+        return bytes.Varint(1).Name("example.gone.label").Varint(1).Varint(8).Varint(0).UInt32(3).Byte(1).Byte(2).Byte(3).ToArray();
+    }
+
+    private static Chunk Apply(ChunkContent content)
+    {
+        var chunk = new Chunk(new ChunkCoordinate(0, 0, 0));
+        chunk.Fill(content.States, null);
+        chunk.ReplaceMetadata(content);
+        chunk.SetVersion(content.Version ?? 0);
+        return chunk;
+    }
+
     private ChunkContent Read(ReadOnlySpan<byte> bytes, ChunkReadOptions options = default)
     {
         var content = new ChunkContent();
@@ -380,7 +484,7 @@ public sealed class ChunkSerializationTests : IDisposable
             _ => ChunkSections.Blocks,
         };
         if (kind == "empty") return [];
-        bytes.Byte(kind == "format" ? (byte)2 : (byte)1).Byte(kind == "sections" ? (byte)0x10 : (byte)sections).UInt32(7);
+        bytes.Byte(kind == "format" ? (byte)1 : (byte)2).Byte(kind == "sections" ? (byte)0x10 : (byte)sections).UInt32(7);
         switch (kind)
         {
             case "overlong":
@@ -404,8 +508,8 @@ public sealed class ChunkSerializationTests : IDisposable
         return kind switch
         {
             "natural flag" => bytes.Byte(2).ToArray(),
-            "unknown channel" => bytes.Varint(1).Name("example.unknown").Byte(8).Words(4096, 0).ToArray(),
-            "channel bits" => bytes.Varint(1).Name("example.light").Byte(16).Words(8192, 0).ToArray(),
+            "unknown channel" => bytes.Varint(1).Name("example.unknown").Byte(8).Varint(0).Words(4096, 0).ToArray(),
+            "channel bits" => bytes.Varint(1).Name("example.light").Byte(16).Varint(3).Words(8192, 0).ToArray(),
             "unknown data" => bytes.Varint(1).Name("example.unknown").Varint(0).ToArray(),
             "data cell" => bytes.Varint(1).Name("example.counter").Varint(1).Varint(Chunk.Volume).Varint(0).UInt32(4).UInt32(1).ToArray(),
             "data name" => bytes.Varint(1).Name("example.counter").Varint(1).Varint(0).Varint(1).UInt32(4).UInt32(1).ToArray(),
@@ -473,6 +577,8 @@ public sealed class ChunkSerializationTests : IDisposable
 
             return this;
         }
+
+        public Bytes Word(ulong value) => Words(1, value);
 
         public byte[] ToArray() => [.. _bytes];
     }

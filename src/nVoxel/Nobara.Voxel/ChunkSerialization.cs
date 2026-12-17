@@ -73,7 +73,16 @@ public readonly record struct ChunkWriteOptions(ChunkSections Sections, bool Rep
 /// block data that do not travel to clients, are then refused.
 /// </param>
 /// <param name="States">The identity of states on the medium, as it was written.</param>
-public readonly record struct ChunkReadOptions(bool ReplicatedOnly = false, IChunkStateMap? States = null);
+/// <param name="KeepUnknown">
+/// Whether a dense channel or a block data type that this context does not
+/// declare is kept rather than refused, such as one of a module that a saved
+/// world had and that is absent now: the chunk holds its name, its width or
+/// its bytes, and writes it again as it read it (except with
+/// <see cref="ChunkWriteOptions.ReplicatedOnly"/>). A channel declared with
+/// another width is still refused. It cannot be combined with
+/// <paramref name="ReplicatedOnly"/>: what a server sends is always known.
+/// </param>
+public readonly record struct ChunkReadOptions(bool ReplicatedOnly = false, IChunkStateMap? States = null, bool KeepUnknown = false);
 
 /// <summary>
 /// A growable buffer of bytes that a chunk is written to. It is meant to be
@@ -180,7 +189,9 @@ public sealed class ChunkBuffer : IBufferWriter<byte>
 /// A dense channel or a block data type is written by name: the module that
 /// declares it also declares it here, while it registers or initializes,
 /// before nVoxel starts. A chunk that holds an undeclared one cannot be
-/// written.
+/// written, unless it was kept by a read with
+/// <see cref="ChunkReadOptions.KeepUnknown"/>: such a channel keeps the
+/// default value it was written with, and such data keeps its bytes.
 /// </para>
 /// <para>
 /// The form is little-endian; counts and indices are unsigned LEB128
@@ -258,7 +269,7 @@ public interface IChunkSerialization
 /// <summary>The serialization of the chunks of one context.</summary>
 internal sealed class ChunkSerialization : IChunkSerialization
 {
-    private const byte Format = 1;
+    private const byte Format = 2;
     private const int HeaderSize = 6;
     private const int MaxPaletteEntries = ushort.MaxValue + 1;
 
@@ -270,6 +281,12 @@ internal sealed class ChunkSerialization : IChunkSerialization
     private readonly Dictionary<DenseChannelDefinition, ChannelInfo> _channels = new(ReferenceEqualityComparer.Instance);
     private readonly List<IBlockDataType> _blockDataTypes = [];
     private readonly List<DenseChannelDefinition> _channelDefinitions = [];
+
+    // What reads that keep unknown types met, shared by every chunk of the context. Reads run on any thread.
+    private readonly Lock _unknownLock = new();
+    private readonly Dictionary<(string Name, DenseChannelBits Bits, uint Default), DenseChannelDefinition> _unknownChannels = [];
+    private readonly Dictionary<string, UnknownBlockDataType> _unknownBlockDataByName = new(StringComparer.Ordinal);
+    private UnknownBlockDataType[] _unknownBlockData = [];
 
     // Written on the loop thread only, as the scheduled ticks are.
     private readonly List<ChunkContent.ScheduledTickValue> _ticks = [];
@@ -363,6 +380,7 @@ internal sealed class ChunkSerialization : IChunkSerialization
     {
         ArgumentNullException.ThrowIfNull(destination);
         IBlockRegistry blocks = _blocks ?? throw new InvalidOperationException("Chunks are read once nVoxel has started.");
+        if (options.KeepUnknown && options.ReplicatedOnly) throw new ArgumentException("A read that keeps unknown types cannot be a replicated read.", nameof(options));
         var reader = new Reader(source);
         if (!reader.TryByte(out byte format)) return Truncated(out error);
         if (format != Format) return Fail(out error, $"The chunk format {format} is unknown.");
@@ -375,8 +393,8 @@ internal sealed class ChunkSerialization : IChunkSerialization
 
         if (!TryReadPalette(ref reader, destination, options.States, blocks.StateCount, out error)) return false;
         if ((sections & ChunkSections.Natural) != 0 && !TryReadNatural(ref reader, destination, out error)) return false;
-        if ((sections & ChunkSections.Channels) != 0 && !TryReadChannels(ref reader, destination, options.ReplicatedOnly, out error)) return false;
-        if ((sections & ChunkSections.BlockData) != 0 && !TryReadBlockData(ref reader, destination, options.ReplicatedOnly, out error)) return false;
+        if ((sections & ChunkSections.Channels) != 0 && !TryReadChannels(ref reader, destination, options, out error)) return false;
+        if ((sections & ChunkSections.BlockData) != 0 && !TryReadBlockData(ref reader, destination, options, out error)) return false;
         if ((sections & ChunkSections.ScheduledTicks) != 0 && !TryReadTicks(ref reader, destination, out error)) return false;
         if (reader.Remaining != 0) return Fail(out error, $"{reader.Remaining} bytes follow the chunk.");
         error = null;
@@ -416,9 +434,12 @@ internal sealed class ChunkSerialization : IChunkSerialization
         {
             if (!Writes(channel, replicatedOnly)) continue;
             DenseChannelDefinition definition = channel.Definition;
-            if (!_channels.TryGetValue(definition, out ChannelInfo? info)) throw new InvalidOperationException($"The channel '{definition.Name}' is not declared to the chunk serialization.");
-            WriteName(destination, info.Name);
+            byte[] name = _channels.TryGetValue(definition, out ChannelInfo? info)
+                ? info.Name
+                : definition.UnknownName ?? throw new InvalidOperationException($"The channel '{definition.Name}' is not declared to the chunk serialization.");
+            WriteName(destination, name);
             WriteByte(destination, (byte)definition.Bits);
+            WriteVarint(destination, definition.DefaultValue);
             WriteWords(destination, channel.Words);
         }
     }
@@ -438,23 +459,26 @@ internal sealed class ChunkSerialization : IChunkSerialization
     {
         Dictionary<Chunk.BlockDataKey, object> table = chunk.BlockDataTable;
         int declared = _blockData.Count;
-        int[] names = ArrayPool<int>.Shared.Rent(declared);
+
+        // Unknown types kept by a read come after the declared ones; a chunk only holds types that were met before it is written.
+        UnknownBlockDataType[] unknown = Volatile.Read(ref _unknownBlockData);
+        int known = declared + unknown.Length;
+        int[] names = ArrayPool<int>.Shared.Rent(known);
         try
         {
-            // The table of names lists the types the chunk holds, in the order of their declaration.
-            names.AsSpan(0, declared).Fill(-1);
+            // The table of names lists the types the chunk holds, declared ones in the order of their declaration.
+            names.AsSpan(0, known).Fill(-1);
             int entries = 0;
             foreach (KeyValuePair<Chunk.BlockDataKey, object> pair in table)
             {
-                IBlockDataType type = pair.Key.Type;
-                if (!_blockData.TryGetValue(type, out BlockDataInfo? info)) throw new InvalidOperationException($"The block data type '{type.Name}' is not declared to the chunk serialization.");
-                if (replicatedOnly && !info.IsReplicated) continue;
-                names[info.Index] = 0;
+                int index = IndexOf(pair.Key.Type, replicatedOnly, out bool written);
+                if (!written) continue;
+                names[index] = 0;
                 entries++;
             }
 
             int used = 0;
-            for (int i = 0; i < declared; i++)
+            for (int i = 0; i < known; i++)
             {
                 if (names[i] == 0) names[i] = used++;
             }
@@ -466,19 +490,25 @@ internal sealed class ChunkSerialization : IChunkSerialization
                 {
                     if (names[info.Index] >= 0) WriteName(destination, info.Name);
                 }
+
+                foreach (UnknownBlockDataType type in unknown)
+                {
+                    if (names[declared + type.Index] >= 0) WriteName(destination, type.NameBytes);
+                }
             }
 
             WriteVarint(destination, (uint)entries);
             foreach (KeyValuePair<Chunk.BlockDataKey, object> pair in table)
             {
-                BlockDataInfo info = _blockData[pair.Key.Type];
-                if (replicatedOnly && !info.IsReplicated) continue;
+                IBlockDataType type = pair.Key.Type;
+                int index = IndexOf(type, replicatedOnly, out bool written);
+                if (!written) continue;
                 WriteVarint(destination, (uint)pair.Key.LocalIndex);
-                WriteVarint(destination, (uint)names[info.Index]);
+                WriteVarint(destination, (uint)names[index]);
                 destination.GetSpan(sizeof(uint));
                 destination.Advance(sizeof(uint));
                 int start = destination.WrittenCount;
-                info.Type.Serialize(pair.Value, destination);
+                type.Serialize(pair.Value, destination);
                 destination.WriteUInt32At(start - sizeof(uint), (uint)(destination.WrittenCount - start));
             }
         }
@@ -486,6 +516,25 @@ internal sealed class ChunkSerialization : IChunkSerialization
         {
             ArrayPool<int>.Shared.Return(names);
         }
+    }
+
+    // The place of a type in the table of names: declared types first, then unknown ones that reads kept.
+    [HotPath]
+    private int IndexOf(IBlockDataType type, bool replicatedOnly, out bool written)
+    {
+        if (_blockData.TryGetValue(type, out BlockDataInfo? info))
+        {
+            written = !replicatedOnly || info.IsReplicated;
+            return info.Index;
+        }
+
+        if (type is UnknownBlockDataType unknown)
+        {
+            written = !replicatedOnly;
+            return _blockData.Count + unknown.Index;
+        }
+
+        throw new InvalidOperationException($"The block data type '{type.Name}' is not declared to the chunk serialization.");
     }
 
     [HotPath]
@@ -568,17 +617,32 @@ internal sealed class ChunkSerialization : IChunkSerialization
         return true;
     }
 
-    private bool TryReadChannels(ref Reader reader, ChunkContent destination, bool replicatedOnly, out string? error)
+    private bool TryReadChannels(ref Reader reader, ChunkContent destination, in ChunkReadOptions options, out string? error)
     {
         if (!reader.TryVarint(out ulong count)) return Malformed(ref reader, out error);
         for (ulong c = 0; c < count; c++)
         {
             if (!reader.TryName(out string? name)) return Malformed(ref reader, out error);
-            if (!_channelsByName.TryGetValue(name!, out ChannelInfo? info)) return Fail(out error, $"The channel '{name}' is not declared in this context.");
-            DenseChannelDefinition definition = info.Definition;
-            if (replicatedOnly && !definition.IsReplicated) return Fail(out error, $"The channel '{name}' does not travel to clients.");
             if (!reader.TryByte(out byte bits)) return Truncated(out error);
-            if (bits != (byte)definition.Bits) return Fail(out error, $"The channel '{name}' has {(int)definition.Bits} bits per value, not {bits}.");
+            if (!reader.TryVarint(out ulong defaultValue)) return Malformed(ref reader, out error);
+            DenseChannelDefinition definition;
+            if (_channelsByName.TryGetValue(name!, out ChannelInfo? info))
+            {
+                definition = info.Definition;
+                if (options.ReplicatedOnly && !definition.IsReplicated) return Fail(out error, $"The channel '{name}' does not travel to clients.");
+                if (bits != (byte)definition.Bits) return Fail(out error, $"The channel '{name}' has {(int)definition.Bits} bits per value, not {bits}.");
+            }
+            else if (!options.KeepUnknown || name == Chunk.NaturalChannelName)
+            {
+                return Fail(out error, $"The channel '{name}' is not declared in this context.");
+            }
+            else
+            {
+                if (bits is not (1 or 8 or 16 or 32)) return Fail(out error, $"The channel '{name}' has {bits} bits per value, which no channel has.");
+                if (bits < 32 && defaultValue >= 1UL << bits || defaultValue > uint.MaxValue) return Fail(out error, $"The default value {defaultValue} of the channel '{name}' does not fit in {bits} bits.");
+                definition = GetUnknownChannel(name!, (DenseChannelBits)bits, (uint)defaultValue);
+            }
+
             ulong[] words = destination.GetChannelWords(definition);
             if (!reader.TryBytes(words.Length * sizeof(ulong), out ReadOnlySpan<byte> bytes)) return Truncated(out error);
             ReadWords(bytes, words);
@@ -588,17 +652,30 @@ internal sealed class ChunkSerialization : IChunkSerialization
         return true;
     }
 
-    private bool TryReadBlockData(ref Reader reader, ChunkContent destination, bool replicatedOnly, out string? error)
+    private bool TryReadBlockData(ref Reader reader, ChunkContent destination, in ChunkReadOptions options, out string? error)
     {
         if (!reader.TryVarint(out ulong nameCount)) return Malformed(ref reader, out error);
-        if (nameCount > (ulong)_blockData.Count) return Fail(out error, $"The chunk names {nameCount} block data types; {_blockData.Count} are declared.");
+        if (!options.KeepUnknown && nameCount > (ulong)_blockData.Count) return Fail(out error, $"The chunk names {nameCount} block data types; {_blockData.Count} are declared.");
+
+        // Each name takes a byte at least: a count beyond what is left is a truncation, refused before anything is allocated.
+        if (nameCount > (ulong)reader.Remaining) return Truncated(out error);
         var types = new IBlockDataType[(int)nameCount];
         for (int i = 0; i < types.Length; i++)
         {
             if (!reader.TryName(out string? name)) return Malformed(ref reader, out error);
-            if (!_blockDataByName.TryGetValue(name!, out BlockDataInfo? info)) return Fail(out error, $"The block data type '{name}' is not declared in this context.");
-            if (replicatedOnly && !info.IsReplicated) return Fail(out error, $"The block data type '{name}' does not travel to clients.");
-            types[i] = info.Type;
+            if (_blockDataByName.TryGetValue(name!, out BlockDataInfo? info))
+            {
+                if (options.ReplicatedOnly && !info.IsReplicated) return Fail(out error, $"The block data type '{name}' does not travel to clients.");
+                types[i] = info.Type;
+            }
+            else if (options.KeepUnknown)
+            {
+                types[i] = GetUnknownBlockDataType(name!);
+            }
+            else
+            {
+                return Fail(out error, $"The block data type '{name}' is not declared in this context.");
+            }
         }
 
         if (!reader.TryVarint(out ulong count)) return Malformed(ref reader, out error);
@@ -627,6 +704,36 @@ internal sealed class ChunkSerialization : IChunkSerialization
 
         error = null;
         return true;
+    }
+
+    // One definition per name, width, and default, shared by every chunk of the context.
+    private DenseChannelDefinition GetUnknownChannel(string name, DenseChannelBits bits, uint defaultValue)
+    {
+        lock (_unknownLock)
+        {
+            if (!_unknownChannels.TryGetValue((name, bits, defaultValue), out DenseChannelDefinition? definition))
+            {
+                definition = new DenseChannelDefinition(name, bits, defaultValue) { UnknownName = Encoding.UTF8.GetBytes(name) };
+                _unknownChannels.Add((name, bits, defaultValue), definition);
+            }
+
+            return definition;
+        }
+    }
+
+    private UnknownBlockDataType GetUnknownBlockDataType(string name)
+    {
+        lock (_unknownLock)
+        {
+            if (!_unknownBlockDataByName.TryGetValue(name, out UnknownBlockDataType? type))
+            {
+                type = new UnknownBlockDataType(name, _unknownBlockData.Length);
+                _unknownBlockDataByName.Add(name, type);
+                Volatile.Write(ref _unknownBlockData, [.. _unknownBlockData, type]);
+            }
+
+            return type;
+        }
     }
 
     private static bool TryReadTicks(ref Reader reader, ChunkContent destination, out string? error)

@@ -196,6 +196,18 @@ block data types whose `IsReplicated` is `true`. An `IChunkStateMap` gives
 states the identity they have on the medium, such as a stable identifier in
 a save.
 
+A read refuses a chunk that names a channel or a block data type that no
+module declares, as the network needs. A save reads with `KeepUnknown`
+instead, so that the data of a module absent from this context survives: the
+chunk keeps such a channel, with the width and default value it was written
+with (`DenseChannelDefinition.IsUnknown`), and such block data as its bytes,
+and `Write` writes them again as they were read, except with
+`ReplicatedOnly`. They follow the rules of the cells of the chunk: a block
+replaced resets the cell of an unknown channel to its default and drops its
+unknown block data, and a cut or a merge moves them with the cell, without
+rotating block data. A channel declared with another width is refused even
+then. `KeepUnknown` cannot be combined with `ReplicatedOnly`.
+
 ```csharp
 var buffer = new ChunkBuffer();
 serialization.Write(grid, chunk, buffer, new ChunkWriteOptions(ChunkSections.All));
