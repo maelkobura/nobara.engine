@@ -5,6 +5,7 @@
 // A stand-in for a game started by nobara test. It reads --data <folder>
 // and --test, then, in order, as its environment variables say:
 //   FAKE_LINES       lines to log, separated by '|'; a line starting with ! goes to the error output
+//   FAKE_FLOOD       logs that many lines of a thousand characters, more than a pipe holds, then 'flood written'
 //   FAKE_SETTINGS    logs the settings file of its data folder
 //   FAKE_MEASURES    writes measurements/<name>.json: name=json;name=json
 //   FAKE_CRASH_REPORT writes logs/crash-<n>.txt
@@ -39,6 +40,17 @@ foreach (string line in (Environment.GetEnvironmentVariable("FAKE_LINES") ?? str
     {
         Log(line);
     }
+}
+
+if (Environment.GetEnvironmentVariable("FAKE_FLOOD") is { } flood)
+{
+    string filler = new('x', 1000);
+    for (int i = int.Parse(flood, CultureInfo.InvariantCulture); i > 0; i--)
+    {
+        Log(filler);
+    }
+
+    Log("flood written");
 }
 
 if (Environment.GetEnvironmentVariable("FAKE_SETTINGS") is not null && data is not null)

@@ -17,6 +17,7 @@ internal sealed class GameProcess : IDisposable
     private readonly Lock _gate = new();
     private readonly string? _ready;
     private readonly Stopwatch _watch = Stopwatch.StartNew();
+    private readonly List<Thread> _readers = [];
     private bool _isReady;
     private bool _stopRequested;
 
@@ -81,12 +82,33 @@ internal sealed class GameProcess : IDisposable
 
         var process = new Process { StartInfo = start, EnableRaisingEvents = true };
         var game = new GameProcess(spec, process);
-        process.OutputDataReceived += (_, e) => game.Add(0, e.Data);
-        process.ErrorDataReceived += (_, e) => game.Add(1, e.Data);
         process.Start();
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
+        game.Read(0, process.StandardOutput, spec.Name);
+        game.Read(1, process.StandardError, spec.Name);
         return game;
+    }
+
+    /// <summary>
+    /// Reads a stream of the process on a thread of its own. A game writes its
+    /// log on its loop thread, and blocks when the pipe is full: the readers
+    /// must not wait for the thread pool, which several processes reading at
+    /// once can starve for seconds on a machine with few cores.
+    /// </summary>
+    private void Read(int stream, StreamReader reader, string name)
+    {
+        var thread = new Thread(() =>
+        {
+            while (reader.ReadLine() is { } line)
+            {
+                Add(stream, line);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = $"{name} {(stream == 0 ? "output" : "error")}",
+        };
+        _readers.Add(thread);
+        thread.Start();
     }
 
     /// <summary>Asks the process to stop: closing its standard input stops the engine cleanly.</summary>
@@ -135,8 +157,11 @@ internal sealed class GameProcess : IDisposable
             return false;
         }
 
-        // The overload without a timeout waits for the output to be read.
-        _process.WaitForExit();
+        // The pipes close with the process; the readers end once they read what is left.
+        foreach (Thread reader in _readers)
+        {
+            reader.Join(TimeSpan.FromSeconds(10));
+        }
         Duration = _watch.Elapsed;
         ExitCode = Killed ? null : _process.ExitCode;
         return true;
@@ -157,13 +182,8 @@ internal sealed class GameProcess : IDisposable
         _process.Dispose();
     }
 
-    private void Add(int stream, string? line)
+    private void Add(int stream, string line)
     {
-        if (line is null)
-        {
-            return;
-        }
-
         lock (_gate)
         {
             _lines.Add((stream, line));
