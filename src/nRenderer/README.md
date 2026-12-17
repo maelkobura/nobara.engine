@@ -491,6 +491,12 @@ pyramid reads the depth texture: it is sampled, at the render resolution.
 Without a culling pass in the frame, `Draw` draws nothing, with a warning
 once.
 
+Chunk geometry places the barriers of its own buffers: around the uploads and
+copies of the frame, before and after the culling dispatch, and between the
+levels of the depth pyramid. The culling pass also moves everything the draws
+read to its usage, since draws run in render passes where no barrier goes:
+declare it before the passes that draw chunks.
+
 #### Shaders of chunk geometry
 
 A vertex shader includes the shader library of nRenderer:

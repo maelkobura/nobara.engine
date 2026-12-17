@@ -189,7 +189,9 @@ go unnoticed on OpenGL, so a device can check them: with
 through the commands and throws when a command finds one in another usage, with
 the resource, both usages, and the debug group of the command. A buffer needs
 no barrier before its first use, since what the CPU wrote is visible to every
-command; `UpdateTexture` leaves a texture `Sampled`.
+command, and a barrier may start such a buffer from the usage it will have
+each frame after; `UpdateTexture` leaves a texture `Sampled`. A copy inside one
+buffer needs it as `CopyDestination`.
 
 ### Frames in flight
 
