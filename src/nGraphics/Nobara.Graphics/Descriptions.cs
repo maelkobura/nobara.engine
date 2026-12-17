@@ -729,7 +729,7 @@ public enum ResourceUsage : byte
     /// <summary>The source of a copy.</summary>
     CopySource,
 
-    /// <summary>The destination of a copy, of <see cref="CommandBuffer.UpdateBuffer"/>, or of <see cref="CommandBuffer.GenerateMipmaps"/>.</summary>
+    /// <summary>The destination of a copy, also of a copy inside the same buffer, of <see cref="CommandBuffer.UpdateBuffer"/>, or of <see cref="CommandBuffer.GenerateMipmaps"/>.</summary>
     CopyDestination,
 }
 

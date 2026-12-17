@@ -178,11 +178,14 @@ internal sealed class ChunkDrawPass : IRenderPass, IDisposable
         _vertex = device.CreateShader(new ShaderDescription(ShaderStages.Vertex, gpu ? Compile(Vertex, "vertex") : EmbeddedShaders.Read("debug-draw.vert.spv")));
         _fragment = device.CreateShader(new ShaderDescription(ShaderStages.Fragment, gpu ? Compile(Fragment, "fragment") : EmbeddedShaders.Read("debug-draw.frag.spv")));
         _layout = device.CreateResourceLayout(new ResourceLayoutDescription([new ResourceLayoutEntry(0, ResourceKind.UniformBuffer, ShaderStages.Vertex)]));
-        _view = device.CreateBuffer(new BufferDescription(64, BufferUsage.Uniform));
+        _view = device.CreateBuffer(new BufferDescription(64, BufferUsage.Uniform) { Name = "test.chunks.view" });
         _set = device.CreateResourceSet(new ResourceSetDescription(_layout, [BoundResource.Of(_view)]));
     }
 
     public bool Transparent { get; set; }
+
+    /// <summary>Gets or sets whether the pass forgets the barrier after it writes its uniforms, to check that a device that validates usages finds it.</summary>
+    public bool SkipsBarrier { get; set; }
 
     /// <summary>Gets or sets whether the pass draws nothing, for measurements.</summary>
     public bool Skip { get; set; }
@@ -195,10 +198,23 @@ internal sealed class ChunkDrawPass : IRenderPass, IDisposable
         return result.SpirV;
     }
 
+    private bool _viewWritten;
+
     public void Prepare(RenderPassContext context)
     {
         Matrix4x4 viewProjection = context.View.ViewProjectionMatrix;
+        if (_viewWritten && !SkipsBarrier)
+        {
+            context.Commands.Barrier(_view, ResourceUsage.Uniform, ResourceUsage.CopyDestination);
+        }
+
         context.Commands.UpdateBuffer(_view, 0, System.Runtime.InteropServices.MemoryMarshal.AsBytes(new ReadOnlySpan<Matrix4x4>(ref viewProjection)));
+        if (!SkipsBarrier)
+        {
+            context.Commands.Barrier(_view, ResourceUsage.CopyDestination, ResourceUsage.Uniform);
+        }
+
+        _viewWritten = true;
     }
 
     public void Execute(RenderPassContext context)

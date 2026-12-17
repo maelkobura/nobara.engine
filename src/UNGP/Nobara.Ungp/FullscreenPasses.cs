@@ -55,7 +55,11 @@ internal abstract class FullscreenPass : IRenderPass, IDisposable
             _sets[slot] = _device.CreateResourceSet(new ResourceSetDescription(_layout!, Bound(slot, _uniforms![slot])) { Name = $"{_layout!.Name}.{slot}" });
         }
 
-        WriteUniforms(context, _uniforms!.Current);
+        // The block of this slot was read as uniforms by the frame that used the slot before.
+        GpuBuffer uniforms = _uniforms!.Current;
+        context.Commands.Barrier(uniforms, ResourceUsage.Uniform, ResourceUsage.CopyDestination);
+        WriteUniforms(context, uniforms);
+        context.Commands.Barrier(uniforms, ResourceUsage.CopyDestination, ResourceUsage.Uniform);
     }
 
     public void Execute(RenderPassContext context)

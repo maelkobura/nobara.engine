@@ -63,6 +63,10 @@ public sealed partial class ChunkGeometry
     private GpuBuffer? _emptyPyramid;
     private PerFrame<GpuBuffer>? _readback;
     private ulong[] _readbackFrames = [];
+
+    // The usage of each buffer, as Use left it; a disposed buffer frees its entry.
+    private GpuBuffer?[] _usageBuffers = new GpuBuffer?[16];
+    private ResourceUsage[] _usageValues = new ResourceUsage[16];
     private int _sectionCapacity;
     private int _groupCapacity;
 
@@ -311,6 +315,7 @@ public sealed partial class ChunkGeometry
         _frameBuffer?.Dispose();
         _emptyPyramid?.Dispose();
         _readback?.Dispose();
+        Array.Clear(_usageBuffers);
         _cullPipeline?.Dispose();
         _pyramidPipeline?.Dispose();
         _cullShader?.Dispose();
@@ -353,21 +358,25 @@ public sealed partial class ChunkGeometry
         FlushRecords(commands);
         if (_groupsUsed > 0)
         {
+            Use(commands, _groupBuffer!, ResourceUsage.CopyDestination);
             commands.UpdateBuffer(_groupBuffer!, 0, MemoryMarshal.AsBytes(_groupRecords.AsSpan(0, _groupsUsed)));
         }
 
         if (_candidateCount > 0)
         {
+            Use(commands, _candidateBuffer!, ResourceUsage.CopyDestination);
             commands.UpdateBuffer(_candidateBuffer!, 0, MemoryMarshal.AsBytes(_candidates.AsSpan(0, _candidateCount)));
         }
 
         if (_tintsChanged)
         {
+            Use(commands, _tintBuffer!, ResourceUsage.CopyDestination);
             commands.UpdateBuffer(_tintBuffer!, 0, MemoryMarshal.AsBytes(_tintRecords.AsSpan()));
             _tintsChanged = false;
         }
 
         WriteFrame(commands, view);
+        Use(commands, _counterBuffer!, ResourceUsage.CopyDestination);
         commands.UpdateBuffer(_counterBuffer!, 0, _zeros);
         commands.PopDebugGroup();
     }
@@ -391,11 +400,33 @@ public sealed partial class ChunkGeometry
 
         CommandBuffer commands = context.Commands;
         EnsureCullSet();
+        Use(commands, _frameBuffer!, ResourceUsage.Uniform);
+        Use(commands, _sectionBuffer!, ResourceUsage.StorageRead);
+        Use(commands, _groupBuffer!, ResourceUsage.StorageRead);
+        Use(commands, _candidateBuffer!, ResourceUsage.StorageRead);
+        Use(commands, _pyramid ?? _emptyPyramid!, ResourceUsage.StorageRead);
+        Use(commands, _drawBuffer!, ResourceUsage.StorageWrite);
+        Use(commands, _counterBuffer!, ResourceUsage.StorageWrite);
         commands.SetPipeline(_cullPipeline!);
         commands.SetResourceSet(0, _cullSet!);
         commands.Dispatch(IntMath.DivCeil(_candidateCount, CullGroupSize));
-        commands.Barrier(BarrierScope.Indirect | BarrierScope.StorageBuffer | BarrierScope.VertexInput | BarrierScope.Transfer);
+
+        // The draws of the frame come in render passes, where no barrier goes: everything they read moves now, in one
+        // row of barriers that OpenGL merges into one call, before the copy of the counters for the statistics.
+        Use(commands, _counterBuffer!, ResourceUsage.CopySource);
+        Use(commands, _drawBuffer!, ResourceUsage.Indirect);
+        Use(commands, _sectionBuffer!, ResourceUsage.Vertex);
+        Use(commands, _tintBuffer!, ResourceUsage.StorageRead);
+        if (_vertexBuffer is not null && _indexBuffer is not null)
+        {
+            Use(commands, _vertexBuffer, ResourceUsage.Vertex);
+            Use(commands, _indexBuffer, ResourceUsage.Index);
+        }
+
+        Use(commands, _readback![slot], ResourceUsage.CopyDestination);
         commands.CopyBuffer(_counterBuffer!, 0, _readback![slot], 0, CounterBytes);
+        Use(commands, _counterBuffer!, ResourceUsage.Indirect);
+
         _readbackFrames[slot] = context.Frame;
     }
 
@@ -418,13 +449,18 @@ public sealed partial class ChunkGeometry
         }
 
         CommandBuffer commands = context.Commands;
+        Use(commands, _levelParameters!, ResourceUsage.Uniform);
         commands.SetPipeline(_pyramidPipeline!);
         for (int level = 0; level < _pyramidLevels; level++)
         {
+            // Each level reads the one before: a barrier between two writes of the pyramid.
+            Use(commands, _pyramid!, ResourceUsage.StorageWrite);
             commands.SetResourceSet(0, _levelSets[level]!);
             commands.Dispatch(IntMath.DivCeil(_levelWidths[level], 8), IntMath.DivCeil(_levelHeights[level], 8));
-            commands.Barrier(BarrierScope.StorageBuffer);
         }
+
+        // The culling of the next frame reads it.
+        Use(commands, _pyramid!, ResourceUsage.StorageRead);
 
         _pyramidPrepare = _prepareCount;
         _pyramidViewProjection = context.View.ViewProjectionMatrix;
@@ -584,6 +620,7 @@ public sealed partial class ChunkGeometry
             if (pending.VertexCount > 0)
             {
                 slot.VertexStart = AllocateVertices(commands, pending.VertexCount);
+                Use(commands, _vertexBuffer!, ResourceUsage.CopyDestination);
                 commands.UpdateBuffer(_vertexBuffer!, (long)slot.VertexStart * ChunkVertex.Size, MemoryMarshal.AsBytes(pending.Vertices.AsSpan(0, pending.VertexCount)));
             }
 
@@ -591,6 +628,7 @@ public sealed partial class ChunkGeometry
             if (indices > 0)
             {
                 slot.IndexStart = AllocateIndices(commands, indices);
+                Use(commands, _indexBuffer!, ResourceUsage.CopyDestination);
                 commands.UpdateBuffer(_indexBuffer!, (long)slot.IndexStart * sizeof(uint), MemoryMarshal.AsBytes(pending.Indices.AsSpan(0, indices)));
             }
 
@@ -703,6 +741,7 @@ public sealed partial class ChunkGeometry
             }
 
             slot.TransparentStart = AllocateIndices(commands, slot.TransparentCount);
+            Use(commands, _indexBuffer!, ResourceUsage.CopyDestination);
             commands.UpdateBuffer(_indexBuffer!, (long)slot.TransparentStart * sizeof(uint), MemoryMarshal.AsBytes(faces.SortedIndices));
             MarkDirty(_sortSlots[i]);
             _sortFaces[i] = null;
@@ -816,6 +855,7 @@ public sealed partial class ChunkGeometry
     [HotPath]
     private void Move(CommandBuffer commands, GpuBuffer buffer, int size, bool index, ref int start, int to, int count)
     {
+        Use(commands, buffer, ResourceUsage.CopyDestination);
         commands.CopyBuffer(buffer, (long)start * size, buffer, (long)to * size, (long)count * size);
         RetireRange(index, start, count);
         start = to;
@@ -861,6 +901,8 @@ public sealed partial class ChunkGeometry
         }
 
         GpuBuffer grown = _device!.CreateBuffer(new BufferDescription((long)capacity * size, usage) { Dedicated = true, Name = name });
+        Use(commands, buffer!, ResourceUsage.CopySource);
+        Use(commands, grown, ResourceUsage.CopyDestination);
         commands.CopyBuffer(buffer!, 0, grown, 0, buffer!.Size);
         buffer.Dispose();
         buffer = grown;
@@ -929,6 +971,7 @@ public sealed partial class ChunkGeometry
             WriteRecord(index);
             if (!_rewriteRecords)
             {
+                Use(commands, _sectionBuffer!, ResourceUsage.CopyDestination);
                 commands.UpdateBuffer(_sectionBuffer!, (long)index * SectionRecordSize, MemoryMarshal.AsBytes(new ReadOnlySpan<SectionRecord>(ref _records[index])));
             }
         }
@@ -936,6 +979,7 @@ public sealed partial class ChunkGeometry
         _dirtyCount = 0;
         if (_rewriteRecords && _sectionsUsed > 0)
         {
+            Use(commands, _sectionBuffer!, ResourceUsage.CopyDestination);
             commands.UpdateBuffer(_sectionBuffer!, 0, MemoryMarshal.AsBytes(_records.AsSpan(0, _sectionsUsed)));
         }
 
@@ -1043,6 +1087,44 @@ public sealed partial class ChunkGeometry
     private void EnsureDrawSet() =>
         _drawSet ??= _device!.CreateResourceSet(new ResourceSetDescription(_drawLayout!, [BoundResource.Of(_groupBuffer!), BoundResource.Of(_tintBuffer!)]) { Name = "nobara.renderer.chunks.draw" });
 
+    // Moves a buffer of the chunk geometry to a usage, from the one the commands recorded so far left it in. A buffer no
+    // command used yet needs no barrier: what the CPU wrote to it is visible to every command.
+    [HotPath]
+    private void Use(CommandBuffer commands, GpuBuffer buffer, ResourceUsage usage)
+    {
+        int free = -1;
+        for (int i = 0; i < _usageBuffers.Length; i++)
+        {
+            GpuBuffer? known = _usageBuffers[i];
+            if (ReferenceEquals(known, buffer))
+            {
+                ResourceUsage before = _usageValues[i];
+                if (before != usage || usage == ResourceUsage.StorageWrite)
+                {
+                    commands.Barrier(buffer, before, usage);
+                    _usageValues[i] = usage;
+                }
+
+                return;
+            }
+
+            if (free < 0 && (known is null || known.IsDisposed))
+            {
+                free = i;
+            }
+        }
+
+        if (free < 0)
+        {
+            free = _usageBuffers.Length;
+            Array.Resize(ref _usageBuffers, free * 2);
+            Array.Resize(ref _usageValues, free * 2);
+        }
+
+        _usageBuffers[free] = buffer;
+        _usageValues[free] = usage;
+    }
+
     [HotPath]
     private void WriteFrame(CommandBuffer commands, RenderView view)
     {
@@ -1068,6 +1150,7 @@ public sealed partial class ChunkGeometry
             words[11 + (4 * level)] = 0;
         }
 
+        Use(commands, _frameBuffer!, ResourceUsage.CopyDestination);
         commands.UpdateBuffer(_frameBuffer!, 0, bytes);
     }
 

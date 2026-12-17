@@ -117,6 +117,23 @@ public sealed class ResourceBarrierTests
     }
 
     [Fact]
+    public void A_copy_inside_one_buffer_needs_it_as_destination()
+    {
+        GpuBuffer data = _device.CreateBuffer(new BufferDescription(256, BufferUsage.Vertex) { Name = "data" });
+
+        _device.BeginFrame();
+        _commands.Begin();
+        _commands.UpdateBuffer(data, 0, [1, 2, 3, 4]);
+        _commands.CopyBuffer(data, 0, data, 128, 4);
+        _commands.Barrier(data, ResourceUsage.CopyDestination, ResourceUsage.Vertex);
+        _commands.End();
+        _device.Submit(_commands);
+        _device.EndFrame();
+
+        Assert.Equal(ResourceUsage.Vertex, data.TrackedUsage);
+    }
+
+    [Fact]
     public void A_render_target_moves_to_color_then_to_sampled()
     {
         Texture color = _device.CreateTexture(TextureDescription.Texture2D(PixelFormat.Rgba8Unorm, 64, 64, TextureUsage.RenderTarget | TextureUsage.Sampled) with { Name = "scene" });
