@@ -102,6 +102,9 @@
     <Project Path="src/nRenderer/Nobara.Renderer.Build/Nobara.Renderer.Build.csproj" />
     <Project Path="src/nRenderer/Nobara.Renderer.Tests/Nobara.Renderer.Tests.csproj" />
   </Folder>
+  <Folder Name="/src/nSave/">
+    <Project Path="src/nSave/Nobara.Save/Nobara.Save.csproj" />
+  </Folder>
   <Folder Name="/src/nVoxel/">
     <Project Path="src/nVoxel/Nobara.Voxel/Nobara.Voxel.csproj" />
     <Project Path="src/nVoxel/Nobara.Voxel.Renderer/Nobara.Voxel.Renderer.csproj" />
