@@ -90,6 +90,9 @@ internal sealed class VoxelHarness : IDisposable
         return engine;
     }
 
+    /// <summary>Fills a chunk with one state per cell, for the tests of other modules that cannot reach the internals of nVoxel.</summary>
+    public static void Fill(Chunk chunk, ReadOnlySpan<uint> states) => chunk.Fill(states, null);
+
     public void Tick(Engine engine, int count = 1)
     {
         for (int i = 0; i < count; i++)

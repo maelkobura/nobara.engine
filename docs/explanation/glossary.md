@@ -57,6 +57,12 @@ alignment to bytes, such as a boolean on one bit and a value from 0 to 15 on
 four. nNetwork writes all network data this way. See [the nNetwork module
 sheet](../../src/nNetwork/README.md#wire-format).
 
+### Blob
+
+Bytes stored under a key of the storage contract, opaque to the backend that
+keeps them: nSave compresses them before. See [the nSave module
+sheet](../../src/nSave/README.md#the-storage-contract).
+
 ### Block hook
 
 What happens to blocks, such as a block being broken or used, that modules
@@ -394,6 +400,13 @@ sheet](../../src/nEntity/README.md#component-values).
 
 A named setting declared by a module in its manifest, with a type, a
 default, bounds, and a scope (`user` or `distribution`).
+
+### Container
+
+The file in which nSave.Disk keeps the blobs of one group of a world, in
+slots, written out of place in segments of fixed size: `.nbw` for a named
+group, `.nbr` for an indexed one. See [the container
+format](../reference/formats/save-container.md).
 
 ### Content hash
 
@@ -1528,6 +1541,12 @@ compare, when the prediction starts or after a jump of the clock, is a
 [resynchronization](#resynchronization). See [the nPhysics module
 sheet](../../src/nPhysics/README.md#prediction-of-the-player).
 
+### Region
+
+A cube of chunks of one grid whose blobs share an indexed container, one slot
+per chunk, so that chunks read together are stored together. See [the nSave
+module sheet](../../src/nSave/README.md#nsavedisk).
+
 ### Reload handler
 
 The code that the module that defines a resource type registers to apply
@@ -1690,6 +1709,12 @@ Code that the scheduler of nGame runs later: at a tick of a dimension clock,
 after a delay, periodically, or after real time. Tasks are not saved. See
 [the nGame module sheet](../../src/nGame/README.md#scheduler).
 
+### Segment
+
+A unit of fixed size of a container. A blob occupies whole consecutive
+segments, and is always written to free ones, never over the version that is
+committed. See [the container format](../reference/formats/save-container.md).
+
 ### Serializable struct
 
 A partial struct marked `[NetSerializable]`, whose fields the source
@@ -1760,6 +1785,12 @@ The light channel that tells how much a block is exposed to the sky, from 0
 to 15: 15 above the highest opaque block of its column, and spread from there
 under it. It does not follow the time of day. See [voxel
 lighting](voxel-lighting.md#the-sky).
+
+### Slot
+
+A place for one blob in a group of the storage contract: a number in an
+indexed group, a name in a named group. See [the nSave module
+sheet](../../src/nSave/README.md#the-storage-contract).
 
 ### Small grid
 
@@ -1832,6 +1863,19 @@ host of the engine, or the player closing the window, which a module
 relays. The module that intercepts stop requests receives it instead, and
 nContext hands it to the active state. See [the core
 page](../../src/Core/README.md#reserved-phases-and-levers).
+
+### Storage batch
+
+Writes and deletions of a world kept apart from its committed data until they
+are committed, all at once, or abandoned. See [the nSave module
+sheet](../../src/nSave/README.md#the-storage-contract).
+
+### Storage contract
+
+What nSave asks of a storage backend: worlds of blobs under keys, batches
+committed atomically, failures with named reasons, and nothing about the game
+or about files. See [the nSave module
+sheet](../../src/nSave/README.md#the-storage-contract).
 
 ### Streaming
 

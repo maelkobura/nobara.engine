@@ -25,6 +25,11 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
   </ItemGroup>
 
+  <!-- The measurements of the save container build their chunks with the harness of these tests. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Nobara.Save.Disk.Tests" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\Nobara.Voxel\Nobara.Voxel.csproj" />
     <ProjectReference Include="..\..\nItems\Nobara.Items.Build\Nobara.Items.Build.csproj" />
