@@ -12,9 +12,9 @@ namespace Nobara.Save.Tests.Support;
 /// derives from it and creates the backend.
 /// </summary>
 /// <remarks>
-/// Recovery after a crash, and atomicity over several groups, are checked by
-/// the backends that guarantee them so far; the memory backend checks them in
-/// its own tests.
+/// A crash cannot be simulated in the same way on every medium: each backend
+/// checks recovery after a crash, at every step of a commit, in its own
+/// tests. The suite checks what a commit over several groups leaves.
 /// </remarks>
 public abstract class StorageConformanceTests
 {
@@ -346,6 +346,39 @@ public abstract class StorageConformanceTests
         using IStorageWorld reopened = backend.OpenWorld("alpha");
         Assert.Equal([2], ReadBytes(reopened, key));
         Assert.Equal([Players], reopened.ListGroups());
+    }
+
+    [Fact]
+    public void CommitsABatchOverSeveralGroupsAtOnce()
+    {
+        IStorageBackend backend = CreateBackend();
+        StorageKey first = StorageKey.Named(World, "seed");
+        StorageKey second = StorageKey.Indexed(Region, 7);
+        StorageKey third = StorageKey.Named(Players, "p");
+        using (IStorageWorld world = backend.CreateWorld("Alpha"))
+        {
+            Commit(world, batch =>
+            {
+                batch.Write(first, Bytes(1));
+                batch.Write(second, Bytes(2));
+            });
+            Commit(world, batch =>
+            {
+                batch.Write(first, Bytes(3));
+                batch.Delete(second);
+                batch.Write(third, Bytes(4));
+            });
+
+            Assert.Equal([3], ReadBytes(world, first));
+            Assert.Equal(StorageReadStatus.Absent, world.Read(second, new ArrayBufferWriter<byte>()).Status);
+            Assert.Equal([4], ReadBytes(world, third));
+        }
+
+        using IStorageWorld reopened = backend.OpenWorld("Alpha");
+        Assert.Equal([3], ReadBytes(reopened, first));
+        Assert.Equal(StorageReadStatus.Absent, reopened.Read(second, new ArrayBufferWriter<byte>()).Status);
+        Assert.Equal([4], ReadBytes(reopened, third));
+        Assert.Equal(["players", "world"], reopened.ListGroups().Select(group => group.Path).Order(StringComparer.Ordinal));
     }
 
     [Fact]

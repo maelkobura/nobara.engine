@@ -89,6 +89,10 @@ A crash before step 3 completes leaves the previous root current: the file is
 as it was before the publication. A root torn in step 3 fails its checksum,
 which has the same effect.
 
+A commit that publishes several containers at once records their new roots
+in the journal of the world before it writes any of them, and replays them
+after a crash: see [the journal format](save-journal.md).
+
 ## Opening
 
 A reader checks the signature, the version, then the checksum of the header,

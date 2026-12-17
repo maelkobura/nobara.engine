@@ -65,8 +65,11 @@ internal sealed class ContainerFile : IDisposable
         _used[0] = true;
     }
 
-    /// <summary>Gets the path of the file.</summary>
-    public string Path { get; }
+    /// <summary>Gets the path of the file, which <see cref="MovedTo"/> changes.</summary>
+    public string Path { get; private set; }
+
+    /// <summary>Gets the root that the next publication writes, 0 or 1: the one that is not current.</summary>
+    public int NextRootIndex => 1 - _rootIndex;
 
     /// <summary>Gets the kind of the container.</summary>
     public ContainerKind Kind { get; }
@@ -129,7 +132,7 @@ internal sealed class ContainerFile : IDisposable
             throw new ArgumentException("The size of a segment is a power of two.", nameof(segmentSize));
         }
 
-        SafeFileHandle handle = StorageErrors.Run(path, () => File.OpenHandle(path, FileMode.Create, FileAccess.ReadWrite, FileShare.Read));
+        SafeFileHandle handle = StorageErrors.Run(path, () => File.OpenHandle(path, FileMode.Create, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete));
         try
         {
             byte[] header = new byte[segmentSize];
@@ -160,7 +163,7 @@ internal sealed class ContainerFile : IDisposable
     /// <exception cref="StorageException">The file cannot be read, or is truncated, corrupted, or in an unknown format.</exception>
     public static ContainerFile Open(string path, int growth)
     {
-        SafeFileHandle handle = StorageErrors.Run(path, () => File.OpenHandle(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read));
+        SafeFileHandle handle = StorageErrors.Run(path, () => File.OpenHandle(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete));
         try
         {
             return Load(path, handle, Math.Max(1, growth), ownsHandle: true);
@@ -302,6 +305,21 @@ internal sealed class ContainerFile : IDisposable
     /// <exception cref="StorageException">The medium fails: the root may or may not be written, so the container frees nothing and refuses writes until it is opened again.</exception>
     public void Apply(in ContainerRoot root)
     {
+        WriteRoot(root);
+        Install(root);
+    }
+
+    /// <summary>
+    /// Writes a prepared root over the older root and flushes the file: the
+    /// new directory is current on the medium. What this container reads
+    /// does not change until <see cref="Install"/>. Writing a root that is
+    /// current already does nothing.
+    /// </summary>
+    /// <param name="root">The root that <see cref="Prepare"/> returned.</param>
+    /// <exception cref="InvalidOperationException">The root is not the one prepared.</exception>
+    /// <exception cref="StorageException">The medium fails: the root may or may not be written, so the container frees nothing and refuses writes until it is opened again.</exception>
+    public void WriteRoot(in ContainerRoot root)
+    {
         if (root == _root)
         {
             return;
@@ -312,7 +330,7 @@ internal sealed class ContainerFile : IDisposable
             throw new InvalidOperationException($"The root of sequence {root.Sequence} is not the one prepared for '{Path}'.");
         }
 
-        int index = 1 - _rootIndex;
+        int index = NextRootIndex;
         byte[] bytes = new byte[ContainerFormat.RootLength];
         ContainerFormat.WriteRoot(bytes, index, root);
         try
@@ -337,7 +355,29 @@ internal sealed class ContainerFile : IDisposable
 
             throw;
         }
+    }
 
+    /// <summary>
+    /// Makes a root that <see cref="WriteRoot"/> wrote current for the readers
+    /// of this container, then frees the segments that only the previous
+    /// directory referred to. Installing a root that is current already does
+    /// nothing.
+    /// </summary>
+    /// <param name="root">The root written.</param>
+    /// <exception cref="InvalidOperationException">The root is not the one prepared.</exception>
+    public void Install(in ContainerRoot root)
+    {
+        if (root == _root)
+        {
+            return;
+        }
+
+        if (_prepared is not { } prepared || prepared.Root != root)
+        {
+            throw new InvalidOperationException($"The root of sequence {root.Sequence} is not the one prepared for '{Path}'.");
+        }
+
+        int index = NextRootIndex;
         SlotEntry previousDirectory = _root.Directory;
         _reads.EnterWriteLock();
         try
@@ -358,6 +398,10 @@ internal sealed class ContainerFile : IDisposable
             Release(entry);
         }
     }
+
+    /// <summary>Records that the file was renamed while it was open.</summary>
+    /// <param name="path">Its new path.</param>
+    public void MovedTo(string path) => Path = path;
 
     /// <summary>Abandons a prepared publication and frees its directory.</summary>
     public void CancelPrepared()
