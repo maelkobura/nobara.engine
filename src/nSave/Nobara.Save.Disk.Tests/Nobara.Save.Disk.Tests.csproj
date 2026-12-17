@@ -32,4 +32,9 @@
     <ProjectReference Include="..\..\Core\Nobara.Core\Nobara.Core.csproj" />
   </ItemGroup>
 
+  <!-- The measurements of the container write chunks that nVoxel serializes, built with the harness of its tests. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\nVoxel\Nobara.Voxel.Tests\Nobara.Voxel.Tests.csproj" />
+  </ItemGroup>
+
 </Project>
