@@ -210,7 +210,7 @@ internal static class Scenes
             commands.SetPipeline(pipeline);
             commands.SetResourceSet(0, set);
             commands.Dispatch(count / 64);
-            commands.Barrier(BarrierScope.Transfer);
+            commands.Barrier(data, ResourceUsage.StorageWrite, ResourceUsage.CopySource);
         });
 
         var bytes = new byte[count * 4];
@@ -251,7 +251,7 @@ internal static class Scenes
             commands.SetPipeline(pipeline);
             commands.SetResourceSet(0, set);
             commands.Dispatch(size / 8, size / 8);
-            commands.Barrier(BarrierScope.Transfer);
+            commands.Barrier(image, ResourceUsage.StorageWrite, ResourceUsage.CopySource);
         });
 
         var pixels = new byte[size * size * 4];
@@ -349,7 +349,7 @@ internal static class Scenes
             commands.SetPipeline(blue);
             commands.SetResourceSet(0, computeSet);
             commands.DispatchIndirect(arguments, 96);
-            commands.Barrier(BarrierScope.StorageBuffer);
+            commands.Barrier(colors, ResourceUsage.StorageWrite, ResourceUsage.StorageRead);
         });
 
         byte[] pixels = scene.Render(commands =>
