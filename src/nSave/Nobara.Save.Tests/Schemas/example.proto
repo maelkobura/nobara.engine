@@ -1,0 +1,26 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// The messages of the persistent components of the test module and of the samples.
+syntax = "proto3";
+
+package example.save;
+
+option csharp_namespace = "Nobara.Save.Tests.Schemas";
+
+message HealthRecord {
+  int32 value = 1;
+  int32 maximum = 2;
+}
+
+message LeashRecord {
+  // The persistent identifier of the entity the leash holds; 0 for none.
+  uint64 target = 1;
+}
+
+// The sample of the guide on persistent components.
+message HungerRecord {
+  float level = 1;
+  uint32 meals = 2;
+}

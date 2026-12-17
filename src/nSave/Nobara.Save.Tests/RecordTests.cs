@@ -85,6 +85,16 @@ public sealed class RecordTests
         Assert.Equal(later.ToArray(), record.ToByteArray());
     }
 
+    [Fact]
+    public void ARotationThatIsNotAQuaternionReadsAsNone()
+    {
+        var converter = new TransformConverter();
+
+        Assert.Equal(System.Numerics.Quaternion.Identity, converter.Read(new TransformRecord(), default, 1, null!).Rotation);
+        Assert.Equal(System.Numerics.Quaternion.Identity, converter.Read(new TransformRecord { RotationW = float.NaN }, default, 1, null!).Rotation);
+        Assert.Equal(System.Numerics.Quaternion.Identity, converter.Read(new TransformRecord { RotationW = 2 }, default, 1, null!).Rotation);
+    }
+
     private static T RoundTrip<T>(MessageParser<T> parser, T record, Func<T, uint> version)
         where T : IMessage<T>
     {
