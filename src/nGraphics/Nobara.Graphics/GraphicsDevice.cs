@@ -45,6 +45,7 @@ public abstract class GraphicsDevice : IDisposable
     private VSyncMode? _pendingVSync;
     private int _blockCount;
     private bool _disposed;
+    private UsageValidator? _usageValidator;
 
     /// <summary>Initializes the device.</summary>
     /// <param name="info">The device and its driver.</param>
@@ -71,6 +72,28 @@ public abstract class GraphicsDevice : IDisposable
 
     /// <summary>Gets what the device supports.</summary>
     public GraphicsCapabilities Capabilities { get; }
+
+    /// <summary>
+    /// Gets or sets whether <see cref="Submit"/> follows the usage of each
+    /// buffer and texture through the commands, and throws when a command
+    /// finds one in another usage than its own because a barrier is missing
+    /// or wrong. For tests and debugging: it reads every command once more.
+    /// </summary>
+    /// <remarks>
+    /// A buffer no command used yet needs no barrier before its first use,
+    /// since what the CPU wrote is visible to every command. A texture starts
+    /// <see cref="ResourceUsage.Undefined"/>, and <see cref="UpdateTexture"/>
+    /// leaves it <see cref="ResourceUsage.Sampled"/>, or
+    /// <see cref="ResourceUsage.CopyDestination"/> without
+    /// <see cref="TextureUsage.Sampled"/>. Turn it on before the first frame:
+    /// commands submitted while it is off move no usage, so the usages it
+    /// follows afterwards may be stale.
+    /// </remarks>
+    public bool ValidatesUsage
+    {
+        get => _usageValidator is not null;
+        set => _usageValidator = value ? _usageValidator ?? new UsageValidator() : null;
+    }
 
     /// <summary>Gets the number of frames the GPU may run while the CPU records the next one.</summary>
     public int FramesInFlight { get; }
@@ -360,7 +383,10 @@ public abstract class GraphicsDevice : IDisposable
             ValidateAttachment(name, depthAttachment, depth: true, ref width, ref height);
         }
 
-        return Track(CreateFramebufferCore(description));
+        Framebuffer framebuffer = CreateFramebufferCore(description);
+        framebuffer.ColorTextures = [.. colors.Select(c => c.Texture)];
+        framebuffer.DepthTexture = description.Depth?.Texture;
+        return Track(framebuffer);
     }
 
     /// <summary>Creates a command buffer, recorded again every frame.</summary>
@@ -390,7 +416,11 @@ public abstract class GraphicsDevice : IDisposable
         WriteBufferCore(buffer.Block, buffer.Offset + offset, data);
     }
 
-    /// <summary>Writes texels to a region of a texture now, in order with the commands already submitted.</summary>
+    /// <summary>
+    /// Writes texels to a region of a texture now, in order with the commands
+    /// already submitted. The texture is then <see cref="ResourceUsage.Sampled"/>,
+    /// or <see cref="ResourceUsage.CopyDestination"/> without <see cref="TextureUsage.Sampled"/>.
+    /// </summary>
     /// <param name="texture">The texture.</param>
     /// <param name="region">The region; one mip level.</param>
     /// <param name="data">The texels, in the format of the texture, rows packed without padding, layers one after the other.</param>
@@ -405,6 +435,7 @@ public abstract class GraphicsDevice : IDisposable
         }
 
         WriteTextureCore(texture, region, data);
+        texture.TrackedUsage = (texture.Usage & TextureUsage.Sampled) != 0 ? ResourceUsage.Sampled : ResourceUsage.CopyDestination;
     }
 
     /// <summary>
@@ -504,6 +535,7 @@ public abstract class GraphicsDevice : IDisposable
             throw new InvalidOperationException("Submit commands of this device, ended with End, once.");
         }
 
+        _usageValidator?.Validate(commands);
         commands.MarkSubmitted();
         ExecuteCore(commands);
     }

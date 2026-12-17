@@ -684,6 +684,55 @@ public readonly record struct Viewport(float X, float Y, float Width, float Heig
 [HotPath]
 public readonly record struct PixelRect(int X, int Y, int Width, int Height);
 
+/// <summary>
+/// How commands use a buffer or a texture. A barrier moves a resource from
+/// one usage to another; see <see cref="CommandBuffer.Barrier(GpuBuffer, ResourceUsage, ResourceUsage)"/>.
+/// </summary>
+public enum ResourceUsage : byte
+{
+    /// <summary>No known usage: the content is lost. Only as the usage before a barrier.</summary>
+    Undefined,
+
+    /// <summary>A color attachment of a render pass (<see cref="TextureUsage.RenderTarget"/>).</summary>
+    ColorTarget,
+
+    /// <summary>The depth attachment of a render pass that pipelines may write (<see cref="TextureUsage.DepthStencil"/>).</summary>
+    DepthWrite,
+
+    /// <summary>
+    /// The depth attachment of a render pass whose pipelines do not write
+    /// depth, which shaders may also sample (<see cref="TextureUsage.DepthStencil"/>).
+    /// </summary>
+    DepthRead,
+
+    /// <summary>A texture that shaders sample (<see cref="TextureUsage.Sampled"/>).</summary>
+    Sampled,
+
+    /// <summary>A storage buffer or texture that shaders only read (<see cref="BufferUsage.Storage"/>, <see cref="TextureUsage.Storage"/>).</summary>
+    StorageRead,
+
+    /// <summary>A storage buffer or texture that shaders read and write (<see cref="BufferUsage.Storage"/>, <see cref="TextureUsage.Storage"/>).</summary>
+    StorageWrite,
+
+    /// <summary>A vertex buffer (<see cref="BufferUsage.Vertex"/>).</summary>
+    Vertex,
+
+    /// <summary>An index buffer (<see cref="BufferUsage.Index"/>).</summary>
+    Index,
+
+    /// <summary>A uniform buffer (<see cref="BufferUsage.Uniform"/>).</summary>
+    Uniform,
+
+    /// <summary>The arguments of an indirect draw or dispatch (<see cref="BufferUsage.Indirect"/>).</summary>
+    Indirect,
+
+    /// <summary>The source of a copy.</summary>
+    CopySource,
+
+    /// <summary>The destination of a copy, of <see cref="CommandBuffer.UpdateBuffer"/>, or of <see cref="CommandBuffer.GenerateMipmaps"/>.</summary>
+    CopyDestination,
+}
+
 /// <summary>What a barrier makes visible: writes by shaders that later commands read.</summary>
 [Flags]
 public enum BarrierScope

@@ -127,6 +127,9 @@ public sealed class GpuBuffer : GraphicsResource
 
     internal GpuAllocation Allocation { get; }
 
+    // The usage the commands submitted so far left it in, when the device validates usages.
+    internal ResourceUsage TrackedUsage { get; set; }
+
     /// <inheritdoc/>
     [HotPath]
     protected override void OnDestroy() => _allocator.Free(Allocation);
@@ -170,6 +173,9 @@ public abstract class Texture : GraphicsResource
 
     /// <summary>Gets how the texture is used.</summary>
     public TextureUsage Usage { get; }
+
+    // The usage the commands submitted so far left it in, when the device validates usages.
+    internal ResourceUsage TrackedUsage { get; set; }
 }
 
 /// <summary>A sampler. A backend derives it.</summary>
@@ -362,4 +368,9 @@ public abstract class Framebuffer : GraphicsResource
     public bool IsSwapchain { get; }
 
     internal PixelFormat[] ColorFormatArray { get; }
+
+    // The attached textures; none for the swapchain.
+    internal Texture[] ColorTextures { get; set; } = [];
+
+    internal Texture? DepthTexture { get; set; }
 }

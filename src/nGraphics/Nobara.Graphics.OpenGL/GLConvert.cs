@@ -95,6 +95,31 @@ internal static class GLConvert
 
     public static GLEnum MagFilter(FilterMode mag) => mag == FilterMode.Nearest ? GLEnum.Nearest : GLEnum.Linear;
 
+    // OpenGL orders every write but those of shaders to buffers and images: only a transition from StorageWrite needs a
+    // glMemoryBarrier. Its bits cover every use the resource allows, not only the usage after: a later transition
+    // between two reads, such as Uniform to Vertex, issues nothing, yet still reads what the shader wrote.
+    public static uint Barrier(GraphicsResource resource)
+    {
+        uint bits = (uint)MemoryBarrierMask.PixelBufferBarrierBit;
+        if (resource is Texture texture)
+        {
+            bits |= (uint)MemoryBarrierMask.TextureUpdateBarrierBit;
+            bits |= (texture.Usage & TextureUsage.Sampled) != 0 ? (uint)MemoryBarrierMask.TextureFetchBarrierBit : 0;
+            bits |= (texture.Usage & TextureUsage.Storage) != 0 ? (uint)MemoryBarrierMask.ShaderImageAccessBarrierBit : 0;
+            bits |= (texture.Usage & (TextureUsage.RenderTarget | TextureUsage.DepthStencil)) != 0 ? (uint)MemoryBarrierMask.FramebufferBarrierBit : 0;
+            return bits;
+        }
+
+        BufferUsage usage = ((GpuBuffer)resource).Usage;
+        bits |= (uint)MemoryBarrierMask.BufferUpdateBarrierBit;
+        bits |= (usage & BufferUsage.Vertex) != 0 ? (uint)MemoryBarrierMask.VertexAttribArrayBarrierBit : 0;
+        bits |= (usage & BufferUsage.Index) != 0 ? (uint)MemoryBarrierMask.ElementArrayBarrierBit : 0;
+        bits |= (usage & BufferUsage.Uniform) != 0 ? (uint)MemoryBarrierMask.UniformBarrierBit : 0;
+        bits |= (usage & BufferUsage.Storage) != 0 ? (uint)MemoryBarrierMask.ShaderStorageBarrierBit : 0;
+        bits |= (usage & BufferUsage.Indirect) != 0 ? (uint)MemoryBarrierMask.CommandBarrierBit : 0;
+        return bits;
+    }
+
     public static uint Barrier(BarrierScope scope)
     {
         if (scope == BarrierScope.All)

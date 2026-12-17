@@ -182,9 +182,28 @@ internal sealed unsafe class GLDevice : GraphicsDevice
     {
         ResetBindings();
         ReadOnlySpan<Command> list = commands.Commands;
+        uint pendingBarrier = 0;
         for (int i = 0; i < list.Length; i++)
         {
             ref readonly Command c = ref list[i];
+
+            // Barriers in a row become one glMemoryBarrier, issued before the next command.
+            if (c.Kind == CommandKind.ResourceBarrier)
+            {
+                if ((ResourceUsage)c.A == ResourceUsage.StorageWrite)
+                {
+                    pendingBarrier |= GLConvert.Barrier(commands.GetObject<GraphicsResource>(c.Object));
+                }
+
+                continue;
+            }
+
+            if (pendingBarrier != 0)
+            {
+                GL.MemoryBarrier(pendingBarrier);
+                pendingBarrier = 0;
+            }
+
             switch (c.Kind)
             {
                 case CommandKind.BeginRenderPass:
@@ -318,6 +337,11 @@ internal sealed unsafe class GLDevice : GraphicsDevice
                     break;
                 }
             }
+        }
+
+        if (pendingBarrier != 0)
+        {
+            GL.MemoryBarrier(pendingBarrier);
         }
     }
 

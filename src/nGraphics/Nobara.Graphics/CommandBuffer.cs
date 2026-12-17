@@ -82,6 +82,13 @@ public enum CommandKind : byte
     /// most <see cref="Command.A"/>; stride <see cref="Command.B"/>.
     /// </summary>
     DrawIndexedIndirectCount,
+
+    /// <summary>
+    /// Moves a buffer or a texture, <see cref="Command.Object"/>, from the
+    /// <see cref="ResourceUsage"/> <see cref="Command.A"/> to the usage
+    /// <see cref="Command.B"/>.
+    /// </summary>
+    ResourceBarrier,
 }
 
 /// <summary>
@@ -203,7 +210,11 @@ public sealed class CommandBuffer
     public bool IsReady { get; private set; }
 
     /// <summary>Gets the recorded commands, for the backend.</summary>
-    public ReadOnlySpan<Command> Commands => _commands.AsSpan(0, _commandCount);
+    public ReadOnlySpan<Command> Commands
+    {
+        [HotPath]
+        get => _commands.AsSpan(0, _commandCount);
+    }
 
     /// <summary>Gets an object of a command, for the backend.</summary>
     /// <typeparam name="T">The type of the object.</typeparam>
@@ -589,6 +600,43 @@ public sealed class CommandBuffer
         Add(new Command(CommandKind.Barrier, a: (int)scope));
     }
 
+    /// <summary>
+    /// Moves a buffer from one usage to another, outside render passes: the
+    /// commands after the barrier that use it as <paramref name="after"/> see
+    /// what the commands before it did as <paramref name="before"/>.
+    /// </summary>
+    /// <param name="buffer">The buffer.</param>
+    /// <param name="before">How earlier commands used it; <see cref="ResourceUsage.Undefined"/> drops its content.</param>
+    /// <param name="after">How later commands use it.</param>
+    /// <exception cref="ArgumentException">A usage the buffer cannot have, or the same usage twice other than <see cref="ResourceUsage.StorageWrite"/>.</exception>
+    [HotPath]
+    public void Barrier(GpuBuffer buffer, ResourceUsage before, ResourceUsage after)
+    {
+        CheckOutsidePass();
+        CheckResource(buffer);
+        CheckTransition(buffer, before, after, ResourceUsages.IsValidFor(buffer, before) && ResourceUsages.IsValidFor(buffer, after));
+        Add(new Command(CommandKind.ResourceBarrier, AddObject(buffer), a: (int)before, b: (int)after));
+    }
+
+    /// <summary>
+    /// Moves a texture from one usage to another, outside render passes: the
+    /// commands after the barrier that use it as <paramref name="after"/> see
+    /// what the commands before it did as <paramref name="before"/>. The whole
+    /// texture moves, every mip level and layer.
+    /// </summary>
+    /// <param name="texture">The texture.</param>
+    /// <param name="before">How earlier commands used it; <see cref="ResourceUsage.Undefined"/> drops its content.</param>
+    /// <param name="after">How later commands use it.</param>
+    /// <exception cref="ArgumentException">A usage the texture cannot have, or the same usage twice other than <see cref="ResourceUsage.StorageWrite"/>.</exception>
+    [HotPath]
+    public void Barrier(Texture texture, ResourceUsage before, ResourceUsage after)
+    {
+        CheckOutsidePass();
+        CheckResource(texture);
+        CheckTransition(texture, before, after, ResourceUsages.IsValidFor(texture, before) && ResourceUsages.IsValidFor(texture, after));
+        Add(new Command(CommandKind.ResourceBarrier, AddObject(texture), a: (int)before, b: (int)after));
+    }
+
     /// <summary>Writes bytes to a buffer when the commands run, outside render passes. The bytes are copied now.</summary>
     /// <param name="buffer">The buffer.</param>
     /// <param name="offset">The first byte written.</param>
@@ -760,6 +808,15 @@ public sealed class CommandBuffer
         if (_pass is not null)
         {
             throw new InvalidOperationException("This command runs outside render passes: call EndRenderPass first.");
+        }
+    }
+
+    [HotPath]
+    private static void CheckTransition(GraphicsResource resource, ResourceUsage before, ResourceUsage after, bool valid)
+    {
+        if (!valid || after == ResourceUsage.Undefined || (before == after && after != ResourceUsage.StorageWrite))
+        {
+            throw new ArgumentException($"{resource} cannot move from {before} to {after}: both usages must fit its usage and format, the usage after is not Undefined, and only StorageWrite moves to itself.", nameof(after));
         }
     }
 
