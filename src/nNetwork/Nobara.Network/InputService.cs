@@ -482,7 +482,7 @@ internal sealed class InputService : INetworkInputs
         _clock.OnFeedback(feedback.Tick, feedback.Margin, feedback.Measured, _host.LocalTick, roundTripTicks);
         if (_clock.Jumps != jumps && wasSynchronized)
         {
-            _logger.Debug($"The clock of the inputs jumped to tick {_clock.ToNetwork(_host.LocalTick)}: the inputs reached the server too far from their tick.");
+            _logger.Debug($"The clock of the inputs jumped to tick {_clock.ToNetwork(_host.LocalTick)}: its numbers were too far from the ticks of the server.");
         }
 
         if (_stream is not null && feedback.Acknowledged > _stream.Acknowledged && feedback.Acknowledged <= _stream.Newest)
