@@ -17,6 +17,7 @@ internal sealed class FakeDevice : GraphicsDevice
         : base(new GraphicsDeviceInfo("fake", "Example", "Fake GPU", "1.0"), MakeCapabilities(features), framesInFlight, blockSize)
     {
         AttachSwapchain(new FakeFramebuffer(this, 1280, 720, [PixelFormat.Rgba8Unorm], PixelFormat.Depth24Stencil8, swapchain: true), VSyncMode.On);
+        ValidatesUsage = true;
     }
 
     /// <summary>Gets what the backend was asked, in order: <c>wait 1</c>, <c>end 0 present</c>, <c>recreate 800x600</c>, and so on.</summary>

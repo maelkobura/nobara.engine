@@ -60,6 +60,41 @@ public sealed class ChunkPassTests : IDisposable
     }
 
     [Fact]
+    public void AFullFrameFindsEveryResourceInTheUsageOfEachCommand()
+    {
+        Start();
+        Assert.True(_harness.Fake.ValidatesUsage);
+        AddSection(new ChunkFaces()
+            .Box(ChunkCategory.Opaque, Red, new Vector3(0, 0, 0), new Vector3(4, 4, 4))
+            .Box(ChunkCategory.Cutout, Red, new Vector3(6, 0, 0), new Vector3(8, 2, 2))
+            .Box(ChunkCategory.Transparent, Red, new Vector3(10, 0, 0), new Vector3(12, 2, 2)));
+        _harness.Render.AddExtractor(_harness.Context, new TestExtractor
+        {
+            Next = e =>
+            {
+                e.World.Create(_harness.Square("material:example.scene.red", 0, 0, -3));
+                e.World.Create(_harness.Square("material:example.scene.glass", 1, 0, -8));
+            },
+        });
+        var ui = new TestInsertion("test.ui");
+        _harness.Render.Insert(_harness.Context, RenderInsertionPoints.Ui, ui);
+        _harness.Render.Insert(_harness.Context, RenderInsertionPoints.AfterOpaque, new TestInsertion("test.after-opaque"));
+
+        // The second and third frames start from what the first left: the pyramid of a frame feeds the culling of the next.
+        for (int frame = 0; frame < 3; frame++)
+        {
+            _harness.Fake.Trace.Clear();
+            _engine!.MainContext.RunFrame();
+            Assert.Empty(_harness.Errors);
+        }
+
+        Assert.Equal(3, ui.Runs);
+        Assert.Contains("barrier nobara.renderer.chunks.pyramid StorageWrite StorageRead", _harness.Fake.Trace);
+        Assert.Contains("barrier nobara.renderer.chunks.draws StorageWrite Indirect", _harness.Fake.Trace);
+        Assert.Contains("barrier nobara.renderer.chunks.pyramid StorageRead StorageWrite", _harness.Fake.Trace);
+    }
+
+    [Fact]
     public void TurningOcclusionCullingOffRemovesTheDepthPyramidAndKeepsTheCulling()
     {
         Start();

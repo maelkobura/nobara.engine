@@ -61,6 +61,22 @@ public sealed class ChunkGeometryTests : IDisposable
     }
 
     [Fact]
+    public void AMissingBarrierStopsTheFrameWithTheResourceAndThePass()
+    {
+        (ChunkVertex[] vertices, uint[] indices) = ChunkScene.Box(new Vector3(4), new Vector3(28), layer: 2);
+        _scene.Look(WorldPosition.FromBlocks(16, 16, 80));
+        _scene.Extract(e => e.Chunks.AddSection(e.Chunks.CreateGroup(WorldTransform.Identity), new SectionOrigin(0, 0, 0), new ChunkSectionGeometry(vertices, indices)));
+        _scene.Draw.SkipsBarrier = true;
+
+        Exception error = Assert.ThrowsAny<Exception>(_scene.Frame);
+
+        string message = error.InnerException?.Message ?? error.Message;
+        Assert.Contains("'test.chunks.view'", message, StringComparison.Ordinal);
+        Assert.Contains("pass 'chunks'", message, StringComparison.Ordinal);
+        Assert.Contains("CopyDestination", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ASectionIsUploadedToTheSharedBuffersAndDrawnWithAFewIndirectDraws()
     {
         (ChunkVertex[] vertices, uint[] indices) = ChunkScene.Box(new Vector3(4), new Vector3(28), layer: 2);
