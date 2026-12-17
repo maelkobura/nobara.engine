@@ -151,6 +151,14 @@ public interface IEntityWorlds
     /// <exception cref="ArgumentException">The handle is not valid in this context.</exception>
     ComponentInfo GetComponent(ComponentType component);
 
+    /// <summary>Gets the default value of a component, which a new entity receives, as its module registered it.</summary>
+    /// <typeparam name="T">The component.</typeparam>
+    /// <param name="component">The handle.</param>
+    /// <returns>The value.</returns>
+    /// <exception cref="ArgumentException">The handle is not valid in this context.</exception>
+    T GetDefault<T>(ComponentType<T> component)
+        where T : unmanaged;
+
     /// <summary>
     /// Gets an entity definition of a <c>.nof</c> file, whose entities
     /// <see cref="EntityWorld.Instantiate(EntityDefinition)"/> creates. In

@@ -22,8 +22,16 @@ dedicated servers. It keeps each world in a folder, and each group of keys in
 a [container](../../docs/explanation/glossary.md#container) file, whose
 layout is specified in [the container format](../../docs/reference/formats/save-container.md).
 
-nSave does not yet write any game data: the records of worlds, chunks,
-entities, and players, the save points, and loading come later (see
+nSave defines what a world holds for the game: the
+[records](../../docs/reference/formats/save-records.md) of worlds,
+dimensions, chunks, entities, and players, and the keys under which they are
+stored. A save never holds a runtime index: block states are stored by
+their stable identifier, and entities by their
+[persistent id](../../docs/explanation/glossary.md#persistent-id). Modules
+choose what is saved by marking
+[persistent components](../../docs/explanation/glossary.md#persistent-component).
+What a module absent from the context wrote is kept and written again
+unchanged. Save points and loading come later (see
 [Known limitations](#known-limitations)).
 
 ## Status
@@ -52,7 +60,13 @@ world.
 nSave:
 
 <!-- nobara:generated:begin dependencies -->
-No module.
+| Module | Versions | Kind |
+| --- | --- | --- |
+| `nobara.blocks` | `^1.0` | Required |
+| `nobara.entity` | `^1.0` | Required |
+| `nobara.game` | `^1.0` | Required |
+| `nobara.voxel` | `^1.0` | Required |
+| `nobara.network` | `^1.0` | Optional |
 
 Third-party libraries: `ZstdSharp.Port` 0.9.1.
 <!-- nobara:generated:end -->
@@ -74,6 +88,10 @@ library. No other module sees its types. nSave.Disk uses nothing but .NET.
 | --- | --- |
 | `IStorageBackends` | Backends register here during their initialization; `Active` is the backend nSave chose when it started. |
 | `SaveCompression` | Compresses a blob into one zstd frame, and decompresses a frame, refusing malformed input. |
+| `IPersistentComponents` | Modules mark the components that a save keeps, each with a converter to its protobuf message. |
+| `SaveKeys` | The key of each record of a world. |
+| `SaveFormat` | The version of the save format, and the reading of a record that checks it. |
+| `Nobara.Save.Records` | The records, as protobuf messages: `WorldRecord`, `DimensionRecord`, `ChunkRecord`, `EntityRecord`, `ComponentRecord`, `Section`, `PlayerRecord`. |
 
 ### The storage contract
 
@@ -132,6 +150,83 @@ initialization. When it starts, nSave takes the backend that `save.backend`
 names, without regard to case, or the first one registered for `auto`; an
 unknown name falls back to the first one with a warning. A server
 distribution without any backend fails to start.
+
+### Records and keys
+
+Each record is a protobuf message that starts with the version of the save
+format; `SaveFormat.TryRead` refuses a record without one with `Corrupted`,
+and one newer than this engine with `UnsupportedVersion`. A field that a
+newer engine added is kept and written again. The data of a module, such as
+the value of a component or a section, is nested as bytes. `SaveKeys` places
+each record:
+
+- the metadata of the world under `world`, slot `world`, with its
+  [UUID](../../docs/explanation/glossary.md#world-uuid), the modules that
+  saved it, its game time, and the next persistent id;
+- each dimension under `dimensions/<number>`;
+- the chunks of the terrain of a dimension in regions of 8 × 8 × 8 chunks,
+  indexed groups of 512 slots;
+- each player under `players/<uuid>`;
+- each section of a module that is not in a chunk in a slot
+  `section/<module>/<name>` of the group of the world, a dimension, or a
+  player.
+
+A chunk record holds the chunk as nVoxel serializes it, the stable
+identifier of each block state its palette uses, its column heights, the
+sections of modules, and its persistent entities. Read in a context whose
+blocks were registered in another order, each state finds its new index.
+The layout is in [the save records](../../docs/reference/formats/save-records.md).
+
+### Persistent components
+
+Components are opt-in. A module marks each component it wants saved with
+`IPersistentComponents.Mark`, while it initializes, with a converter
+(`IComponentConverter<T, TMessage>`) to a message of its `Schemas` folder,
+and options: a version, stored with each value so that the converter can
+read old values, and `MakesEntityPersistent`. An entity is persistent when
+it holds a component marked with `MakesEntityPersistent`; the others are
+never saved. nSave marks the world transform of nEntity itself, without
+`MakesEntityPersistent`: it is saved with persistent entities, and does not
+make a particle persistent. Marking tracks the writes to the component. The
+guide [Make a component persistent](../../docs/guides/make-a-component-persistent.md)
+walks through it.
+
+An entity record holds the persistent id of the entity, the entity
+definition it was created from, and the value of each persistent component.
+Reading it creates the entity from its definition, then gives it each value;
+an unknown definition gives an entity without it, and is reported. A
+converter that throws is charged to its module, and its component is
+skipped.
+
+### Persistent ids
+
+A persistent entity receives its persistent id the first time it is saved
+or named by another one, from a counter of the world that starts at 1 and
+only grows: an id is never given twice, even once its entity is destroyed.
+Reading an entity moves the counter past its id. A converter turns the
+entities that a component names into ids with `PersistentReferences.GetId`,
+and back with `Resolve`. nSave holds the mapping between runtime entities
+and persistent ids; no component carries it.
+
+### Absent modules
+
+A world read in a context that lacks a module that saved it keeps what that
+module wrote, as an
+[orphan section](../../docs/explanation/glossary.md#orphan-section), and
+writes it again byte for byte: a component stays with its entity, which
+stays persistent; a section stays in its slot or its chunk; a dense channel
+or block data of nVoxel stays in its chunk, read with `KeepUnknown`. A block
+replaced resets the cell of such a channel to the default value it was
+written with and drops such block data of the cell.
+
+### Identity of the world
+
+The [UUID](../../docs/explanation/glossary.md#world-uuid) of a world is part
+of its metadata. nNetwork sends clients the UUID that a module gives to
+`INetworkPlayers.SetWorldId`, without depending on nSave: nSave depends on
+nNetwork optionally, and holds the code that gives it the UUID of the world
+the server hosts. Nothing calls it yet, since nSave opens no world for the
+game yet (see [Known limitations](#known-limitations)).
 
 ### nSave.Disk
 
@@ -227,12 +322,25 @@ None.
   and no other module depends on nSave.Disk.
 - Nothing on the medium depends on the order of a session: no runtime index is
   stored.
+- Components are marked while modules initialize, before any entity world
+  exists; marking later throws.
+- A converter may run in a background job: it reads its arguments and
+  nothing else of the world.
 
 ## Known limitations
 
-- nSave writes no game data yet: no records of worlds, chunks, entities, or
-  players, no save point, no loading, and no API to create or duplicate a
-  world for a game.
+- nSave defines the records but does not write them yet: no save point, no
+  loading, and no API to create or duplicate a world for a game. Grids other
+  than the terrain have no keys yet.
+- A chunk that names a block state unknown to the context is refused: there
+  is no substitute block yet.
+- No world is created yet, so no UUID is generated, and nNetwork sends
+  clients `Guid.Empty` as the identity of the world.
+- An entity does not remember the definition it was created from: the code
+  that writes an entity record gives it.
+- The mapping between entities and persistent ids does not forget an entity
+  when it is destroyed, nor the entities of a world when it is unloaded.
+- A reference to an entity that is not in memory reads as the null entity.
 - When the medium fails while nSave.Disk writes the root of the one
   container of a commit, the outcome of the commit is unknown: the new
   version may or may not be committed. The container then frees nothing and

@@ -18,7 +18,7 @@ namespace Nobara.Network;
 internal static class Handshake
 {
     /// <summary>The version of the handshake; both sides must speak the same.</summary>
-    public const byte ProtocolVersion = 1;
+    public const byte ProtocolVersion = 2;
 
     /// <summary>The length of an uncompressed P-256 public key.</summary>
     public const int EphemeralKeySize = 65;
@@ -236,15 +236,17 @@ internal static class Handshake
         return writer.ToArray();
     }
 
-    public static byte[] WriteWorldEntry(PlayerIdentity identity, WorldEntry entry)
+    public static byte[] WriteWorldEntry(PlayerIdentity identity, WorldEntry entry, Guid worldId)
     {
-        var writer = new RecordWriter(64 + MaxNameBytes);
+        var writer = new RecordWriter(80 + MaxNameBytes);
         Span<byte> uuid = stackalloc byte[16];
         identity.Uuid.TryWriteBytes(uuid, bigEndian: true, out _);
         writer.Bits.WriteBytes(uuid);
         writer.Bits.WriteString(identity.Name, MaxNameBytes);
         writer.Bits.WriteUInt32(entry.Dimension.Value);
         writer.Bits.WriteWorldPosition(entry.Position);
+        worldId.TryWriteBytes(uuid, bigEndian: true, out _);
+        writer.Bits.WriteBytes(uuid);
         return writer.ToArray();
     }
 
@@ -462,7 +464,7 @@ internal static class Handshake
         return End(ref reader);
     }
 
-    public static bool ReadWorldEntry(ReadOnlySpan<byte> payload, out PlayerIdentity identity, out WorldEntry entry)
+    public static bool ReadWorldEntry(ReadOnlySpan<byte> payload, out PlayerIdentity identity, out WorldEntry entry, out Guid worldId)
     {
         var reader = new BitReader(payload);
         Span<byte> uuid = stackalloc byte[16];
@@ -471,6 +473,8 @@ internal static class Handshake
         uint dimension = reader.ReadUInt32();
         WorldPosition position = reader.ReadWorldPosition();
         entry = new WorldEntry(new DimensionId(dimension), position);
+        reader.ReadBytes(uuid);
+        worldId = new Guid(uuid, bigEndian: true);
         return End(ref reader) && identity.IsValid;
     }
 

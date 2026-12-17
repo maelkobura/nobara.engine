@@ -1359,6 +1359,14 @@ reference](../reference/formats/entity.md#optional-components).
 A dependency on a module that the dependent module can work without. When
 the target is active, it loads before the dependent module.
 
+### Orphan section
+
+What a module absent from the context wrote in a save, such as the value of
+a component, a section, a dense channel, or block data: nSave keeps it as it
+was read and writes it again byte for byte, so that adding the module back
+finds it intact. See [the save
+records](../reference/formats/save-records.md#absent-modules).
+
 ### Override
 
 A resource marked `override="true"` that changes the resource with the same
@@ -1378,12 +1386,27 @@ A hold that keeps the simulation of a context from pausing until it is
 disposed, taken with `IGameTime.BlockPause`, such as by a server open to the
 network. See [the nGame module sheet](../../src/nGame/README.md).
 
+### Persistent component
+
+A component that a module marks with nSave, with a converter to its protobuf
+message, so that a save keeps it. An entity that holds one is persistent and
+saved; the others are not. See [Make a component
+persistent](../guides/make-a-component-persistent.md).
+
 ### Persistent emitter
 
 A sound that a place or an object of the world keeps playing, in a loop or at
 random intervals, such as a machine or a waterfall: created once, changed
 while it lives, suspended and resumed with what holds it. See [the module
 sheet of nAudio](../../src/nAudio/README.md#emitters).
+
+### Persistent id
+
+The identifier of a persistent entity in a save: a 64-bit number from a
+counter of the world, never 0 and never given twice. References between
+entities are saved by persistent id, since an entity identifier changes from
+one session to the next. See [the nSave module
+sheet](../../src/nSave/README.md#persistent-ids).
 
 ### Phase
 
@@ -2126,3 +2149,9 @@ module sheet](../../src/nContext/README.md#world-state-left-behind).
 A [world position](#world-position), a rotation, and a scale: where
 something is in the world. The core provides it to the modules that place
 things in the world, such as entities and rendering.
+
+### World UUID
+
+The UUID that names a world for good, stored in its metadata. The server
+sends it to clients in the handshake, so that a client tells worlds apart.
+See [the save records](../reference/formats/save-records.md#worldrecord).

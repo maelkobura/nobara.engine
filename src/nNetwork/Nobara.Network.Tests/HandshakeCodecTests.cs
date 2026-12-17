@@ -335,11 +335,13 @@ public sealed class HandshakeCodecTests
     {
         var identity = new PlayerIdentity(new Guid("f328bd23-48ec-31fe-b7cb-0e316c215033"), "Ada");
         var entry = new WorldEntry(new DimensionId(7), new WorldPosition(31_250_000, -31_250_000, 31_250_000, new Vector3(0.5f, 31.75f, 12.125f)));
-        byte[] payload = Handshake.WriteWorldEntry(identity, entry);
+        var world = new Guid("0f8fad5b-d9cb-469f-a165-70867728950e");
+        byte[] payload = Handshake.WriteWorldEntry(identity, entry, world);
 
-        Assert.True(Handshake.ReadWorldEntry(payload, out PlayerIdentity readIdentity, out WorldEntry readEntry));
+        Assert.True(Handshake.ReadWorldEntry(payload, out PlayerIdentity readIdentity, out WorldEntry readEntry, out Guid readWorld));
         Assert.Equal(identity, readIdentity);
         Assert.Equal(entry, readEntry);
+        Assert.Equal(world, readWorld);
         Assert.Equal(31_250_000, readEntry.Position.ChunkX);
         Assert.Equal(-31_250_000, readEntry.Position.ChunkY);
     }
@@ -347,9 +349,9 @@ public sealed class HandshakeCodecTests
     [Fact]
     public void Refuses_a_world_entry_without_a_player_uuid()
     {
-        byte[] payload = Handshake.WriteWorldEntry(new PlayerIdentity(Guid.Empty, "Player"), new WorldEntry(default, default));
+        byte[] payload = Handshake.WriteWorldEntry(new PlayerIdentity(Guid.Empty, "Player"), new WorldEntry(default, default), Guid.Empty);
 
-        Assert.False(Handshake.ReadWorldEntry(payload, out _, out _));
+        Assert.False(Handshake.ReadWorldEntry(payload, out _, out _, out _));
     }
 
     [Fact]
@@ -507,7 +509,7 @@ public sealed class HandshakeCodecTests
         "contentList" => Handshake.WriteContentList("example.blocks", [new("example:stone", 1)])[0],
         "table" => Handshake.WriteTable("example.blocks", ["block:example.stone", "block:example.dirt"])[0],
         "tablesDone" => Handshake.WriteTablesDone(3),
-        "worldEntry" => Handshake.WriteWorldEntry(new PlayerIdentity(OfflineIdentity.DeriveUuid("Player"), "Player"), new WorldEntry(new DimensionId(1), new WorldPosition(1, 2, 3, new Vector3(4, 5, 6)))),
+        "worldEntry" => Handshake.WriteWorldEntry(new PlayerIdentity(OfflineIdentity.DeriveUuid("Player"), "Player"), new WorldEntry(new DimensionId(1), new WorldPosition(1, 2, 3, new Vector3(4, 5, 6))), new Guid("0f8fad5b-d9cb-469f-a165-70867728950e")),
         "refused" => Handshake.WriteRefused(RefusalReason.Timeout, "authenticate", "Too slow."),
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
@@ -522,7 +524,7 @@ public sealed class HandshakeCodecTests
         "contentList" => Handshake.ReadContentList(payload, out _, out _, [], Compatibility.MaxResources),
         "table" => Handshake.ReadTable(payload, new Dictionary<string, Handshake.TableReceipt>(StringComparer.Ordinal), Handshake.MaxTables),
         "tablesDone" => Handshake.ReadTablesDone(payload, out _),
-        "worldEntry" => Handshake.ReadWorldEntry(payload, out _, out _),
+        "worldEntry" => Handshake.ReadWorldEntry(payload, out _, out _, out _),
         "refused" => Handshake.ReadRefused(payload, out _, out _, out _),
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };

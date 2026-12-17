@@ -22,15 +22,24 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+    <PackageReference Include="Grpc.Tools" Version="2.80.0" PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers; buildtransitive" />
+  </ItemGroup>
+
+  <!-- The messages of the persistent components of the test module and of the samples. -->
+  <ItemGroup>
+    <Protobuf Include="Schemas/*.proto" ProtoRoot="Schemas" GrpcServices="None" />
   </ItemGroup>
 
   <!--
     The memory backend, the conformance suite of the storage contract, and the
-    harness that starts nSave live here; the tests of every backend reference
+    harness that starts nSave with the modules it depends on live here; the tests of every backend reference
     this project and run the suite on their own backend. None of it ships.
   -->
   <ItemGroup>
     <ProjectReference Include="..\Nobara.Save\Nobara.Save.csproj" />
+    <ProjectReference Include="..\..\nItems\Nobara.Items.Build\Nobara.Items.Build.csproj" />
+    <ProjectReference Include="..\..\nBlocks\Nobara.Blocks.Build\Nobara.Blocks.Build.csproj" />
+    <ProjectReference Include="..\..\nEntity\Nobara.Entity.Build\Nobara.Entity.Build.csproj" />
     <ProjectReference Include="..\..\Core\Nobara.Core\Nobara.Core.csproj" />
     <ProjectReference Include="..\..\..\tools\Nobara.ResourceCompiler\Nobara.ResourceCompiler.csproj" />
   </ItemGroup>

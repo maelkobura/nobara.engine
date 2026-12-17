@@ -112,6 +112,8 @@ ComponentType<Moisture> moisture = worlds.RegisterComponent(context, "example.fa
   loaded after the start: `RegisterComponent(context, name, type)` takes the
   `Type`, and `TryGetComponent<T>` gives the typed handle back.
 - `TryGetComponent(name, out ...)` finds a component by its qualified name.
+- `GetDefault(component)` gives the default value of a component, the one a
+  new entity receives.
 - A new entity starts with the default value of each component.
 - A handle is valid in every world of the context that registered it.
 

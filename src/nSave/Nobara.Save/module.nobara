@@ -12,6 +12,14 @@
 
   <RequiresBackend side="server" />
 
+  <Dependencies>
+    <Module id="nobara.game" version="^1.0" />
+    <Module id="nobara.blocks" version="^1.0" />
+    <Module id="nobara.entity" version="^1.0" />
+    <Module id="nobara.voxel" version="^1.0" />
+    <Module id="nobara.network" version="^1.0" optional="true" />
+  </Dependencies>
+
   <Libraries>
     <Package id="ZstdSharp.Port" version="0.9.1" />
   </Libraries>

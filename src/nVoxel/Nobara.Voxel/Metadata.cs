@@ -59,6 +59,17 @@ public sealed class DenseChannelDefinition
     /// </summary>
     public bool IsReplicated { get; init; }
 
+    /// <summary>
+    /// Gets whether no module declares the channel: a read that keeps unknown
+    /// types (<see cref="ChunkReadOptions.KeepUnknown"/>) met it in a chunk,
+    /// such as one of a module absent from this context. The chunk keeps its
+    /// values, and writes them again as it read them.
+    /// </summary>
+    public bool IsUnknown => UnknownName is not null;
+
+    /// <summary>Gets the name of an unknown channel in UTF-8, as the chunk serialization writes it, or <see langword="null"/> for a declared one.</summary>
+    internal byte[]? UnknownName { get; init; }
+
     /// <summary>Gets the number of 64-bit words that hold the values of one chunk.</summary>
     internal int WordCount => VoxelCoordinates.ChunkVolume / (64 / (int)Bits);
 }
@@ -249,4 +260,44 @@ public sealed class BlockDataType<T> : IBlockDataType
 
     /// <inheritdoc/>
     public object Rotate(object value) => _rotate((T)value)!;
+}
+
+/// <summary>
+/// A block data type that no module of the context declares, which a read
+/// that keeps unknown types (<see cref="ChunkReadOptions.KeepUnknown"/>) met:
+/// its values are the bytes it was written with, kept as they are.
+/// </summary>
+internal sealed class UnknownBlockDataType : IBlockDataType
+{
+    public UnknownBlockDataType(string name, int index)
+    {
+        Name = name;
+        NameBytes = System.Text.Encoding.UTF8.GetBytes(name);
+        Index = index;
+    }
+
+    public string Name { get; }
+
+    /// <summary>Gets the name in UTF-8, as the chunk serialization writes it.</summary>
+    public byte[] NameBytes { get; }
+
+    /// <summary>Gets the place of the type among the unknown types of the context.</summary>
+    public int Index { get; }
+
+    public Type DataType => typeof(byte[]);
+
+    [HotPath]
+    public void Serialize(object value, IBufferWriter<byte> destination)
+    {
+        var bytes = (byte[])value;
+        bytes.CopyTo(destination.GetSpan(bytes.Length));
+        destination.Advance(bytes.Length);
+    }
+
+    public object Deserialize(ReadOnlySpan<byte> source) => source.ToArray();
+
+    // Its module would know how to turn it; without it, the value is copied as it is, as for a type without rotation.
+    public object Rotate(object value) => value;
+
+    public override string ToString() => $"{Name} (unknown)";
 }

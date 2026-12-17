@@ -59,6 +59,34 @@ public sealed class MemoryTransportEngineTests
     }
 
     [Fact]
+    public void The_client_of_an_integrated_server_knows_the_identity_of_its_world()
+    {
+        var world = new Guid("6b1f0d3e-8c2a-4f7b-9e51-2d4c8a7f0b13");
+        var server = new ServerSide();
+        using NetworkHarness client = Host(server, harness =>
+        {
+            Action<Probe>? attach = harness.Setup;
+            harness.Setup = p =>
+            {
+                attach?.Invoke(p);
+                if (p.Context.Side == Side.Server)
+                {
+                    p.Network.Players.SetWorldId(p.Context, world);
+                }
+            };
+        });
+        var driver = new IntegratedServerDriver(client.Engine, () => client.ContextControl);
+        Assert.Equal(IntegratedServerNoticeKind.Started, driver.Create().Kind);
+
+        NetworkConnection connection = client.Network.Connect(Local, Memory);
+        driver.RunUntil(() => connection.State == ConnectionState.Connected, "the handshake");
+
+        Assert.Equal(world, connection.WorldId);
+        client.Network.Disconnect(connection);
+        Assert.Equal(IntegratedServerNoticeKind.Stopped, driver.Destroy().Kind);
+    }
+
+    [Fact]
     public void Destroying_the_server_context_during_an_exchange_disconnects_the_client_with_a_reason()
     {
         var server = new ServerSide();

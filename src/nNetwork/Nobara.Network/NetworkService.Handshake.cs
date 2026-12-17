@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using Nobara.Core;
@@ -23,6 +24,7 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
     private ServerIdentityKey? _identityKey;
     private Hook<IPlayerAuthenticator>? _authenticator;
     private Hook<IWorldEntryProvider>? _entryProvider;
+    private Hook<StrongBox<Guid>>? _worldId;
     private Hook<ICredentialsProvider>? _credentialsProvider;
     private Hook<IServerIdentityVerifier>? _identityVerifier;
     private bool _warnedUnverified;
@@ -71,6 +73,18 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
 
     public NetworkSubscription SetWorldEntryProvider(ModuleContext module, IWorldEntryProvider provider) =>
         SetHook(ref _entryProvider, module, provider, server: true, "chooses where players enter the world");
+
+    public Guid WorldId => Active(_worldId)?.Value.Value ?? Guid.Empty;
+
+    public NetworkSubscription SetWorldId(ModuleContext module, Guid worldId)
+    {
+        if (worldId == Guid.Empty)
+        {
+            throw new ArgumentException("The identity of a world is not the empty UUID.", nameof(worldId));
+        }
+
+        return SetHook(ref _worldId, module, new StrongBox<Guid>(worldId), server: true, "sets the identity of the world");
+    }
 
     public NetworkSubscription SetCredentialsProvider(ModuleContext module, ICredentialsProvider provider) =>
         SetHook(ref _credentialsProvider, module, provider, server: false, "gives the credentials");
@@ -369,11 +383,12 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
 
         if (id == Handshake.WorldEntry && state.Step == HandshakeStep.WorldEntry)
         {
-            if (!Handshake.ReadWorldEntry(payload, out PlayerIdentity identity, out WorldEntry entry))
+            if (!Handshake.ReadWorldEntry(payload, out PlayerIdentity identity, out WorldEntry entry, out Guid worldId))
             {
                 return false;
             }
 
+            connection.WorldId = worldId;
             Enter(connection, identity, entry);
             return true;
         }
@@ -580,7 +595,9 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
             Disconnect(previous.Connection, DisconnectReason.Replaced);
         }
 
-        SendRecord(connection, Handshake.WorldEntry, Handshake.WriteWorldEntry(identity, entry));
+        // Read now, not when the player started the handshake: the module may have set or removed it meanwhile.
+        connection.WorldId = WorldId;
+        SendRecord(connection, Handshake.WorldEntry, Handshake.WriteWorldEntry(identity, entry, connection.WorldId));
         Enter(connection, identity, entry);
     }
 

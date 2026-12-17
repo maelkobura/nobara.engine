@@ -107,6 +107,20 @@ public sealed class WorldTests : IDisposable
     }
 
     [Fact]
+    public void The_default_value_of_a_component_is_the_one_it_was_registered_with()
+    {
+        ComponentType<Health> health = default;
+        _harness.Module("example.farm", m => m.OnInitialize = p =>
+            health = p.Worlds.RegisterComponent(p.Context, "example.farm.health", defaultValue: new Health { Value = 20 }));
+
+        using Engine engine = _harness.StartSession();
+        IEntityWorlds worlds = _harness.Owner.Worlds;
+
+        Assert.Equal(20, worlds.GetDefault(health).Value);
+        Assert.Equal(Core.Mathematics.WorldTransform.Identity, worlds.GetDefault(worlds.WorldTransform));
+    }
+
+    [Fact]
     public void Two_contexts_of_one_process_keep_their_own_worlds_and_components()
     {
         ComponentType<Health> first = default;

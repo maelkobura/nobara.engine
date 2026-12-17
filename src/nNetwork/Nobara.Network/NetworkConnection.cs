@@ -105,6 +105,15 @@ public sealed class NetworkConnection
     /// <summary>Gets the identity key the server proved it holds, on a client, once the keys are exchanged; <see langword="null"/> without encryption.</summary>
     public ServerIdentity? ServerIdentity { get; internal set; }
 
+    /// <summary>
+    /// Gets the identity of the world of the server, once the connection is
+    /// <see cref="ConnectionState.Connected"/>: on a client, the one the server
+    /// sent as the player entered the world; on a server, the one sent to this
+    /// client. <see cref="Guid.Empty"/> when the server has none (see
+    /// <see cref="INetworkPlayers.SetWorldId"/>).
+    /// </summary>
+    public Guid WorldId { get; internal set; }
+
     internal TransportBinding Binding { get; }
 
     internal int Peer { get; }

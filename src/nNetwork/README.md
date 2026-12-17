@@ -658,7 +658,8 @@ Each connection follows these steps; each must end within
 4. The server compares the modules and the resources of both sides.
 5. The server sends its session index tables, and the client accepts them.
 6. Once the world session of the server is active, the server sends where
-   the player enters the world, and both sides are `Connected`.
+   the player enters the world and the identity of its world, and both sides
+   are `Connected`.
 
 Any step may refuse the connection. The side that refuses sends the reason,
 then closes after a second, so that the other side reads it; both end with
@@ -754,6 +755,20 @@ and no space at its start or end; any other name is refused with
 > networks.
 
 Without an entry provider, players enter dimension 0 at the origin.
+
+### Identity of the world
+
+A server may name the world it hosts with a UUID: a module that keeps
+worlds, such as a save module, calls `INetworkPlayers.SetWorldId` on the
+server, at most one module at a time, and disposes the registration to
+remove it. The server sends it to each player as it enters the world, with
+where the player enters, and `NetworkConnection.WorldId` holds it on both
+sides once the connection is `Connected`; `INetworkPlayers.WorldId` gives
+the current value on the server. A client uses it to tell worlds apart, for
+example to keep a cache of its own for each world, even when two worlds
+share an address. Without such a module, the identity is `Guid.Empty`. The
+value is read as each player enters: a player already in the world keeps the
+one it received.
 
 ### Compatibility
 
