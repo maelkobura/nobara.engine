@@ -120,57 +120,6 @@ internal static class GLConvert
         return bits;
     }
 
-    public static uint Barrier(BarrierScope scope)
-    {
-        if (scope == BarrierScope.All)
-        {
-            return uint.MaxValue;
-        }
-
-        uint bits = 0;
-        if ((scope & BarrierScope.VertexInput) != 0)
-        {
-            bits |= (uint)(MemoryBarrierMask.VertexAttribArrayBarrierBit | MemoryBarrierMask.ElementArrayBarrierBit);
-        }
-
-        if ((scope & BarrierScope.Uniform) != 0)
-        {
-            bits |= (uint)MemoryBarrierMask.UniformBarrierBit;
-        }
-
-        if ((scope & BarrierScope.StorageBuffer) != 0)
-        {
-            bits |= (uint)MemoryBarrierMask.ShaderStorageBarrierBit;
-        }
-
-        if ((scope & BarrierScope.Texture) != 0)
-        {
-            bits |= (uint)MemoryBarrierMask.TextureFetchBarrierBit;
-        }
-
-        if ((scope & BarrierScope.StorageTexture) != 0)
-        {
-            bits |= (uint)MemoryBarrierMask.ShaderImageAccessBarrierBit;
-        }
-
-        if ((scope & BarrierScope.Indirect) != 0)
-        {
-            bits |= (uint)MemoryBarrierMask.CommandBarrierBit;
-        }
-
-        if ((scope & BarrierScope.Transfer) != 0)
-        {
-            bits |= (uint)(MemoryBarrierMask.BufferUpdateBarrierBit | MemoryBarrierMask.TextureUpdateBarrierBit | MemoryBarrierMask.PixelBufferBarrierBit);
-        }
-
-        if ((scope & BarrierScope.RenderTarget) != 0)
-        {
-            bits |= (uint)MemoryBarrierMask.FramebufferBarrierBit;
-        }
-
-        return bits;
-    }
-
     /// <summary>Gets the component count, type, and kind of a vertex attribute: <c>Integer</c> for attributes read as integers.</summary>
     public static (int Size, GLEnum Type, bool Normalized, bool Integer) Vertex(VertexFormat format) => format switch
     {

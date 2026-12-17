@@ -291,9 +291,6 @@ internal sealed unsafe class GLDevice : GraphicsDevice
                     break;
                 }
 
-                case CommandKind.Barrier:
-                    GL.MemoryBarrier(GLConvert.Barrier((BarrierScope)c.A));
-                    break;
                 case CommandKind.UpdateBuffer:
                 {
                     GpuBuffer buffer = commands.GetObject<GpuBuffer>(c.Object);
