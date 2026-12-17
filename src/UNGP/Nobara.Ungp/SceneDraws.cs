@@ -133,7 +133,11 @@ internal sealed class SceneDraws : IDisposable
         CommandBuffer commands = context.Commands;
         ColorF sky = context.View.SkyLight;
         var view = new ViewBlock { ViewProjection = context.View.ViewProjectionMatrix, SkyLight = new Vector4(sky.R, sky.G, sky.B, 1) };
-        commands.UpdateBuffer(_viewBuffers.Current, 0, MemoryMarshal.AsBytes(new ReadOnlySpan<ViewBlock>(ref view)));
+        // The buffers of this slot were read by the frame that used the slot before; a new one was read by nothing.
+        GpuBuffer viewBuffer = _viewBuffers.Current;
+        commands.Barrier(viewBuffer, ResourceUsage.Uniform, ResourceUsage.CopyDestination);
+        commands.UpdateBuffer(viewBuffer, 0, MemoryMarshal.AsBytes(new ReadOnlySpan<ViewBlock>(ref view)));
+        commands.Barrier(viewBuffer, ResourceUsage.CopyDestination, ResourceUsage.Uniform);
 
         ReadOnlySpan<RenderItem> items = context.View.Items;
         if (items.Length == 0)
@@ -160,7 +164,9 @@ internal sealed class SceneDraws : IDisposable
             _models[slot] = buffer;
         }
 
+        commands.Barrier(buffer, ResourceUsage.Vertex, ResourceUsage.CopyDestination);
         commands.UpdateBuffer(buffer, 0, MemoryMarshal.AsBytes(_staging.AsSpan(0, items.Length)));
+        commands.Barrier(buffer, ResourceUsage.CopyDestination, ResourceUsage.Vertex);
     }
 
     /// <summary>Draws the items of one mode, opaque or cut-out, in the order of the view.</summary>
