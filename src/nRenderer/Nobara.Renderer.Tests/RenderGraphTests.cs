@@ -106,7 +106,7 @@ public sealed class RenderGraphTests : IDisposable
     }
 
     [Fact]
-    public void ABarrierMakesWhatAComputePassWroteVisibleToThePassThatReadsIt()
+    public void ATransitionMovesWhatAComputePassWroteToTheUsageOfThePassThatReadsIt()
     {
         Pipeline(graph =>
         {
@@ -118,13 +118,23 @@ public sealed class RenderGraphTests : IDisposable
 
         Frame();
 
-        Assert.Equal(["pass generate", "barrier VertexInput, Texture", "pass draw", "begin swapchain 1280x720 Load Load"], Trace.Where(t => !t.StartsWith("viewport", StringComparison.Ordinal)).Take(4));
-        Assert.Equal(1, Render.LastGraph!.Barriers);
+        Assert.Equal(
+            [
+                "pass generate",
+                "barrier nobara.renderer.transient.0 Undefined StorageWrite",
+                "barrier nobara.renderer.transient.1 Undefined StorageWrite",
+                "pass draw",
+                "barrier nobara.renderer.transient.0 StorageWrite Vertex",
+                "barrier nobara.renderer.transient.1 StorageWrite Sampled",
+                "begin swapchain 1280x720 Load Load",
+            ],
+            Trace.Where(t => !t.StartsWith("viewport", StringComparison.Ordinal)).Take(7));
+        Assert.Equal(4, Render.LastGraph!.Barriers);
         Assert.Equal(1, Render.LastGraph.PhysicalBuffers);
     }
 
     [Fact]
-    public void AStorageWriteNeedsABarrierWhateverTheOrderOfTheDeclarations()
+    public void TwoPassesThatWriteTheSameStorageGetABarrierBetweenThem()
     {
         Pipeline(graph =>
         {
@@ -136,11 +146,17 @@ public sealed class RenderGraphTests : IDisposable
 
         Frame();
 
-        Assert.Equal(["barrier StorageTexture", "barrier Texture"], Trace.Where(t => t.StartsWith("barrier", StringComparison.Ordinal)));
+        Assert.Equal(
+            [
+                "barrier nobara.renderer.transient.0 Undefined StorageWrite",
+                "barrier nobara.renderer.transient.0 StorageWrite StorageWrite",
+                "barrier nobara.renderer.transient.0 StorageWrite Sampled",
+            ],
+            Trace.Where(t => t.StartsWith("barrier", StringComparison.Ordinal)));
     }
 
     [Fact]
-    public void EachUseOfAStorageWriteGetsItsOwnBarrierOnce()
+    public void EachChangeOfUsageGetsOneTransition()
     {
         Pipeline(graph =>
         {
@@ -155,7 +171,17 @@ public sealed class RenderGraphTests : IDisposable
 
         Frame();
 
-        Assert.Equal(["barrier Uniform", "barrier VertexInput"], Trace.Where(t => t.StartsWith("barrier", StringComparison.Ordinal)));
+        Assert.Equal(
+            [
+                "barrier nobara.renderer.transient.0 Undefined StorageWrite",
+                "barrier nobara.renderer.transient.0 StorageWrite Uniform",
+                "barrier nobara.renderer.transient.1 Undefined ColorTarget",
+                "barrier nobara.renderer.transient.0 Uniform Vertex",
+                "barrier nobara.renderer.transient.1 ColorTarget Sampled",
+                "barrier nobara.renderer.transient.2 Undefined ColorTarget",
+                "barrier nobara.renderer.transient.2 ColorTarget Sampled",
+            ],
+            Trace.Where(t => t.StartsWith("barrier", StringComparison.Ordinal)));
     }
 
     [Fact]
@@ -259,6 +285,63 @@ public sealed class RenderGraphTests : IDisposable
         Frame();
 
         Assert.Contains("'resolve' reads 'history', which no earlier pass writes", Assert.Single(Errors()).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ATextureTheViewDrawsToEndsTheFrameSampledAndStartsTheNextFromThere()
+    {
+        _harness.Fake.ValidatesUsage = true;
+        Texture color = _harness.Device.CreateTexture(TextureDescription.Texture2D(PixelFormat.Rgba8Unorm, 256, 128, TextureUsage.RenderTarget | TextureUsage.Sampled) with { Name = "capture" });
+        Texture depth = _harness.Device.CreateTexture(TextureDescription.Texture2D(PixelFormat.Depth32Float, 256, 128, TextureUsage.DepthStencil) with { Name = "capture-depth" });
+        Render.MainView.SetTarget(color, depth);
+        Pipeline(graph => graph.AddRasterPass("scene", new RecordingPass()).Color(graph.Target, LoadAction.Clear).Depth(graph.TargetDepth, LoadAction.Clear));
+
+        Frame();
+        Assert.Equal(
+            ["barrier capture Undefined ColorTarget", "barrier capture-depth Undefined DepthWrite", "barrier capture ColorTarget Sampled"],
+            Trace.Where(t => t.StartsWith("barrier", StringComparison.Ordinal)));
+
+        Frame();
+        Assert.Empty(Errors());
+        Assert.Equal(
+            ["barrier capture Sampled ColorTarget", "barrier capture ColorTarget Sampled"],
+            Trace.Where(t => t.StartsWith("barrier", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void APassUsesAResourceOneWayAtATime()
+    {
+        Pipeline(graph =>
+        {
+            RenderGraphTexture depth = graph.CreateTexture("depth", new RenderGraphTextureDescription(PixelFormat.Depth32Float));
+            RenderGraphTexture scene = graph.CreateTexture("scene", Color);
+            graph.AddRasterPass("prepass", new RecordingPass()).Depth(depth, LoadAction.Clear);
+            graph.AddRasterPass("fog", new RecordingPass()).Read(depth).Depth(depth).Color(scene, LoadAction.Clear);
+            graph.AddRasterPass("present", new RecordingPass()).Read(scene).Color(graph.Target);
+        });
+
+        Frame();
+
+        Assert.Contains("'depth' is used as Sampled and as DepthWrite in the same pass", Assert.Single(Errors()).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void APassSamplesADepthItTestsWithoutWriting()
+    {
+        _harness.Fake.ValidatesUsage = true;
+        Pipeline(graph =>
+        {
+            RenderGraphTexture depth = graph.CreateTexture("depth", new RenderGraphTextureDescription(PixelFormat.Depth32Float));
+            RenderGraphTexture scene = graph.CreateTexture("scene", Color);
+            graph.AddRasterPass("prepass", new RecordingPass()).Depth(depth, LoadAction.Clear);
+            graph.AddRasterPass("fog", new RecordingPass()).Read(depth).Depth(depth, write: false).Color(scene, LoadAction.Clear);
+            graph.AddRasterPass("present", new RecordingPass()).Read(scene).Color(graph.Target);
+        });
+
+        Frame();
+
+        Assert.Empty(Errors());
+        Assert.Contains("barrier nobara.renderer.transient.0 DepthWrite DepthRead", Trace);
     }
 
     [Fact]

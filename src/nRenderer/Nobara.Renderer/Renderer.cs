@@ -40,6 +40,12 @@ internal sealed class Renderer : IRenderer, IPhaseHandler
     private CommandBuffer? _commands;
     private RenderGraphCompiler? _compiler;
     private CompiledGraph? _graph;
+
+    // The usage the frames before left each external texture or buffer in: imported, or a texture a view draws to.
+    private readonly Dictionary<GraphicsResource, ResourceUsage> _externalUsages = new(ReferenceEqualityComparer.Instance);
+
+    // The usages the frame being recorded leaves them in; kept only once its commands are submitted.
+    private readonly List<(GraphicsResource Resource, ResourceUsage Usage)> _pendingUsages = [];
     private GraphKey _graphKey;
     private bool _rebuild = true;
     private bool _extractorsChanged;
@@ -340,6 +346,10 @@ internal sealed class Renderer : IRenderer, IPhaseHandler
         try
         {
             _graph = _compiler!.Compile(builder, pipeline.Value.Name);
+            foreach (GraphicsResource gone in _externalUsages.Keys.Where(r => r.IsDisposed).ToArray())
+            {
+                _externalUsages.Remove(gone);
+            }
         }
         catch (RenderGraphException exception)
         {
@@ -445,6 +455,7 @@ internal sealed class Renderer : IRenderer, IPhaseHandler
         _pass.Frame = frame;
         _pass.SetGraph(graph);
         commands.Begin();
+        _pendingUsages.Clear();
         GraphPass? current = null;
         try
         {
@@ -454,12 +465,8 @@ internal sealed class Renderer : IRenderer, IPhaseHandler
                 current = step.Pass;
                 _pass.PassName = step.Pass.Name;
                 _pass.Framebuffer = step.Framebuffer;
-                if (step.Barrier != BarrierScope.None)
-                {
-                    commands.Barrier(step.Barrier);
-                }
-
                 commands.PushDebugGroup(step.Pass.Name);
+                Transition(commands, graph, step.FirstTransition, step.TransitionCount);
                 step.Pass.Pass.Prepare(_pass);
                 if (step.Framebuffer is { } framebuffer)
                 {
@@ -481,6 +488,8 @@ internal sealed class Renderer : IRenderer, IPhaseHandler
                 commands.PopDebugGroup();
             }
 
+            current = null;
+            Transition(commands, graph, graph.Transitions.Length - graph.FinalTransitions, graph.FinalTransitions);
             commands.End();
         }
         catch (Exception exception) when (exception is not EngineStopException)
@@ -492,6 +501,43 @@ internal sealed class Renderer : IRenderer, IPhaseHandler
         }
 
         device.Submit(commands);
+        foreach ((GraphicsResource resource, ResourceUsage usage) in _pendingUsages)
+        {
+            _externalUsages[resource] = usage;
+        }
+    }
+
+    private void Transition(CommandBuffer commands, CompiledGraph graph, int first, int count)
+    {
+        for (int i = first; i < first + count; i++)
+        {
+            CompiledGraph.Transition transition = graph.Transitions[i];
+            GraphicsResource resource = (GraphicsResource?)graph.Textures[transition.Resource] ?? graph.Buffers[transition.Resource]!;
+            ResourceUsage before = transition.Before;
+            if (graph.Resources[transition.Resource].External)
+            {
+                // Its first use in the graph starts from what the frames before left; the next ones from the graph.
+                if (before == ResourceUsage.Undefined)
+                {
+                    before = _externalUsages.GetValueOrDefault(resource);
+                }
+
+                _pendingUsages.Add((resource, transition.After));
+                if (before == transition.After && before != ResourceUsage.StorageWrite)
+                {
+                    continue;
+                }
+            }
+
+            if (resource is Texture texture)
+            {
+                commands.Barrier(texture, before, transition.After);
+            }
+            else
+            {
+                commands.Barrier((GpuBuffer)resource, before, transition.After);
+            }
+        }
     }
 
     private void Warn(string key, string message)

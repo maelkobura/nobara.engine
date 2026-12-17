@@ -215,7 +215,7 @@ public interface IRenderInsertion
 /// <param name="PhysicalTextures">The number of textures created for them, after sharing.</param>
 /// <param name="TransientBuffers">The number of transient buffers declared by passes that run.</param>
 /// <param name="PhysicalBuffers">The number of buffers created for them, after sharing.</param>
-/// <param name="Barriers">The number of barriers inserted before passes.</param>
+/// <param name="Barriers">The number of resource barriers the graph plans: before passes, and at its end for the textures the view draws to. A barrier of an external resource already in the usage is skipped when the frame runs.</param>
 public sealed record RenderGraphStatistics(
     string Pipeline,
     IReadOnlyList<string> Passes,
