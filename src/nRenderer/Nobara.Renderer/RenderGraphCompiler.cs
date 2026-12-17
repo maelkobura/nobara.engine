@@ -10,10 +10,11 @@ namespace Nobara.Renderer;
 /// <summary>A render graph ready to run: its passes in order, with their framebuffers and barriers, and the GPU objects of its resources.</summary>
 internal sealed class CompiledGraph
 {
-    public CompiledGraph(GraphResource[] resources, Step[] steps, Texture?[] textures, GpuBuffer?[] buffers, RenderGraphStatistics statistics)
+    public CompiledGraph(GraphResource[] resources, Step[] steps, Transition[] transitions, Texture?[] textures, GpuBuffer?[] buffers, RenderGraphStatistics statistics)
     {
         Resources = resources;
         Steps = steps;
+        Transitions = transitions;
         Textures = textures;
         Buffers = buffers;
         Statistics = statistics;
@@ -22,6 +23,11 @@ internal sealed class CompiledGraph
     public GraphResource[] Resources { get; }
 
     public Step[] Steps { get; }
+
+    // The transitions of the steps, each step its range, then those that end the graph.
+    public Transition[] Transitions { get; }
+
+    public int FinalTransitions { get; init; }
 
     public Texture?[] Textures { get; }
 
@@ -53,8 +59,15 @@ internal sealed class CompiledGraph
         return found;
     }
 
-    /// <summary>A pass that runs.</summary>
-    internal readonly record struct Step(GraphPass Pass, Framebuffer? Framebuffer, RenderPassDescription Description, BarrierScope Barrier, bool OnTarget);
+    /// <summary>A pass that runs, after the barriers of its range of <see cref="Transitions"/>.</summary>
+    internal readonly record struct Step(GraphPass Pass, Framebuffer? Framebuffer, RenderPassDescription Description, int FirstTransition, int TransitionCount, bool OnTarget);
+
+    /// <summary>
+    /// A resource moves to the usage of a pass. The usage before is known for a
+    /// transient resource; for an external one, the renderer reads the usage
+    /// the frames before left it in.
+    /// </summary>
+    internal readonly record struct Transition(int Resource, ResourceUsage Before, ResourceUsage After);
 }
 
 /// <summary>
@@ -116,20 +129,31 @@ internal sealed class RenderGraphCompiler(GraphicsDevice device)
         (int transientTextures, int transientBuffers) = Allocate(graph.View, resources, running, textures, buffers);
         var steps = new CompiledGraph.Step[running.Count];
         var framebuffers = new List<(Texture[] Colors, Texture? Depth, Framebuffer Framebuffer)>();
-        BarrierScope[] barriers = Barriers(resources, running);
-        int barrierCount = 0;
+        var transitions = new List<CompiledGraph.Transition>();
+        ResourceUsage[] usages = new ResourceUsage[resources.Length];
         for (int i = 0; i < running.Count; i++)
         {
             GraphPass pass = running[i];
-            barrierCount += barriers[i] == BarrierScope.None ? 0 : 1;
+            int first = transitions.Count;
+            Transitions(pass, resources, usages, transitions);
             if (pass.Compute)
             {
-                steps[i] = new CompiledGraph.Step(pass, null, default, barriers[i], false);
+                steps[i] = new CompiledGraph.Step(pass, null, default, first, transitions.Count - first, false);
                 continue;
             }
 
             (Framebuffer framebuffer, bool onTarget) = FramebufferOf(pass, resources, textures, framebuffers);
-            steps[i] = new CompiledGraph.Step(pass, framebuffer, Describe(pass), barriers[i], onTarget);
+            steps[i] = new CompiledGraph.Step(pass, framebuffer, Describe(pass), first, transitions.Count - first, onTarget);
+        }
+
+        // A texture the view draws to is sampled afterwards, by a material or another view: it ends the graph sampled.
+        int final = transitions.Count;
+        for (int r = 0; r < resources.Length; r++)
+        {
+            if (resources[r].IsViewTarget && textures[r] is { } target && usages[r] != ResourceUsage.Undefined && (target.Usage & TextureUsage.Sampled) != 0 && usages[r] != ResourceUsage.Sampled)
+            {
+                transitions.Add(new CompiledGraph.Transition(r, usages[r], ResourceUsage.Sampled));
+            }
         }
 
         // What the new graph does not use anymore is retired: the device destroys it once the frames in flight are done.
@@ -152,8 +176,8 @@ internal sealed class RenderGraphCompiler(GraphicsDevice device)
             Distinct(resources, textures),
             transientBuffers,
             Distinct(resources, buffers),
-            barrierCount);
-        return new CompiledGraph(resources, steps, textures, buffers, statistics);
+            transitions.Count);
+        return new CompiledGraph(resources, steps, [.. transitions], textures, buffers, statistics) { FinalTransitions = transitions.Count - final };
     }
 
     /// <summary>Destroys every GPU object of the graphs.</summary>
@@ -414,51 +438,67 @@ internal sealed class RenderGraphCompiler(GraphicsDevice device)
         pool.RemoveAll(p => !p.Kept);
     }
 
-    // A barrier before a pass makes visible what earlier passes wrote as storage, for the way this pass uses it.
-    // Each resource remembers the scopes already made visible since its last storage write, whatever the order of the declarations of a pass.
-    private static BarrierScope[] Barriers(GraphResource[] resources, List<GraphPass> running)
+    // The usage of each resource a pass uses, and a transition for each one that changes usage. Two passes in a row that
+    // write the same storage also get one, so that the second sees what the first wrote.
+    private static void Transitions(GraphPass pass, GraphResource[] resources, ResourceUsage[] usages, List<CompiledGraph.Transition> transitions)
     {
-        var barriers = new BarrierScope[running.Count];
-        bool[] written = new bool[resources.Length];
-        var covered = new BarrierScope[resources.Length];
-        for (int p = 0; p < running.Count; p++)
+        var wanted = new Dictionary<int, ResourceUsage>();
+        foreach (Access access in pass.Accesses)
         {
-            foreach (Access access in running[p].Accesses)
+            if (resources[access.Resource].Screen)
             {
-                if (!written[access.Resource])
-                {
-                    continue;
-                }
-
-                BarrierScope scope = access.Kind switch
-                {
-                    AccessKind.Sampled => BarrierScope.Texture,
-                    AccessKind.StorageTexture => BarrierScope.StorageTexture,
-                    AccessKind.ColorAttachment or AccessKind.DepthAttachment => BarrierScope.RenderTarget,
-                    AccessKind.Vertex or AccessKind.Index => BarrierScope.VertexInput,
-                    AccessKind.Uniform => BarrierScope.Uniform,
-                    AccessKind.StorageBuffer => BarrierScope.StorageBuffer,
-                    AccessKind.Indirect => BarrierScope.Indirect,
-                    _ => BarrierScope.Transfer,
-                };
-                if ((covered[access.Resource] & scope) == 0)
-                {
-                    barriers[p] |= scope;
-                    covered[access.Resource] |= scope;
-                }
+                continue;
             }
 
-            foreach (Access access in running[p].Accesses)
+            ResourceUsage usage = UsageOf(access);
+            if (!wanted.TryGetValue(access.Resource, out ResourceUsage other) || other == usage)
             {
-                if (access.Write && access.Kind is AccessKind.StorageTexture or AccessKind.StorageBuffer)
-                {
-                    written[access.Resource] = true;
-                    covered[access.Resource] = BarrierScope.None;
-                }
+                wanted[access.Resource] = usage;
+            }
+            else
+            {
+                wanted[access.Resource] = Combine(pass, resources[access.Resource], other, usage);
             }
         }
 
-        return barriers;
+        foreach ((int resource, ResourceUsage usage) in wanted.OrderBy(w => w.Key))
+        {
+            if (usages[resource] != usage || usage == ResourceUsage.StorageWrite)
+            {
+                transitions.Add(new CompiledGraph.Transition(resource, usages[resource], usage));
+                usages[resource] = usage;
+            }
+        }
+    }
+
+    private static ResourceUsage UsageOf(Access access) => access.Kind switch
+    {
+        AccessKind.Sampled => ResourceUsage.Sampled,
+        AccessKind.StorageTexture or AccessKind.StorageBuffer => access.Write ? ResourceUsage.StorageWrite : ResourceUsage.StorageRead,
+        AccessKind.ColorAttachment => ResourceUsage.ColorTarget,
+        AccessKind.DepthAttachment => access.Write ? ResourceUsage.DepthWrite : ResourceUsage.DepthRead,
+        AccessKind.Vertex => ResourceUsage.Vertex,
+        AccessKind.Index => ResourceUsage.Index,
+        AccessKind.Uniform => ResourceUsage.Uniform,
+        AccessKind.Indirect => ResourceUsage.Indirect,
+        _ => ResourceUsage.CopySource,
+    };
+
+    // One usage for two accesses of a pass to the same resource: storage written and read is written, and a depth
+    // attachment the pass does not write can be sampled as well. Other pairs need two usages at once.
+    private static ResourceUsage Combine(GraphPass pass, GraphResource resource, ResourceUsage a, ResourceUsage b)
+    {
+        if ((a, b) is (ResourceUsage.StorageWrite, ResourceUsage.StorageRead) or (ResourceUsage.StorageRead, ResourceUsage.StorageWrite))
+        {
+            return ResourceUsage.StorageWrite;
+        }
+
+        if ((a, b) is (ResourceUsage.DepthRead, ResourceUsage.Sampled) or (ResourceUsage.Sampled, ResourceUsage.DepthRead))
+        {
+            return ResourceUsage.DepthRead;
+        }
+
+        throw Error(pass, $"'{resource.Name}' is used as {a} and as {b} in the same pass; a resource has one usage at a time. Split the pass, or declare the depth attachment without write to sample it.");
     }
 
     private (Framebuffer Framebuffer, bool OnTarget) FramebufferOf(GraphPass pass, GraphResource[] resources, Texture?[] textures, List<(Texture[] Colors, Texture? Depth, Framebuffer Framebuffer)> used)

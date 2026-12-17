@@ -235,8 +235,16 @@ When the graph is built, nRenderer:
 - creates the transient textures and buffers, and shares one GPU object
   between transient resources of the same description that no pass uses at
   the same time; it keeps them from one build to the next;
-- inserts a barrier before a pass that uses what an earlier pass wrote as
-  storage, for the way this pass uses it;
+- gives each resource a pass uses one resource usage from its accesses
+  (`Color`, `Depth`, `Read`, `ReadStorage`, `WriteStorage`, `Read` of a
+  buffer, `Write`), and inserts a resource barrier before the pass for each
+  resource whose usage changes, and between two passes that write the same
+  storage. A depth attachment declared without write can also be sampled by
+  the pass; any other pair of usages of one resource in one pass is an error;
+- remembers, from one frame to the next, the usage an imported resource or a
+  texture the view draws to was left in, so that its first barrier starts from
+  there; a texture the view draws to that can be sampled ends the frame
+  `Sampled`, ready for a material or another view;
 - checks the graphics features that each pass requires (`Require`; a compute
   pass requires `Compute`).
 
@@ -601,9 +609,11 @@ warning and need a restart.
   not reorder them. Transient resources share a GPU object only when their
   descriptions are identical: memory is not aliased between resources of
   different sizes or formats.
-- Barriers cover writes as storage made earlier in the same frame; a pass
-  that reads what an imported resource received as storage in an earlier
-  frame inserts its own.
+- Barriers cover the passes of the graph only. A module that records
+  commands outside the graph, or in the `Prepare` of a pass on resources the
+  graph does not know, places the barriers of those resources itself.
+- A barrier moves a whole texture: a pass cannot sample one mip level of a
+  texture while it writes another.
 - Every color attachment of a raster pass begins with the same load action
   and clear color, as nGraphics allows.
 - Debug drawing has no text.
