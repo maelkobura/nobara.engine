@@ -127,7 +127,12 @@ internal sealed class UsageValidator
                     Use(commands.GetObject<GpuBuffer>(c.Object), ResourceUsage.CopyDestination, ResourceUsage.CopyDestination, "an update");
                     break;
                 case CommandKind.CopyBuffer:
-                    Use(commands.GetObject<GpuBuffer>(c.Object), ResourceUsage.CopySource, ResourceUsage.CopySource, "a copy");
+                    // A copy inside one buffer writes it: it is the destination.
+                    if (!ReferenceEquals(commands.GetObject<GpuBuffer>(c.Object), commands.GetObject<GpuBuffer>(c.Object2)))
+                    {
+                        Use(commands.GetObject<GpuBuffer>(c.Object), ResourceUsage.CopySource, ResourceUsage.CopySource, "a copy");
+                    }
+
                     Use(commands.GetObject<GpuBuffer>(c.Object2), ResourceUsage.CopyDestination, ResourceUsage.CopyDestination, "a copy");
                     break;
                 case CommandKind.GenerateMipmaps:
