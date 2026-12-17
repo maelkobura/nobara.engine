@@ -1,0 +1,159 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// The records of the save format: what a backend stores as blobs, once
+// compressed with zstd. Each record starts with the version of the format it
+// was written with; a reader refuses a version newer than its own. The data
+// of a module (a component, a section) is nested in bytes, so that a reader
+// without that module reads everything else and keeps those bytes as they are.
+// See docs/reference/formats/save-records.md.
+syntax = "proto3";
+
+package nobara.save;
+
+option csharp_namespace = "Nobara.Save.Records";
+
+// The metadata of a world: group "world", slot "world".
+message WorldRecord {
+  uint32 format_version = 1;
+
+  // The UUID of the world, 16 bytes in the byte order of RFC 9562.
+  bytes uuid = 2;
+
+  // The modules of the context that last saved the world, sorted by identifier.
+  repeated ModuleVersion modules = 3;
+
+  // The persistent identifier the next persistent entity receives. Never lowered.
+  uint64 next_persistent_id = 4;
+
+  // The game time of the world, in ticks.
+  uint64 game_time = 5;
+}
+
+message ModuleVersion {
+  string id = 1;
+  string version = 2;
+}
+
+// The metadata of a dimension: group "dimensions/<number>", slot "dimension".
+message DimensionRecord {
+  uint32 format_version = 1;
+
+  // The object identifier of the generator of the terrain, empty without one.
+  string generator = 2;
+
+  uint64 seed = 3;
+
+  // The clock of the dimension, in ticks.
+  uint64 time = 4;
+}
+
+// One chunk of a grid: in a region of the terrain, slot of the chunk.
+message ChunkRecord {
+  uint32 format_version = 1;
+
+  // The chunk as the voxel module serializes it: palette, indices, natural
+  // flags, dense channels, block data, scheduled ticks. Each value of its
+  // palette is a position in block_states.
+  bytes voxel = 2;
+
+  // The stable identifier of each block state the palette uses, such as
+  // block:example.blocks.lamp[lit=true]: no runtime index is stored.
+  repeated string block_states = 3;
+
+  // The highest opaque block of each column of blocks of the column of
+  // chunks, X first, -2147483648 where none is known; empty when the chunk
+  // does not carry them.
+  repeated sint32 column_heights = 4;
+
+  // What modules attach to the chunk, such as its light.
+  repeated Section sections = 5;
+
+  // The persistent entities whose position is in the chunk.
+  repeated EntityRecord entities = 6;
+}
+
+// A persistent entity.
+message EntityRecord {
+  // Never 0.
+  uint64 persistent_id = 1;
+
+  // The object identifier of the entity definition it was created from,
+  // such as entity:example.animals.pig; empty when it has none.
+  string definition = 2;
+
+  // Its persistent components, the components of absent modules included.
+  repeated ComponentRecord components = 3;
+}
+
+// The value of one persistent component.
+message ComponentRecord {
+  // The qualified name of the component, such as example.animals.health.
+  string type = 1;
+
+  // The version of the component that wrote the data.
+  uint32 version = 2;
+
+  // The message of the component, serialized.
+  bytes data = 3;
+}
+
+// The data that a module saves beside components: in a chunk record, or in
+// a slot "section/<module>/<name>" of the group of a world, a dimension, or
+// a player.
+message Section {
+  string module = 1;
+  string name = 2;
+
+  // The version of the section that wrote the data.
+  uint32 version = 3;
+
+  bytes data = 4;
+
+  // The version of the format, when the section is a slot of its own; 0
+  // (absent) inside a chunk record, which carries its own.
+  uint32 format_version = 5;
+}
+
+// A player: group "players/<uuid>", slot "player".
+message PlayerRecord {
+  uint32 format_version = 1;
+
+  // The UUID of the player, 16 bytes in the byte order of RFC 9562.
+  bytes uuid = 2;
+
+  // The name of the player when it was last saved.
+  string name = 3;
+
+  // The dimension the entity of the player is in.
+  uint32 dimension = 4;
+
+  // The entity of the player; absent when the game gives players none.
+  EntityRecord entity = 5;
+}
+
+// The value of the world transform of an entity (nobara.entity.transform),
+// which nSave saves with every persistent entity that holds it.
+message TransformRecord {
+  // The chunk of the position.
+  sint32 chunk_x = 1;
+  sint32 chunk_y = 2;
+  sint32 chunk_z = 3;
+
+  // The position in the chunk, in blocks.
+  float x = 4;
+  float y = 5;
+  float z = 6;
+
+  // The rotation, a unit quaternion.
+  float rotation_x = 7;
+  float rotation_y = 8;
+  float rotation_z = 9;
+  float rotation_w = 10;
+
+  // The scale along each axis; all three absent (0) stand for 1.
+  float scale_x = 11;
+  float scale_y = 12;
+  float scale_z = 13;
+}
