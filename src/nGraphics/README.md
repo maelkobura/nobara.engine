@@ -158,10 +158,38 @@ if (device.BeginFrame())
 device.EndFrame();
 ```
 
-A barrier makes the writes of earlier shaders, to storage buffers and storage
-textures, visible to later commands: for example after a compute pass whose
-output feeds draws, use `BarrierScope.VertexInput` or
-`BarrierScope.StorageBuffer`.
+### Barriers
+
+A barrier names one buffer or texture and moves it from one `ResourceUsage` to
+another: color target, depth in write or read, sampled, storage in read or
+write, vertex, index, uniform, indirect, copy source or destination. The
+commands after it that use the resource in the new usage see what the commands
+before it did in the old one. A compute pass whose output feeds draws, then a
+render target sampled by the next pass:
+
+```csharp
+commands.Dispatch(groups);
+commands.Barrier(instances, ResourceUsage.StorageWrite, ResourceUsage.Vertex);
+// ...
+commands.Barrier(scene, ResourceUsage.ColorTarget, ResourceUsage.Sampled);
+```
+
+`Undefined` as the usage before drops the content, for a resource written
+from scratch. A texture moves as a whole, every mip level and layer.
+`StorageWrite` to `StorageWrite` orders two passes that write the same storage.
+
+The usage of each resource is part of the frame, even where a backend has
+nothing to do: OpenGL only issues `glMemoryBarrier` for a transition that
+leaves `StorageWrite`, with the bits of every use the resource allows so that
+later reads in other usages see the write too, and merges the barriers in a
+row into one call, while
+an explicit API also changes the layout of textures. A missing barrier would
+go unnoticed on OpenGL, so a device can check them: with
+`GraphicsDevice.ValidatesUsage`, `Submit` follows the usage of every resource
+through the commands and throws when a command finds one in another usage, with
+the resource, both usages, and the debug group of the command. A buffer needs
+no barrier before its first use, since what the CPU wrote is visible to every
+command; `UpdateTexture` leaves a texture `Sampled`.
 
 ### Frames in flight
 

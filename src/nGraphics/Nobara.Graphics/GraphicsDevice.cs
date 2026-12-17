@@ -85,7 +85,9 @@ public abstract class GraphicsDevice : IDisposable
     /// <see cref="ResourceUsage.Undefined"/>, and <see cref="UpdateTexture"/>
     /// leaves it <see cref="ResourceUsage.Sampled"/>, or
     /// <see cref="ResourceUsage.CopyDestination"/> without
-    /// <see cref="TextureUsage.Sampled"/>.
+    /// <see cref="TextureUsage.Sampled"/>. Turn it on before the first frame:
+    /// commands submitted while it is off move no usage, so the usages it
+    /// follows afterwards may be stale.
     /// </remarks>
     public bool ValidatesUsage
     {

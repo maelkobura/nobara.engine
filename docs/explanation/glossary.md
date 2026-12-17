@@ -1613,6 +1613,12 @@ has a single holder.
 An object or a file described in a `.nof` file, compiled into the assembly of
 its module. See [the `.nof` reference](../reference/formats/nof.md).
 
+### Resource barrier
+
+A GPU command that moves one buffer or texture from a
+[resource usage](#resource-usage) to another, so that later commands see what
+earlier ones did. See [the nGraphics module sheet](../../src/nGraphics/README.md#barriers).
+
 ### Resource identifier
 
 The identifier of a resource in the resource system: `type://Namespace/Name`,
@@ -1630,6 +1636,13 @@ page](../../tools/Nobara.ResourceCompiler/README.md#plugins).
 A kind of resource, such as `Block`, defined by a message of a `.proto`
 schema marked with `(nobara.resource_type)`. See [the schema options
 reference](../reference/formats/proto-options.md).
+
+### Resource usage
+
+How GPU commands use a buffer or a texture at a point of a frame: color target,
+sampled texture, storage, vertex buffer, copy source, and so on. A
+[resource barrier](#resource-barrier) moves a resource from one usage to
+another.
 
 ### Resynchronization
 
