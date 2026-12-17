@@ -241,6 +241,29 @@ public interface INetworkPlayers
     /// <exception cref="InvalidOperationException">The context is not a server, or another module provides already.</exception>
     NetworkSubscription SetWorldEntryProvider(ModuleContext module, IWorldEntryProvider provider);
 
+    /// <summary>
+    /// Gets the identity of the world this server hosts, as set by
+    /// <see cref="SetWorldId"/>; <see cref="Guid.Empty"/> when no module set
+    /// one, and always on a client, which reads it per connection from
+    /// <see cref="NetworkConnection.WorldId"/>.
+    /// </summary>
+    Guid WorldId { get; }
+
+    /// <summary>
+    /// Sets the identity of the world this server hosts, on a server. The
+    /// server sends it to each client as it enters the world, so that a client
+    /// can tell worlds apart, for example to keep a cache of its own for each
+    /// world. It is set by a module that keeps worlds, such as a save module.
+    /// Without one, clients receive <see cref="Guid.Empty"/>. A client that
+    /// entered the world keeps the value it received.
+    /// </summary>
+    /// <param name="module">The module.</param>
+    /// <param name="worldId">The identity of the world; not <see cref="Guid.Empty"/>.</param>
+    /// <returns>The registration; dispose it to remove the identity, so that the clients that enter afterwards receive <see cref="Guid.Empty"/>.</returns>
+    /// <exception cref="ArgumentException"><paramref name="worldId"/> is <see cref="Guid.Empty"/>.</exception>
+    /// <exception cref="InvalidOperationException">The context is not a server, or another module set the identity already.</exception>
+    NetworkSubscription SetWorldId(ModuleContext module, Guid worldId);
+
     /// <summary>Sets the module that gives the credentials of the client. Without one, the client sends none; it always sends <c>network.playerName</c>.</summary>
     /// <param name="module">The module.</param>
     /// <param name="provider">The provider.</param>

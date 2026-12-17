@@ -138,6 +138,60 @@ public sealed class HandshakeTests
     }
 
     [Fact]
+    public void Tells_the_client_the_identity_of_the_world()
+    {
+        var world = new Guid("0f8fad5b-d9cb-469f-a165-70867728950e");
+        using Pair pair = Pair.Udp(server: p => p.Network.Players.SetWorldId(p.Context, world));
+
+        Assert.Equal(world, pair.Server.Network.Players.WorldId);
+        Assert.Equal(world, pair.ServerConnection.WorldId);
+        Assert.Equal(world, pair.ClientConnection!.WorldId);
+        Assert.Equal(Guid.Empty, pair.Client.Network.Players.WorldId);
+    }
+
+    [Fact]
+    public void Sends_the_empty_identity_of_the_world_without_a_module()
+    {
+        using Pair pair = Pair.Udp();
+
+        Assert.Equal(Guid.Empty, pair.Server.Network.Players.WorldId);
+        Assert.Equal(Guid.Empty, pair.ServerConnection.WorldId);
+        Assert.Equal(Guid.Empty, pair.ClientConnection!.WorldId);
+    }
+
+    [Fact]
+    public void Refuses_to_set_the_identity_of_the_world_on_a_client_twice_or_empty()
+    {
+        using Pair pair = Pair.Udp(server: p => p.Network.Players.SetWorldId(p.Context, Guid.NewGuid()));
+        INetworkPlayers server = pair.Server.Network.Players;
+
+        Assert.Throws<InvalidOperationException>(() => pair.Client.Network.Players.SetWorldId(pair.Client.Probe.Context, Guid.NewGuid()));
+        Assert.Throws<InvalidOperationException>(() => server.SetWorldId(pair.Server.Probe.Context, Guid.NewGuid()));
+        Assert.Throws<ArgumentException>(() => server.SetWorldId(pair.Server.Probe.Context, Guid.Empty));
+    }
+
+    [Fact]
+    public void Sends_the_empty_identity_of_the_world_once_its_registration_is_disposed()
+    {
+        var world = new Guid("0f8fad5b-d9cb-469f-a165-70867728950e");
+        NetworkSubscription? registration = null;
+        using Pair pair = Pair.Udp(server: p => registration = p.Network.Players.SetWorldId(p.Context, world));
+        registration!.Dispose();
+        using var other = new NetworkHarness(Side.Client).Setting(NetworkSettings.PlayerName, "Ada").Start();
+        other.Network.Connect(pair.Address);
+        pair.PumpUntil(() =>
+        {
+            other.Frame();
+            return other.Network.Connections.Count == 1 && other.Network.Connections[0].State == ConnectionState.Connected;
+        });
+
+        Assert.Equal(Guid.Empty, pair.Server.Network.Players.WorldId);
+        Assert.Equal(Guid.Empty, other.Network.Connections[0].WorldId);
+        Assert.Equal(world, pair.ClientConnection!.WorldId);
+        Assert.NotNull(pair.Server.Network.Players.SetWorldId(pair.Server.Probe.Context, Guid.NewGuid()));
+    }
+
+    [Fact]
     public void Waits_for_the_world_of_the_server()
     {
         using var server = new NetworkHarness(Side.Server) { OpenWorld = false }.Start();
@@ -470,7 +524,7 @@ public sealed class HandshakeTests
 
         (uint id, byte[] payload) = fault switch
         {
-            "version" => (Handshake.Hello, Patch(Handshake.WriteHello(false, [], []), 0, 2)),
+            "version" => (Handshake.Hello, Patch(Handshake.WriteHello(false, [], []), 0, Handshake.ProtocolVersion + 1)),
             "garbage" => (Handshake.Hello, [0xFF]),
             _ => (Handshake.TablesDone, Handshake.WriteTablesDone(0)),
         };
