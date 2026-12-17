@@ -307,6 +307,30 @@ public sealed class RobustnessTests
     }
 
     [Fact]
+    public void The_interpolation_tick_names_the_moment_of_the_server_shown()
+    {
+        using var session = ReplicationSession.Start();
+        EntityId pig = session.Spawn(ReplicationEngine.PigId, default(WorldPosition));
+        session.PumpUntil(() => session.TryGetOnClient(session.Client, pig, out _));
+        session.TryGetOnClient(session.Client, pig, out EntityId local);
+        var shown = new List<(double Tick, double X)>();
+        session.Client.Game.AfterInterpolation = () => shown.Add((session.Client.Entities.InterpolationTick, session.Client.World.Read(local, session.Client.Game.Worlds.WorldTransform).Position.RelativeTo(default).X));
+
+        // One block per tick of the server: the position shown tells the moment of the server shown.
+        for (int frame = 1; frame <= 60; frame++)
+        {
+            Move(session, pig, WorldPosition.FromBlocks(frame, 0, 0));
+            session.Frame();
+        }
+
+        double[] offsets = shown.Skip(20).Select(s => s.X - s.Tick).ToArray();
+        Assert.NotEmpty(offsets);
+        Assert.True(offsets.Max() - offsets.Min() < 0.1, $"The tick and the position shown drift apart: from {offsets.Min():F3} to {offsets.Max():F3}.");
+        Assert.True(shown[^1].Tick > 0);
+        Assert.Equal(0, session.Server.Entities.InterpolationTick);
+    }
+
+    [Fact]
     public void Positions_a_billion_blocks_away_travel_exactly()
     {
         using var session = ReplicationSession.Start();

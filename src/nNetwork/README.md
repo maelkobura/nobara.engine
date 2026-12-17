@@ -998,7 +998,11 @@ before the physics) writes their `WorldTransform` between the two states that
 surround that moment of the server. When the snapshots stop coming, an entity
 that was in the newest one read, and so was moving, goes on at its last
 velocity for at most 200 ms, then stops; an entity that the server no longer
-sends has not changed, and stays where it is.
+sends has not changed, and stays where it is. `InterpolationTick` gives the
+tick of the server, with its fraction, at which the last run placed them: the
+estimate of the tick of the server less the delay, 0 on a server and before
+the first snapshot. A prediction that runs ahead of the server measures from it
+how far in the past these entities are shown.
 The other marked components, and the transform of an entity the client owns,
 are applied as they arrive, except the transform of an entity the client
 predicts (see [Prediction](#prediction)).

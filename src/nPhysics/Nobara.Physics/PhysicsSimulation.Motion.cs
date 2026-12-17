@@ -169,10 +169,18 @@ internal sealed partial class PhysicsSimulation
         return true;
     }
 
-    /// <summary>Moves one character for one step, alone, as a replay: no step or landing is reported, and no body is pushed.</summary>
+    /// <summary>
+    /// Moves one character for one step, alone, as a replay: no step or
+    /// landing is reported, and no body is pushed. With a lead, the replicated
+    /// grids that move push it, then it moves, where the lead carries them.
+    /// </summary>
+    /// <param name="world">The entity world of the character.</param>
+    /// <param name="entity">The character.</param>
+    /// <param name="delta">The length of the step, in seconds.</param>
+    /// <param name="lead">How far ahead of the shown replicated grids the step is, in seconds; 0 for none.</param>
     /// <returns><see langword="false"/> when the entity is not a character.</returns>
     [HotPath]
-    internal bool StepCharacter(EntityWorld world, EntityId entity, float delta)
+    internal bool StepCharacter(EntityWorld world, EntityId entity, float delta, float lead = 0)
     {
         if (!TryGetCharacterSlot(world, entity, out int slot))
         {
@@ -185,7 +193,21 @@ internal sealed partial class PhysicsSimulation
             return false;
         }
 
-        MoveCharacter(ref _characters[slot], delta, replay: true);
+        BeginLead(lead);
+        try
+        {
+            if (_gridLead > 0)
+            {
+                PushLeadCharacter(ref _characters[slot], delta);
+            }
+
+            MoveCharacter(ref _characters[slot], delta, replay: true);
+        }
+        finally
+        {
+            EndLead();
+        }
+
         return true;
     }
 

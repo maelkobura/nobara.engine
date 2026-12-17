@@ -394,7 +394,12 @@ origin as the center, a mass of 1), whose shape nPhysics destroys once the
 grid is gone. It follows the transform of its grid as any replicated body,
 so the grid moves interpolated, with the delay of the other entities:
 characters collide with its voxels, take it as their support grid and ride
-it, and are pushed by it when it moves into them. The transform nPhysics
+it, and are pushed by it when it moves into them. At each step, nPhysics
+also keeps the velocities of the pose the replication gives the grid, from its
+pose at the step before, frozen or not: a character that leaves the grid takes
+the velocity of the grid at its feet from them. A move of more than 2 blocks
+or a turn of more than 0.5 rad in one step is a jump of the replication, not
+a motion: the grid is seen at rest for that step. The transform nPhysics
 writes back goes through the writer of the grid transforms, which keeps the
 grid where the spatial index of nVoxel finds it. A frozen grid, which no
 region holds, is not stepped: when the replication moves it, nPhysics passes
@@ -461,6 +466,29 @@ On the client:
   halves every `MovementPrediction.CorrectionHalfLife` (0.1 s) until it is
   under 0.001 block. Past `MovementPrediction.SnapDistance` (4 blocks), the
   offset is dropped and the entity is shown at its place at once.
+
+The replicated grids are shown in the past, at their interpolated pose, and
+the predicted entity ahead of the server: on a grid that moves, the client
+and the server would not agree on where its voxels are, nor on which way of
+the grid a way of the world is. So for the predicted character alone, a
+replicated grid that moves stands where its shown velocities take it by the
+predicted tick: the **grid lead**, the predicted tick less
+`INetworkEntities.InterpolationTick`, in seconds, at most 1 s. The system
+`nobara.physics.prediction.lead`, before the step, gives the grid lead of
+the tick; a replay gives each replayed tick its own. With it, the character
+reads its wanted velocity in the frame of its support grid, takes the frame
+of a grid it lands on, collides with the voxels of the other grids, and is
+pushed by them from where they stood a step earlier, as on the server; a
+grid that would crush it does not push it, as the server decides crushes.
+The kinematic grids of the client itself push it as they moved. Its place on
+a support grid is kept in the frame of the grid, and shown on the grid as
+shown; its place in the world, off a grid, is where the server will have it.
+On a grid that keeps its velocities, such as one that turns, the prediction
+needs no correction: the tests walk on a grid that turns at 0.5 rad/s (no
+correction, 58 with the grids as shown), jump onto it, and let its corners
+sweep a player beside it for 10 seconds (one correction, when a corner
+slides along the player, 167 with the grids as shown). A grid that starts or
+stops is met where it would have gone until the client sees the change.
 
 With no prediction of the confirmed tick to compare, when the prediction
 starts or after the clock of the client jumped, the client takes the state

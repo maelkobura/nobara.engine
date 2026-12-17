@@ -57,6 +57,9 @@ internal sealed class CharacterPrediction : IDisposable
     /// <summary>The qualified name of the system of a client that keeps what it predicted, after the step.</summary>
     public const string RecordSystem = "nobara.physics.prediction.record";
 
+    /// <summary>The qualified name of the system of a client that tells the step how far ahead of the shown replicated grids the predicted character is.</summary>
+    public const string LeadSystem = "nobara.physics.prediction.lead";
+
     /// <summary>The qualified name of the system of a server that sends the state of the entity of each player.</summary>
     public const string AuthoritySystem = "nobara.physics.prediction.authority";
 
@@ -115,6 +118,12 @@ internal sealed class CharacterPrediction : IDisposable
                 // The replay moves the character; the rules of the game it runs declare their own accesses with the link of the inputs.
                 Reads = [.. reads, replicated],
                 Writes = writes,
+                Side = Side.Client,
+            }));
+            _handles.Add(schedule.AddSystem(context, LeadSystem, TickStages.Physics, new TickCall(Lead), new TickSystemOptions
+            {
+                Before = [PhysicsSimulation.StepSystem],
+                Reads = [.. reads, replicated],
                 Side = Side.Client,
             }));
             _handles.Add(schedule.AddSystem(context, RecordSystem, TickStages.Physics, new TickCall(Record), new TickSystemOptions
@@ -350,7 +359,7 @@ internal sealed class CharacterPrediction : IDisposable
                 return;
             }
 
-            _simulation.StepCharacter(world, _entity, delta);
+            _simulation.StepCharacter(world, _entity, delta, LeadOf(tick, delta));
             Keep(tick, world);
             replayed++;
         }
@@ -384,6 +393,32 @@ internal sealed class CharacterPrediction : IDisposable
             LastCorrection = amplitude,
             LargestCorrection = MathF.Max(_statistics.LargestCorrection, amplitude),
         };
+    }
+
+    /// <summary>On a client, before the step: the predicted character meets the replicated grids where they are at the tick predicted, not where they are shown.</summary>
+    [HotPath]
+    private void Lead(in TickTime time)
+    {
+        if (_world is { IsDestroyed: false } world && world.IsAlive(_entity) && _placed && _network.Inputs.IsSynchronized)
+        {
+            _simulation.LeadCharacter(world, _entity, LeadOf(_network.Inputs.Tick, (float)time.Delta.TotalSeconds));
+        }
+        else
+        {
+            _simulation.LeadCharacter(null, default, 0);
+        }
+    }
+
+    /// <summary>
+    /// Gets how far ahead of the shown replicated grids a predicted tick is, in
+    /// seconds: the shown grids stand at the tick of the server the
+    /// interpolation placed them at, the predicted step ends at the tick.
+    /// </summary>
+    [HotPath]
+    private float LeadOf(ulong tick, float delta)
+    {
+        double shown = _entities.InterpolationTick;
+        return shown > 0 ? (float)((tick - shown) * delta) : 0f;
     }
 
     /// <summary>On a client, after the step: keeps what was predicted for the tick, and lets the correction fade.</summary>
@@ -450,6 +485,7 @@ internal sealed class CharacterPrediction : IDisposable
 
         _world = null;
         _entity = default;
+        _simulation.LeadCharacter(null, default, 0);
         _confirmed = 0;
         _placed = false;
         Array.Clear(_ticks);

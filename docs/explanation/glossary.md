@@ -801,6 +801,16 @@ carrier, another grid that Motion moves or the terrain, with an optional
 motor. It is given in the frame of the grid. See
 [grids that move](moving-grids.md#joints).
 
+### Grid lead
+
+How far ahead of the replicated grids it shows a client predicts the
+character of its player, in seconds: the predicted tick less the tick of
+the server the interpolation shows. For that character alone, a replicated
+grid that moves stands where its shown velocities take it by then. Not the
+[client clock lead](#client-clock-lead), which is how far the simulation of a
+client runs ahead of its server. See [the nPhysics module
+sheet](../../src/nPhysics/README.md#prediction).
+
 ### Grid merge
 
 The technical operation that rotates and moves every occupied cell of one

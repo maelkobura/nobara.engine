@@ -172,7 +172,22 @@ internal sealed partial class PhysicsSimulation
                 continue;
             }
 
-            MoveCharacter(ref record, delta, replay: false);
+            if (IsLeadCharacter(record))
+            {
+                BeginLead(_leadSeconds);
+                try
+                {
+                    MoveCharacter(ref record, delta, replay: false);
+                }
+                finally
+                {
+                    EndLead();
+                }
+            }
+            else
+            {
+                MoveCharacter(ref record, delta, replay: false);
+            }
         }
     }
 
@@ -299,7 +314,7 @@ internal sealed partial class PhysicsSimulation
         if (next != support)
         {
             Vector3 frameVelocity = next is null ? velocity : velocity - SupportVelocity(next, feetInWorld);
-            v = Vector3.Transform(frameVelocity, next is null ? Quaternion.Identity : Quaternion.Conjugate(Quaternion.Normalize(next.Transform.Rotation)));
+            v = Vector3.Transform(frameVelocity, next is null ? Quaternion.Identity : Quaternion.Conjugate(Quaternion.Normalize(PoseOf(next).Rotation)));
             ChangeSupport(ref record, feetInWorld, next);
             state.Support = next?.Entity ?? EntityId.Null;
         }
@@ -348,7 +363,7 @@ internal sealed partial class PhysicsSimulation
     {
         if (support is not null)
         {
-            WorldTransform grid = support.Transform;
+            WorldTransform grid = PoseOf(support);
             frame = new Frame(grid.Position, Quaternion.Normalize(grid.Rotation));
             feet = world.Read(entity, _localTransform).Position;
         }
@@ -508,7 +523,7 @@ internal sealed partial class PhysicsSimulation
         if ((filter.Mask & CollisionFilter.VoxelLayer) != 0)
         {
             _characterGrids.Clear();
-            _voxels!.SpatialIndex.Query(WorldBox.Around(centerInWorld, new Vector3(radius)), _characterGrids);
+            _voxels!.SpatialIndex.Query(WorldBox.Around(centerInWorld, new Vector3(radius + _gridLeadMargin)), _characterGrids);   // the index holds the shown poses
             for (int g = 0; g < _characterGrids.Count; g++)
             {
                 Grid grid = _characterGrids[g];
@@ -560,7 +575,7 @@ internal sealed partial class PhysicsSimulation
     [HotPath]
     private void GatherCells(Grid grid, in Frame frame, Vector3 center, Vector3 extent, in WorldPosition centerInWorld)
     {
-        WorldTransform transform = grid.Transform;
+        WorldTransform transform = PoseOf(grid);
         Quaternion rotation = Quaternion.Normalize(transform.Rotation);
         Quaternion toGrid = Quaternion.Conjugate(rotation) * frame.Rotation;   // from the frame of the character to the frame of the grid
         bool aligned = 1f - MathF.Abs(toGrid.W) < 1e-6f;
@@ -713,18 +728,18 @@ internal sealed partial class PhysicsSimulation
         else
         {
             world.SetParent(entity, next.Entity, OrphanPolicy.Detach, keepWorldTransform: true);
-            WorldTransform grid = next.Transform;
+            WorldTransform grid = PoseOf(next);
             Difference(feet, grid.Position, out double x, out double y, out double z);
             Rotate(Quaternion.Conjugate(Quaternion.Normalize(grid.Rotation)), x, y, z, out double lx, out double ly, out double lz);
             LocalTransform local = world.Read(entity, _localTransform) with { Position = new Vector3((float)lx, (float)ly, (float)lz) };
             world.Set(entity, _localTransform, local);
-            world.Set(entity, _transform, grid.Combine(local.Position, local.Rotation, local.Scale));
+            world.Set(entity, _transform, next.Transform.Combine(local.Position, local.Rotation, local.Scale));   // shown on the grid as shown
         }
 
         record.Support = next;
     }
 
-    /// <summary>Gets the velocity of a grid at a point of the world: the velocities of its body, or none for a grid that is no body and does not move.</summary>
+    /// <summary>Gets the velocity of a grid at a point of the world: the velocities of its body, those of its shown pose for a replicated grid, or none for a grid that is no body and does not move.</summary>
     [HotPath]
     private Vector3 SupportVelocity(Grid grid, in WorldPosition point)
     {
@@ -734,6 +749,12 @@ internal sealed partial class PhysicsSimulation
         }
 
         ref BodyRecord body = ref _bodies[slot];
+        if (IsReplicated(body))
+        {
+            // On a client, a replicated grid moves as the replication shows it, frozen or not.
+            return body.ShownLinear + Vector3.Cross(body.ShownAngular, point.RelativeTo(CenterOf(body)));
+        }
+
         return body.Linear + Vector3.Cross(body.Angular, point.RelativeTo(body.Position));
     }
 

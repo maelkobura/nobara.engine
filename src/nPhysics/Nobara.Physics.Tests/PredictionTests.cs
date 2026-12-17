@@ -170,6 +170,123 @@ public sealed class PredictionTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void A_player_who_walks_off_a_moving_grid_keeps_its_speed_without_a_correction()
+    {
+        // The body of the grid is frozen on the client: the speed the player leaves with comes from the motion the client sees.
+        WorldPosition origin = WorldPosition.FromBlocks(8, 4, 8);
+        using var pair = new PredictionPair(origin.Offset(new Vector3(0.5f, 1.2f, 0.5f)));
+        pair.SetNetwork(OneWay, Jitter, loss: 0.05);
+        PredictionGame server = pair.Server.Game;
+        pair.UntilServerSession();
+        Grid grid = server.Platform(origin, Quaternion.Identity);
+        pair.UntilPredicting();
+        BodyHandle body = server.Physics.AddBody(DimensionId.Default, grid.Entity, new BodyDescription { Kind = BodyKind.Kinematic, Shape = server.Physics.CreateVoxels(grid, Vector3.Zero), Mass = 1 });
+        server.Physics.SetVelocity(body, new Vector3(0, 0, 1), Vector3.Zero);
+        pair.Frames(60);
+        long corrections = pair.Prediction.Corrections;
+
+        pair.Client.Game.Input = new Walk { X = -1 };
+        pair.Frames(60);
+        pair.Client.Game.Input = default;
+        pair.Frames(120);
+
+        output.WriteLine(pair.Prediction.ToString());
+        Assert.True(State(pair.Server).Support.IsNull, "The player did not leave the grid.");
+        Assert.True(State(pair.Server).IsGrounded);
+        Assert.Equal(corrections, pair.Prediction.Corrections);
+        AssertTogether(pair);
+    }
+
+    [Fact]
+    public void A_player_jumps_onto_a_turning_grid_without_a_correction()
+    {
+        // Landing on the grid, the player reads its velocity in the frame of the grid as the grid will be.
+        WorldPosition origin = WorldPosition.FromBlocks(24, 0, 8);
+        using var pair = new PredictionPair(origin.Offset(new Vector3(6.5f, 0.05f, 0.5f)));
+        pair.SetNetwork(OneWay, Jitter, loss: 0.05);
+        PredictionGame server = pair.Server.Game;
+        pair.UntilServerSession();
+        Grid grid = server.Platform(origin, Quaternion.Identity);
+        pair.UntilPredicting();
+        BodyHandle body = server.Physics.AddBody(DimensionId.Default, grid.Entity, new BodyDescription { Kind = BodyKind.Kinematic, Shape = server.Physics.CreateVoxels(grid, Vector3.Zero), Mass = 1 });
+        server.Physics.SetVelocity(body, Vector3.Zero, new Vector3(0, 0.5f, 0));
+        pair.Frames(60);
+        long corrections = pair.Prediction.Corrections;
+
+        pair.Client.Game.Input = new Walk { X = -1 };
+        pair.Frames(10);
+        pair.Client.Game.Input = new Walk { X = -1, Jump = true };
+        pair.Frames(50);
+        pair.Client.Game.Input = default;
+        pair.Frames(60);
+
+        output.WriteLine(pair.Prediction.ToString());
+        Assert.Equal(grid.Entity, State(pair.Server).Support);
+        Assert.Equal(corrections, pair.Prediction.Corrections);
+    }
+
+    [Fact]
+    public void A_player_walks_on_a_turning_grid_without_a_correction()
+    {
+        // The client shows the grid in the past, and predicts its player ahead of the server: it reads the way to walk on the grid where the grid will be.
+        WorldPosition origin = WorldPosition.FromBlocks(8, 4, 8);
+        using var pair = new PredictionPair(origin.Offset(new Vector3(0.5f, 1.2f, -2f)));
+        pair.SetNetwork(OneWay, Jitter, loss: 0.05);
+        PredictionGame server = pair.Server.Game;
+        pair.UntilServerSession();
+        Grid grid = server.Platform(origin, Quaternion.Identity);
+        pair.UntilPredicting();
+        BodyHandle body = server.Physics.AddBody(DimensionId.Default, grid.Entity, new BodyDescription { Kind = BodyKind.Kinematic, Shape = server.Physics.CreateVoxels(grid, Vector3.Zero), Mass = 1 });
+        server.Physics.SetVelocity(body, Vector3.Zero, new Vector3(0, 0.5f, 0));
+        pair.Frames(60);
+        long corrections = pair.Prediction.Corrections;
+
+        for (int turn = 0; turn < 4; turn++)
+        {
+            pair.Client.Game.Input = new Walk { Z = turn % 2 == 0 ? 1 : -1 };
+            pair.Frames(30);
+        }
+
+        pair.Client.Game.Input = default;
+        pair.Frames(60);
+
+        output.WriteLine(pair.Prediction.ToString());
+        Assert.Equal(grid.Entity, State(pair.Server).Support);
+        Assert.Equal(corrections, pair.Prediction.Corrections);
+        Assert.True(Vector3.Distance(Local(pair.Client), Local(pair.Server)) < MovementPrediction.PositionTolerance, "The client and the server do not agree on the place of the player on the grid.");
+    }
+
+    [Fact]
+    public void A_turning_grid_pushes_a_player_beside_it_where_the_server_does()
+    {
+        // The corners of the grid sweep the player at its side: the client pushes it where the server does, from the grid at the tick it predicts.
+        WorldPosition origin = WorldPosition.FromBlocks(24, 0, 8);
+        WorldPosition spawn = origin.Offset(new Vector3(4.5f, 0.05f, 0));
+        using var pair = new PredictionPair(spawn);
+        pair.SetNetwork(OneWay, Jitter, loss: 0.05);
+        PredictionGame server = pair.Server.Game;
+        pair.UntilServerSession();
+        Grid grid = server.Platform(origin, Quaternion.Identity);
+        pair.UntilPredicting();
+        BodyHandle body = server.Physics.AddBody(DimensionId.Default, grid.Entity, new BodyDescription { Kind = BodyKind.Kinematic, Shape = server.Physics.CreateVoxels(grid, Vector3.Zero), Mass = 1 });
+        server.Physics.SetVelocity(body, Vector3.Zero, new Vector3(0, 0.5f, 0));
+        pair.Frames(60);
+        long corrections = pair.Prediction.Corrections;
+        WorldPosition before = pair.ClientPosition;
+
+        pair.Frames(600);
+
+        output.WriteLine($"Pushed {pair.ClientPosition.RelativeTo(before).Length()} blocks; {pair.Prediction}");
+        Assert.True(pair.ClientPosition.RelativeTo(before).Length() > 0.5f, "The grid did not push the player.");
+        Assert.True(State(pair.Server).Support.IsNull, "The player got onto the grid.");
+        // 10 seconds swept by the corners: one correction, when a corner slides along the player; 167 with the grid as shown.
+        Assert.True(pair.Prediction.Corrections - corrections <= 2, $"{pair.Prediction.Corrections - corrections} corrections.");
+        server.Physics.SetVelocity(body, Vector3.Zero, Vector3.Zero);
+        pair.Frames(60);
+        AssertTogether(pair);
+    }
+
+    [Fact]
     public void A_player_passes_from_one_grid_to_another()
     {
         WorldPosition first = WorldPosition.FromBlocks(8, 4, 8);
