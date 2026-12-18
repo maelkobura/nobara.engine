@@ -132,6 +132,8 @@ public sealed class NetworkEntitiesModule : IModule
         [HotPath]
         public bool TryGetEntity(NetworkPlayer player, out Game.DimensionId dimension, out EntityId entity) => Get().TryGetEntity(player, out dimension, out entity);
 
+        public void GetLinks(List<PlayerEntityLink> links) => Get().GetLinks(links);
+
         [HotPath]
         private PlayerEntities Get() => Inner ?? throw new InvalidOperationException("The extension that links players to entities has not initialized yet.");
     }
