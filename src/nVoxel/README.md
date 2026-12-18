@@ -190,7 +190,9 @@ be. `BlockDataTypes` and `Channels` list what modules declared, for a module
 that carries the values of cells itself, such as the network. `Write` adds a chunk to a reusable `ChunkBuffer` without allocating once
 the buffer has grown, apart from the serializers of block data. It may run in
 a job that reads `IVoxelWorlds.ChunkAccess`, except for the scheduled ticks,
-which are written on the loop thread. With `ReplicatedOnly`, only what
+which belong to the loop thread: a job writes them only while the loop thread
+waits for it. `IBlockTicks.GetScheduledVersion` tells whether the ticks of a chunk
+changed, which `Chunk.Version` does not count. With `ReplicatedOnly`, only what
 travels to clients is written: no natural flags, and only the channels and
 block data types whose `IsReplicated` is `true`. An `IChunkStateMap` gives
 states the identity they have on the medium, such as a stable identifier in

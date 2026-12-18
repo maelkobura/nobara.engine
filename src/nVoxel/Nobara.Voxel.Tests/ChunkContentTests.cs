@@ -77,6 +77,8 @@ public sealed class ChunkContentTests : IDisposable
         Assert.Equal(0u, chunk.GetChannel(_light, 6));
         Assert.Equal("sign", chunk.GetBlockData(_label, 8));
         Assert.Equal(2, probe.Ticks.CountScheduled(terrain, Origin));
+        uint scheduled = probe.Ticks.GetScheduledVersion(terrain, Origin);
+        Assert.Equal(0u, probe.Ticks.GetScheduledVersion(terrain, new ChunkCoordinate(0, 9, 0)));
         Assert.True(probe.HeightMaps.TryGetHeight(terrain, 7, 9, out int known));
         Assert.Equal(900, known);
         Assert.True(probe.HeightMaps.TryGetHeight(terrain, 3, 3, out int ground));
@@ -85,6 +87,12 @@ public sealed class ChunkContentTests : IDisposable
         RunUntil(engine, () => ticks.Count > 0);
         Assert.Equal(new BlockPosition(terrain.Identifier, 3, 0, 4), Assert.Single(ticks).Position);
         Assert.Equal(1, probe.Ticks.CountScheduled(terrain, Origin));
+
+        // A tick delivered, then one scheduled: the version of the chunk stays, the one of its ticks goes up each time.
+        Assert.Equal(77u, chunk.Version);
+        Assert.Equal(scheduled + 1, probe.Ticks.GetScheduledVersion(terrain, Origin));
+        Assert.True(probe.Ticks.Schedule(terrain, new BlockCoordinate(1, 0, 1), 1_000));
+        Assert.Equal(scheduled + 2, probe.Ticks.GetScheduledVersion(terrain, Origin));
     }
 
     [Fact]

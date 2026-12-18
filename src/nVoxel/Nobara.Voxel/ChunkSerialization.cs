@@ -244,7 +244,8 @@ public interface IChunkSerialization
     /// <remarks>
     /// A job that declares <see cref="IVoxelWorlds.ChunkAccess"/> as read may
     /// write a chunk, except for <see cref="ChunkSections.ScheduledTicks"/>,
-    /// which is written on the loop thread of the context only.
+    /// which belong to the loop thread of the context: they are written on it,
+    /// or in a job that it waits for without running anything else.
     /// </remarks>
     /// <exception cref="InvalidOperationException">nVoxel has not started, or the chunk holds a channel or block data type that is not declared.</exception>
     /// <exception cref="ArgumentException"><paramref name="options"/> names an unknown section.</exception>
@@ -288,8 +289,8 @@ internal sealed class ChunkSerialization : IChunkSerialization
     private readonly Dictionary<string, UnknownBlockDataType> _unknownBlockDataByName = new(StringComparer.Ordinal);
     private UnknownBlockDataType[] _unknownBlockData = [];
 
-    // Written on the loop thread only, as the scheduled ticks are.
-    private readonly List<ChunkContent.ScheduledTickValue> _ticks = [];
+    // Reused by each thread that writes scheduled ticks.
+    private readonly ThreadLocal<List<ChunkContent.ScheduledTickValue>> _ticks = new(static () => []);
     private IBlockRegistry? _blocks;
 
     public ChunkSerialization(ChunkLoader loader) => _loader = loader;
@@ -540,16 +541,17 @@ internal sealed class ChunkSerialization : IChunkSerialization
     [HotPath]
     private void WriteTicks(Grid grid, Chunk chunk, ChunkBuffer destination)
     {
-        _ticks.Clear();
-        if (_loader.TryGetEntry(grid, chunk.Coordinate, out ChunkEntry? entry)) BlockTicks.CopyScheduled(entry!, _ticks);
-        WriteVarint(destination, (uint)_ticks.Count);
-        foreach (ChunkContent.ScheduledTickValue tick in _ticks)
+        List<ChunkContent.ScheduledTickValue> ticks = _ticks.Value!;
+        ticks.Clear();
+        if (_loader.TryGetEntry(grid, chunk.Coordinate, out ChunkEntry? entry)) BlockTicks.CopyScheduled(entry!, ticks);
+        WriteVarint(destination, (uint)ticks.Count);
+        foreach (ChunkContent.ScheduledTickValue tick in ticks)
         {
             WriteVarint(destination, (uint)tick.LocalIndex);
             WriteVarint(destination, tick.Target);
         }
 
-        _ticks.Clear();
+        ticks.Clear();
     }
 
     private static bool TryReadPalette(ref Reader reader, ChunkContent destination, IChunkStateMap? states, int stateCount, out string? error)
