@@ -14,10 +14,12 @@
 
   <Dependencies>
     <Module id="nobara.game" version="^1.0" />
+    <Module id="nobara.context" version="^1.0" />
     <Module id="nobara.blocks" version="^1.0" />
     <Module id="nobara.entity" version="^1.0" />
     <Module id="nobara.voxel" version="^1.0" />
     <Module id="nobara.network" version="^1.0" optional="true" />
+    <Module id="nobara.network.entities" version="^1.0" optional="true" />
   </Dependencies>
 
   <Libraries>
@@ -27,5 +29,6 @@
   <Settings>
     <Setting key="save.backend" scope="distribution" type="string" default="auto" side="server" />
     <Setting key="save.compressionLevel" scope="distribution" type="int" min="1" max="19" default="3" side="server" />
+    <Setting key="save.saveOnStop" scope="distribution" type="bool" default="true" side="server" />
   </Settings>
 </NobaraModule>

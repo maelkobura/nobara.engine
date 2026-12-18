@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Nobara.Save.Tests" />
+    <InternalsVisibleTo Include="Nobara.Save.Disk.Tests" />
   </ItemGroup>
 
 </Project>
