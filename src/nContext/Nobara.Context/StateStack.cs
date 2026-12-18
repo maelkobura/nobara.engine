@@ -226,7 +226,7 @@ internal sealed class StateStack : IStateStack
             // then decides, out of the world.
             if (e is StopRequested)
             {
-                _sessions.EndForStop();
+                _sessions.EndForStop(requested: true);
             }
 
             bool handled = false;
@@ -268,7 +268,7 @@ internal sealed class StateStack : IStateStack
         _applying.Clear();
         if (_stack.Count == 0 && _pending.Count == 0)
         {
-            _sessions.EndForStop();
+            _sessions.EndForStop(requested: false);
             _stopping = true;
             Emptied?.Invoke();
             _context.Logger.Info("The state stack is empty: the context stops.");

@@ -330,7 +330,9 @@ cancel the session catches its exception, writes it in its result, and
 
 A stop request that reaches the context during a session ends the session
 first, `SessionEnding` then `SessionEnded`; the active state then receives
-the request, as without a session. When the state stack becomes empty during
+the request, as without a session. `WorldSession.EndsForStopRequest` is then
+true, so that a handler of `SessionEnding` tells a stop that comes from
+outside, such as the host of a server, from one that the game decides. When the state stack becomes empty during
 a session, the states exit, then the session ends, then the context stops. A
 context stopped another way, such as by an error, does not end its session;
 nContext logs it.

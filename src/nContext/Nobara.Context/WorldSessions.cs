@@ -114,10 +114,12 @@ internal sealed class WorldSessions : IWorldSessions
     }
 
     /// <summary>Ends the session at once, because the context stops.</summary>
-    internal void EndForStop()
+    /// <param name="requested">Whether a stop request ends it, rather than an empty state stack.</param>
+    internal void EndForStop(bool requested)
     {
         if (_current is not null)
         {
+            _current.EndsForStopRequest = requested;
             EndNow(SessionEndReason.Stopping, null);
         }
     }

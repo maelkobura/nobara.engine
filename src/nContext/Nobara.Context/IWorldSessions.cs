@@ -130,6 +130,15 @@ public sealed class WorldSession
     /// <summary>Gets why the session ends, or <see langword="null"/> until it does.</summary>
     public SessionEndReason? EndReason { get; internal set; }
 
+    /// <summary>
+    /// Gets whether the session ends because a stop of the context was
+    /// requested (<see cref="StopRequested"/>), such as by the host of a
+    /// server, rather than because the states of the game left the stack.
+    /// <see cref="EndReason"/> is <see cref="SessionEndReason.Stopping"/> in
+    /// both cases.
+    /// </summary>
+    public bool EndsForStopRequest { get; internal set; }
+
     /// <summary>Gets why the session was canceled while it started, or <see langword="null"/>.</summary>
     public SessionFailure? Failure { get; internal set; }
 
