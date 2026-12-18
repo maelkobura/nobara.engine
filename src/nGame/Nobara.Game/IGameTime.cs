@@ -170,6 +170,18 @@ public interface IGameTime
     /// <remarks>A jump emits <see cref="DimensionClockJumped"/> when the event bus is present.</remarks>
     void Jump(DimensionId dimension, ulong ticks);
 
+    /// <summary>
+    /// Sets the clock of a dimension, such as to the value that a save holds.
+    /// Unlike <see cref="Jump"/>, it may move the clock back, and it emits
+    /// nothing: call it while a world loads, before anything of it runs. The
+    /// tasks scheduled on the clock stay due at the same value.
+    /// </summary>
+    /// <param name="dimension">The dimension.</param>
+    /// <param name="clock">The value.</param>
+    /// <exception cref="ArgumentException">The dimension has no clock.</exception>
+    /// <exception cref="InvalidOperationException"><see cref="HasAuthority"/> is <see langword="false"/>.</exception>
+    void SetClock(DimensionId dimension, ulong clock);
+
     /// <summary>Tells whether the clock of a dimension is frozen.</summary>
     /// <param name="dimension">The dimension.</param>
     /// <returns><see langword="true"/> when it is frozen.</returns>

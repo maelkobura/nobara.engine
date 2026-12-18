@@ -143,7 +143,7 @@ public sealed class GameTimeFollower : IDisposable
     /// <param name="tick">The clock of the server.</param>
     /// <exception cref="ArgumentException">The dimension has no clock.</exception>
     /// <exception cref="ObjectDisposedException">The follower is disposed.</exception>
-    public void SetClock(DimensionId dimension, ulong tick) => Owner.SetClock(dimension, tick);
+    public void SetClock(DimensionId dimension, ulong tick) => Owner.FollowClock(dimension, tick);
 
     /// <summary>Applies a jump of the server, as <see cref="IGameTime.Jump"/> does.</summary>
     /// <param name="dimension">The dimension.</param>
