@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using Nobara.Context;
+using Nobara.Core;
 
 namespace Nobara.Save;
 
@@ -84,7 +85,9 @@ public sealed class DuplicateWorldOptions
 /// </para>
 /// <para>
 /// Use it on the loop thread of the context. The tasks it returns complete on
-/// the loop thread too: an <see langword="await"/> resumes there.
+/// the loop thread; code that awaits them resumes at the next synchronization
+/// point when it started with <see cref="ModuleContext.SynchronizationContext"/>
+/// current, as callbacks posted by a module do.
 /// </para>
 /// </remarks>
 public interface IWorldSaves

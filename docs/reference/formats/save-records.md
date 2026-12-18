@@ -66,7 +66,7 @@ the player in lowercase, with hyphens.
 | Field | Content |
 | --- | --- |
 | `format_version` | The version of the format. |
-| `generator` | The object identifier of the generator of the terrain; empty without one. |
+| `generator` | The object identifier of the generator of the terrain; empty without one. nSave does not fill it yet, and keeps the one it read. |
 | `seed` | The seed of the generator. |
 | `time` | The clock of the dimension, in ticks. |
 
@@ -75,11 +75,14 @@ the player in lowercase, with hyphens.
 | Field | Content |
 | --- | --- |
 | `format_version` | The version of the format. |
-| `voxel` | The chunk as nVoxel serializes it: palette, block states, natural flags, dense channels, block data, scheduled ticks. |
+| `voxel` | The chunk as nVoxel serializes it: palette, block states, natural flags, dense channels, block data, scheduled ticks. Empty when only the entities of the chunk were ever saved: its blocks come from the generator. |
 | `block_states` | The stable identifier of each block state that the palette uses: the palette of `voxel` holds positions in this list, not runtime indices. |
 | `column_heights` | The highest opaque block of each of the 1,024 columns of blocks of the column of chunks, X first, `-2147483648` where none is known; empty when the chunk does not carry them. |
 | `sections` | What modules attach to the chunk, as `Section` messages without `format_version`. |
 | `entities` | The persistent entities whose position is in the chunk, as `EntityRecord` messages. |
+
+A chunk that nothing changed since the generator made it has no record. The
+entity of a player is in their `PlayerRecord`, not in a chunk.
 
 Reading a chunk maps each identifier of `block_states` to the runtime index
 of the state in this context. A record whose `column_heights` holds neither
@@ -120,6 +123,11 @@ stands for 1; a rotation that is absent, zero, or not finite reads as none.
 | `version` | The version of the section that wrote `data`. |
 | `data` | The content, which the module defines. |
 | `format_version` | The version of the format when the section is a blob of its own; 0 in a chunk record, which carries its own. |
+
+A section belongs to a [save
+participant](../../explanation/glossary.md#save-participant). It is written
+when the data of its domain changed; until then, the one of an earlier save
+point stays.
 
 ### `PlayerRecord`
 

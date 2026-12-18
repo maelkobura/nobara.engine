@@ -24,3 +24,9 @@ message HungerRecord {
   float level = 1;
   uint32 meals = 2;
 }
+
+// The sample of the guide on save participants.
+message WeatherRecord {
+  float rain = 1;
+  uint32 storms = 2;
+}

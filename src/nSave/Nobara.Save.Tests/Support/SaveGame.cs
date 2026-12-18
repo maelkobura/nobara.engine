@@ -159,12 +159,34 @@ internal sealed class SaveGame : IDisposable
     }
 
     /// <summary>Loads a chunk of the terrain, and keeps it in memory.</summary>
-    public Chunk Load(ChunkCoordinate coordinate)
+    public Chunk Load(ChunkCoordinate coordinate) => Load([coordinate])[0];
+
+    /// <summary>Loads chunks of the terrain, and keeps them in memory.</summary>
+    public List<Chunk> Load(IReadOnlyList<ChunkCoordinate> coordinates)
     {
-        _tickets.Add(Context.Resolve<IChunkLoading>().AddTicket(Context, Terrain, coordinate, TicketLevel.Loaded));
-        Chunk? chunk = null;
-        Harness.TickUntil(Engine, () => Terrain.Storage.TryGetChunk(coordinate, out chunk));
-        return chunk!;
+        foreach (ChunkCoordinate coordinate in coordinates) _tickets.Add(Context.Resolve<IChunkLoading>().AddTicket(Context, Terrain, coordinate, TicketLevel.Loaded));
+        var chunks = new List<Chunk>(coordinates.Count);
+        Harness.TickUntil(Engine, () =>
+        {
+            while (chunks.Count < coordinates.Count && Terrain.Storage.TryGetChunk(coordinates[chunks.Count], out Chunk? chunk)) chunks.Add(chunk!);
+            return chunks.Count == coordinates.Count;
+        });
+        return chunks;
+    }
+
+    /// <summary>Fills a chunk with the level of a lamp per block of the world, air for -1.</summary>
+    public void Fill(Chunk chunk, Func<int, int, int, int> level)
+    {
+        uint lamp = LampState(0);
+        uint[] states = new uint[Chunk.Volume];
+        ChunkCoordinate at = chunk.Coordinate;
+        for (int i = 0; i < states.Length; i++)
+        {
+            int value = level((at.X * 32) + (i & 31), (at.Y * 32) + (i >> 10), (at.Z * 32) + ((i >> 5) & 31));
+            states[i] = value < 0 ? 0 : lamp + (uint)value;
+        }
+
+        chunk.Fill(states, null);
     }
 
     /// <summary>Lets the chunks loaded leave memory.</summary>

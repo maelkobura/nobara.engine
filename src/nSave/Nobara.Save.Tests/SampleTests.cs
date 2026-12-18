@@ -42,4 +42,55 @@ public sealed class SampleTests : IDisposable
         Assert.Equal(1u, hunger.Version);
         Assert.Equal(new Hunger { Level = 0.25f, Meals = 12 }, world.Read(read[0], animals.Hunger));
     }
+    [Fact]
+    public void TheWeatherOfADimensionIsSaved()
+    {
+        var backend = new MemoryStorageBackend();
+        var weather = new FarmWeather();
+        using (SaveGame game = SaveGame.Start(backend, "Farm", create: true, configure: g => Also(g, weather.Initialize)))
+        {
+            weather.Set(DimensionId.Default, new WeatherState(0.5f, 3));
+            Assert.True(game.Save().Succeeded);
+        }
+
+        var read = new FarmWeather();
+        using SaveGame again = SaveGame.Start(backend, "Farm", create: false, configure: g => Also(g, read.Initialize));
+        Assert.Equal(new WeatherState(0.5f, 3), read.Get(DimensionId.Default));
+    }
+
+    [Fact]
+    public void TheWorldOfAFarmIsOpenedSavedCopiedAndClosed()
+    {
+        var backend = new MemoryStorageBackend();
+        _harness.WithSession = false;
+        _harness.Backends.Add(backend);
+        using Engine engine = _harness.Start();
+        var farm = new FarmWorld(_harness.Context);
+        IWorldSaves saves = _harness.Context.Resolve<IWorldSaves>();
+        farm.Open("Farm");
+        _harness.TickUntil(engine, () => saves.Current is not null);
+        Guid id = saves.Current!.Id;
+
+        Task backup = farm.Backup("Farm copy");
+        _harness.TickUntil(engine, () => backup.IsCompleted);
+        Assert.True(backup.IsCompletedSuccessfully);
+        SavePointResult first = saves.LastPoint!;
+        farm.Close();
+        _harness.TickUntil(engine, () => saves.Current is null);
+        Assert.NotSame(first, saves.LastPoint);
+
+        farm.Open("farm copy");
+        _harness.TickUntil(engine, () => saves.Current is not null);
+        Assert.Equal(new SavedWorld("Farm copy", id), saves.Current);
+    }
+
+    private static void Also(SaveGame game, Action<ModuleContext> initialize)
+    {
+        Action<ModuleContext>? first = game.Harness.OnInitialize;
+        game.Harness.OnInitialize = context =>
+        {
+            first?.Invoke(context);
+            initialize(context);
+        };
+    }
 }
