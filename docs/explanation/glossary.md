@@ -866,6 +866,7 @@ module sheet](../../src/nNetwork/README.md#handshake).
 Code that runs often enough for allocations or slow constructs to matter,
 marked with the `[HotPath]` attribute. Managed allocations, LINQ, capturing
 closures, and boxing are forbidden there, and the engine analyzers enforce it.
+Hot path code may call a method marked `[AllocatingWork]`, with the reason.
 See [the analyzer reference](../reference/analyzers.md#hot-path-rules).
 
 ### Hot reload

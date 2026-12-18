@@ -24,6 +24,31 @@ public sealed class HotPathAttribute : Attribute
 }
 
 /// <summary>
+/// Marks a method that hot path code may call although it allocates, with the
+/// reason why that is acceptable. The engine analyzers do not check the method.
+/// </summary>
+/// <remarks>
+/// It is meant for work that a job runs rarely and that cannot be written
+/// without allocations, such as building protobuf messages: the code of every
+/// job is hot path code, and calls the marked method. The mark covers the
+/// calls to that method only, not its overrides, and never code that is also
+/// marked <see cref="HotPathAttribute"/>.
+/// </remarks>
+[AttributeUsage(AttributeTargets.Method, Inherited = false)]
+public sealed class AllocatingWorkAttribute : Attribute
+{
+    /// <summary>Initializes the attribute.</summary>
+    /// <param name="reason">Why the method may allocate where hot path code calls it; not empty.</param>
+    public AllocatingWorkAttribute(string reason)
+    {
+        Reason = reason;
+    }
+
+    /// <summary>Gets why the method may allocate where hot path code calls it.</summary>
+    public string Reason { get; }
+}
+
+/// <summary>
 /// Marks code that a phase of the loop runs. The engine analyzers forbid
 /// <see langword="async"/> methods, lambdas, and local functions in marked
 /// code.

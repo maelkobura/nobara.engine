@@ -10,6 +10,7 @@ NOB102 | Nobara.HotPath | Error | HotPathAnalyzer
 NOB103 | Nobara.HotPath | Error | HotPathAnalyzer
 NOB104 | Nobara.HotPath | Error | HotPathAnalyzer
 NOB105 | Nobara.HotPath | Error | HotPathAnalyzer
+NOB106 | Nobara.HotPath | Error | HotPathAnalyzer
 NOB201 | Nobara.StaticState | Error | StaticStateAnalyzer
 NOB202 | Nobara.StaticState | Error | StaticStateAnalyzer
 NOB203 | Nobara.StaticState | Error | StaticStateAnalyzer

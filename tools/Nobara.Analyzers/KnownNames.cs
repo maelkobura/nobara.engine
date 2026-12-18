@@ -19,6 +19,9 @@ internal static class KnownNames
     /// <summary><c>Nobara.Core.HotPathAttribute</c>: marks hot path code.</summary>
     public const string HotPath = "HotPathAttribute";
 
+    /// <summary><c>Nobara.Core.AllocatingWorkAttribute</c>: marks a method that hot path code may call although it allocates.</summary>
+    public const string AllocatingWork = "AllocatingWorkAttribute";
+
     /// <summary><c>Nobara.Core.LoopCallbackAttribute</c>: marks code that a loop phase runs.</summary>
     public const string LoopCallback = "LoopCallbackAttribute";
 

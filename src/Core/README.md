@@ -61,7 +61,7 @@ manifests, resources, and schemas.
 | `WorldPosition`, `WorldTransform` | Positions and transforms with the same precision everywhere in the world, shared by the modules that place things in it, in `Nobara.Core.Mathematics`. |
 | `Logger`, `ILogSink` | Structured logging. |
 | `EnginePaths` | The data folders: config, worlds, mods, cache, logs, profiles. |
-| `[HotPath]`, `[LoopCallback]`, `[UsesOptionalDependency]` | The attributes that [the engine analyzers](../../docs/reference/analyzers.md) read. |
+| `[HotPath]`, `[AllocatingWork]`, `[LoopCallback]`, `[UsesOptionalDependency]` | The attributes that [the engine analyzers](../../docs/reference/analyzers.md) read. |
 
 <!-- nobara:generated:begin states -->
 States provided: none.
@@ -300,7 +300,8 @@ sum.Complete();
 
 - `IJob` runs once; `IJobFor` runs once per index of a range, in batches that
   run in parallel, each on its own copy of the struct. `Execute` is hot path
-  code, checked by the engine analyzers.
+  code, checked by the engine analyzers. A job that runs rarely and cannot do
+  without allocations calls a method marked `[AllocatingWork]`, with the reason.
 - A job runs once the job it depends on is done. `Combine` makes one handle
   of several.
 - `Complete` waits on the loop thread. While it waits, the loop thread runs

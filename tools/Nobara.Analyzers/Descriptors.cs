@@ -67,8 +67,18 @@ internal static class Descriptors
         HotPath,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "A method, constructor, accessor, or operator declared in the same project and called from hot path code must be marked [HotPath], directly or through its type, so that the analyzer checks it too.",
+        "A method, constructor, accessor, or operator declared in the same project and called from hot path code must be marked [HotPath], directly or through its type, so that the analyzer checks it too, or [AllocatingWork] with the reason why it may allocate.",
         Help + "nob105");
+
+    public static readonly DiagnosticDescriptor AllocatingWorkMisuse = new(
+        "NOB106",
+        "Invalid [AllocatingWork] mark",
+        "The mark [AllocatingWork] of '{0}' is not valid: {1}",
+        HotPath,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "A method marked [AllocatingWork] gives the reason why it may allocate, and is not hot path code itself.",
+        Help + "nob106");
 
     public static readonly DiagnosticDescriptor StaticField = new(
         "NOB201",
