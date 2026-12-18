@@ -641,6 +641,7 @@ public sealed unsafe partial class EntityWorld
         record.FirstChild = -1;
         record.NextSibling = -1;
         record.PreviousSibling = -1;
+        record.Definition = 0;
         EntityCount++;
         return new EntityId(index, record.Generation);
     }
@@ -708,6 +709,9 @@ public sealed unsafe partial class EntityWorld
         public int FirstChild;
         public int NextSibling;
         public int PreviousSibling;
+
+        /// <summary>The index of the definition the entity was instantiated from, plus 1; 0 for none.</summary>
+        public int Definition;
     }
 
     /// <summary>A set of components, as sorted indices, compared by value.</summary>

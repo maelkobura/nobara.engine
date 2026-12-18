@@ -136,6 +136,30 @@ public sealed class DefinitionTests : IDisposable
     }
 
     [Fact]
+    public void AnEntityRemembersItsDefinitionUntilItIsDestroyed()
+    {
+        WithAnimals(Pig(string.Empty, """<Component ref="example.animals.voice"/>"""));
+        using Engine engine = _harness.StartSession();
+        Probe probe = _harness.Probes[Animals];
+        EntityDefinition pig = probe.Worlds.GetDefinition(PigId);
+        EntityWorld world = probe.World();
+        EntityId entity = world.Instantiate(pig);
+
+        // A change of archetype keeps it.
+        world.Remove(entity, _voice);
+        Assert.True(world.TryGetDefinition(entity, out EntityDefinition? definition));
+        Assert.Same(pig, definition);
+
+        // Another entity that takes the place of a destroyed one does not inherit it.
+        world.Destroy(entity);
+        EntityId next = world.Create();
+        Assert.Equal(entity.Index, next.Index);
+        Assert.False(world.TryGetDefinition(next, out definition));
+        Assert.Null(definition);
+        Assert.Throws<ArgumentException>(() => world.TryGetDefinition(entity, out _));
+    }
+
+    [Fact]
     public void AComponentWithoutValuesTakesItsDefaultValue()
     {
         WithAnimals(Pig(string.Empty, """<Component ref="example.animals.voice"/>"""));

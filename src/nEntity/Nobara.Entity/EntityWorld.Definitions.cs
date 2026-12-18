@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+using System.Diagnostics.CodeAnalysis;
 using Nobara.Core;
 
 namespace Nobara.Entity;
@@ -11,6 +12,9 @@ public sealed unsafe partial class EntityWorld
 {
     // The archetype of each definition in this world, by the index of the definition.
     private EntityArchetype?[] _definitionArchetypes = [];
+
+    // The definitions instantiated in this world, by their index.
+    private EntityDefinition?[] _definitions = [];
 
     /// <summary>
     /// Creates an entity from a definition: its components, with their
@@ -58,9 +62,27 @@ public sealed unsafe partial class EntityWorld
                 EntityId entity = NewEntity();
                 int block = archetype.AddRow(entity, ChangeVersion, template, out int row);
                 Place(entity.Index, archetype.Index, block, row);
+                _records[entity.Index].Definition = definition.Index + 1;
                 entities[i] = entity;
             }
         }
+    }
+
+    /// <summary>
+    /// Gets the definition an entity was instantiated from. The entity is an
+    /// ordinary one: its components may have changed since, and a reload of
+    /// the definition does not change it.
+    /// </summary>
+    /// <param name="entity">The entity, alive.</param>
+    /// <param name="definition">The definition, or <see langword="null"/> for an entity created without one.</param>
+    /// <returns><see langword="true"/> when the entity comes from a definition.</returns>
+    /// <exception cref="ArgumentException">The entity is not alive in this world.</exception>
+    [HotPath]
+    public bool TryGetDefinition(EntityId entity, [NotNullWhen(true)] out EntityDefinition? definition)
+    {
+        int index = Record(entity).Definition;
+        definition = index > 0 ? _definitions[index - 1] : null;
+        return definition is not null;
     }
 
     // The rare path of an instantiation: the first one of a definition in this world.
@@ -69,10 +91,13 @@ public sealed unsafe partial class EntityWorld
         EntityArchetype archetype = GetArchetype((int[])definition.Layout.Indices.Clone());
         if (definition.Index >= _definitionArchetypes.Length)
         {
-            Array.Resize(ref _definitionArchetypes, Math.Max(definition.Index + 1, _definitionArchetypes.Length * 2));
+            int length = Math.Max(definition.Index + 1, _definitionArchetypes.Length * 2);
+            Array.Resize(ref _definitionArchetypes, length);
+            Array.Resize(ref _definitions, length);
         }
 
         _definitionArchetypes[definition.Index] = archetype;
+        _definitions[definition.Index] = definition;
         return archetype;
     }
 }
