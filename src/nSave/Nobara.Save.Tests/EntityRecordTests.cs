@@ -55,7 +55,7 @@ public sealed class EntityRecordTests : IDisposable
             world.Add(pig, Worlds.WorldTransform, position);
             var ids = new PersistentIds();
 
-            EntityRecord record = Records.Write(world, pig, ids, Pig)!;
+            EntityRecord record = Records.Write(world, pig, ids)!;
 
             Assert.Equal(1UL, record.PersistentId);
             Assert.Equal(Pig, record.Definition);

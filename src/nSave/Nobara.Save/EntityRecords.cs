@@ -20,9 +20,11 @@ internal sealed class EntityRecords(PersistentComponentRegistry components, IEnt
     /// <param name="world">The world of the entity.</param>
     /// <param name="entity">The entity, alive.</param>
     /// <param name="ids">The persistent identifiers of the world.</param>
-    /// <param name="definition">The definition the entity was created from, or <see langword="null"/> for the one it was read with, if any.</param>
+    /// <param name="always">Whether to write the entity even when no component makes it persistent, such as the entity of a player.</param>
+    /// <param name="faults">Receives the converters that threw, to report on the loop thread; <see langword="null"/> when the caller is on it, which reports them at once.</param>
     /// <returns>The record, or <see langword="null"/> when the entity is not persistent: it holds no persistent component that makes it so, nor a component of an absent module that it was read with.</returns>
-    public EntityRecord? Write(EntityWorld world, EntityId entity, PersistentIds ids, string? definition = null)
+    /// <remarks>A job may write entities while nothing changes the world, with a list of its own for <paramref name="faults"/>.</remarks>
+    public EntityRecord? Write(EntityWorld world, EntityId entity, PersistentIds ids, bool always = false, List<(PersistentComponent Component, Exception Exception)>? faults = null)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentNullException.ThrowIfNull(ids);
@@ -31,13 +33,14 @@ internal sealed class EntityRecords(PersistentComponentRegistry components, IEnt
 
         // Components of absent modules made the entity persistent when it was saved: it stays so.
         IReadOnlyList<ComponentRecord> orphans = worldIds.GetOrphans(entity);
-        if (orphans.Count == 0 && !components.IsPersistent(world, entity)) return null;
+        if (!always && orphans.Count == 0 && !components.IsPersistent(world, entity)) return null;
 
         var references = new PersistentReferences(world, worldIds, components);
         var record = new EntityRecord
         {
             PersistentId = worldIds.GetOrAssign(entity),
-            Definition = definition ?? worldIds.GetDefinition(entity) ?? string.Empty,
+            // The definition of a record that this context does not know is kept as it was read.
+            Definition = world.TryGetDefinition(entity, out EntityDefinition? definition) ? definition.ObjectId : worldIds.GetDefinition(entity) ?? string.Empty,
         };
         foreach (PersistentComponent component in components.Components)
         {
@@ -50,7 +53,9 @@ internal sealed class EntityRecords(PersistentComponentRegistry components, IEnt
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
                 // The value the save held before is lost rather than replaced with a wrong one: the module hears of it.
-                component.Module.ReportFault(new InvalidOperationException($"The converter of the persistent component '{component.Name}' failed to write {entity}.", exception));
+                var fault = new InvalidOperationException($"The converter of the persistent component '{component.Name}' failed to write {entity}.", exception);
+                if (faults is null) component.Module.ReportFault(fault);
+                else faults.Add((component, fault));
                 continue;
             }
 

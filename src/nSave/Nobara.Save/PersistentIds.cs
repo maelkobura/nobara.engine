@@ -90,6 +90,7 @@ internal sealed class PersistentIds
     {
         private readonly Dictionary<EntityId, Entry> _byEntity = [];
         private readonly Dictionary<ulong, EntityId> _byId = [];
+        private int _orphanHolders;
 
         /// <summary>Gets the number of entities with an identifier.</summary>
         public int Count
@@ -129,6 +130,12 @@ internal sealed class PersistentIds
             lock (_byEntity) return _byId.TryGetValue(id, out entity);
         }
 
+        /// <summary>Tells whether an entity holds components of absent modules, which keep it persistent.</summary>
+        public bool HasOrphans(EntityId entity)
+        {
+            lock (_byEntity) return _orphanHolders > 0 && _byEntity.TryGetValue(entity, out Entry? entry) && entry.Orphans.Length > 0;
+        }
+
         /// <summary>Gives an entity read from a save its identifier.</summary>
         /// <returns><see langword="false"/> when another entity of the world has the identifier, or the entity has another one.</returns>
         public bool TryBind(EntityId entity, ulong id, string definition)
@@ -150,7 +157,9 @@ internal sealed class PersistentIds
         {
             lock (_byEntity)
             {
-                if (_byEntity.Remove(entity, out Entry? entry)) _byId.Remove(entry.Id);
+                if (!_byEntity.Remove(entity, out Entry? entry)) return;
+                _byId.Remove(entry.Id);
+                if (entry.Orphans.Length > 0) _orphanHolders--;
             }
         }
 
@@ -171,7 +180,9 @@ internal sealed class PersistentIds
         {
             lock (_byEntity)
             {
-                if (_byEntity.TryGetValue(entity, out Entry? entry)) entry.Orphans = orphans;
+                if (!_byEntity.TryGetValue(entity, out Entry? entry)) return;
+                _orphanHolders += (orphans.Length > 0 ? 1 : 0) - (entry.Orphans.Length > 0 ? 1 : 0);
+                entry.Orphans = orphans;
             }
         }
 
