@@ -340,8 +340,10 @@ world.Instantiate(pig, herd);                                                 //
 - A component not found is an error, unless it is optional and the module its
   name starts with is declared by the distribution but not active. The table
   of cases is in [the `Entity` reference](../../docs/reference/formats/entity.md#optional-components).
-- Entities created from a definition are ordinary entities: nothing links
-  them to the definition afterwards.
+- Entities created from a definition are ordinary entities: a later change of
+  the definition does not reach them. The world remembers which definition
+  each one comes from (`EntityWorld.TryGetDefinition`), so that a save can
+  create it again from the same one.
 
 ### Component values
 

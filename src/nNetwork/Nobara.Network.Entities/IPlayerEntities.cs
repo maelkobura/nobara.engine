@@ -44,4 +44,20 @@ public interface IPlayerEntities
     /// <returns><see langword="true"/> when the player has an entity.</returns>
     [HotPath]
     bool TryGetEntity(NetworkPlayer player, out DimensionId dimension, out EntityId entity);
+
+    /// <summary>
+    /// Adds every entity that belongs to a player to a list: those of the
+    /// players in the world, and those kept for players who left. A module
+    /// that goes through the entities of a world, such as a save, tells the
+    /// entities of players from the others with it.
+    /// </summary>
+    /// <param name="links">The list to fill; it is not cleared first.</param>
+    void GetLinks(List<PlayerEntityLink> links);
 }
+
+/// <summary>An entity that belongs to a player.</summary>
+/// <param name="Player">The identity of the player.</param>
+/// <param name="Dimension">The dimension of the entity.</param>
+/// <param name="Entity">The entity, which may be destroyed since it was linked.</param>
+/// <param name="IsKept">Whether the player left, and a module keeps the entity in the world until they come back.</param>
+public readonly record struct PlayerEntityLink(PlayerIdentity Player, DimensionId Dimension, EntityId Entity, bool IsKept);

@@ -92,6 +92,24 @@ public sealed class TimeTests : IDisposable
     }
 
     [Fact]
+    public void A_clock_takes_the_value_of_a_save_back_or_forward()
+    {
+        (Engine engine, IGameTime time, _) = Counting();
+        using (engine)
+        {
+            time.SetClock(DimensionId.Default, 50_000);
+            _harness.Tick(engine);
+            Assert.Equal(50_001UL, time.GetClock(DimensionId.Default));
+
+            time.SetClock(DimensionId.Default, 10);
+            Assert.Equal(10UL, time.GetClock(DimensionId.Default));
+            Assert.Throws<ArgumentException>(() => time.SetClock(new DimensionId(9), 1));
+            using GameTimeFollower follower = time.Follow("a server");
+            Assert.Throws<InvalidOperationException>(() => time.SetClock(DimensionId.Default, 1));
+        }
+    }
+
+    [Fact]
     public void Clocks_are_added_and_removed_except_the_default_one()
     {
         (Engine engine, IGameTime time, _) = Counting();

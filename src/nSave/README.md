@@ -31,7 +31,13 @@ their stable identifier, and entities by their
 choose what is saved by marking
 [persistent components](../../docs/explanation/glossary.md#persistent-component).
 What a module absent from the context wrote is kept and written again
-unchanged. Save points and loading come later (see
+unchanged.
+
+nSave opens the world of a [world
+session](../../docs/explanation/glossary.md#world-session) and commits
+[save points](../../docs/explanation/glossary.md#save-point) of it when the
+game asks: each is the world at one tick, written while the game goes on.
+Loading chunks, entities, and players comes later (see
 [Known limitations](#known-limitations)).
 
 ## Status
@@ -63,10 +69,12 @@ nSave:
 | Module | Versions | Kind |
 | --- | --- | --- |
 | `nobara.blocks` | `^1.0` | Required |
+| `nobara.context` | `^1.0` | Required |
 | `nobara.entity` | `^1.0` | Required |
 | `nobara.game` | `^1.0` | Required |
 | `nobara.voxel` | `^1.0` | Required |
 | `nobara.network` | `^1.0` | Optional |
+| `nobara.network.entities` | `^1.0` | Optional |
 
 Third-party libraries: `ZstdSharp.Port` 0.9.1.
 <!-- nobara:generated:end -->
@@ -86,6 +94,9 @@ library. No other module sees its types. nSave.Disk uses nothing but .NET.
 
 | Service | Use |
 | --- | --- |
+| `IWorldSaves` | A game module chooses the world that the next session opens or creates, asks for save points, and duplicates worlds. |
+| `SavePointResult` | How a point ended: success or the reason of the failure, the tick, the time, the freeze, what was captured, and the bytes written. |
+| `ISaveParticipants`, `ISaveParticipant<TState, TMessage>` | Modules save data that is neither a component nor in a chunk, for the world, a dimension, or a player. |
 | `IStorageBackends` | Backends register here during their initialization; `Active` is the backend nSave chose when it started. |
 | `SaveCompression` | Compresses a blob into one zstd frame, and decompresses a frame, refusing malformed input. |
 | `IPersistentComponents` | Modules mark the components that a save keeps, each with a converter to its protobuf message. |
@@ -219,14 +230,113 @@ or block data of nVoxel stays in its chunk, read with `KeepUnknown`. A block
 replaced resets the cell of such a channel to the default value it was
 written with and drops such block data of the cell.
 
+### Worlds
+
+A context has one world open at a time, for the length of a world session. A
+game module chooses it before the session starts, with
+`IWorldSaves.OpenInNextSession` or `CreateInNextSession`; the choice holds for
+one session, and a session without a choice keeps no world. The world opens as
+a loading task of the session, in a background job:
+
+1. the backend opens the world for this context only, and recovers it from a
+   crash if needed; a new world receives a random UUID, and its metadata is
+   committed at once;
+2. the metadata of the world and of its dimensions, and the sections of the
+   participants of the context, are read;
+3. on the loop thread, the clock of each dimension takes its saved value, each
+   participant loads its sections, and nNetwork, when it is active, receives the
+   UUID.
+
+Anything that fails cancels the session and leaves the world as it is.
+`WorldSession.Failure` holds a `StorageException` that names the reason for a
+world that does not exist, that is open elsewhere, or whose metadata or a
+section cannot be read, and an `InvalidOperationException` for a participant
+that throws. A dimension without a saved clock starts from 0. A world without metadata is one whose
+creation a crash interrupted: it is refused as `Corrupted`.
+
+Ending the session closes the world, without saving it. Listing, finding, and
+deleting worlds go through `IStorageBackends.Active`.
+
+`IWorldSaves.Duplicate` copies every blob of the last save point of a world,
+open or not, into a new one, in one batch. The copy receives a new UUID, so
+that a client never mixes the two worlds, unless `DuplicateWorldOptions.KeepId`
+is set, for a backup. A copy that fails leaves no world behind. The end of a
+session waits for the copy in progress.
+
+### Save points
+
+`IWorldSaves.RequestPoint` asks for a point. nSave never saves by itself, but
+for the last point of a dedicated server, below. A point has three steps:
+
+1. **Capture.** Before the next tick, on the loop thread, the simulation
+   [freezes](../../docs/explanation/glossary.md#freeze) while what changed
+   since the last point is copied. Workers share the copy of chunks and
+   entities, and the loop thread waits for them.
+2. **Encoding.** The game goes on while background jobs build the records and
+   compress them.
+3. **Commit.** One job writes every blob in one batch and commits it: a crash
+   before that leaves the previous point, whole.
+
+The task of the request then completes with a `SavePointResult`. Requests made
+while a point is written wait for its end, and one point serves them all.
+
+A point captures:
+
+- **chunks** of the terrain that changed since they were loaded or last
+  captured, scheduled ticks included. A chunk that the generator made and that
+  nothing changed is not saved: the generator makes it again;
+- **persistent entities**, with the chunk they are in. An entity that appeared,
+  changed, moved to another chunk, or was destroyed makes nSave write the
+  chunks concerned, each with all its entities. When such a chunk is not in
+  memory, its blocks stay the ones of the save;
+- **players**, those connected and those whose entity a module keeps after they
+  left, with the entity bound to them in nNetwork.Entities. That entity is
+  saved with the player, not with the chunk;
+- **participants** whose data changed;
+- the **metadata** of the world and of its dimensions: game time, clocks, next
+  persistent id, and modules.
+
+Grids other than the terrain, and their entities, are not captured.
+
+When the storage refuses a point, the committed world is the one of the last
+point, the requester receives the reason, and what the point captured waits in
+memory: the next point writes it, with what changed since. A chunk whose stored
+record cannot be read is never written over for the sake of its entities: the
+error is logged, the rest of the point is committed, and the entities wait.
+
+A point requested before the session ends is committed before the world closes,
+and the end waits for it; once nSave has ended the session, in a `SessionEnded`
+handler, a request is refused. When a dedicated server is asked to stop from outside,
+such as by Ctrl+C or a service manager, nSave commits a last point by itself,
+unless `save.saveOnStop` is `false`. It runs after the `SessionEnding` handlers
+of the modules that depend on nSave. The game that hosts an integrated server
+decides for itself, in a `SessionEnding` handler: nSave adds no point there.
+
+### Save participants
+
+A [save participant](../../docs/explanation/glossary.md#save-participant) saves
+data of a module for a kind of domain: the world, each dimension, or each
+player. A module registers it with `ISaveParticipants.Add` while it
+initializes, with a name and a version, and calls `MarkChanged` on the handle
+it receives when the data of a domain changes. `Capture` copies the data on
+the loop thread during the freeze; `Serialize` turns the copy into a message in
+a background job; `Load` receives the message when the domain loads, with the
+version that wrote it.
+
+Data that did not change keeps its section in the save, and nothing is written
+for it; a domain without a section yet is captured at the first point. A
+participant that throws in `Capture` or `Serialize` is charged to its module
+once the point ended: the save keeps its previous section, and the next point
+asks it again. The guide [Write a save
+participant](../../docs/guides/write-a-save-participant.md) walks through it.
+
 ### Identity of the world
 
 The [UUID](../../docs/explanation/glossary.md#world-uuid) of a world is part
 of its metadata. nNetwork sends clients the UUID that a module gives to
 `INetworkPlayers.SetWorldId`, without depending on nSave: nSave depends on
-nNetwork optionally, and holds the code that gives it the UUID of the world
-the server hosts. Nothing calls it yet, since nSave opens no world for the
-game yet (see [Known limitations](#known-limitations)).
+nNetwork optionally, gives it the UUID of the world when the world opens, and
+takes it back when the world closes.
 
 ### nSave.Disk
 
@@ -298,11 +408,13 @@ None.
 | --- | --- | --- | --- | --- | --- |
 | `save.backend` | distribution | string | `auto` |  | server |
 | `save.compressionLevel` | distribution | int | `3` | 1 to 19 | server |
+| `save.saveOnStop` | distribution | bool | `true` |  | server |
 <!-- nobara:generated:end -->
 
 `save.backend` names a backend, such as `disk`, or is `auto` for the first one
 registered. `save.compressionLevel` is the zstd level of every blob: higher is
-smaller and slower. Both are read when nSave starts.
+smaller and slower. `save.saveOnStop` makes a dedicated server that is asked to
+stop from outside save its world a last time. They are read when nSave starts.
 
 ## Resources
 
@@ -326,20 +438,39 @@ None.
   exists; marking later throws.
 - A converter may run in a background job: it reads its arguments and
   nothing else of the world.
+- `IWorldSaves` is used on the loop thread. Without a point in progress, it adds
+  no allocation to a frame.
+- The freeze grows with what changed, not with what is in memory. It is
+  measured by the profiler marker `save point freeze`, by
+  `SavePointResult.FreezeDuration`, and in the log of each point. With one
+  persistent entity per chunk of hilly terrain, on 12 logical processors in
+  release, the median freeze is 1 ms for 100 changed chunks, 26 ms for 1,000,
+  and 93 ms for 5,000; with nothing changed, it stays under 1 ms with 5,000
+  chunks in memory. Above a thousand chunks, about half of it is garbage
+  collection.
 
 ## Known limitations
 
-- nSave defines the records but does not write them yet: no save point, no
-  loading, and no API to create or duplicate a world for a game. Grids other
-  than the terrain have no keys yet.
+- nSave loads the metadata, the clocks, and the participants of the world and
+  of its dimensions, but not yet chunks, entities, and players, nor the
+  sections of players. Saving a world that was opened again therefore replaces
+  the records of the chunks and players that the new session changed with what
+  the session holds, without what the save held before.
+- When the stored record of a chunk cannot be read, a point succeeds without the
+  entities of that chunk, which only the log tells. A stored chunk that the
+  medium fails to read makes every point that needs it fail.
+- The mapping between entities and persistent ids keeps the entities of players,
+  and those that stopped being persistent before they were destroyed, until the
+  world closes.
+- A chunk that changes and leaves memory before the next point loses what
+  changed: nothing keeps it between points yet. Keep such chunks loaded, or
+  save before they unload.
+- Grids other than the terrain have no keys yet, and are not saved.
+- A persistent entity without a world transform has no chunk to be saved with:
+  it is left out, with a warning. Keep its data in a participant.
+- A point cannot be canceled, and nothing saves periodically.
 - A chunk that names a block state unknown to the context is refused: there
   is no substitute block yet.
-- No world is created yet, so no UUID is generated, and nNetwork sends
-  clients `Guid.Empty` as the identity of the world.
-- An entity does not remember the definition it was created from: the code
-  that writes an entity record gives it.
-- The mapping between entities and persistent ids does not forget an entity
-  when it is destroyed, nor the entities of a world when it is unloaded.
 - A reference to an entity that is not in memory reads as the null entity.
 - When the medium fails while nSave.Disk writes the root of the one
   container of a commit, the outcome of the commit is unknown: the new

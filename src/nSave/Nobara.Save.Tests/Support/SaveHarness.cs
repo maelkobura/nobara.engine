@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+using System.Diagnostics;
 using Google.Protobuf;
 using Nobara.Blocks;
 using Nobara.Blocks.Build;
@@ -76,6 +77,15 @@ public sealed class SaveHarness : IDisposable
     /// <summary>Gets or sets whether the server starts a world session, so that entity worlds exist.</summary>
     public bool WithSession { get; set; }
 
+    /// <summary>Gets or sets what chooses the world of the session, just before it starts; <see langword="null"/> for a session that keeps no world.</summary>
+    public Action<IWorldSaves>? ChooseWorld { get; set; }
+
+    /// <summary>Gets or sets the side of the engine: a client runs no nSave, and connects to a server in the tests of players.</summary>
+    public Side Side { get; set; } = Side.Server;
+
+    /// <summary>Gets or sets what the engine does with the test module when it throws; it is then a game module, since a platform module always stops the engine.</summary>
+    public F.Policy ErrorPolicy { get; set; } = F.Policy.Stop;
+
     /// <summary>Gets or sets the compiled resources of the test module (<see cref="Compile"/>), or <see langword="null"/> for none.</summary>
     public byte[]? Resources { get; set; }
 
@@ -92,7 +102,7 @@ public sealed class SaveHarness : IDisposable
         return this;
     }
 
-    /// <summary>Loads and starts a server engine.</summary>
+    /// <summary>Loads and starts an engine, then runs it until its session is active, or canceled.</summary>
     /// <returns>The engine.</returns>
     public Engine Start()
     {
@@ -102,10 +112,10 @@ public sealed class SaveHarness : IDisposable
             Id = "example",
             Name = "Example",
             Version = "0.1.0",
-            ErrorPolicy = new F.ErrorPolicy { DefaultPolicy = F.Policy.Stop },
+            ErrorPolicy = new F.ErrorPolicy { DefaultPolicy = ErrorPolicy },
             Loop = StandardLoop(),
         };
-        distribution.States = new F.InitialStates { Server = PlayStateId };
+        distribution.States = new F.InitialStates { Client = PlayStateId, Server = PlayStateId };
         distribution.Settings.AddRange(_settings);
         foreach (string id in Platform.Select(m => m.Id).Concat(Modules.Select(m => m.Id)).Append(TestModuleId))
         {
@@ -114,7 +124,7 @@ public sealed class SaveHarness : IDisposable
 
         Engine engine = Engine.Load(new EngineOptions
         {
-            Side = Side.Server,
+            Side = Side,
             DistributionManifest = distribution.ToByteArray(),
             ModuleSource = new Source(this),
             Paths = EnginePaths.At(Root),
@@ -128,9 +138,12 @@ public sealed class SaveHarness : IDisposable
         try
         {
             engine.MainContext.Start();
-            for (int frame = 0; WithSession && frame < 10 && Context.Resolve<IWorldSessions>().State != SessionState.Active; frame++)
+            if (WithSession)
             {
+                // A world opens in a background job, for as many frames as it takes; a session that is canceled goes back to none.
+                IWorldSessions sessions = Context.Resolve<IWorldSessions>();
                 Tick(engine);
+                TickUntil(engine, () => sessions.State is SessionState.Active or SessionState.None);
             }
         }
         catch
@@ -148,6 +161,21 @@ public sealed class SaveHarness : IDisposable
     {
         Clock.Advance(TimeSpan.FromSeconds(1.0 / 30));
         engine.MainContext.RunFrame();
+    }
+
+    /// <summary>Runs frames until a condition holds.</summary>
+    /// <param name="engine">The engine.</param>
+    /// <param name="condition">The condition.</param>
+    /// <exception cref="TimeoutException">It does not hold after 20 seconds.</exception>
+    public void TickUntil(Engine engine, Func<bool> condition)
+    {
+        var watch = Stopwatch.StartNew();
+        while (!condition())
+        {
+            if (watch.ElapsedMilliseconds > 20_000) throw new TimeoutException("The condition did not hold in time.");
+            Tick(engine);
+            Thread.Yield();
+        }
     }
 
     /// <summary>Compiles resources of the test module, such as blocks and entities.</summary>
@@ -205,8 +233,8 @@ public sealed class SaveHarness : IDisposable
 
     private byte[] TestManifest()
     {
-        var manifest = new F.ModuleManifest { Format = 1, Id = TestModuleId, Version = "1.0.0", Level = F.Level.Platform, Side = F.Side.Server, BackendOf = SaveModule.ModuleId };
-        foreach ((string id, _) in Platform) manifest.Dependencies.Add(new F.Dependency { Id = id, Range = "^1.0" });
+        var manifest = new F.ModuleManifest { Format = 1, Id = TestModuleId, Version = "1.0.0", Level = ErrorPolicy == F.Policy.Stop ? F.Level.Platform : F.Level.Game, Side = Side == Side.Server ? F.Side.Server : F.Side.Both, BackendOf = SaveModule.ModuleId };
+        foreach ((string id, _) in Platform) manifest.Dependencies.Add(new F.Dependency { Id = id, Range = "^1.0", Optional = Side == Side.Client && id == SaveModule.ModuleId });
         foreach ((string id, _) in Modules) manifest.Dependencies.Add(new F.Dependency { Id = id, Range = "^1.0", Optional = true });
         manifest.States.Add(new F.StateDeclaration { Id = PlayStateId });
         return manifest.ToByteArray();
@@ -257,15 +285,20 @@ public sealed class SaveHarness : IDisposable
             }
 
             IWorldSessions sessions = context.Resolve<IWorldSessions>();
-            context.Resolve<IStateStack>().Register(context, PlayStateId, () => new PlayState(harness.WithSession ? sessions : null));
+            context.Resolve<IStateStack>().Register(context, PlayStateId, () => new PlayState(harness.WithSession ? sessions : null, () => harness.ChooseWorld?.Invoke(context.Resolve<IWorldSaves>())));
             harness.OnInitialize?.Invoke(context);
         }
     }
 
     /// <summary>The initial state of the server, which starts a world session when the harness asks for one.</summary>
-    private sealed class PlayState(IWorldSessions? sessions) : ApplicationState
+    private sealed class PlayState(IWorldSessions? sessions, Action chooseWorld) : ApplicationState
     {
-        public override void Enter() => sessions?.Start();
+        public override void Enter()
+        {
+            if (sessions is null) return;
+            chooseWorld();
+            sessions.Start();
+        }
     }
 }
 

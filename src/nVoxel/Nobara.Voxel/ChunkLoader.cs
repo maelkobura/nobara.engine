@@ -60,6 +60,9 @@ internal sealed class ChunkEntry
     public List<ChunkCoordinate>? Links;
     public List<ScheduledBlockTick>? Scheduled;
 
+    // Goes up each time the queue of scheduled ticks changes.
+    public uint ScheduledVersion;
+
     public int Tickets => Loaded + Reduced + Active;
 
     public int Total => Loaded + Reduced + Active + Linked;

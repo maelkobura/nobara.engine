@@ -235,8 +235,14 @@ internal sealed class GameTime : IGameTime
         ApplyEffectiveTimeScale();
     }
 
+    public void SetClock(DimensionId dimension, ulong clock)
+    {
+        RequireAuthority();
+        FollowClock(dimension, clock);
+    }
+
     /// <summary>Sets the clock of a dimension without an event; it may go back.</summary>
-    internal void SetClock(DimensionId dimension, ulong tick) => _clocks[Require(dimension)].Tick = tick;
+    internal void FollowClock(DimensionId dimension, ulong tick) => _clocks[Require(dimension)].Tick = tick;
 
     /// <summary>Applies a jump of the server.</summary>
     internal void FollowJump(DimensionId dimension, ulong ticks) => ApplyJump(dimension, ticks);

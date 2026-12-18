@@ -225,6 +225,8 @@ each clock that is not frozen goes up by one.
   number of the context still goes up.
 - `Jump` moves a clock forward without simulating the ticks between. Tasks
   left behind run at the next run of stage `Schedule`.
+- `SetClock` gives a clock the value that a save holds, back or forward,
+  without an event: it is for a world that loads, not for a world that runs.
 
 The levers belong to the context that has authority over game time. A
 context has it until code takes a follower with `Follow`: nNetwork does, on
@@ -240,7 +242,7 @@ follower.Dispose();
 ```
 
 - While the follower is held, `HasAuthority` is false, and the setters of
-  `TimeScale` and `TickRate`, `Jump`, and `SetFrozen` throw
+  `TimeScale` and `TickRate`, `Jump`, `SetClock`, and `SetFrozen` throw
   `InvalidOperationException`, whose message gives the reason of the
   follower. Setting `Paused` throws the same way unless the follower has a
   `PauseRequests` handler. Dimensions, pause blocks, and reading the clocks

@@ -2,8 +2,12 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+using Nobara.Blocks;
+using Nobara.Context;
 using Nobara.Core;
 using Nobara.Entity;
+using Nobara.Game;
+using Nobara.Voxel;
 
 [assembly: ModuleEntry(typeof(Nobara.Save.SaveModule))]
 
@@ -12,19 +16,28 @@ namespace Nobara.Save;
 /// <summary>
 /// The save module: it defines the storage contract, keeps the registry of
 /// the storage backends, chooses one when it starts, and compresses blobs in
-/// the save format. It defines the records of the format, and the components
-/// that modules mark as persistent. It publishes
-/// <see cref="IStorageBackends"/>, <see cref="SaveCompression"/>, and
-/// <see cref="IPersistentComponents"/>. It runs on servers only, and never
-/// touches a file system itself.
+/// the save format. It defines the records of the format, the components
+/// that modules mark as persistent, and the participants that save the rest
+/// of their data; it opens the world of each session, and commits save points.
+/// It publishes <see cref="IWorldSaves"/>, <see cref="ISaveParticipants"/>,
+/// <see cref="IPersistentComponents"/>, <see cref="IStorageBackends"/>, and
+/// <see cref="SaveCompression"/>. It runs on servers only, and never touches a
+/// file system itself.
 /// </summary>
 public sealed class SaveModule : IModule
 {
     /// <summary>The identifier of the module.</summary>
     public const string ModuleId = "nobara.save";
 
+    /// <summary>The identifiers of the network modules, the optional dependencies of nSave.</summary>
+    internal const string NetworkModuleId = "nobara.network";
+    internal const string NetworkEntitiesModuleId = "nobara.network.entities";
+
     private readonly PersistentComponentRegistry _components = new();
+    private readonly SaveParticipantRegistry _participants = new();
     private StorageBackends? _backends;
+    private StoredRecords? _records;
+    private WorldSaves? _saves;
     private EntityRecords? _entities;
 
     /// <summary>Gets the writing and reading of entity records, for the tests.</summary>
@@ -38,8 +51,13 @@ public sealed class SaveModule : IModule
     {
         _backends = new StorageBackends(context.Logger);
         context.Publish<IStorageBackends>(_backends);
-        context.Publish(new SaveCompression(context.Settings.GetInt(SaveSettings.CompressionLevel)));
+        var compression = new SaveCompression(context.Settings.GetInt(SaveSettings.CompressionLevel));
+        context.Publish(compression);
         context.Publish<IPersistentComponents>(_components);
+        context.Publish<ISaveParticipants>(_participants);
+        _records = new StoredRecords(compression);
+        _saves = new WorldSaves(context, _backends, _records);
+        context.Publish<IWorldSaves>(_saves);
     }
 
     /// <inheritdoc/>
@@ -50,15 +68,41 @@ public sealed class SaveModule : IModule
         _components.Attach(worlds);
         _components.Mark(context, worlds.WorldTransform, new TransformConverter(), new PersistentComponentOptions { MakesEntityPersistent = false });
         _entities = new EntityRecords(_components, worlds);
+
+        var chunks = new ChunkTracker(context.Resolve<IBlockTicks>());
+        context.Resolve<IChunkLoading>().SubscribeResidency(context, chunks.OnResidencyChanged);
+        IChunkSerialization serialization = context.Resolve<IChunkSerialization>();
+        IBlockRegistry blocks = context.Resolve<IBlockRegistry>();
+        ISavedPlayers? linked = context.IsModuleActive(NetworkEntitiesModuleId) ? LinkedSavedPlayers.Create(context) : null;
+        var services = new CaptureServices(
+            context,
+            worlds,
+            context.Resolve<IVoxelWorlds>(),
+            context.Resolve<IHeightMaps>(),
+            context.Resolve<IGameTime>(),
+            chunks,
+            _components,
+            _participants,
+            context.IsModuleActive(NetworkModuleId) ? NetworkSavedPlayers.Create(context, linked) : null,
+            new ContextModules(context),
+            new CaptureTools(_entities, new ThreadLocal<ChunkRecords>(() => new ChunkRecords(serialization, blocks)), _records!));
+
+        // The game that hosts an integrated server asks for the last point itself.
+        bool saveOnStop = context.Settings.GetBool(SaveSettings.SaveOnStop) && !context.Resolve<IIntegratedServer>().IsIntegratedServer;
+        _saves!.Initialize(services, context.Resolve<IWorldSessions>(), saveOnStop);
     }
 
     /// <inheritdoc/>
-    /// <remarks>Chooses the backend from <c>save.backend</c>, and closes the marking of components.</remarks>
+    /// <remarks>Chooses the backend from <c>save.backend</c>, and closes the marking of components and the registration of participants.</remarks>
     public void Start(ModuleContext context)
     {
         _components.Closed = true;
+        _participants.Closed = true;
         _backends!.Choose(context.Settings);
     }
+
+    /// <inheritdoc/>
+    public void Stop(ModuleContext context) => _saves?.Stop();
 }
 
 /// <summary>The names of the configuration keys of nSave.</summary>
@@ -69,6 +113,9 @@ public static class SaveSettings
 
     /// <summary>The zstd level of the blobs, from 1 to 19, for every world. Scope <c>distribution</c>; read at start.</summary>
     public const string CompressionLevel = "save.compressionLevel";
+
+    /// <summary>Whether a dedicated server asked to stop from outside commits a last save point before its world closes. Scope <c>distribution</c>; read at start.</summary>
+    public const string SaveOnStop = "save.saveOnStop";
 
     /// <summary>The value of <see cref="Backend"/> that takes the first backend registered.</summary>
     public const string AutomaticBackend = "auto";

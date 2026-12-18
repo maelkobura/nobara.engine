@@ -26,7 +26,7 @@ internal sealed class PlayerEntities : IPlayerEntities, ITickSystem, IDisposable
     private readonly IEntityWorlds _worlds;
     private readonly bool _isServer;
     private readonly Dictionary<NetworkPlayer, (DimensionId Dimension, EntityId Entity)> _bound = [];
-    private readonly Dictionary<Guid, (DimensionId Dimension, EntityId Entity)> _kept = [];
+    private readonly Dictionary<Guid, PlayerEntityLink> _kept = [];
     private readonly List<IDisposable> _subscriptions = [];
 
     /// <summary>The linked players of the running tick, copied so that a handler of the areas may link or release players.</summary>
@@ -110,6 +110,17 @@ internal sealed class PlayerEntities : IPlayerEntities, ITickSystem, IDisposable
         return found;
     }
 
+    public void GetLinks(List<PlayerEntityLink> links)
+    {
+        ArgumentNullException.ThrowIfNull(links);
+        foreach ((NetworkPlayer player, (DimensionId dimension, EntityId entity)) in _bound)
+        {
+            links.Add(new PlayerEntityLink(player.Identity, dimension, entity, IsKept: false));
+        }
+
+        links.AddRange(_kept.Values);
+    }
+
     /// <summary>Moves the area of interest of each linked player to the position of their entity.</summary>
     /// <param name="time">The tick that runs.</param>
     /// <remarks>An entity that is gone, has no world transform, or whose world is gone leaves the area where it is.</remarks>
@@ -178,9 +189,9 @@ internal sealed class PlayerEntities : IPlayerEntities, ITickSystem, IDisposable
         if (connection.State == ConnectionState.Connected)
         {
             // The handlers of modules that depend on this extension run after this one: they see the entity taken back.
-            if (_kept.Remove(player.Identity.Uuid, out (DimensionId Dimension, EntityId Entity) kept))
+            if (_kept.Remove(player.Identity.Uuid, out PlayerEntityLink kept))
             {
-                _bound[player] = kept;
+                _bound[player] = (kept.Dimension, kept.Entity);
                 _logger.Info($"{player} takes back {kept.Entity} in {kept.Dimension}.");
             }
 
@@ -195,7 +206,7 @@ internal sealed class PlayerEntities : IPlayerEntities, ITickSystem, IDisposable
         if (connection.DisconnectReason == DisconnectReason.Replaced)
         {
             // The same player is connected again: the new connection takes the entity once it enters the world.
-            _kept[player.Identity.Uuid] = link;
+            _kept[player.Identity.Uuid] = new PlayerEntityLink(player.Identity, link.Dimension, link.Entity, IsKept: true);
             return;
         }
 
@@ -203,7 +214,7 @@ internal sealed class PlayerEntities : IPlayerEntities, ITickSystem, IDisposable
         bool keep = Releasing?.Invoke(e) ?? false;
         if (keep)
         {
-            _kept[player.Identity.Uuid] = link;
+            _kept[player.Identity.Uuid] = new PlayerEntityLink(player.Identity, link.Dimension, link.Entity, IsKept: true);
             _logger.Info($"{player} left; a module keeps {link.Entity} in {link.Dimension} until they come back.");
             return;
         }

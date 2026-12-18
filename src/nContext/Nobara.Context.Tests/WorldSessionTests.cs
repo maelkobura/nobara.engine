@@ -345,6 +345,7 @@ public sealed class WorldSessionTests : IDisposable
              "world:Ending 1", "world:Ended 1", "play:StopRequested", "play:Exit"],
             _harness.Journal);
         Assert.Equal(SessionEndReason.Stopping, session.EndReason);
+        Assert.True(session.EndsForStopRequest);
         Assert.True(engine.MainContext.IsStopRequested);
     }
 
@@ -362,6 +363,7 @@ public sealed class WorldSessionTests : IDisposable
 
         Assert.Equal(["boot:Enter", "world:Starting 1", "world:Started 1", "boot:Exit", "world:Ending 1", "world:Ended 1"], _harness.Journal);
         Assert.Equal(SessionEndReason.Stopping, session.EndReason);
+        Assert.False(session.EndsForStopRequest);
         Assert.True(engine.MainContext.IsStopRequested);
     }
 

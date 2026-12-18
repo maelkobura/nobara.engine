@@ -39,6 +39,18 @@ public interface IBlockTicks
     /// <param name="chunk">The chunk.</param>
     /// <returns>The number of ticks waiting in its queue.</returns>
     int CountScheduled(Grid grid, ChunkCoordinate chunk);
+
+    /// <summary>
+    /// Gets a number that changes each time the queue of scheduled ticks of a
+    /// chunk does: a tick scheduled, delivered, or dropped.
+    /// <see cref="Chunk.Version"/> does not count them, since no block changed:
+    /// a reader that keeps a copy of the chunk with its ticks, such as a save,
+    /// compares both.
+    /// </summary>
+    /// <param name="grid">The grid.</param>
+    /// <param name="chunk">The chunk.</param>
+    /// <returns>The version, which only has a meaning while the chunk stays loaded; 0 when it is not.</returns>
+    uint GetScheduledVersion(Grid grid, ChunkCoordinate chunk);
 }
 
 /// <summary>A scheduled tick waiting in the queue of its chunk.</summary>
@@ -98,12 +110,14 @@ internal sealed class BlockTicks : IBlockTicks
         int at = queue.Count;
         while (at > 0 && Before(tick, queue[at - 1])) at--;
         queue.Insert(at, tick);
+        entry.ScheduledVersion++;
         return true;
     }
 
     /// <summary>Replaces the queue of a chunk with the ticks of a content, in their order of arrival for equal targets.</summary>
     internal void Restore(ChunkEntry entry, List<ChunkContent.ScheduledTickValue> ticks)
     {
+        entry.ScheduledVersion++;
         if (ticks.Count == 0)
         {
             entry.Scheduled = null;
@@ -143,6 +157,9 @@ internal sealed class BlockTicks : IBlockTicks
     public int CountScheduled(Grid grid, ChunkCoordinate chunk) =>
         _loader.TryGetEntry(grid, chunk, out ChunkEntry? entry) && entry!.Scheduled is { } queue ? queue.Count : 0;
 
+    public uint GetScheduledVersion(Grid grid, ChunkCoordinate chunk) =>
+        _loader.TryGetEntry(grid, chunk, out ChunkEntry? entry) ? entry!.ScheduledVersion : 0;
+
     // Whether a comes later than b, and so before it in the queue.
     [HotPath]
     private static bool Before(ScheduledBlockTick a, ScheduledBlockTick b) => a.Target > b.Target || (a.Target == b.Target && a.Sequence > b.Sequence);
@@ -165,6 +182,7 @@ internal sealed class BlockTicks : IBlockTicks
             {
                 ScheduledBlockTick due = queue[^1];
                 queue.RemoveAt(queue.Count - 1);
+                entry.ScheduledVersion++;
                 uint state = chunk.GetState(due.LocalIndex);
                 if (state == 0 || !_hooks.HasSubscribers(_hooks.ScheduledTick, state)) continue;
                 _hooks.Fire(_hooks.ScheduledTick, state, new BlockTick(Position(entry.Grid, corner, due.LocalIndex), state));

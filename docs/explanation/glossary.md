@@ -735,6 +735,12 @@ A value of a resource that its own type does not declare, written in its
 `<Properties>` block for other modules to read, such as `Weight`. See [the
 `.nof` reference](../reference/formats/nof.md#free-properties).
 
+### Freeze
+
+The time during which the simulation waits, between two ticks, while nSave
+copies what changed for a save point. The game goes on while the copy is
+written. See [the nSave module sheet](../../src/nSave/README.md#save-points).
+
 ### Frozen body
 
 A body that no [physics region](#physics-region) holds, or that reaches a
@@ -1720,6 +1726,18 @@ Rendering hardware interface: the layer that hides the graphics API behind a
 neutral API modeled on the explicit APIs (immutable pipelines, command
 buffers, bound resource sets). In Nobara it is [nGraphics](#ngraphics); see
 [the rendering layers](rendering-layers.md).
+
+### Save participant
+
+What a module registers with nSave to save data that is neither a component nor
+in a chunk: one section for the world, per dimension, or per player. See [Write
+a save participant](../guides/write-a-save-participant.md).
+
+### Save point
+
+The state of a world at one tick, committed as a whole by nSave when the game
+asks for it: a world opened again is the one of its last save point. See [Save a
+world from a game module](../guides/save-a-world-from-a-game-module.md).
 
 ### Scancode
 

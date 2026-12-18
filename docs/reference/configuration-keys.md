@@ -58,6 +58,7 @@ player is described in [the core page](../../src/Core/README.md#configuration-ke
 | `physicsbepu.spreadThreshold` | distribution | [nPhysics.Bepu](../../src/nPhysics/README.md#configuration) |
 | `save.backend` | distribution | [nSave](../../src/nSave/README.md#configuration) |
 | `save.compressionLevel` | distribution | [nSave](../../src/nSave/README.md#configuration) |
+| `save.saveOnStop` | distribution | [nSave](../../src/nSave/README.md#configuration) |
 | `ungp.exposure` | distribution | [UNGP](../../src/UNGP/README.md#configuration) |
 | `ungp.renderScale` | user | [UNGP](../../src/UNGP/README.md#configuration) |
 | `ungp.skyColor` | distribution | [UNGP](../../src/UNGP/README.md#configuration) |

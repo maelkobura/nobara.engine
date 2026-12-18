@@ -47,6 +47,7 @@ public sealed class PlayerEntityTests
         Assert.Equal(DisconnectReason.ClosedByPeer, e.Reason);
         Assert.True(session.World.IsAlive(farmer));
         Assert.Equal(1, session.Entities.KeptCount);
+        Assert.Equal([new PlayerEntityLink(e.Player, DimensionId.Default, farmer, IsKept: true)], Links(session));
 
         session.Pair.Client.Network.Stop();
         session.Pair.Client.Network.Connect(session.Pair.Address);
@@ -56,6 +57,14 @@ public sealed class PlayerEntityTests
         Assert.Equal(farmer, back);
         Assert.Equal(DimensionId.Default, dimension);
         Assert.Equal(0, session.Entities.KeptCount);
+        Assert.Equal([new PlayerEntityLink(e.Player, DimensionId.Default, farmer, IsKept: false)], Links(session));
+    }
+
+    private static List<PlayerEntityLink> Links(Session session)
+    {
+        var links = new List<PlayerEntityLink>();
+        session.Entities.GetLinks(links);
+        return links;
     }
 
     [Fact]
