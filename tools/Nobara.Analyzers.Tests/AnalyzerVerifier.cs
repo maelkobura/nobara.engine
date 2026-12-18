@@ -32,6 +32,14 @@ internal static class AnalyzerVerifier
             [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Interface | AttributeTargets.Method | AttributeTargets.Constructor | AttributeTargets.Property)]
             public sealed class HotPathAttribute : Attribute { }
 
+            [AttributeUsage(AttributeTargets.Method)]
+            public sealed class AllocatingWorkAttribute : Attribute
+            {
+                public AllocatingWorkAttribute(string reason) => Reason = reason;
+
+                public string Reason { get; }
+            }
+
             [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Interface | AttributeTargets.Method)]
             public sealed class LoopCallbackAttribute : Attribute { }
 

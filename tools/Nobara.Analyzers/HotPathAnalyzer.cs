@@ -20,7 +20,8 @@ namespace Nobara.Analyzers;
 /// The rules apply to the bodies of marked methods, constructors, accessors,
 /// and operators, including the lambdas and local functions they contain.
 /// Code that only runs to throw an exception, and the operand of
-/// <c>nameof</c>, are exempt. Calls into other assemblies are not followed.
+/// <c>nameof</c>, are exempt. Calls into other assemblies, and to methods
+/// marked <c>[AllocatingWork]</c>, are not followed.
 /// </remarks>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class HotPathAnalyzer : DiagnosticAnalyzer
@@ -37,7 +38,8 @@ public sealed class HotPathAnalyzer : DiagnosticAnalyzer
         Descriptors.HotPathLinq,
         Descriptors.HotPathClosure,
         Descriptors.HotPathBoxing,
-        Descriptors.HotPathUnmarkedCall);
+        Descriptors.HotPathUnmarkedCall,
+        Descriptors.AllocatingWorkMisuse);
 
     /// <inheritdoc/>
     public override void Initialize(AnalysisContext context)
@@ -50,6 +52,7 @@ public sealed class HotPathAnalyzer : DiagnosticAnalyzer
             IAssemblySymbol assembly = start.Compilation.Assembly;
 
             start.RegisterSymbolAction(symbol => AnalyzeIterator(symbol, marks), SymbolKind.Method);
+            start.RegisterSymbolAction(symbol => AnalyzeAllocatingWork(symbol, marks), SymbolKind.Method);
             start.RegisterOperationBlockStartAction(block =>
             {
                 if (!marks.IsMarkedCode(block.OwningSymbol))
@@ -79,6 +82,22 @@ public sealed class HotPathAnalyzer : DiagnosticAnalyzer
         if (method.IsIterator && marks.IsMarked(method))
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.HotPathAllocation, method.Locations[0], $"iterator method '{method.Name}'"));
+        }
+    }
+
+    private static void AnalyzeAllocatingWork(SymbolAnalysisContext context, Marks marks)
+    {
+        var method = (IMethodSymbol)context.Symbol;
+        foreach (AttributeData attribute in method.GetAttributes())
+        {
+            if (!KnownNames.Is(attribute, KnownNames.AllocatingWork)) continue;
+            string? problem = marks.IsMarked(method) ? "the method is hot path code, which never allocates"
+                : attribute.ConstructorArguments.Length == 1 && attribute.ConstructorArguments[0].Value is string reason && !string.IsNullOrWhiteSpace(reason) ? null
+                : "it gives no reason";
+            if (problem is not null)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.AllocatingWorkMisuse, method.Locations[0], Display(method), problem));
+            }
         }
     }
 
@@ -425,7 +444,8 @@ public sealed class HotPathAnalyzer : DiagnosticAnalyzer
                 || (method.IsPartialDefinition && method.PartialImplementationPart is null)
                 || !SymbolEqualityComparer.Default.Equals(method.ContainingAssembly, assembly)
                 || (!method.IsAbstract && IsAutoAccessor(method))
-                || marks.IsMarked(method))
+                || marks.IsMarked(method)
+                || KnownNames.HasAttribute(method, KnownNames.AllocatingWork))
             {
                 return;
             }

@@ -26,7 +26,7 @@ Pack again after changing the analyzers, as after any change to the SDK.
 
 | Class | Diagnostics | Rule |
 | --- | --- | --- |
-| `HotPathAnalyzer` | `NOB101` to `NOB105` | Code marked `[HotPath]` does not allocate, use LINQ, capture, box, or call unmarked code of its project. |
+| `HotPathAnalyzer` | `NOB101` to `NOB106` | Code marked `[HotPath]` does not allocate, use LINQ, capture, box, or call unmarked code of its project; `[AllocatingWork]` exempts a method, with a reason. |
 | `StaticStateAnalyzer` | `NOB201` to `NOB203` | No mutable static state. |
 | `AsyncAnalyzer` | `NOB301` | No `async` in code marked `[HotPath]` or `[LoopCallback]`. |
 | `OptionalDependencyAnalyzer` | `NOB401` to `NOB403` | Types of optional dependencies stay in isolation classes. |

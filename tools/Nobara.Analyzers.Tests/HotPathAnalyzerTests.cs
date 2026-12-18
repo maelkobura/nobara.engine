@@ -392,6 +392,42 @@ public sealed class HotPathAnalyzerTests
     }
 
     [Fact]
+    public void Accepts_calls_to_allocating_work_and_does_not_check_it()
+    {
+        Verify("""
+            interface IJob { [HotPath] void Execute(); }
+            class Work
+            {
+                public object? Result;
+                [AllocatingWork("Runs once per save.")] public void Run() { Result = new object(); Helper(); }
+                public void Helper() { }
+            }
+            readonly struct SaveJob : IJob
+            {
+                private readonly Work _work;
+                public SaveJob(Work work) => _work = work;
+                public void Execute() { _work.Run(); {|NOB105:_work.Helper()|}; }
+            }
+            """);
+    }
+
+    [Fact]
+    public void Reports_allocating_work_without_a_reason_or_on_the_hot_path()
+    {
+        Verify("""
+            class Work
+            {
+                [AllocatingWork(" ")] public void {|NOB106:Run|}() { }
+                [HotPath, AllocatingWork("Rare.")] public void {|NOB106:Tick|}() { object o = {|NOB101:new object()|}; }
+            }
+            [HotPath] class Hot
+            {
+                [AllocatingWork("Rare.")] public void {|NOB106:Run|}() { }
+            }
+            """);
+    }
+
+    [Fact]
     public void Skips_generated_code()
     {
         AnalyzerVerifier.Verify(new HotPathAnalyzer(), """
