@@ -871,7 +871,9 @@ modules that depend on the extension run. A connection replaced by a new one
 of the same player hands its entity over without the event. Kept entities
 are forgotten when the world session of the server ends. `GetLinks` lists the
 entities that belong to players, linked and kept, for a module that treats
-them apart from the others, such as a save.
+them apart from the others, such as a save. `SubscribeRemoving` calls a
+handler just before the entity of a player who left is removed, while it can
+still be read; it needs no event bus.
 
 While a player is linked, the area of interest of their connection follows
 their entity: each tick, on the server, the tick system

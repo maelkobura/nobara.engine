@@ -53,6 +53,18 @@ public interface IPlayerEntities
     /// </summary>
     /// <param name="links">The list to fill; it is not cleared first.</param>
     void GetLinks(List<PlayerEntityLink> links);
+
+    /// <summary>
+    /// Calls a handler just before the entity of a player who left is removed
+    /// from the world: once no module kept it
+    /// (<see cref="PlayerEntityReleasing"/>), while it is still alive and can
+    /// be read, such as by a save. It is not called for an entity that a
+    /// module keeps, nor for one that a new connection of the player takes.
+    /// </summary>
+    /// <param name="module">The module; an exception of the handler is charged to it, and the entity is removed.</param>
+    /// <param name="handler">The handler, called on the loop thread with the player and their entity.</param>
+    /// <returns>The subscription; dispose it to remove the handler.</returns>
+    IDisposable SubscribeRemoving(ModuleContext module, Action<PlayerEntityLink> handler);
 }
 
 /// <summary>An entity that belongs to a player.</summary>
