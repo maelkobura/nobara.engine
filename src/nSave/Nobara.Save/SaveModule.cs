@@ -19,7 +19,7 @@ namespace Nobara.Save;
 /// the save format. It defines the records of the format, the components
 /// that modules mark as persistent, and the participants that save the rest
 /// of their data; it opens the world of each session, gives back the chunks
-/// that it holds, and commits save points.
+/// and the players that it holds, and commits save points.
 /// It publishes <see cref="IWorldSaves"/>, <see cref="ISaveParticipants"/>,
 /// <see cref="IPersistentComponents"/>, <see cref="IStorageBackends"/>, and
 /// <see cref="SaveCompression"/>. It runs on servers only, and never touches a
@@ -90,6 +90,8 @@ public sealed class SaveModule : IModule
         // The game that hosts an integrated server asks for the last point itself.
         bool saveOnStop = context.Settings.GetBool(SaveSettings.SaveOnStop) && !context.Resolve<IIntegratedServer>().IsIntegratedServer;
         _saves!.Initialize(services, context.Resolve<IWorldSessions>(), saveOnStop);
+        if (!context.IsModuleActive(NetworkModuleId)) return;
+        NetworkPlayerData.Follow(context, _saves, context.IsModuleActive(NetworkEntitiesModuleId) ? NetworkPlayerLinks.Create(context, _saves) : null);
     }
 
     /// <inheritdoc/>

@@ -102,7 +102,7 @@ internal sealed partial class OpenWorld
         foreach (DimensionCapture dimension in _dimensions) AddDimension(dimension, players, items);
         foreach (SavedPlayer player in players)
         {
-            items.Add(new PlayerItem(player, WorldOf(player), Ids));
+            items.Add(new PlayerItem(player, WorldOf(player), Ids, _unused.GetValueOrDefault(player.Id)));
         }
 
         var faults = new List<(ModuleContext Module, Exception Exception)>();
@@ -220,6 +220,7 @@ internal sealed partial class OpenWorld
     {
         var players = new List<SavedPlayer>();
         _services.Players?.Get(players);
+        players.RemoveAll(player => _refused.Contains(player.Id));
         foreach (SavedPlayer player in players)
         {
             // Players first, so that the entities that name them find their identifier.

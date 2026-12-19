@@ -77,7 +77,8 @@ internal sealed class EntityRecords(PersistentComponentRegistry components, IEnt
     /// <param name="ids">The persistent identifiers of the world.</param>
     /// <param name="created">Receives the entity of each record, in order; <see cref="EntityId.Null"/> for a record that is refused.</param>
     /// <param name="problems">Receives what was refused or could not be read, for the log; nothing when all went well.</param>
-    public void Read(EntityWorld world, IReadOnlyList<EntityRecord> records, PersistentIds ids, Span<EntityId> created, List<string> problems)
+    /// <returns><see langword="false"/> when the value of a component could not be read: writing the entity again would lose it.</returns>
+    public bool Read(EntityWorld world, IReadOnlyList<EntityRecord> records, PersistentIds ids, Span<EntityId> created, List<string> problems)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentNullException.ThrowIfNull(records);
@@ -101,6 +102,7 @@ internal sealed class EntityRecords(PersistentComponentRegistry components, IEnt
             created[i] = entity;
         }
 
+        bool isComplete = true;
         var references = new PersistentReferences(world, worldIds, components);
         List<ComponentRecord>? orphans = null;
         for (int i = 0; i < records.Count; i++)
@@ -123,6 +125,7 @@ internal sealed class EntityRecords(PersistentComponentRegistry components, IEnt
                 }
                 catch (Exception exception) when (exception is not OutOfMemoryException)
                 {
+                    isComplete = false;
                     problems.Add($"The persistent component '{component.Name}' of entity {records[i].PersistentId} cannot be read: {exception.Message}");
                     if (exception is not InvalidProtocolBufferException) component.Module.ReportFault(exception);
                 }
@@ -130,6 +133,8 @@ internal sealed class EntityRecords(PersistentComponentRegistry components, IEnt
 
             if (orphans is { Count: > 0 }) worldIds.SetOrphans(entity, [.. orphans]);
         }
+
+        return isComplete;
     }
 
     private EntityId Create(EntityWorld world, string definition, List<string> problems)
