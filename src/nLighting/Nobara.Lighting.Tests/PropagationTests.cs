@@ -155,6 +155,27 @@ public sealed class PropagationTests(ITestOutputHelper output) : IDisposable
         AssertSame(probe.Dump(alone), probe.Dump(both));
     }
 
+    [Theory]
+    [InlineData(16)]
+    [InlineData(31)]
+    [InlineData(32)]
+    public void ASourceClosedOnSixFacesLightsAgainWhatTheRemovalOfAnotherDarkened(int between)
+    {
+        using Engine engine = _harness.Start();
+        Probe probe = _harness.Owner;
+        Grid grid = probe.CreateGrid();
+        uint lamp = probe.State("lamp");
+        probe.Set(grid, (between - 1, 16, 16, lamp), (between + 1, 16, 16, lamp));
+        _harness.Tick(engine);
+        Assert.Equal(14, probe.Block(grid, between, 16, 16));
+
+        probe.Set(grid, (between - 1, 16, 16, 0));
+        _harness.Tick(engine);
+
+        Assert.Equal(14, probe.Block(grid, between, 16, 16));
+        Assert.Equal(13, probe.Block(grid, between - 1, 16, 16));
+    }
+
     [Fact]
     public void AFrontWaitsForTheChunkBesideAndGoesOnOnceItLoads()
     {
