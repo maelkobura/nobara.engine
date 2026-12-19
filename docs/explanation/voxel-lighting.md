@@ -144,6 +144,23 @@ cave loaded alone, with nothing known above it, is thus lit as if it were in
 the open, until a chunk above it loads, or until a save or the network gives
 the height of its column.
 
+## Saved light
+
+Light can be computed again from the blocks, yet doing so for every chunk of a
+world that loads costs far more than reading it. With nSave, the light of a
+chunk is thus saved with its blocks. It is never a reason to write a chunk: a
+torch beside it changes its light, not its blocks.
+
+So saved light can be late on the chunks around. Inside a chunk it is sound,
+since its light and its blocks were saved together: every lit block is dimmer
+than the one its light came from. What is wrong can only have come in through a
+face, and that is where nLighting looks when two neighbors are loaded. A block
+of the face that neither a source nor a brighter neighbor explains loses its
+light, through the removal queue; one that can light the other side joins the
+addition queue. Where the height of a column changed while the chunk was away,
+the sky is corrected in the same way. A face that agrees costs its comparison,
+and no propagation.
+
 ## Grids
 
 Every grid computes its own light, in its own frame, with the same code as

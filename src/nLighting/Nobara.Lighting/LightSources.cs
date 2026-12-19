@@ -183,6 +183,22 @@ internal sealed class LightSourceRegistry : ILightSources
         get => _states;
     }
 
+    /// <summary>
+    /// Gets a number that stands for a state and for what it does to light,
+    /// the same in every session while neither its name nor its light
+    /// properties change. Any thread may call it once nLighting started.
+    /// </summary>
+    internal ulong GetKey(uint state)
+    {
+        ref readonly StateLight light = ref _states[state];
+        ulong hash = 14695981039346656037;
+        foreach (char c in _blocks!.Describe(state)) hash = (hash ^ c) * 1099511628211;
+        hash = (hash ^ light.Emission) * 1099511628211;
+        hash = (hash ^ light.Filter) * 1099511628211;
+        hash = (hash ^ light.Faces) * 1099511628211;
+        return (hash ^ light.Flags) * 1099511628211;
+    }
+
     /// <summary>Builds the tables of every state.</summary>
     /// <exception cref="BlockLoadException">A <c>LightEmission</c> or <c>LightFilter</c> cannot be read.</exception>
     public void Start(ModuleContext context, IBlockRegistry blocks, IShapeRegistry shapes, bool colored)

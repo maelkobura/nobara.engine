@@ -115,6 +115,21 @@ public sealed class MemoryStorageBackend(long maxBlobSize = MemoryStorageBackend
         }
     }
 
+    /// <summary>Copies what is committed in a world, open or not, over another one that is closed.</summary>
+    /// <param name="source">The name of the world.</param>
+    /// <param name="target">The name of the copy, which is replaced when it exists.</param>
+    public void Copy(string source, string target)
+    {
+        lock (_gate)
+        {
+            WorldData from = _worlds[source];
+            var copy = new WorldData(target);
+            foreach ((string path, StorageGroup group) in from.Groups) copy.Groups.Add(path, group);
+            foreach ((StorageKey key, byte[] blob) in from.Blobs) copy.Blobs.Add(key, blob);
+            _worlds[target] = copy;
+        }
+    }
+
     private sealed class WorldData(string name)
     {
         public string Name { get; } = name;

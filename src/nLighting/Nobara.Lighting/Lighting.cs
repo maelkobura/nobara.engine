@@ -4,12 +4,14 @@
 
 using System.Diagnostics;
 using System.Numerics;
+using Google.Protobuf;
 using Nobara.Context;
 using Nobara.Core;
 using Nobara.Core.Mathematics;
 using Nobara.Core.Jobs;
 using Nobara.Entity;
 using Nobara.Game;
+using Nobara.Lighting.Schemas;
 using Nobara.Voxel;
 
 namespace Nobara.Lighting;
@@ -77,6 +79,9 @@ internal sealed class Lighting : ILighting, ITickSystem, IDisposable
     private Dictionary<ChunkCoordinate, LightChunk>? _snapshotChunks;
     private bool _live;
     private bool _terrainChanged;
+    private bool _terrainRestored;
+    private Grid? _savedGrid;
+    private SavedLight? _saved;
     private int _chunkCount;
     private int _lastPassChunks;
     private int _lastPassRounds;
@@ -143,6 +148,9 @@ internal sealed class Lighting : ILighting, ITickSystem, IDisposable
 
     /// <summary>Gets or sets whether the end of a session keeps the light, to test the world state counter.</summary>
     internal bool KeepChunksAtSessionEnd { get; set; }
+
+    /// <summary>Gets the number of chunks that took the light of a save instead of computing it.</summary>
+    internal int RestoredChunks { get; private set; }
 
     public void Initialize(IVoxelWorlds worlds, IVoxelBatches batches, IChunkLoading loading, IWorldSessions sessions, ITickSchedule schedule, IHeightMaps heights, IEntityWorlds entities)
     {
@@ -301,7 +309,8 @@ internal sealed class Lighting : ILighting, ITickSystem, IDisposable
     {
         _propagator.Tick = ++_tick;
         long start = Stopwatch.GetTimestamp();
-        _terrainChanged = false;
+        _terrainChanged = _terrainRestored;
+        _terrainRestored = false;
         if (_propagator.Active.Count > 0)
         {
             UpdatePriorities();
@@ -601,7 +610,9 @@ internal sealed class Lighting : ILighting, ITickSystem, IDisposable
             if (height >= baseY) allExposed = false;
         }
 
+        SavedLight? saved = TakeSaved(grid, coordinate);
         var chunk = new LightChunk(grid, coordinate, blocks, _sources.IsColored, column, allExposed ? LightChunk.DefaultValue : (ushort)0);
+        if (saved is not null) chunk.Restore(saved.Values.Span, saved.Faces);
         light.Chunks.Add(coordinate, chunk);
         column.Chunks.Add(chunk);
         _chunkCount++;
@@ -611,6 +622,38 @@ internal sealed class Lighting : ILighting, ITickSystem, IDisposable
             chunk.Neighbors[face] = neighbor;
             neighbor.Neighbors[Faces.Opposite(face)] = chunk;
         }
+
+        if (saved is not null)
+        {
+            RestoredChunks++;
+            FollowHeights(chunk, saved);
+        }
+        else
+        {
+            Light(grid, light, chunk, anyExposed, allExposed);
+        }
+
+        for (int face = 0; face < 6; face++)
+        {
+            if (chunk.Neighbors[face] is not { } neighbor) continue;
+            int side = Faces.Opposite(face);
+
+            // The fronts that waited on the faces of its neighbors enter it, where they make it brighter. Saved light leaves it the same way.
+            Spread(neighbor, side, chunk);
+            if (saved is not null) Spread(chunk, face, neighbor);
+
+            // Light that a save kept, and that came from the other side, is compared with what is there now.
+            Confirm(chunk, face);
+            Confirm(neighbor, side);
+        }
+    }
+
+    // The light of a chunk that no save gave: its sky and its sources, which then spread.
+    private void Light(Grid grid, GridLight light, LightChunk chunk, bool anyExposed, bool allExposed)
+    {
+        int baseY = chunk.BaseY;
+        SkyColumn column = chunk.Column;
+        Chunk blocks = chunk.Blocks;
 
         // The sky above the height of each column.
         if (anyExposed && !allExposed)
@@ -639,21 +682,123 @@ internal sealed class Lighting : ILighting, ITickSystem, IDisposable
 
         // The sky enters the cells below the height of their column from the exposed cells beside them.
         if (anyExposed) MarkSkyEdges(grid, light, chunk, ref work);
+    }
 
-        // The fronts that waited on the faces of its neighbors enter it, where they make it brighter.
+    // Marks the cells on a face of a chunk whose light makes the chunk across it brighter.
+    private void Spread(LightChunk from, int face, LightChunk to)
+    {
+        if (from.IsUniform && from.UniformValue == 0) return;
+        int side = Faces.Opposite(face);
+        WorkState? work = null;
+        for (int slot = 0; slot < Faces.Cells; slot++)
+        {
+            int cell = Faces.Cell(face, slot);
+            ushort leaving = Faces.Subtract(from.Get(cell), 0, 1);
+            if (leaving == 0) continue;
+            int entered = Faces.Cell(side, slot);
+            if (Faces.Raises(_propagator.Entering(to, entered, side, leaving), to.Get(entered))) (work ??= _propagator.Work(from)).MarkPending(cell);
+        }
+    }
+
+    // The blocks of a chunk are the ones its saved light was computed for, but the chunks above it may have changed since: the cells whose exposure to the sky differs are computed again.
+    private void FollowHeights(LightChunk chunk, SavedLight saved)
+    {
+        ReadOnlySpan<byte> floors = saved.Floors.Span;
+        for (int at = 0; at < floors.Length; at++)
+        {
+            int now = Floor(chunk.Column.Heights[at], chunk.BaseY);
+            int then = floors[at];
+            for (int y = Math.Min(now, then); y < Math.Max(now, then); y++) Seed(chunk, at + (1024 * y), whole: false);
+        }
+
+        if (chunk.Grid.IsTerrain) _terrainRestored = true;
+    }
+
+    // Removes the saved light of a face that nothing gives any more, now that the chunk across it is loaded.
+    // In the light of a chunk, each cell is dimmer than the one it takes its light from: what is wrong always starts on a face.
+    private void Confirm(LightChunk chunk, int face)
+    {
+        if ((chunk.UnconfirmedFaces & (1 << face)) == 0) return;
+        chunk.UnconfirmedFaces &= ~(1 << face);
+        for (int slot = 0; slot < Faces.Cells; slot++)
+        {
+            int cell = Faces.Cell(face, slot);
+            if (chunk.Get(cell) != 0 && !_propagator.IsExplained(chunk, cell)) Seed(chunk, cell, whole: false);
+        }
+    }
+
+    /// <summary>Copies the light of a chunk for a save, in a job that reads the light. The simulation waits meanwhile.</summary>
+    /// <returns><see langword="null"/> when the chunk has no light, or has light still to spread inside it: it is then computed when the chunk loads.</returns>
+    internal LightRecord? Capture(Grid grid, Chunk blocks)
+    {
+        if (!TryGetChunk(grid, blocks.Coordinate, out LightChunk? chunk)) return null;
+        _access.CheckRead();
+
+        // What waits on a face concerns the light of its neighbors, which a chunk that loads compares with its own.
+        if (chunk!.Work is { } work && (work.HasPending || work.Seeds.Count > 0 || work.RemovalQueue.Count > 0)) return null;
+        byte[] floors = new byte[1024];
+        for (int at = 0; at < floors.Length; at++) floors[at] = (byte)Floor(chunk.Column.Heights[at], chunk.BaseY);
+        int faces = chunk.UnconfirmedFaces;
         for (int face = 0; face < 6; face++)
         {
-            if (chunk.Neighbors[face] is not { } neighbor || (neighbor.IsUniform && neighbor.UniformValue == 0)) continue;
-            int side = Faces.Opposite(face);
-            WorkState? beside = null;
-            for (int slot = 0; slot < Faces.Cells; slot++)
-            {
-                int cell = Faces.Cell(side, slot);
-                ushort entering = Faces.Subtract(neighbor.Get(cell), 0, 1);
-                if (entering == 0 || !Faces.Raises(entering, chunk.Get(Faces.Cell(face, slot)))) continue;
-                (beside ??= _propagator.Work(neighbor)).MarkPending(cell);
-            }
+            // Or from one that just left memory, and whose light is still to be removed.
+            bool leaving = chunk.Work is { HasIncomingRemoval: true } waiting && waiting.IncomingRemoval.AsSpan(face * Faces.Cells, Faces.Cells).ContainsAnyExcept((ushort)0);
+            if (chunk.Neighbors[face] is not null || leaving) faces |= 1 << face;
         }
+
+        var record = new LightRecord
+        {
+            ChunkVersion = blocks.Version,
+            Colored = _sources.IsColored,
+            Floors = UnsafeByteOperations.UnsafeWrap(floors),
+            Light = ByteString.CopyFrom(chunk.AsBytes()),
+            Faces = (uint)faces,
+        };
+        Palette palette = blocks.Palette;
+        for (int entry = 0; entry < palette.Count; entry++) record.States.Add(_sources.GetKey(palette.GetEntry(entry)));
+        return record;
+    }
+
+    /// <summary>Tells whether the light of a record fits the blocks of a chunk and what they do to light here, in a job.</summary>
+    internal SavedLight? Read(LightRecord record, ChunkContent content)
+    {
+        int length = record.Light.Length;
+        bool fits = record.ChunkVersion == content.Version
+            && record.Colored == _sources.IsColored
+            && record.Floors.Length == 1024
+            && record.Faces <= 0x3F
+            && (length == sizeof(ushort) || length == (record.Colored ? LightChunk.Volume * sizeof(ushort) : LightChunk.Volume));
+        if (!fits) return null;
+        foreach (byte floor in record.Floors.Span)
+        {
+            if (floor > 32) return null;
+        }
+
+        var known = new HashSet<ulong>(record.States);
+        var seen = new HashSet<uint>();
+        uint last = uint.MaxValue;
+        foreach (uint state in content.States)
+        {
+            if (state == last) continue;
+            last = state;
+            if (seen.Add(state) && !known.Contains(_sources.GetKey(state))) return null;
+        }
+
+        return new SavedLight(record.Floors.Memory, record.Light.Memory, (int)record.Faces);
+    }
+
+    /// <summary>Takes the saved light of the chunk that nVoxel is about to announce.</summary>
+    internal void Restore(Grid grid, ChunkCoordinate chunk, SavedLight saved)
+    {
+        saved.Chunk = chunk;
+        (_savedGrid, _saved) = (grid, saved);
+    }
+
+    private SavedLight? TakeSaved(Grid grid, ChunkCoordinate chunk)
+    {
+        SavedLight? saved = ReferenceEquals(_savedGrid, grid) && _saved?.Chunk == chunk ? _saved : null;
+        (_savedGrid, _saved) = (null, null);
+        return saved;
     }
 
     // Marks the exposed cells of a new chunk that touch a cell below the height of its column: the lowest exposed cell of each column, and the cells beside a higher column.

@@ -20,7 +20,17 @@ namespace Nobara.Save;
 /// <param name="Entities">Writes entities.</param>
 /// <param name="Chunks">Writes chunks, one instance per thread.</param>
 /// <param name="Records">Turns records into blobs.</param>
-internal sealed record CaptureTools(EntityRecords Entities, ThreadLocal<ChunkRecords> Chunks, StoredRecords Records);
+/// <param name="Contributions">Writes and reads what modules add to chunks.</param>
+internal sealed record CaptureTools(EntityRecords Entities, ThreadLocal<ChunkRecords> Chunks, StoredRecords Records, ChunkContributions Contributions)
+{
+    /// <summary>Writes a chunk with what modules add to it.</summary>
+    public ChunkRecord WriteChunk(Grid terrain, Chunk chunk, List<(ModuleContext Module, Exception Exception)> faults)
+    {
+        ChunkRecord record = Chunks.Value!.Write(terrain, chunk, ChunkSections.All);
+        Contributions.Capture(terrain, chunk, record, faults);
+        return record;
+    }
+}
 
 /// <summary>
 /// One blob of the save that the game changed. <see cref="Capture"/> copies
@@ -287,7 +297,7 @@ internal sealed class ChunkCapture
     /// <summary>Gets the chunk, when it is in memory.</summary>
     public Chunk? Chunk { get; init; }
 
-    /// <summary>Gets the blocks, when the chunk left memory after they changed; <see langword="null"/> with no <see cref="Chunk"/> either for those of the save.</summary>
+    /// <summary>Gets the blocks and the sections of modules, when the chunk left memory after they changed; <see langword="null"/> with no <see cref="Chunk"/> either for those of the save.</summary>
     public ChunkRecord? Blocks { get; init; }
 
     /// <summary>Gets what the save knows of the chunk in memory, or of the one that just left it.</summary>
@@ -321,6 +331,9 @@ internal sealed class ChunkItem(ChunkCapture source, PersistentIds ids) : Entity
     /// <summary>Gets the identifiers of the entities that left the chunk, or <see langword="null"/>.</summary>
     public HashSet<ulong>? Left => source.Left;
 
+    /// <summary>Gets the exceptions of the modules that add to chunks, to charge to them on the loop thread.</summary>
+    public List<(ModuleContext Module, Exception Exception)> ContributorFaults { get; } = [];
+
     /// <summary>Gets whether the save holds other blocks than those of the chunk in memory, which was never loaded: its blocks are not written.</summary>
     public bool IsInConflict { get; private set; }
 
@@ -331,7 +344,7 @@ internal sealed class ChunkItem(ChunkCapture source, PersistentIds ids) : Entity
 
     protected override void CaptureCore(CaptureTools tools)
     {
-        if (source.Chunk is not null) _blocks = tools.Chunks.Value!.Write(source.Terrain, source.Chunk, ChunkSections.All);
+        if (source.Chunk is not null) _blocks = tools.WriteChunk(source.Terrain, source.Chunk, ContributorFaults);
         foreach (EntityId entity in source.Entities)
         {
             if (Write(tools, source.World, entity, always: false) is { } record) _entities.Add(record);
@@ -370,10 +383,11 @@ internal sealed class ChunkItem(ChunkCapture source, PersistentIds ids) : Entity
         {
             record.Voxel = blocks.Voxel;
             record.BlockStates.Add(blocks.BlockStates);
+            record.Sections.Add(blocks.Sections);
         }
 
-        if (_isWhole && _blocks is not null) record.Sections.Add(source.Tracked!.Sections);
-        else if (before is not null) record.Sections.Add(before.Sections);
+        // With the blocks of the context come the sections of its modules; those of absent modules follow them.
+        if (_blocks is not null && ReferenceEquals(blocks, _blocks)) record.Sections.Add(source.Tracked?.Sections ?? []);
         IEnumerable<EntityRecord> entities = _entities;
         if (!_isWhole && before is not null)
         {

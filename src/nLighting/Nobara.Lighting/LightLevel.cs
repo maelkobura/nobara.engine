@@ -186,4 +186,7 @@ public static class LightingSettings
     /// nearest the points of interest first.
     /// </summary>
     public const string OperationsPerTick = "lighting.operationsPerTick";
+
+    /// <summary>Whether a world that nSave saves keeps the light of its chunks, instead of computing it each time they load. Scope <c>distribution</c>; read at start.</summary>
+    public const string Save = "lighting.save";
 }

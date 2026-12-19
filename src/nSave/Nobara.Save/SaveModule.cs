@@ -85,7 +85,7 @@ public sealed class SaveModule : IModule
             _participants,
             context.IsModuleActive(NetworkModuleId) ? NetworkSavedPlayers.Create(context, linked) : null,
             new ContextModules(context),
-            new CaptureTools(_entities, new ThreadLocal<ChunkRecords>(() => new ChunkRecords(serialization, blocks)), _records!));
+            new CaptureTools(_entities, new ThreadLocal<ChunkRecords>(() => new ChunkRecords(serialization, blocks)), _records!, new ChunkContributions(_participants.Contributors)));
 
         // The game that hosts an integrated server asks for the last point itself.
         bool saveOnStop = context.Settings.GetBool(SaveSettings.SaveOnStop) && !context.Resolve<IIntegratedServer>().IsIntegratedServer;

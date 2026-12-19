@@ -1,0 +1,38 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// What nLighting adds to a chunk in a save.
+syntax = "proto3";
+
+package nobara.lighting;
+
+option csharp_namespace = "Nobara.Lighting.Schemas";
+
+// The light of a chunk of the terrain. It can always be computed again: a
+// record that does not fit the chunk or the blocks of the game is left out.
+message LightRecord {
+  // The version of the chunk whose blocks the light was computed for.
+  uint32 chunk_version = 1;
+
+  // Whether the block channel has color.
+  bool colored = 2;
+
+  // One number per block state of the chunk, from its name and its light
+  // properties, in any order. A state whose number is missing changed since.
+  repeated fixed64 states = 3;
+
+  // The lowest layer of the chunk exposed to the sky, from 0 to 32, one byte
+  // for each of the 1,024 columns of blocks, X first.
+  bytes floors = 4;
+
+  // The light, by local index: one 16-bit word for the whole chunk, or one
+  // value per block. A 16-bit word is little-endian and holds sky, red, green,
+  // and blue from its highest bits, 4 bits each. Without color, the value of a
+  // block is one byte: sky in the high 4 bits, block in the low 4 bits.
+  bytes light = 5;
+
+  // The faces across which light may have come from another chunk, one bit per
+  // face: north, east, south, west, up, down, from the lowest bit.
+  uint32 faces = 6;
+}

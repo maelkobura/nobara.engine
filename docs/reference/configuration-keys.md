@@ -38,6 +38,7 @@ player is described in [the core page](../../src/Core/README.md#configuration-ke
 | `items.defaultMaxStack` | distribution | [nItems](../../src/nItems/README.md#configuration) |
 | `lighting.color` | distribution | [nLighting](../../src/nLighting/README.md#configuration) |
 | `lighting.operationsPerTick` | distribution | [nLighting](../../src/nLighting/README.md#configuration) |
+| `lighting.save` | distribution | [nLighting](../../src/nLighting/README.md#configuration) |
 | `network.address` | user | [nNetwork](../../src/nNetwork/README.md#configuration) |
 | `network.areaMargin` | distribution | [nNetwork](../../src/nNetwork/README.md#configuration) |
 | `network.encryption` | distribution | [nNetwork](../../src/nNetwork/README.md#configuration) |

@@ -20,6 +20,7 @@ internal sealed partial class OpenWorld
     private readonly List<LoadedChunk> _arrivals = [];
     private readonly List<Departure> _departures = [];
     private readonly HashSet<(DimensionId Dimension, ChunkCoordinate Chunk)> _leaving = [];
+    private readonly List<(ModuleContext Module, Exception Exception)> _faults = [];
     private bool _keepsChunksWaiting;
 
     /// <summary>Gets or sets what asks nVoxel again for the chunks that <see cref="Offer"/> kept for later.</summary>
@@ -58,6 +59,7 @@ internal sealed partial class OpenWorld
             }
 
             var loaded = new LoadedChunk(this, request.Dimension, request.Chunk, record);
+            if (!content.IsDeclined) loaded.ReadSections(content);
             content.Applied = loaded.Apply;
             ReadHeights(request, content);
         }
@@ -78,7 +80,7 @@ internal sealed partial class OpenWorld
         ColumnItem? column = null;
         if (changed)
         {
-            blocks = _services.Tools.Chunks.Value!.Write(terrain, tracked.Chunk!, ChunkSections.All);
+            using (_unloading.Enter()) blocks = _services.Tools.WriteChunk(terrain, tracked.Chunk!, _faults);
             if (tracked.IsFromSave)
             {
                 var items = new List<CapturedItem>(1);
@@ -126,6 +128,14 @@ internal sealed partial class OpenWorld
         if (Cache.Current.TakeError() is { } error)
         {
             _services.Context.Logger.Error($"What left memory cannot be written in the cache of world '{Info.Name}': {error.Message} It stays in memory until the next save point.", error);
+        }
+
+        if (_faults.Count > 0)
+        {
+            // A module may stop the context: what it threw is told last.
+            (ModuleContext Module, Exception Exception)[] faults = [.. _faults];
+            _faults.Clear();
+            foreach ((ModuleContext module, Exception exception) in faults) module.ReportFault(exception);
         }
     }
 
@@ -266,21 +276,47 @@ internal sealed partial class OpenWorld
         if (DimensionOf(loaded.Dimension) is not { } dimension || TerrainOf(dimension) is not { } terrain) return;
 
         // The entities of a chunk read already are there, unlike those of a chunk that a batch made without reading it.
+        _faults.AddRange(loaded.Faults);
         bool wasRead = _services.Chunks.Find(terrain, loaded.Chunk) is { IsFromSave: true };
-        _services.Chunks.OnRead(terrain, loaded.Chunk, tracked);
+        bool isNew = _services.Chunks.OnRead(terrain, loaded.Chunk, tracked);
         if (!wasRead && loaded.Entities.Count > 0) _arrivals.Add(loaded);
+        if (!isNew) return;
+        foreach ((ChunkContributor contributor, Action<Grid, ChunkCoordinate> load) in loaded.Loads)
+        {
+            try
+            {
+                load(terrain, loaded.Chunk);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                _faults.Add((contributor.Module, ChunkContributions.Fault(contributor, "load", loaded.Chunk, exception)));
+            }
+        }
     }
 
     /// <summary>A chunk read from the save, until it is in memory.</summary>
     private sealed class LoadedChunk(OpenWorld world, DimensionId dimension, ChunkCoordinate chunk, ChunkRecord? record)
     {
-        private readonly TrackedChunk _tracked = new() { IsFromSave = true, Sections = record?.Sections ?? (IReadOnlyList<Section>)[] };
+        private TrackedChunk _tracked = new() { IsFromSave = true };
 
         public DimensionId Dimension { get; } = dimension;
 
         public ChunkCoordinate Chunk { get; } = chunk;
 
         public IReadOnlyList<EntityRecord> Entities { get; } = record?.Entities ?? (IReadOnlyList<EntityRecord>)[];
+
+        /// <summary>Gets what gives the sections of the chunk to their modules.</summary>
+        public List<(ChunkContributor Contributor, Action<Grid, ChunkCoordinate> Load)> Loads { get; } = [];
+
+        /// <summary>Gets what modules threw as they read their section.</summary>
+        public List<(ModuleContext Module, Exception Exception)> Faults { get; } = [];
+
+        /// <summary>Reads what modules attached to the chunk, in its job.</summary>
+        public void ReadSections(ChunkContent content)
+        {
+            if (record is not { Sections.Count: > 0 }) return;
+            _tracked = new TrackedChunk { IsFromSave = true, Sections = world._services.Tools.Contributions.Read(record.Sections, Chunk, content, Loads, Faults) };
+        }
 
         /// <summary>Takes its place in the world, on the loop thread, as its content is applied.</summary>
         public void Apply() => world.OnRead(this, _tracked);

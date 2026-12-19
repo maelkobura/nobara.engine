@@ -221,6 +221,19 @@ public interface ISaveParticipants
     /// <exception cref="InvalidOperationException">The context started: register participants while initializing.</exception>
     SaveParticipant Add<TState, TMessage>(ModuleContext module, SaveDomainKind kind, string name, ISaveParticipant<TState, TMessage> participant, SaveParticipantOptions? options = null)
         where TMessage : IMessage<TMessage>, new();
+
+    /// <summary>Registers data that a module saves with each chunk of the terrains. Call it while the module initializes.</summary>
+    /// <typeparam name="TContent">What the contributor prepares in a job for the loop thread.</typeparam>
+    /// <typeparam name="TMessage">The message of the section.</typeparam>
+    /// <param name="module">The module that registers it; its exceptions are charged to the module.</param>
+    /// <param name="name">The name of the section in the module, such as <c>light</c>.</param>
+    /// <param name="contributor">The contributor.</param>
+    /// <param name="options">The version of the section and the data it reads; the defaults when <see langword="null"/>.</param>
+    /// <exception cref="ArgumentException">The module has a contributor of that name already, the name is not valid, or the version is 0.</exception>
+    /// <exception cref="InvalidOperationException">The context started: register contributors while initializing.</exception>
+    void AddToChunks<TContent, TMessage>(ModuleContext module, string name, IChunkContributor<TContent, TMessage> contributor, ChunkContributorOptions? options = null)
+        where TContent : class
+        where TMessage : class, IMessage<TMessage>, new();
 }
 
 /// <summary>A participant, typed.</summary>
@@ -247,6 +260,10 @@ internal sealed class SaveParticipant<TState, TMessage>(ModuleContext module, Sa
 internal sealed class SaveParticipantRegistry : ISaveParticipants
 {
     private readonly List<SaveParticipant> _participants = [];
+    private readonly List<ChunkContributor> _contributors = [];
+
+    /// <summary>Gets what modules save with each chunk.</summary>
+    public IReadOnlyList<ChunkContributor> Contributors => _contributors;
 
     public IReadOnlyList<SaveParticipant> Participants => _participants;
 
@@ -270,6 +287,26 @@ internal sealed class SaveParticipantRegistry : ISaveParticipants
 
         _participants.Add(added);
         return added;
+    }
+
+    public void AddToChunks<TContent, TMessage>(ModuleContext module, string name, IChunkContributor<TContent, TMessage> contributor, ChunkContributorOptions? options = null)
+        where TContent : class
+        where TMessage : class, IMessage<TMessage>, new()
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(contributor);
+        options ??= new ChunkContributorOptions();
+        if (options.Version == 0) throw new ArgumentException("The version of a chunk contributor is 1 or more.", nameof(options));
+        if (Closed) throw new InvalidOperationException($"Module '{module.Module.Id}' registers the chunk contributor '{name}' after nSave started: register contributors while the module initializes.");
+
+        // The same rules as the name of a participant, though the section is in the record of the chunk.
+        _ = SaveKeys.SectionSlot(module.Module.Id, name);
+        if (_contributors.Exists(c => c.Module.Module.Id == module.Module.Id && c.Name == name))
+        {
+            throw new ArgumentException($"Module '{module.Module.Id}' has a chunk contributor named '{name}' already.", nameof(name));
+        }
+
+        _contributors.Add(new ChunkContributor<TContent, TMessage>(module, name, options, contributor));
     }
 
     /// <summary>Finds the participant of a section.</summary>

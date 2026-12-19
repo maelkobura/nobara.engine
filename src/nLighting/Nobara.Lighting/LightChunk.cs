@@ -72,6 +72,13 @@ internal sealed unsafe class LightChunk : IDisposable
     /// <summary>Gets or sets whether a value of a block on the border changed during the current pass.</summary>
     public bool BorderChanged;
 
+    /// <summary>
+    /// Gets or sets the faces, by <see cref="BlockFace"/>, across which the
+    /// light of a chunk that came from a save may have come from a chunk not
+    /// loaded since: it is compared with that chunk once it loads.
+    /// </summary>
+    public int UnconfirmedFaces { get; set; }
+
     /// <summary>Gets the version, incremented after each pass that changed the light.</summary>
     public uint Version;
 
@@ -163,6 +170,28 @@ internal sealed unsafe class LightChunk : IDisposable
         }
 
         for (int i = 0; i < Volume; i++) destination[i] = Get(i);
+    }
+
+    /// <summary>Gets the values in their compact form: one 16-bit word when uniform, or else one byte per block, or one 16-bit word with color.</summary>
+    public ReadOnlySpan<byte> AsBytes() =>
+        _data == null ? MemoryMarshal.AsBytes(new ReadOnlySpan<ushort>(in _uniform)) : new ReadOnlySpan<byte>(_data, StorageBytes);
+
+    /// <summary>Takes values that <see cref="AsBytes"/> gave, in a chunk that just loaded.</summary>
+    /// <param name="values">The values.</param>
+    /// <param name="faces">The faces across which light may have come from another chunk, one bit per face.</param>
+    public void Restore(ReadOnlySpan<byte> values, int faces)
+    {
+        if (values.Length == sizeof(ushort))
+        {
+            _uniform = MemoryMarshal.Read<ushort>(values);
+        }
+        else
+        {
+            if (_data == null) Expand();
+            values.CopyTo(new Span<byte>(_data, StorageBytes));
+        }
+
+        UnconfirmedFaces = faces;
     }
 
     public void Dispose()

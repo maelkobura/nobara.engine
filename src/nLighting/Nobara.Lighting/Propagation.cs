@@ -458,6 +458,45 @@ internal sealed class Propagator
         return chunk.IsExposed(index) ? (ushort)(emission | 0xF000) : emission;
     }
 
+    /// <summary>Gets what enters a cell through a face, from light that already lost the level of the step.</summary>
+    internal ushort Entering(LightChunk chunk, int index, int face, ushort light) =>
+        IsOpen(chunk, index, face) ? Faces.Subtract(light, _sources.States[chunk.Blocks.GetState(index)].Filter, 0) : (ushort)0;
+
+    /// <summary>
+    /// Tells whether the light of a cell comes from its sources or from the
+    /// cells beside it, as they are now. Light that may come from a chunk that
+    /// is not loaded, across a face not confirmed yet, is taken as explained.
+    /// </summary>
+    internal bool IsExplained(LightChunk chunk, int index)
+    {
+        ushort light = chunk.Get(index);
+        ushort given = SourceOf(chunk, index);
+        bool unknown = false;
+        for (int face = 0; face < 6 && Faces.Raises(light, given); face++)
+        {
+            if (!IsOpen(chunk, index, face)) continue;
+            LightChunk? from = chunk;
+            int opposite = Faces.Opposite(face);
+            if (!Faces.Step(index, face, out int beside))
+            {
+                from = chunk.Neighbors[face];
+                beside = Faces.Cell(opposite, Faces.Slot(face, index));
+            }
+
+            if (from is null)
+            {
+                unknown |= (chunk.UnconfirmedFaces & (1 << face)) != 0;
+                continue;
+            }
+
+            int closed = ClosedFaces(from, beside);
+            if (closed != 0x3F && (closed & (1 << opposite)) != 0) continue;
+            given = Faces.Max(given, Entering(chunk, index, face, Faces.Subtract(from.Get(beside), 0, 1)));
+        }
+
+        return unknown || !Faces.Raises(light, given);
+    }
+
     [HotPath]
     private bool IsOpen(LightChunk chunk, int index, int face) => (ClosedFaces(chunk, index) & (1 << face)) == 0;
 
