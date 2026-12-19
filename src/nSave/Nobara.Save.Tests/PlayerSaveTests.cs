@@ -10,6 +10,7 @@ using Nobara.Game;
 using Nobara.Network;
 using Nobara.Network.Entities;
 using Nobara.Save.Records;
+using Nobara.Save.Tests.Samples;
 using Nobara.Save.Tests.Support;
 using Nobara.Voxel;
 
@@ -156,6 +157,22 @@ public sealed class PlayerSaveTests : IDisposable
     }
 
     [Fact]
+    public void AGameGivesAnEntityToNewPlayersOnly()
+    {
+        FarmPlayers players = null!;
+        using SaveGame game = StartServer(new MemoryStorageBackend(), create: true, context => players = new FarmPlayers(context, SaveGame.Pig));
+        using Link link = Connect(game);
+        IPlayerEntities entities = game.Context.Resolve<IPlayerEntities>();
+        Assert.True(entities.TryGetEntity(link.Join("Ada"), out _, out EntityId entity));
+        game.World.Set(entity, game.Health, new Health { Value = 3 });
+        link.Leave();
+
+        Assert.True(entities.TryGetEntity(link.Join("Ada"), out _, out entity));
+
+        Assert.Equal((1, 3), (players.Newcomers, game.World.Read(entity, game.Health).Value));
+    }
+
+    [Fact]
     public void APlayerWhoseDataCannotBeLoadedDoesNotEnterAndLosesNothing()
     {
         var backend = new MemoryStorageBackend();
@@ -256,7 +273,7 @@ public sealed class PlayerSaveTests : IDisposable
         Assert.Equal(41, game.Ledger.Values[domain]);
     }
 
-    private static SaveGame StartServer(IStorageBackend backend, bool create) => SaveGame.Start(backend, "Alpha", create, configure: g =>
+    private static SaveGame StartServer(IStorageBackend backend, bool create, Action<ModuleContext>? then = null) => SaveGame.Start(backend, "Alpha", create, configure: g =>
     {
         AddNetwork(g.Harness);
         Action<ModuleContext>? initialize = g.Harness.OnInitialize;
@@ -266,6 +283,7 @@ public sealed class PlayerSaveTests : IDisposable
             Declare(context);
             var saves = (WorldSaves)context.Resolve<IWorldSaves>();
             saves.Services = saves.Services with { Players = NetworkSavedPlayers.Create(context, LinkedSavedPlayers.Create(context)) };
+            then?.Invoke(context);
         };
     });
 

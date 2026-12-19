@@ -40,9 +40,10 @@ first one:
 - `Serialize` turns the copy into the message, in a background job, while the
   game goes on. It reads the copy and nothing else.
 
-`Load` takes the message back, on the loop thread, when the world opens. nSave
-does not load players yet: for the domain `Player`, it saves the section, and
-never calls `Load`.
+`Load` takes the message back, on the loop thread: when the world opens, or when
+the player connects for the domain `Player`. The data of a player is also
+captured when they leave, before the modules that depend on nSave hear of it:
+the module may then forget the player.
 
 ```csharp
 public sealed class WeatherParticipant(FarmWeather weather) : ISaveParticipant<WeatherState, WeatherRecord>
