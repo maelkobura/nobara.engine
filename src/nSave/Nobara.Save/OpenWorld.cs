@@ -32,10 +32,11 @@ internal sealed record CaptureServices(
 /// <summary>
 /// The world open in the context: its storage, its persistent identifiers,
 /// and what the last capture saw of the game, so that the next one copies
-/// only what changed. What a point that failed captured waits here for the
-/// next one. It belongs to the loop thread.
+/// only what changed. What left memory since waits in its cache for the next
+/// point, with what a point that failed captured. It belongs to the loop
+/// thread, except for what reads a chunk or a player.
 /// </summary>
-internal sealed class OpenWorld
+internal sealed partial class OpenWorld
 {
     private readonly CaptureServices _services;
     private readonly WorldRecord _metadata;
@@ -47,13 +48,13 @@ internal sealed class OpenWorld
     // The records last captured that are compared as a whole: metadata and players.
     private readonly Dictionary<StorageKey, ByteString> _captured = [];
     private readonly HashSet<(SaveParticipant Participant, SaveDomain Domain)> _sections = [];
-    private Dictionary<StorageKey, CapturedItem> _waiting = [];
     private bool _warnedOfUnplaced;
 
     public OpenWorld(CaptureServices services, WorldOpening opening)
     {
         _services = services;
         Storage = opening.Storage!;
+        Cache = new SaveCache(services.Context, services.Tools, Storage);
         _metadata = opening.Metadata;
         Info = new SavedWorld(Storage.Name, WorldOpening.ToGuid(_metadata.Uuid));
         Ids = new PersistentIds(_metadata.NextPersistentId);
@@ -74,6 +75,9 @@ internal sealed class OpenWorld
     /// <summary>Gets the world in the backend.</summary>
     public IStorageWorld Storage { get; }
 
+    /// <summary>Gets what left memory since the last point.</summary>
+    public SaveCache Cache { get; }
+
     /// <summary>Gets the name and the UUID of the world.</summary>
     public SavedWorld Info { get; }
 
@@ -92,6 +96,7 @@ internal sealed class OpenWorld
     public SavePointWork Capture()
     {
         long started = Stopwatch.GetTimestamp();
+        Settle();
         var items = new List<CapturedItem>();
         List<SavedPlayer> players = GetPlayers();
         foreach (DimensionCapture dimension in _dimensions) AddDimension(dimension, players, items);
@@ -100,37 +105,28 @@ internal sealed class OpenWorld
             items.Add(new PlayerItem(player, WorldOf(player), Ids));
         }
 
-        // Parallel copies of chunks and entities; a batch of a few chunks is worth handing over.
-        if (items.Count > 0)
-        {
-            _services.Context.Jobs.ScheduleFor(new CaptureJob(items, _services.Tools), items.Count, batchSize: 4, new JobAccess(_reads, [])).Complete();
-        }
-
-        foreach (CapturedItem item in items) item.RequireCaptured();
-        items.RemoveAll(item => item is PlayerItem { Record: { } record } && !TakeIfChanged(item.Key, record));
         var faults = new List<(ModuleContext Module, Exception Exception)>();
+        CopyAll(items, faults);
+        items.RemoveAll(item => item is PlayerItem { Record: { } record } && !TakeIfChanged(item.Key, record));
         AddSections(players, items, faults);
         AddMetadata(items);
 
         Exception? error = null;
-        for (int i = items.Count - 1; i >= 0; i--)
-        {
-            CapturedItem item = items[i];
-            if (item.Error is null) continue;
-            error ??= new InvalidOperationException($"The record '{item.Key}' cannot be captured: {item.Error.Message}", item.Error);
-            Retry(item);
-            items.RemoveAt(i);
-        }
-
-        // What an earlier point captured and did not write goes with this one, unless this one captured it again.
         foreach (CapturedItem item in items)
         {
-            if (_waiting.Remove(item.Key, out CapturedItem? earlier) && item is ChunkItem chunk && earlier is ChunkItem before) chunk.Inherit(before);
+            if (item.Error is null)
+            {
+                Cache.Add(item, writeNow: false);
+                continue;
+            }
+
+            error ??= new InvalidOperationException($"The record '{item.Key}' cannot be captured: {item.Error.Message}", item.Error);
+            Retry(item);
         }
 
-        items.AddRange(_waiting.Values);
-        _waiting = [];
-        return new SavePointWork(_services.Tools, Storage, items, _services.Time.Tick, started)
+        // A point that misses something writes nothing: what it copied waits in the cache.
+        CacheLayer? layer = error is null ? Cache.Seal() : null;
+        return new SavePointWork(layer, layer is null ? items : [.. layer.Items.Values], _services.Time.Tick, started)
         {
             Faults = faults,
             Error = error,
@@ -142,38 +138,78 @@ internal sealed class OpenWorld
     /// <param name="work">The point, whose jobs are done.</param>
     public void Finish(SavePointWork work)
     {
-        List<(ModuleContext, Exception)> faults = work.Faults;
+        if (work.Error is not null) Cache.TakeBack();
         foreach (CapturedItem item in work.Items)
         {
-            if (item is EntityItem entities)
-            {
-                foreach ((PersistentComponent component, Exception exception) in entities.Faults) faults.Add((component.Module, exception));
-                entities.Faults.Clear();
-            }
-
-            if (item is SectionItem { Error: { } error } section)
+            if (item is SectionItem { Fault: { } fault } section)
             {
                 // The save keeps the previous section, and the next point asks the participant again.
-                faults.Add((section.Participant.Module, new InvalidOperationException($"The save participant '{section.Participant}' failed to serialize the {section.Domain}.", error)));
+                work.Faults.Add((section.Participant.Module, new InvalidOperationException($"The save participant '{section.Participant}' failed to serialize the {section.Domain}.", fault)));
                 section.Participant.MarkChanged(section.Domain);
-                continue;
             }
-
-            if (item.Postponed != StorageFailure.None)
+            else if (item.IsLost)
+            {
+                _services.Context.Logger.Error($"The record '{item.Key}' of world '{Info.Name}' is lost: its batch failed, and cannot be read ({item.Error?.Message}). The save keeps the one of the last point.", item.Error);
+            }
+            else if (item.Postponed != StorageFailure.None)
             {
                 _services.Context.Logger.Error($"The record '{item.Key}' of world '{Info.Name}' cannot be read ({item.Postponed}): the save point leaves it as it is, and keeps the changes in memory.");
             }
+            else if (item is ChunkItem { IsInConflict: true } chunk)
+            {
+                _services.Context.Logger.Error($"The {chunk.Coordinate} of {chunk.Dimension} was written without being loaded, and world '{Info.Name}' holds other blocks for it: the save keeps its own. Hold a ticket on a chunk before writing in it.");
+            }
+        }
 
-            if (item.Error is not null) Retry(item);
-            else if (work.Error is not null || item.Postponed != StorageFailure.None) _waiting[item.Key] = item;
+        Cache.Release(item => !item.IsLost && (work.Error is not null || item.Postponed != StorageFailure.None));
+    }
+
+    // Copies items in parallel, while nothing else runs.
+    private void CopyAll(List<CapturedItem> items, List<(ModuleContext Module, Exception Exception)> faults)
+    {
+        if (items.Count == 0) return;
+
+        // A batch of a few chunks is worth handing over.
+        _services.Context.Jobs.ScheduleFor(new CaptureJob(items, _services.Tools), items.Count, batchSize: 4, new JobAccess(_reads, [])).Complete();
+        foreach (CapturedItem item in items)
+        {
+            item.RequireCaptured();
+            if (item is not EntityItem entities) continue;
+            foreach ((PersistentComponent component, Exception exception) in entities.Faults) faults.Add((component.Module, exception));
         }
     }
 
-    // Makes the next point capture again an item that could not be captured or encoded.
+    // Makes the next point capture again an item that could not be captured.
     private void Retry(CapturedItem item)
     {
-        if (item is ChunkItem chunk) _dimensions.Find(dimension => dimension.Id == chunk.Dimension)!.Again.Add(chunk.Coordinate);
-        else _captured.Remove(item.Key);
+        if (item is not ChunkItem chunk)
+        {
+            _captured.Remove(item.Key);
+            return;
+        }
+
+        DimensionCapture dimension = DimensionOf(chunk.Dimension)!;
+        dimension.Again.Add(chunk.Coordinate);
+        if (chunk.Left is not { } left) return;
+        if (dimension.Left.TryGetValue(chunk.Coordinate, out HashSet<ulong>? since)) since.UnionWith(left);
+        else dimension.Left.Add(chunk.Coordinate, left);
+    }
+
+    private DimensionCapture? DimensionOf(DimensionId id)
+    {
+        foreach (DimensionCapture dimension in _dimensions)
+        {
+            if (dimension.Id == id) return dimension;
+        }
+
+        return null;
+    }
+
+    // The terrain of a dimension, looked up once among the grids of the session.
+    private Grid? TerrainOf(DimensionCapture dimension)
+    {
+        if (dimension.Terrain is null or { IsDestroyed: true }) dimension.Terrain = _services.Voxels.TryGetTerrain(dimension.Id, out Grid? terrain) ? terrain : null;
+        return dimension.Terrain;
     }
 
     // The world of the entity of a player, or null when they have none that lives.
@@ -195,47 +231,53 @@ internal sealed class OpenWorld
 
     private void AddDimension(DimensionCapture dimension, List<SavedPlayer> players, List<CapturedItem> items)
     {
-        if (!_services.Voxels.TryGetTerrain(dimension.Id, out Grid? terrain) || !_services.Worlds.TryGet(dimension.Id, out EntityWorld? world)) return;
+        if (TerrainOf(dimension) is not { } terrain || !_services.Worlds.TryGet(dimension.Id, out EntityWorld? world)) return;
         HashSet<ChunkCoordinate> changed = dimension.Again;
         dimension.Again = [];
-        _services.Chunks.TakeChanged(terrain!, changed);
+        _services.Chunks.TakeChanged(terrain, changed);
+        HashSet<(int X, int Z)> columns = [.. changed.Select(chunk => (chunk.X, chunk.Z))];
         ScanEntities(dimension, world, players, changed);
         if (changed.Count == 0) return;
+        Dictionary<ChunkCoordinate, EntityId[]> entities = EntitiesOf(dimension, changed);
+        foreach (ChunkCoordinate coordinate in changed)
+        {
+            TrackedChunk? tracked = _services.Chunks.Find(terrain, coordinate);
+            items.Add(new ChunkItem(
+                new ChunkCapture
+                {
+                    Dimension = dimension.Id,
+                    Coordinate = coordinate,
+                    World = world,
+                    Terrain = terrain,
+                    Chunk = tracked?.Chunk,
+                    Tracked = tracked,
+                    Entities = entities.GetValueOrDefault(coordinate, []),
+                    Left = dimension.TakeLeft(coordinate),
+                },
+                Ids));
+            if (tracked is { IsFromSave: true } && columns.Remove((coordinate.X, coordinate.Z))) AddColumn(dimension.Id, terrain, coordinate, items);
+        }
+    }
 
-        // A chunk record holds every entity of the chunk, changed or not.
+    // The heights of a column whose blocks changed. The chunks of a column are saved at different times, so the heights are not theirs.
+    private void AddColumn(DimensionId dimension, Grid terrain, ChunkCoordinate chunk, List<CapturedItem> items)
+    {
+        int[] heights = new int[ChunkRecords.ColumnHeightCount];
+        if (_services.Heights.CopyColumn(terrain, chunk.X, chunk.Z, heights)) items.Add(new ColumnItem(dimension, chunk.X, chunk.Z, heights));
+    }
+
+    // The persistent entities in some chunks, in the order of their identifiers: a chunk record holds every one, changed or not.
+    private static Dictionary<ChunkCoordinate, EntityId[]> EntitiesOf(DimensionCapture dimension, HashSet<ChunkCoordinate> chunks)
+    {
         var entities = new Dictionary<ChunkCoordinate, List<(ulong Id, EntityId Entity)>>();
         foreach ((EntityId entity, TrackedEntity tracked) in dimension.Entities)
         {
-            if (!changed.Contains(tracked.Chunk)) continue;
+            if (!chunks.Contains(tracked.Chunk)) continue;
             ref List<(ulong, EntityId)>? list = ref CollectionsMarshal.GetValueRefOrAddDefault(entities, tracked.Chunk, out _);
             (list ??= []).Add((tracked.PersistentId, entity));
         }
 
-        var columns = new Dictionary<(int X, int Z), int[]?>();
-        foreach (ChunkCoordinate coordinate in changed)
-        {
-            EntityId[] inside = [];
-            if (entities.TryGetValue(coordinate, out List<(ulong Id, EntityId Entity)>? list))
-            {
-                list.Sort(static (a, b) => a.Id.CompareTo(b.Id));
-                inside = list.Select(e => e.Entity).ToArray();
-            }
-
-            int[]? heights = null;
-            if (terrain!.Storage.TryGetChunk(coordinate, out Chunk? chunk))
-            {
-                ref int[]? column = ref CollectionsMarshal.GetValueRefOrAddDefault(columns, (coordinate.X, coordinate.Z), out bool copied);
-                if (!copied)
-                {
-                    int[] copy = new int[ChunkRecords.ColumnHeightCount];
-                    column = _services.Heights.CopyColumn(terrain, coordinate.X, coordinate.Z, copy) ? copy : null;
-                }
-
-                heights = column;
-            }
-
-            items.Add(new ChunkItem(dimension.Id, coordinate, terrain, chunk, world, inside, heights, Ids));
-        }
+        return entities.ToDictionary(e => e.Key, e => e.Value.OrderBy(static e => e.Id).Select(static e => e.Entity).ToArray());
     }
 
     // Finds the persistent entities that appeared, changed, moved to another chunk, or left, and the chunks to write for them.
@@ -243,19 +285,13 @@ internal sealed class OpenWorld
     {
         PersistentIds.WorldIds ids = Ids.For(world);
         dimension.Query ??= world.Query(new QueryDescription { None = [_services.Voxels.GridComponent] });
-        uint since = dimension.Since;
-        dimension.Since = world.AdvanceChangeVersion();
+        uint ended = world.AdvanceChangeVersion();
         int pass = ++dimension.Pass;
         HashSet<EntityId> ofPlayers = [.. players.Where(p => p.Dimension == dimension.Id && !p.Entity.IsNull).Select(p => p.Entity)];
         ComponentType<WorldTransform> transform = _services.Worlds.WorldTransform;
         foreach (ChunkView view in dimension.Query)
         {
-            if (!dimension.Archetypes.TryGetValue(view.Archetype, out ArchetypeInfo? archetype))
-            {
-                archetype = new ArchetypeInfo(view.Archetype, _services.Components.Components);
-                dimension.Archetypes.Add(view.Archetype, archetype);
-            }
-
+            ArchetypeInfo archetype = dimension.InfoOf(view.Archetype, _services.Components.Components);
             bool placed = view.Archetype.Has(transform);
             ReadOnlySpan<EntityId> entities = view.Entities;
             ReadOnlySpan<WorldTransform> transforms = placed ? view.Read(transform) : default;
@@ -279,10 +315,11 @@ internal sealed class OpenWorld
                 }
                 else if (tracked.Chunk != chunk)
                 {
+                    dimension.Leave(tracked);
                     changed.Add(tracked.Chunk);
                     changed.Add(chunk);
                 }
-                else if (!ReferenceEquals(tracked.Archetype, view.Archetype) || archetype.HasChanged(view, i, since))
+                else if (!ReferenceEquals(tracked.Archetype, view.Archetype) || archetype.HasChanged(view, i, tracked.Since))
                 {
                     // Another archetype: a component was added or removed, which change versions do not tell.
                     changed.Add(chunk);
@@ -291,6 +328,7 @@ internal sealed class OpenWorld
                 tracked.Chunk = chunk;
                 tracked.Archetype = view.Archetype;
                 tracked.Pass = pass;
+                tracked.Since = ended;
             }
         }
 
@@ -304,6 +342,7 @@ internal sealed class OpenWorld
         foreach (EntityId entity in gone)
         {
             dimension.Entities.Remove(entity, out TrackedEntity tracked);
+            dimension.Leave(tracked);
             changed.Add(tracked.Chunk);
             if (!world.IsAlive(entity)) ids.Forget(entity);
         }
@@ -316,11 +355,11 @@ internal sealed class OpenWorld
         _services.Context.Logger.Warning($"The {entity} of the {world} is persistent and has no world transform: an entity is saved with the chunk it is in, so it is not saved. Give it a transform, or keep its data in a save participant.");
     }
 
-    private void AddSections(List<SavedPlayer> players, List<CapturedItem> items, List<(ModuleContext Module, Exception Exception)> faults)
+    private void AddSections(List<SavedPlayer> players, List<CapturedItem> items, List<(ModuleContext Module, Exception Exception)> faults, SaveDomainKind? only = null)
     {
         foreach (SaveParticipant participant in _services.Participants.Participants)
         {
-            if (!_services.Context.IsModuleActive(participant.ModuleId)) continue;
+            if (!_services.Context.IsModuleActive(participant.ModuleId) || (only is { } kind && participant.Kind != kind)) continue;
             switch (participant.Kind)
             {
                 case SaveDomainKind.World:
@@ -388,11 +427,11 @@ internal sealed class OpenWorld
 
         public DimensionRecord Record { get; } = record;
 
+        /// <summary>Gets or sets the terrain of the dimension, once looked up.</summary>
+        public Grid? Terrain { get; set; }
+
         /// <summary>Gets or sets the entities of the dimension, grids excepted; its entity world lives as long as the session.</summary>
         public EntityQuery? Query { get; set; }
-
-        /// <summary>Gets or sets the version of the entity world that the last capture ended.</summary>
-        public uint Since { get; set; }
 
         /// <summary>Gets or sets the number of the last scan, which the entities it saw carry.</summary>
         public int Pass { get; set; }
@@ -401,8 +440,33 @@ internal sealed class OpenWorld
 
         public Dictionary<EntityId, TrackedEntity> Entities { get; } = [];
 
-        /// <summary>Gets or sets the chunks to capture whether they changed or not: the last capture of them failed.</summary>
+        /// <summary>Gets or sets the chunks to capture whether they seem to have changed or not: an earlier scan of the entities found that they did, or the last capture of them failed.</summary>
         public HashSet<ChunkCoordinate> Again { get; set; } = [];
+
+        /// <summary>Gets the identifiers of the entities that left each chunk, or died in it, since it was last captured: the save still holds them there.</summary>
+        public Dictionary<ChunkCoordinate, HashSet<ulong>> Left { get; } = [];
+
+        /// <summary>Records that an entity is no longer in the chunk where it was.</summary>
+        public void Leave(in TrackedEntity tracked)
+        {
+            ref HashSet<ulong>? left = ref CollectionsMarshal.GetValueRefOrAddDefault(Left, tracked.Chunk, out _);
+            (left ??= []).Add(tracked.PersistentId);
+        }
+
+        /// <summary>Takes the entities that left a chunk, as it is captured.</summary>
+        public HashSet<ulong>? TakeLeft(ChunkCoordinate chunk) => Left.Remove(chunk, out HashSet<ulong>? left) ? left : null;
+
+        /// <summary>Gets what is persistent in an archetype.</summary>
+        public ArchetypeInfo InfoOf(EntityArchetype archetype, IReadOnlyList<PersistentComponent> components)
+        {
+            if (!Archetypes.TryGetValue(archetype, out ArchetypeInfo? info))
+            {
+                info = new ArchetypeInfo(archetype, components);
+                Archetypes.Add(archetype, info);
+            }
+
+            return info;
+        }
     }
 
     /// <summary>Where the last capture saw a persistent entity.</summary>
@@ -412,6 +476,9 @@ internal sealed class OpenWorld
         public ChunkCoordinate Chunk;
         public EntityArchetype Archetype;
         public int Pass;
+
+        /// <summary>The version of the entity world when the save last saw its components.</summary>
+        public uint Since;
     }
 
     /// <summary>The persistent components of an archetype.</summary>

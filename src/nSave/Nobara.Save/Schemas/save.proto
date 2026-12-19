@@ -55,23 +55,33 @@ message ChunkRecord {
 
   // The chunk as the voxel module serializes it: palette, indices, natural
   // flags, dense channels, block data, scheduled ticks. Each value of its
-  // palette is a position in block_states.
+  // palette is a position in block_states. Empty when the save holds only
+  // the entities of the chunk, whose blocks nobody changed.
   bytes voxel = 2;
 
   // The stable identifier of each block state the palette uses, such as
   // block:example.blocks.lamp[lit=true]: no runtime index is stored.
   repeated string block_states = 3;
 
-  // The highest opaque block of each column of blocks of the column of
-  // chunks, X first, -2147483648 where none is known; empty when the chunk
-  // does not carry them.
-  repeated sint32 column_heights = 4;
+  // The heights of the column are in a record of their own, ColumnRecord.
+  reserved 4;
+  reserved "column_heights";
 
   // What modules attach to the chunk, such as its light.
   repeated Section sections = 5;
 
   // The persistent entities whose position is in the chunk.
   repeated EntityRecord entities = 6;
+}
+
+// The heights of one column of chunks of a terrain, shared by its chunks,
+// which are saved at different times: in a region of columns, slot of the column.
+message ColumnRecord {
+  uint32 format_version = 1;
+
+  // The highest opaque block of each of the 1,024 columns of blocks, X first,
+  // -2147483648 where none is known.
+  repeated sint32 heights = 2;
 }
 
 // A persistent entity.

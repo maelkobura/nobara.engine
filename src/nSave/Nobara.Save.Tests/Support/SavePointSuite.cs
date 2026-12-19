@@ -268,8 +268,11 @@ public abstract class SavePointSuite
             Assert.Equal(1, reader.Ledger(SaveDomain.World));
         }
 
-        // The chunk leaves memory, and the pig changes again: the blocks that the failed point captured are not lost.
+        // The chunk leaves memory and comes back, and the pig changes again: the blocks that the failed point captured are not lost.
         game.UnloadAll();
+        game.Load(Origin);
+        game.Tick();
+        pig = game.Find(1);
         game.World.Set(pig, game.Health, new Health { Value = 3 });
         Assert.False(game.Save().Succeeded);
         backend.FailWrites = StorageFailure.None;

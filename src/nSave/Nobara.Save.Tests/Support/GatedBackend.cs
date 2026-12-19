@@ -24,6 +24,9 @@ public sealed class GatedBackend(IStorageBackend inner) : IStorageBackend
     /// <summary>Gets or sets why writes fail; <see cref="StorageFailure.None"/> for writes that succeed.</summary>
     public StorageFailure FailWrites { get; set; }
 
+    /// <summary>Gets or sets why reads of the committed data fail; <see cref="StorageFailure.None"/> for reads that succeed.</summary>
+    public StorageFailure FailReads { get; set; }
+
     /// <summary>Gets or sets whether the next batch runs out of memory, which fails the job that opens it.</summary>
     public bool ExhaustMemory { get; set; }
 
@@ -67,7 +70,8 @@ public sealed class GatedBackend(IStorageBackend inner) : IStorageBackend
 
         public StorageLimits Limits => world.Limits;
 
-        public StorageRead Read(in StorageKey key, IBufferWriter<byte> destination) => world.Read(key, destination);
+        public StorageRead Read(in StorageKey key, IBufferWriter<byte> destination) =>
+            owner.FailReads == StorageFailure.None ? world.Read(key, destination) : StorageRead.Failed(owner.FailReads);
 
         public void Read(ReadOnlySpan<StorageKey> keys, Span<StorageRead> results, IBufferWriter<byte> destination) => world.Read(keys, results, destination);
 

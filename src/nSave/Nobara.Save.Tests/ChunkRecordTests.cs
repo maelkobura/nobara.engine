@@ -74,7 +74,7 @@ public sealed class ChunkRecordTests : IDisposable
                 for (int i = 0; i < expected.Length; i++) expected[i] = blocks.Describe(chunk.GetState(i));
                 version = chunk.Version;
 
-                ChunkRecord record = Records(context).Write(terrain, chunk, ChunkSections.All, heights);
+                ChunkRecord record = Records(context).Write(terrain, chunk, ChunkSections.All);
                 Assert.Equal(16, record.BlockStates.Count(id => id.StartsWith("block:example.save.lamp", StringComparison.Ordinal)));
                 bytes = record.ToByteArray();
             }
@@ -97,7 +97,10 @@ public sealed class ChunkRecordTests : IDisposable
         ChunkContent.BlockDataValue label = Assert.Single(content.BlockDataList);
         Assert.Equal((5, 1234), (label.LocalIndex, (int)label.Value));
         Assert.Equal(new ChunkContent.ScheduledTickValue[] { new(1, clock + 5), new(2, clock + 9) }, content.TickList);
+
+        Assert.True(ChunkRecords.TryReadHeights(ColumnRecord.Parser.ParseFrom(new ColumnRecord { FormatVersion = 1, Heights = { heights } }.ToByteArray()), content));
         Assert.Equal(heights, content.ColumnHeights.ToArray());
+        Assert.False(ChunkRecords.TryReadHeights(new ColumnRecord { FormatVersion = 1, Heights = { 1, 2, 3 } }, content));
     }
 
     [Fact]
@@ -112,7 +115,7 @@ public sealed class ChunkRecordTests : IDisposable
             chunk.SetChannel(Wetness, 10, 7);
             chunk.SetChannel(Wetness, 11, 250);
             chunk.SetBlockData(Label, 12, -5);
-            written = Records(Context).Write(Terrain, chunk, ChunkSections.Natural | ChunkSections.Channels | ChunkSections.BlockData, []);
+            written = Records(Context).Write(Terrain, chunk, ChunkSections.Natural | ChunkSections.Channels | ChunkSections.BlockData);
         }
 
         using Engine second = Start(Lamp, withModule: false);
@@ -126,7 +129,7 @@ public sealed class ChunkRecordTests : IDisposable
         kept.Fill(content.States, null);
         kept.ReplaceMetadata(content);
         kept.SetVersion(content.Version!.Value);
-        ChunkRecord again = Records(Context).Write(Terrain, kept, ChunkSections.Natural | ChunkSections.Channels | ChunkSections.BlockData, []);
+        ChunkRecord again = Records(Context).Write(Terrain, kept, ChunkSections.Natural | ChunkSections.Channels | ChunkSections.BlockData);
 
         Assert.Equal(written.ToByteArray(), again.ToByteArray());
 
@@ -145,7 +148,7 @@ public sealed class ChunkRecordTests : IDisposable
         {
             using var chunk = new Chunk(new ChunkCoordinate(0, 0, 0));
             chunk.SetState(0, Context.Resolve<IBlockRegistry>().Get("block:example.save.anvil").FirstState + 3);
-            record = Records(Context).Write(Terrain, chunk, ChunkSections.Blocks, []);
+            record = Records(Context).Write(Terrain, chunk, ChunkSections.Blocks);
         }
 
         using Engine second = Start(Lamp, withModule: false);
@@ -155,8 +158,6 @@ public sealed class ChunkRecordTests : IDisposable
         Assert.Contains("block:example.save.anvil[wear=3]", unknown);
         Assert.False(records.TryRead(new ChunkRecord(record) { FormatVersion = SaveFormat.Version + 1 }, new ChunkContent(), out string? newer));
         Assert.Contains("format version", newer);
-        Assert.False(records.TryRead(new ChunkRecord(record) { ColumnHeights = { 1, 2, 3 } }, new ChunkContent(), out string? heights));
-        Assert.Contains("column heights", heights);
         Assert.False(records.TryRead(new ChunkRecord { FormatVersion = SaveFormat.Version, Voxel = ByteString.CopyFrom(2) }, new ChunkContent(), out string? truncated));
         Assert.Contains("truncated", truncated);
     }

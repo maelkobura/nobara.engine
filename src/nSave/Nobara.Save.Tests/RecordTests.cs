@@ -32,15 +32,16 @@ public sealed class RecordTests
             FormatVersion = SaveFormat.Version,
             Voxel = ByteString.CopyFrom(2, 0, 0, 0, 0, 0),
             BlockStates = { "block:nobara.air" },
-            ColumnHeights = { Enumerable.Range(0, 1024).Select(i => i - 512) },
             Sections = { new Section { Module = "nobara.lighting", Name = "light", Version = 1, Data = ByteString.CopyFrom(5) } },
             Entities = { entity },
         };
+        var column = new ColumnRecord { FormatVersion = SaveFormat.Version, Heights = { Enumerable.Range(0, 1024).Select(i => i - 512) } };
         var player = new PlayerRecord { FormatVersion = SaveFormat.Version, Uuid = ByteString.CopyFrom(World.ToByteArray(bigEndian: true)), Name = "Ada", Dimension = 1, Entity = entity };
 
         Assert.Equal(world, RoundTrip(WorldRecord.Parser, world, r => r.FormatVersion));
         Assert.Equal(dimension, RoundTrip(DimensionRecord.Parser, dimension, r => r.FormatVersion));
         Assert.Equal(chunk, RoundTrip(ChunkRecord.Parser, chunk, r => r.FormatVersion));
+        Assert.Equal(column, RoundTrip(ColumnRecord.Parser, column, r => r.FormatVersion));
         Assert.Equal(player, RoundTrip(PlayerRecord.Parser, player, r => r.FormatVersion));
         Assert.Equal(section, RoundTrip(Section.Parser, section, r => r.FormatVersion));
         Assert.Equal(entity, EntityRecord.Parser.ParseFrom(entity.ToByteArray()));

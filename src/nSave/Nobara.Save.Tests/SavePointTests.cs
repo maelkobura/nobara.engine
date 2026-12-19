@@ -66,6 +66,44 @@ public sealed class SavePointTests : SavePointSuite
     }
 
     [Fact]
+    public void AChunkThatLoadsAllocatesNothingInTheTickBeyondWhatItsJobMade()
+    {
+        using SaveGame game = SaveGame.Start(_backend, "Alpha", create: true);
+        ChunkCoordinate[] coordinates = [.. Enumerable.Range(0, 64).Select(i => new ChunkCoordinate(i, 0, 0))];
+        foreach (Chunk chunk in game.Load(coordinates)) chunk.SetState(0, game.LampState(chunk.Coordinate.X % 16));
+        Assert.True(game.Save().Succeeded);
+        var saves = (WorldSaves)game.Saves;
+        ChunkTracker tracker = saves.Services.Chunks;
+        var contents = new ChunkContent[coordinates.Length];
+        Grid terrain = game.Terrain;
+
+        // The runtime may allocate once in a while on its own: a round without allocation is enough, out of ten.
+        long allocated = -1;
+        for (int round = 0; round < 10 && allocated != 0; round++)
+        {
+            for (int i = 0; i < coordinates.Length; i++)
+            {
+                // As the job of nVoxel does.
+                saves.ReadChunk(new ChunkRequest(DimensionId.Default, terrain.Identifier, true, null, coordinates[i]), contents[i] = new ChunkContent());
+                Assert.NotNull(contents[i].Applied);
+                if (i > 0) Assert.True(tracker.TryRemove(terrain, coordinates[i], out _, out _));
+            }
+
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 1; i < coordinates.Length; i++)
+            {
+                contents[i].Applied!();
+                tracker.OnLoaded(terrain, coordinates[i]);
+            }
+
+            saves.AtFrameStart();
+            allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+
+        Assert.Equal(0, allocated);
+    }
+
+    [Fact]
     public void AWorldIsChosenOutsideASession()
     {
         using SaveGame game = SaveGame.Start(_backend, "Alpha", create: true);

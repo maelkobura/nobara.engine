@@ -1,0 +1,306 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+using Nobara.Core;
+using Nobara.Entity;
+using Nobara.Game;
+using Nobara.Save.Records;
+using Nobara.Voxel;
+
+namespace Nobara.Save;
+
+/// <content>
+/// The chunks that enter and leave memory. Both happen during a tick, where
+/// entities cannot be created or destroyed: what concerns them waits for the
+/// next frame start, in <see cref="Settle"/>.
+/// </content>
+internal sealed partial class OpenWorld
+{
+    private readonly List<LoadedChunk> _arrivals = [];
+    private readonly List<Departure> _departures = [];
+    private readonly HashSet<(DimensionId Dimension, ChunkCoordinate Chunk)> _leaving = [];
+    private bool _keepsChunksWaiting;
+
+    /// <summary>Gets or sets what asks nVoxel again for the chunks that <see cref="Offer"/> kept for later.</summary>
+    public Action? WakeProvider { get; set; }
+
+    /// <summary>Tells whether a chunk can be read now: not while its entities are still to leave memory.</summary>
+    public ChunkOffer Offer(in ChunkRequest request)
+    {
+        if (_leaving.Count == 0 || !_leaving.Contains((request.Dimension, request.Chunk))) return ChunkOffer.Accepted;
+        _keepsChunksWaiting = true;
+        return ChunkOffer.Later;
+    }
+
+    /// <summary>Reads a chunk of a terrain from the cache, then from the committed data, in a job. A chunk that the save does not hold is left to the next provider.</summary>
+    [AllocatingWork("Runs in a background job, once per chunk loaded; records are protobuf messages.")]
+    public void Read(in ChunkRequest request, ChunkContent content)
+    {
+        if (!Cache.TryEnterRead())
+        {
+            // The session ended while the chunk was asked for: nobody sees it.
+            content.Decline();
+            return;
+        }
+
+        try
+        {
+            ChunkRecord? record = Cache.Read(SaveKeys.TerrainChunk(request.Dimension, request.Chunk), ChunkRecord.Parser, static r => r.FormatVersion);
+            if (record is null || record.Voxel.IsEmpty)
+            {
+                content.Decline();
+            }
+            else if (!_services.Tools.Chunks.Value!.TryRead(record, content, out string? error))
+            {
+                content.Refuse($"world '{Info.Name}' holds it, and it cannot be read: {error}");
+                return;
+            }
+
+            var loaded = new LoadedChunk(this, request.Dimension, request.Chunk, record);
+            content.Applied = loaded.Apply;
+            ReadHeights(request, content);
+        }
+        catch (StorageException exception)
+        {
+            content.Refuse($"world '{Info.Name}' holds it, and it cannot be read: {exception.Message}");
+        }
+        finally
+        {
+            Cache.ExitRead();
+        }
+    }
+
+    /// <summary>Copies a chunk of a terrain that leaves memory, when its blocks changed since the save holds them.</summary>
+    public void OnUnloading(Grid terrain, ChunkCoordinate coordinate, TrackedChunk tracked, bool changed)
+    {
+        ChunkRecord? blocks = null;
+        ColumnItem? column = null;
+        if (changed)
+        {
+            blocks = _services.Tools.Chunks.Value!.Write(terrain, tracked.Chunk!, ChunkSections.All);
+            if (tracked.IsFromSave)
+            {
+                var items = new List<CapturedItem>(1);
+                AddColumn(terrain.Dimension, terrain, coordinate, items);
+                column = items.Count > 0 ? (ColumnItem)items[0] : null;
+            }
+        }
+
+        // The chunk is returned to its pool: only what the save knows of it stays.
+        tracked.Chunk = null;
+        _departures.Add(new Departure(terrain, coordinate, tracked, blocks, column));
+        _leaving.Add((terrain.Dimension, coordinate));
+    }
+
+    /// <summary>
+    /// Creates the entities of the chunks that entered memory, and writes in
+    /// the cache the changed chunks that left it, with their entities, which
+    /// leave memory too. Call it on the loop thread, between two ticks.
+    /// </summary>
+    public void Settle()
+    {
+        // A chunk that leaves is not offered again before this method ran: arrivals come first.
+        if (_arrivals.Count > 0)
+        {
+            foreach (LoadedChunk arrival in _arrivals) CreateEntities(arrival);
+            _arrivals.Clear();
+        }
+
+        if (_departures.Count > 0)
+        {
+            List<SavedPlayer> players = GetPlayers();
+            foreach (DimensionCapture dimension in _dimensions)
+            {
+                List<Departure> departures = _departures.FindAll(departure => departure.Terrain.Dimension == dimension.Id);
+                if (departures.Count > 0 && _services.Worlds.TryGet(dimension.Id, out EntityWorld? world)) Leave(dimension, world, players, departures);
+            }
+
+            _departures.Clear();
+            _leaving.Clear();
+            if (_keepsChunksWaiting) WakeProvider?.Invoke();
+            _keepsChunksWaiting = false;
+        }
+
+        Cache.Flush();
+        if (Cache.Current.TakeError() is { } error)
+        {
+            _services.Context.Logger.Error($"What left memory cannot be written in the cache of world '{Info.Name}': {error.Message} It stays in memory until the next save point.", error);
+        }
+    }
+
+    private void Leave(DimensionCapture dimension, EntityWorld world, List<SavedPlayer> players, List<Departure> departures)
+    {
+        ScanEntities(dimension, world, players, dimension.Again);
+        Dictionary<ChunkCoordinate, EntityId[]> entities = EntitiesOf(dimension, [.. departures.Select(departure => departure.Chunk)]);
+        var items = new List<CapturedItem>();
+        foreach (Departure departure in departures)
+        {
+            bool changed = dimension.Again.Remove(departure.Chunk);
+            if (departure.Column is { } column) items.Add(column);
+            if (!changed && departure.Blocks is null) continue;
+            items.Add(new ChunkItem(
+                new ChunkCapture
+                {
+                    Dimension = dimension.Id,
+                    Coordinate = departure.Chunk,
+                    World = world,
+                    Terrain = departure.Terrain,
+                    Blocks = departure.Blocks,
+                    Tracked = departure.Tracked,
+                    Entities = entities.GetValueOrDefault(departure.Chunk, []),
+                    Left = dimension.TakeLeft(departure.Chunk),
+                },
+                Ids));
+        }
+
+        var faults = new List<(ModuleContext Module, Exception Exception)>();
+        CopyAll(items, faults);
+        foreach (CapturedItem item in items)
+        {
+            if (item.Error is { } error)
+            {
+                // Its entities stay alive, and the next point captures them again.
+                _services.Context.Logger.Error($"The record '{item.Key}' of world '{Info.Name}' cannot be captured as it leaves memory: {error.Message}", error);
+                Retry(item);
+                if (item is ChunkItem chunk) entities.Remove(chunk.Coordinate);
+                continue;
+            }
+
+            Cache.Add(item, writeNow: true);
+        }
+
+        RemoveEntities(dimension, world, entities.Values.SelectMany(static e => e).ToHashSet());
+        foreach ((ModuleContext module, Exception exception) in faults) module.ReportFault(exception);
+    }
+
+    // An entity leaves memory with its chunk; those attached to it that stay, such as a passenger in the next chunk, are detached first.
+    private void RemoveEntities(DimensionCapture dimension, EntityWorld world, HashSet<EntityId> leaving)
+    {
+        if (leaving.Count == 0) return;
+        PersistentIds.WorldIds ids = Ids.For(world);
+        var kept = new List<EntityId>();
+        foreach (EntityId entity in leaving) FindKept(entity);
+        foreach (EntityId entity in kept) world.ClearParent(entity);
+        foreach (EntityId entity in leaving)
+        {
+            ids.Forget(entity);
+            dimension.Entities.Remove(entity);
+            if (world.IsAlive(entity)) world.Destroy(entity);
+        }
+
+        void FindKept(EntityId parent)
+        {
+            foreach (EntityId child in world.GetChildren(parent))
+            {
+                // Entities with an identifier are those that the save knows, players included.
+                if (leaving.Contains(child)) continue;
+                if (ids.TryGetId(child, out _)) kept.Add(child);
+                else FindKept(child);
+            }
+        }
+    }
+
+    private void CreateEntities(LoadedChunk arrival)
+    {
+        if (!_services.Worlds.TryGet(arrival.Dimension, out EntityWorld? world)) return;
+        DimensionCapture dimension = DimensionOf(arrival.Dimension)!;
+        PersistentIds.WorldIds ids = Ids.For(world);
+
+        // An entity that walked out of the chunk while it was not in memory is alive elsewhere, or died there: the record is older.
+        // A point may have captured that since, while the record was read.
+        HashSet<ulong>? left = dimension.Left.GetValueOrDefault(arrival.Chunk);
+        var captured = Cache.FindItem(SaveKeys.TerrainChunk(arrival.Dimension, arrival.Chunk)) as ChunkItem;
+        List<EntityRecord> records =
+        [
+            .. arrival.Entities.Where(e =>
+                !ids.TryGetEntity(e.PersistentId, out _) && left?.Contains(e.PersistentId) != true && captured?.HasLost(e.PersistentId) != true),
+        ];
+        if (records.Count == 0) return;
+        var created = new EntityId[records.Count];
+        var problems = new List<string>();
+        _services.Tools.Entities.Read(world, records, Ids, created, problems);
+        foreach (string problem in problems) _services.Context.Logger.Warning($"In the {arrival.Chunk} of {arrival.Dimension} of world '{Info.Name}': {problem}");
+
+        // What was just read is what the save holds: it did not change.
+        uint ended = world.AdvanceChangeVersion();
+        for (int i = 0; i < created.Length; i++)
+        {
+            EntityId entity = created[i];
+            if (entity.IsNull) continue;
+            EntityArchetype archetype = world.GetArchetypeOf(entity);
+            if (!archetype.Has(_services.Worlds.WorldTransform)) continue;
+            dimension.Entities[entity] = new TrackedEntity
+            {
+                PersistentId = records[i].PersistentId,
+                Chunk = arrival.Chunk,
+                Archetype = archetype,
+                Pass = dimension.Pass,
+                Since = ended,
+            };
+        }
+    }
+
+    private void ReadHeights(in ChunkRequest request, ChunkContent content)
+    {
+        StorageKey key = SaveKeys.TerrainColumn(request.Dimension, request.Chunk.X, request.Chunk.Z);
+        string reason;
+        try
+        {
+            if (Cache.Read(key, ColumnRecord.Parser, static r => r.FormatVersion) is not { } column) return;
+            if (ChunkRecords.TryReadHeights(column, content)) return;
+            reason = "it does not hold the heights of a column";
+        }
+        catch (StorageException exception)
+        {
+            reason = exception.Message;
+        }
+
+        // Heights come from blocks: the ones of the chunks in memory are known without them.
+        _services.Context.Logger.Warning($"The record '{key}' of world '{Info.Name}' is left out: {reason}");
+    }
+
+    // The content of a chunk that the save was asked for is applied, whichever provider made it.
+    private void OnRead(LoadedChunk loaded, TrackedChunk tracked)
+    {
+        if (DimensionOf(loaded.Dimension) is not { } dimension || TerrainOf(dimension) is not { } terrain) return;
+
+        // The entities of a chunk read already are there, unlike those of a chunk that a batch made without reading it.
+        bool wasRead = _services.Chunks.Find(terrain, loaded.Chunk) is { IsFromSave: true };
+        _services.Chunks.OnRead(terrain, loaded.Chunk, tracked);
+        if (!wasRead && loaded.Entities.Count > 0) _arrivals.Add(loaded);
+    }
+
+    /// <summary>A chunk read from the save, until it is in memory.</summary>
+    private sealed class LoadedChunk(OpenWorld world, DimensionId dimension, ChunkCoordinate chunk, ChunkRecord? record)
+    {
+        private readonly TrackedChunk _tracked = new() { IsFromSave = true, Sections = record?.Sections ?? (IReadOnlyList<Section>)[] };
+
+        public DimensionId Dimension { get; } = dimension;
+
+        public ChunkCoordinate Chunk { get; } = chunk;
+
+        public IReadOnlyList<EntityRecord> Entities { get; } = record?.Entities ?? (IReadOnlyList<EntityRecord>)[];
+
+        /// <summary>Takes its place in the world, on the loop thread, as its content is applied.</summary>
+        public void Apply() => world.OnRead(this, _tracked);
+    }
+
+    /// <summary>A chunk that left memory, and what changed in it.</summary>
+    private readonly record struct Departure(Grid Terrain, ChunkCoordinate Chunk, TrackedChunk Tracked, ChunkRecord? Blocks, ColumnItem? Column);
+}
+
+/// <summary>
+/// The save as a source of chunks: the first one that nVoxel asks, since what
+/// the game changed counts before what a generator makes.
+/// </summary>
+internal sealed class SavedChunkProvider(WorldSaves saves) : IChunkContentProvider
+{
+    /// <summary>The priority of the save among the providers of a server; generators keep the default one, 0.</summary>
+    public const int Priority = 1_000_000;
+
+    public ChunkOffer Offer(in ChunkRequest request) => saves.OfferChunk(request);
+
+    [HotPath]
+    public void Produce(in ChunkRequest request, ChunkContent content) => saves.ReadChunk(request, content);
+}
