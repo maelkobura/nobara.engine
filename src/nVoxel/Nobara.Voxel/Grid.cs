@@ -328,6 +328,14 @@ public sealed class GridStorage : IDisposable
         return chunk;
     }
 
+    /// <summary>Adds a chunk filled before the grid existed, without telling the observer.</summary>
+    internal void AdoptChunk(Chunk chunk)
+    {
+        RequireAlive();
+        chunk.Join(_chunkDataFactory(chunk.Coordinate));
+        _chunks.Add(chunk.Coordinate, chunk);
+    }
+
     /// <summary>Removes and releases a resident chunk.</summary>
     internal bool RemoveChunk(ChunkCoordinate coordinate)
     {

@@ -366,6 +366,27 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         Raise(new ChunkResidencyChange(ChunkResidencyKind.Loaded, grid, chunk.Coordinate));
     }
 
+    /// <summary>Follows the chunks that a grid was created with, all in its storage already.</summary>
+    internal void OnGridFilled(Grid grid, GridContent content, Action<Grid, Chunk> notify)
+    {
+        Dictionary<ChunkCoordinate, ChunkEntry> entries = _grids[grid];
+        foreach (GridContent.Entry filled in content.Entries)
+        {
+            ChunkEntry entry = GetOrCreate(grid, entries, filled.Chunk.Coordinate);
+            if (filled.Ticks.Count > 0) _ticks?.Restore(entry, filled.Ticks);
+            _heightMaps.OnLoaded(grid, filled.Chunk);
+            Refresh(entry);
+        }
+
+        foreach (GridContent.Entry filled in content.Entries)
+        {
+            if (grid.IsDestroyed) return;
+            notify(grid, filled.Chunk);
+            if (grid.IsDestroyed) return;
+            Raise(new ChunkResidencyChange(ChunkResidencyKind.Loaded, grid, filled.Chunk.Coordinate));
+        }
+    }
+
     /// <summary>Gets or sets the provisional changes of a client, which a chunk that loads or reloads keeps or forgets.</summary>
     internal ProvisionalLayer? Provisional { get; set; }
 

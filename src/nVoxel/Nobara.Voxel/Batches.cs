@@ -286,6 +286,12 @@ public interface IVoxelBatches
     /// <exception cref="ArgumentOutOfRangeException">A cell is outside the bounds of the grid.</exception>
     VoxelBatchHandle WriteMetadata(Grid grid, BlockActor actor, BlockCause cause, IReadOnlyList<CellMetadataWrite> writes);
 
+    /// <summary>Tells whether a batch that has not applied yet changes blocks or data of a grid, such as one half of a split or of a merge.</summary>
+    /// <param name="grid">The grid.</param>
+    /// <returns>Whether one waits. Destroying the grid then would lose its changes.</returns>
+    /// <remarks>It goes through every waiting batch. Call it on the loop thread.</remarks>
+    bool HasPending(Grid grid);
+
     /// <summary>Subscribes to chunk notifications.</summary>
     VoxelNotificationHandle Subscribe(ModuleContext module, Action<VoxelBatchNotification> handler, BlockType? type = null, BlockTag? tag = null, IBlockDataType? dataType = null);
 }
@@ -563,6 +569,29 @@ internal sealed partial class VoxelBatches : IVoxelBatches, ITickSystem, IItemHa
         return new VoxelNotificationHandle(this, subscription);
     }
 
+    public bool HasPending(Grid grid)
+    {
+        ArgumentNullException.ThrowIfNull(grid);
+        foreach (PendingBatch pending in _pending)
+        {
+            if (pending.Metadata is { } metadata)
+            {
+                if (ReferenceEquals(metadata.Grid, grid)) return true;
+                continue;
+            }
+
+            // What a provider produced is only for the grids that load through tickets, and has no batch.
+            if (pending.Batch is not { IsCancelled: false } batch) continue;
+            ReadOnlySpan<BlockChange> changes = batch.Changes;
+            for (int i = 0; i < changes.Length; i++)
+            {
+                if (changes[i].Position.Grid == grid.Identifier && !batch.IsRemoved(i)) return true;
+            }
+        }
+
+        return false;
+    }
+
     public void Run(in TickTime time)
     {
         _runCallback();
@@ -807,6 +836,20 @@ internal sealed partial class VoxelBatches : IVoxelBatches, ITickSystem, IItemHa
         }
 
         return false;
+    }
+
+    /// <summary>Tells the blocks of a chunk that its grid was created with, as those of a chunk that a provider filled.</summary>
+    internal void NotifyFilled(Grid grid, Chunk chunk)
+    {
+        if (!HasSubscriptions()) return;
+        var changes = new List<VoxelBlockChange>();
+        for (int i = 0; i < Chunk.Volume; i++)
+        {
+            uint state = chunk.GetState(i);
+            if (state != 0) changes.Add(new VoxelBlockChange(i, 0, state, false, null));
+        }
+
+        NotifyFill(grid, chunk, changes);
     }
 
     // A provider result: the cells it changed, already in local-index order.

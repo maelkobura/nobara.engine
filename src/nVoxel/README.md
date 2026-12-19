@@ -105,6 +105,7 @@ depends on nAudio. nNetwork.Voxel is optional too: it is the isolation class
 | `IVoxelWorlds` | Dimensions, terrain grids, grid creation and destruction, the spatial index, and the job data of the blocks of every chunk (`ChunkAccess`). |
 | `BlockCoordinate`, `ChunkCoordinate`, `LocalBlockCoordinate`, `VoxelCoordinates` | Overflow-checked grid coordinates and 32³ chunk indexing. |
 | `Grid`, `GridStorage`, `GridBounds` | ECS-backed grids and their resident chunk tables. |
+| `GridContent` | The chunks of a grid that does not exist yet, filled in a background job: `IVoxelWorlds.CreateGrid` creates the grid with all of them at once. |
 | `GridTransformWriter` | The only way to move a grid after its creation, given by `IVoxelWorlds.ClaimGridTransforms` to the module that reserves `voxel.grid.transform`. |
 | `Chunk`, `ChunkSnapshot`, `Palette` | Palette storage, versions, frozen copies, and compact native memory. |
 | `BlockDataView` | The block data of a cell, read live (`Chunk.GetBlockDataView`) or from a frozen copy that a job may read (`Chunk.CopyBlockData`); `Chunk.TryGetBlockDataValue` reads the value of one declared type, whatever its value type. |
@@ -112,7 +113,7 @@ depends on nAudio. nNetwork.Voxel is optional too: it is the isolation class
 | `IShapeRegistry`, `IBlockShape`, `ShapeEvaluation` | Shape registration, cached oriented collision, face opacity, contact masks, instance-dependent queries, and the rotation of the orientation of a state (`GetOrientation`). |
 | `IMultiBlockRegistry`, `MultiBlockCell` | Rotated footprints, part indices, and calculated origins. |
 | `BlockRotation` | Quarter-turn transformations for block states and block-data values. |
-| `IVoxelBatches`, `CellMetadataWrite` | Tick-aligned placement, breaking, interaction, technical batches, writes of block data and dense channels (`WriteMetadata`), and chunk notifications. |
+| `IVoxelBatches`, `CellMetadataWrite` | Tick-aligned placement, breaking, interaction, technical batches, writes of block data and dense channels (`WriteMetadata`), whether a batch waits for a grid (`HasPending`), and chunk notifications. |
 | `IProvisionalBlocks`, `IBlockRequestRouter`, `BlockRequest`, `ProvisionalStatistics` | The [provisional changes](#provisional-changes) of a client connected to a server: the router that sends its actions as requests, their settlement, and the state the server gave a cell shown ahead of it. |
 | `VoxelBatchNotification`, `VoxelBlockChange`, `RemovedBlockData` | Per-chunk results with the cause and the actor of the batch, removed block data, and optional notification filters. |
 | `IChunkLoading` | Chunk tickets, area and viewer tickets (`AreaTickets` lists the area tickets in effect), the chunk provider chain, `Reload` of a chunk in memory, residency subscriptions, chunk status, and the chunk limit of the context (`ChunkLimit`). |
@@ -632,6 +633,7 @@ nVoxel:
   use `ChunkSnapshot`, which copies the chunk and requested borders.
 - Palette compaction is explicit and can be scheduled as background work by a later consumer.
 - A terrain grid loads its chunks through tickets (`GridResidency.Tickets`): a chunk outside every ticket is not loaded, and queries report it as such, never as air. Other grids keep every chunk they have written (`GridResidency.Kept`), and an absent chunk is air. `GridOptions.Residency` chooses otherwise.
+- A grid created with a `GridContent` has every chunk before anything hears of it: the notifications of its blocks, whose cause is `BlockCause.Generation`, and the `Loaded` residency changes follow. `Chunk.IsEmpty` tells which chunks need not be kept: an absent one reads the same.
 - `IChunkProvider.Produce` and `IChunkContentProvider.Produce` run in a background job and are checked as hot path code: they read nothing that the loop thread changes and do not allocate. A chunk that no provider accepts is air.
 - Linked tickets keep a multi-block whole: while the chunk of its origin is held by a ticket, the other chunks of its footprint are held loaded. A chunk held only by a linked ticket does not hold others.
 - A tick allocates nothing once the chunks are loaded; loading and unloading do.

@@ -96,6 +96,7 @@ public sealed class MetadataBatchTests : IDisposable
         var cell = new BlockCoordinate(0, 0, 0);
         Chunk chunk = Grid.Storage.GetOrCreateChunk(new ChunkCoordinate(0, 0, 0));
         Batches.WriteMetadata(Grid, default, BlockCause.Command, [CellMetadataWrite.SetData(cell, _counter, 5), CellMetadataWrite.SetChannel(cell, _crack, 2)]);
+        Assert.True(Batches.HasPending(Grid));
         _harness.Tick(engine);
         _notifications.Clear();
         uint version = chunk.Version;

@@ -19,7 +19,7 @@ public sealed class Chunk : IDisposable
     /// <summary>The built-in channel that identifies blocks untouched since generation.</summary>
     public static DenseChannelDefinition NaturalChannel { get; } = new(NaturalChannelName, DenseChannelBits.One, 1);
 
-    private readonly JobData? _access;
+    private JobData? _access;
     private readonly Dictionary<DenseChannelDefinition, DenseChannel> _channels = [];
     private readonly Dictionary<DenseChannelDefinition, DenseChannel>.ValueCollection _channelValues;
     private readonly Dictionary<BlockDataKey, object> _blockData = [];
@@ -406,6 +406,9 @@ public sealed class Chunk : IDisposable
         }
     }
 
+    /// <summary>Takes the job data of the grid that the chunk enters, when it was filled before its grid existed.</summary>
+    internal void Join(JobData access) => _access = access;
+
     /// <summary>Takes the version of another copy of the chunk, such as the one of a server.</summary>
     internal void SetVersion(uint version)
     {
@@ -445,6 +448,43 @@ public sealed class Chunk : IDisposable
 
         if (changed) Version++;
         return changed;
+    }
+
+    /// <summary>Tells whether the chunk has a block: a cell that is not air.</summary>
+    /// <returns><see langword="true"/> when it has one. The answer is quick unless the chunk lost its last block.</returns>
+    public bool HasBlocks()
+    {
+        RequireAlive();
+        _access?.CheckRead();
+        if (_palette.IsUniform) return _palette.GetEntry(0) != 0;
+        for (int i = 0; i < Volume; i++)
+        {
+            if (_palette.Get(i) != 0) return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Tells whether the chunk holds nothing that an absent chunk of a grid
+    /// that keeps its chunks would lack: no block, no block data, and no
+    /// value of a dense channel other than its default. The natural flags do
+    /// not count, nor do the scheduled ticks, which are not in the chunk.
+    /// </summary>
+    /// <returns><see langword="true"/> when it is empty.</returns>
+    public bool IsEmpty()
+    {
+        if (HasBlocks() || _blockData.Count > 0) return false;
+        foreach (DenseChannel channel in _channels.Values)
+        {
+            if (!channel.IsAllocated) continue;
+            for (int i = 0; i < Volume; i++)
+            {
+                if (channel.Get(i) != channel.Definition.DefaultValue) return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Compacts the palette in a background-friendly operation.</summary>
