@@ -267,8 +267,8 @@ internal sealed class Propagator
                     ref ushort front = ref waiting[start + slot];
                     if (front != 0) front = Faces.KeepAtLeast(front, removed);
                     int index = Faces.Cell(face, slot);
-                    if (!IsOpen(chunk, index, face)) continue;
-                    RemoveAt(chunk, work, scratch, index, removed);
+                    if (IsOpen(chunk, index, face)) RemoveAt(chunk, work, scratch, index, removed);
+                    else SpreadAgain(chunk, work, index);
                 }
             }
 
@@ -306,12 +306,20 @@ internal sealed class Propagator
         if (Faces.Step(index, face, out int neighbor))
         {
             if (IsOpen(chunk, neighbor, Faces.Opposite(face))) RemoveAt(chunk, work, scratch, neighbor, removed);
+            else SpreadAgain(chunk, work, neighbor);
             return;
         }
 
         ref ushort leaving = ref work.OutgoingRemoval[(face * Faces.Cells) + Faces.Slot(face, index)];
         leaving = Faces.Max(leaving, removed);
         work.HasOutgoingRemoval = true;
+    }
+
+    // A removal stops at a closed block, but a source closed on its six faces still lights the cell that the removal darkened.
+    [HotPath]
+    private void SpreadAgain(LightChunk chunk, WorkState work, int index)
+    {
+        if (_sources.States[chunk.Blocks.GetState(index)].Emission != 0 && ClosedFaces(chunk, index) == 0x3F) work.MarkPending(index);
     }
 
     // A cell reached by a removal: each component dimmer than the removed one came from it and goes, the others spread again.
