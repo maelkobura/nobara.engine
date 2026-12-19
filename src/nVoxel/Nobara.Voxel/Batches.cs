@@ -809,6 +809,20 @@ internal sealed partial class VoxelBatches : IVoxelBatches, ITickSystem, IItemHa
         return false;
     }
 
+    /// <summary>Tells the blocks of a chunk that its grid was created with, as those of a chunk that a provider filled.</summary>
+    internal void NotifyFilled(Grid grid, Chunk chunk)
+    {
+        if (!HasSubscriptions()) return;
+        var changes = new List<VoxelBlockChange>();
+        for (int i = 0; i < Chunk.Volume; i++)
+        {
+            uint state = chunk.GetState(i);
+            if (state != 0) changes.Add(new VoxelBlockChange(i, 0, state, false, null));
+        }
+
+        NotifyFill(grid, chunk, changes);
+    }
+
     // A provider result: the cells it changed, already in local-index order.
     private void NotifyFill(Grid grid, Chunk chunk, List<VoxelBlockChange>? changes)
     {

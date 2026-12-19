@@ -160,6 +160,30 @@ internal sealed class VoxelWorlds : IVoxelWorlds, IDisposable
         return grid;
     }
 
+    public Grid CreateGrid(ModuleContext owner, DimensionId dimension, GridOptions options, GridContent content)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(content);
+        content.RequireOpen();
+        if (options.IsTerrain || options.Residency is GridResidency.Tickets)
+        {
+            throw new ArgumentException("A grid created with its chunks keeps them: it is not a terrain, and its residency is Kept.", nameof(options));
+        }
+
+        Grid grid = CreateGrid(owner, dimension, options);
+        foreach (GridContent.Entry entry in content.Entries)
+        {
+            if (grid.Storage.Overlaps(entry.Chunk.Coordinate)) continue;
+            DestroyCore(grid);
+            throw new ArgumentException($"The chunk {entry.Chunk.Coordinate} is outside the bounds of the grid.", nameof(content));
+        }
+
+        content.Take();
+        foreach (GridContent.Entry entry in content.Entries) grid.Storage.AdoptChunk(entry.Chunk);
+        _loader?.OnGridFilled(grid, content, _batches!.NotifyFilled);
+        return grid;
+    }
+
     public void Destroy(ModuleContext owner, Grid grid)
     {
         ArgumentNullException.ThrowIfNull(owner);

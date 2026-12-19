@@ -58,6 +58,23 @@ public interface IVoxelWorlds
     /// <exception cref="InvalidOperationException">No world session is active, or a client already has a grid world for another dimension.</exception>
     Grid CreateGrid(ModuleContext owner, DimensionId dimension, GridOptions? options = null);
 
+    /// <summary>
+    /// Creates a grid that keeps its chunks, such as one that a save holds,
+    /// with all of them at once: nothing sees it with a part of its blocks.
+    /// Once every chunk is in the grid, each is told to the subscribers of
+    /// blocks, as a technical batch whose cause is
+    /// <see cref="Nobara.Blocks.BlockCause.Generation"/>, and to those of
+    /// <see cref="IChunkLoading.SubscribeResidency"/>, as loaded.
+    /// </summary>
+    /// <param name="owner">The module that owns the grid and must destroy it.</param>
+    /// <param name="dimension">The dimension that contains it.</param>
+    /// <param name="options">The transform and bounds.</param>
+    /// <param name="content">The chunks, which the grid takes: the content cannot be used again.</param>
+    /// <returns>The grid.</returns>
+    /// <exception cref="ArgumentException">The grid is a terrain, does not keep its chunks, or a chunk is outside its bounds.</exception>
+    /// <exception cref="InvalidOperationException">No world session is active, or the content was used already.</exception>
+    Grid CreateGrid(ModuleContext owner, DimensionId dimension, GridOptions options, GridContent content);
+
     /// <summary>Destroys a grid and its ECS entity.</summary>
     /// <param name="owner">The module that created it.</param>
     /// <param name="grid">The grid to destroy.</param>
