@@ -43,6 +43,7 @@ public sealed class LightingModule : IModule
             context.Resolve<ITickSchedule>(),
             context.Resolve<IHeightMaps>(),
             context.Resolve<IEntityWorlds>());
+        if (context.IsModuleActive(SavedLight.SaveModuleId)) AddToSave(context, _lighting);
     }
 
     /// <inheritdoc/>
@@ -64,6 +65,8 @@ public sealed class LightingModule : IModule
     /// <inheritdoc/>
     public void Release(ModuleContext context) => _lighting?.Dispose();
 
-    // A method of its own, so that the types of nDebug load only when it runs.
+    // Methods of their own, so that the types of nSave and nDebug load only when they run.
+    private static void AddToSave(ModuleContext context, Lighting lighting) => LightContributor.Add(context, lighting, context.Settings.GetBool(LightingSettings.Save));
+
     private static IDisposable? AddDebugWindow(ModuleContext context, Lighting lighting) => LightingDebugWindow.Add(context, lighting);
 }

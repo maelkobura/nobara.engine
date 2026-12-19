@@ -26,6 +26,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Nobara.Lighting\Nobara.Lighting.csproj" />
+    <ProjectReference Include="..\..\nSave\Nobara.Save.Tests\Nobara.Save.Tests.csproj" />
     <ProjectReference Include="..\..\nItems\Nobara.Items.Build\Nobara.Items.Build.csproj" />
     <ProjectReference Include="..\..\nBlocks\Nobara.Blocks.Build\Nobara.Blocks.Build.csproj" />
     <ProjectReference Include="..\..\..\tools\Nobara.ResourceCompiler\Nobara.ResourceCompiler.csproj" />

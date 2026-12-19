@@ -47,6 +47,7 @@ of that target then fails with a missing required dependency.
 | `nobara.game` | `^1.0` | Required |
 | `nobara.voxel` | `^1.0` | Required |
 | `nobara.debug` | `^1.0` | Optional |
+| `nobara.save` | `^1.0` | Optional |
 <!-- nobara:generated:end -->
 
 ## Entry points
@@ -140,6 +141,30 @@ taken again at the end of a tick when the grid moved or when the light of
 the terrain changed; `Version` grows when a value changes. A grid gives no
 light to the terrain.
 
+### Saved light
+
+With nSave active, the light of each chunk of the terrain is saved with its
+blocks, and taken back when the chunk loads instead of being computed. It is
+saved when the blocks are: a chunk whose light alone changed, because of a
+neighbor, is not written for that.
+
+Saved light can be late on the world: the chunks around may have changed while
+the chunk was away. nLighting corrects it, so that once the chunks that light
+can come from are loaded, it is the one that their blocks give:
+
+- the chunk and each neighbor compare the light on their common face as soon as
+  both are loaded. What nothing explains any more is removed, what is brighter
+  spreads;
+- where the height of a column changed, the sky is computed again.
+
+Light is computed as for a new chunk when the save has none, when the blocks
+changed without nLighting, when the light properties of a block of the chunk
+changed since, or when color was turned on or off. The message, `LightRecord`,
+is in `Schemas/light.proto`.
+
+`lighting.save` turns this off: the light that a world holds is then ignored,
+and dropped as its chunks are saved. Saves are smaller, and chunks load slower.
+
 ### Budget and points of interest
 
 A tick does at most `lighting.operationsPerTick` operations of propagation
@@ -199,11 +224,13 @@ chunks that have light. nLighting releases them all when the session ends.
 | --- | --- | --- | --- | --- | --- |
 | `lighting.color` | distribution | bool | `false` |  | both |
 | `lighting.operationsPerTick` | distribution | int | `100000` | 1024 to … | both |
+| `lighting.save` | distribution | bool | `true` |  | both |
 <!-- nobara:generated:end -->
 
 | Key | Effect |
 | --- | --- |
 | `lighting.color` | When `true`, the block channel has a red, a green, and a blue component, and a filter can let some of them through: 2 bytes per block. When `false`, it has one level: 1 byte per block. Read when the context starts. |
+| `lighting.save` | When `true`, nSave keeps the light of a chunk with its blocks; see [Saved light](#saved-light). Read when the context starts. |
 | `lighting.operationsPerTick` | The operations of propagation in one tick, from 1,024. The default, 100,000, took about 3.4 ms in a release build on a machine with 12 hardware threads. Read when the context starts. |
 
 ## Resources
@@ -291,8 +318,17 @@ Loading the default view area (1,773 chunks of a rough ground with holes)
 took about 590,000 operations, never more than 16,000 in a tick. The heights
 of a column of chunks take 4 KiB, once per column that has light.
 
+An area of 18 chunks with 400 random walls, sources, and filters took about
+580,000 operations to light when it loaded, and none with saved light, in a
+release build.
+
 ## Known limitations
 
+- Saved light that came from a chunk that is not loaded stays until that chunk
+  loads, even when that chunk changed since.
+- The faces of an instance-dependent shape come from code: when its `Evaluate`
+  changes, saved light does not know it. Change a light property of the block,
+  or turn `lighting.save` off until its chunks are saved again.
 - Blocks do not hide a dynamic light from the brightness query: its light
   goes through walls.
 - Dynamic lights are not drawn, and a `.nof` entity definition cannot set
