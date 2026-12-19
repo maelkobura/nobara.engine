@@ -54,6 +54,17 @@ public sealed class SaveKeyTests
     }
 
     [Fact]
+    public void AGridHasARecordInItsDimensionAndChunksInThePackOrInItsRegions()
+    {
+        var dimension = new DimensionId(2);
+        var chunk = new ChunkCoordinate(-1, 2, 9);
+        Assert.Equal("dimensions/2:grid/18446744073709551615", SaveKeys.Grid(dimension, ulong.MaxValue).ToString());
+        Assert.Equal("dimensions/2/grids:12/-1.2.9", SaveKeys.PackedGridChunk(dimension, 12, chunk).ToString());
+        StorageKey key = SaveKeys.GridRegionChunk(dimension, 12, chunk);
+        Assert.Equal(("dimensions/2/grids/12/-1.0.1", SaveKeys.RegionSlots, 7 + 16 + 64), (key.Group.Path, key.Group.SlotCount, key.Index));
+    }
+
+    [Fact]
     public void APlayerIsAGroupNamedByItsUuid()
     {
         var player = new Guid("C0FFEE00-1234-4ABC-8DEF-0123456789AB");

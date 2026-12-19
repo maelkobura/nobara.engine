@@ -49,7 +49,8 @@ message DimensionRecord {
   uint64 time = 4;
 }
 
-// One chunk of a grid: in a region of the terrain, slot of the chunk.
+// One chunk of a grid: in a region of the terrain, or where the record of
+// its grid tells. A chunk of a grid other than the terrain holds no entities.
 message ChunkRecord {
   uint32 format_version = 1;
 
@@ -84,6 +85,67 @@ message ColumnRecord {
   repeated sint32 heights = 2;
 }
 
+// A grid other than the terrain: group "dimensions/<number>", slot
+// "grid/<persistent id>". The records of the grids of a dimension are its
+// index: they are read when the world opens, without their chunks.
+message GridRecord {
+  uint32 format_version = 1;
+
+  // The entity of the grid, with its transform, and its persistent components.
+  EntityRecord entity = 2;
+
+  // The identifier of the module that created the grid.
+  string owner = 3;
+
+  // Where its chunks are stored.
+  GridStorageMode storage = 4;
+
+  // The coordinates of its chunks, X, Y, then Z of each, sorted. A chunk
+  // that holds nothing is not stored.
+  repeated sint32 chunks = 5;
+
+  // The chunks of the terrain that its bounding box covers.
+  ChunkBox box = 6;
+
+  // The bounds that the grid was created with; absent without any.
+  BlockBox bounds = 7;
+
+  // What modules attach to the grid, such as its motion.
+  repeated Section sections = 8;
+}
+
+enum GridStorageMode {
+  GRID_STORAGE_MODE_UNSPECIFIED = 0;
+
+  // In the grid pack of the dimension: group "dimensions/<number>/grids",
+  // slot "<persistent id>/<x>.<y>.<z>".
+  GRID_STORAGE_MODE_PACK = 1;
+
+  // In regions of its own, like the terrain: group
+  // "dimensions/<number>/grids/<persistent id>/<x>.<y>.<z>".
+  GRID_STORAGE_MODE_REGIONS = 2;
+}
+
+// A box of chunks, both corners included.
+message ChunkBox {
+  sint32 min_x = 1;
+  sint32 min_y = 2;
+  sint32 min_z = 3;
+  sint32 max_x = 4;
+  sint32 max_y = 5;
+  sint32 max_z = 6;
+}
+
+// A box of blocks, both corners included.
+message BlockBox {
+  sint32 min_x = 1;
+  sint32 min_y = 2;
+  sint32 min_z = 3;
+  sint32 max_x = 4;
+  sint32 max_y = 5;
+  sint32 max_z = 6;
+}
+
 // A persistent entity.
 message EntityRecord {
   // Never 0.
@@ -95,6 +157,34 @@ message EntityRecord {
 
   // Its persistent components, the components of absent modules included.
   repeated ComponentRecord components = 3;
+
+  // The entity it is attached to; absent for a root, and for a grid.
+  ParentRecord parent = 4;
+}
+
+// The persistent entity that another one is attached to, and its place there.
+message ParentRecord {
+  // Never 0. The parent may be in a chunk, with a player, or a grid.
+  uint64 persistent_id = 1;
+
+  // The position in the frame of the parent, in blocks of the scale of the parent.
+  float x = 2;
+  float y = 3;
+  float z = 4;
+
+  // The rotation in the frame of the parent, a unit quaternion.
+  float rotation_x = 5;
+  float rotation_y = 6;
+  float rotation_z = 7;
+  float rotation_w = 8;
+
+  // The scale relative to the parent; all three absent (0) stand for 1.
+  float scale_x = 9;
+  float scale_y = 10;
+  float scale_z = 11;
+
+  // Whether the entity is destroyed with its parent, instead of detached.
+  bool destroyed_with_parent = 12;
 }
 
 // The value of one persistent component.
@@ -109,7 +199,7 @@ message ComponentRecord {
   bytes data = 3;
 }
 
-// The data that a module saves beside components: in a chunk record, or in
+// The data that a module saves beside components: in a chunk or grid record, or in
 // a slot "section/<module>/<name>" of the group of a world, a dimension, or
 // a player.
 message Section {
