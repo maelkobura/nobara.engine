@@ -134,6 +134,8 @@ public sealed class NetworkEntitiesModule : IModule
 
         public void GetLinks(List<PlayerEntityLink> links) => Get().GetLinks(links);
 
+        public IDisposable SubscribeRemoving(ModuleContext module, Action<PlayerEntityLink> handler) => Get().SubscribeRemoving(module, handler);
+
         [HotPath]
         private PlayerEntities Get() => Inner ?? throw new InvalidOperationException("The extension that links players to entities has not initialized yet.");
     }

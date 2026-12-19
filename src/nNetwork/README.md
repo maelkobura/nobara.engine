@@ -143,7 +143,8 @@ The types used with them:
 | `NetworkPlayer`, `PlayerIdentity`, `WorldEntry` | A player in the world, who they are, and where they entered. |
 | `IPlayerAuthenticator`, `AuthenticationResult`, `ICredentialsProvider` | The authentication module: checking credentials on the server, giving them on the client. The guide [Plug in an authentication module](../../docs/guides/plug-in-an-authentication-module.md) shows it. |
 | `IServerIdentityVerifier`, `ServerIdentity` | Whether a client trusts the identity key of a server. |
-| `IWorldEntryProvider` | Where a player enters the world. |
+| `IPlayerEntryStep`, `PlayerEntryPreparation` | What a module prepares before a player enters the world; see [Entry steps](#entry-steps). |
+| `IWorldEntryProvider` | Where a player enters the world when no entry step knows it. |
 | `InterestArea`, `AreaCell`, `AreaExtent` | The area of interest of a player on a server, a cell of the size of a chunk, and the cylinder of cells around the center; see [Areas of interest](#areas-of-interest). |
 | `AreaChange`, `AreaHandler`, `AreaCellHandler` | What changed about an area, and the handlers of the changes of areas and of the cells that enter and leave them. |
 | `ConnectionRefusal`, `RefusalReason` | Why the handshake refused a connection. |
@@ -737,8 +738,8 @@ its name (`network.playerName`) and, beside it, the credentials of the
 provider: at most 4,096 bytes, none without a provider. The authenticator
 receives both and answers with a `PlayerIdentity` or a refusal; the UUID and
 the name it gives win over the name the client declared. An
-`IWorldEntryProvider` chooses where each player enters the world. Each hook takes one module, runs on the loop thread, and
-may complete later (`ValueTask`): an `await` resumes on the loop thread, and
+`IWorldEntryProvider` chooses where each player enters the world. Each hook
+takes one module, runs on the loop thread, and may complete later (`ValueTask`): an `await` resumes on the loop thread, and
 the token is canceled when the connection closes or the step times out.
 
 Without an authentication module, the server is in **offline mode**: the
@@ -755,6 +756,36 @@ and no space at its start or end; any other name is refused with
 > networks.
 
 Without an entry provider, players enter dimension 0 at the origin.
+
+### Entry steps
+
+A module that keeps data of players, such as a save, reads them in an entry
+step, before the player enters the world (`INetworkPlayers.AddEntryStep`).
+Several modules may add one: the steps run one after another, once the world
+of the server is open. A step answers with one of these:
+
+- `PlayerEntryPreparation.Ready`: the player may enter; the module does not
+  know where.
+- `PlayerEntryPreparation.At(entry)`: the player enters there, such as where
+  they left. The first step that knows decides, and the `IWorldEntryProvider`
+  is not asked: it places the players that no step knows.
+- `PlayerEntryPreparation.Refuse(message)`: the player may not enter. The
+  client receives the message, with the reason `HookFailed`.
+
+```csharp
+internal sealed class ProfileStep(ProfileStore store) : IPlayerEntryStep
+{
+    public async ValueTask<PlayerEntryPreparation> PrepareAsync(NetworkConnection connection, PlayerIdentity player, CancellationToken cancellation)
+    {
+        Profile? profile = await store.LoadAsync(player.Uuid, cancellation);
+        return profile is null ? PlayerEntryPreparation.Ready : PlayerEntryPreparation.At(profile.Place);
+    }
+}
+```
+
+A step may run for a player who never enters, when the connection closes
+first, and for one who is in the world already, through a connection that
+the new one replaces.
 
 ### Identity of the world
 
@@ -840,7 +871,9 @@ modules that depend on the extension run. A connection replaced by a new one
 of the same player hands its entity over without the event. Kept entities
 are forgotten when the world session of the server ends. `GetLinks` lists the
 entities that belong to players, linked and kept, for a module that treats
-them apart from the others, such as a save.
+them apart from the others, such as a save. `SubscribeRemoving` calls a
+handler just before the entity of a player who left is removed, while it can
+still be read; it needs no event bus.
 
 While a player is linked, the area of interest of their connection follows
 their entity: each tick, on the server, the tick system

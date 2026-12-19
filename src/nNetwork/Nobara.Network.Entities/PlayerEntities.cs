@@ -28,6 +28,7 @@ internal sealed class PlayerEntities : IPlayerEntities, ITickSystem, IDisposable
     private readonly Dictionary<NetworkPlayer, (DimensionId Dimension, EntityId Entity)> _bound = [];
     private readonly Dictionary<Guid, PlayerEntityLink> _kept = [];
     private readonly List<IDisposable> _subscriptions = [];
+    private readonly List<RemovingSubscription> _removing = [];
 
     /// <summary>The linked players of the running tick, copied so that a handler of the areas may link or release players.</summary>
     private readonly List<NetworkPlayer> _ticking = [];
@@ -119,6 +120,15 @@ internal sealed class PlayerEntities : IPlayerEntities, ITickSystem, IDisposable
         }
 
         links.AddRange(_kept.Values);
+    }
+
+    public IDisposable SubscribeRemoving(ModuleContext module, Action<PlayerEntityLink> handler)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(handler);
+        var subscription = new RemovingSubscription(_removing, module, handler);
+        _removing.Add(subscription);
+        return subscription;
     }
 
     /// <summary>Moves the area of interest of each linked player to the position of their entity.</summary>
@@ -221,7 +231,31 @@ internal sealed class PlayerEntities : IPlayerEntities, ITickSystem, IDisposable
 
         if (_worlds.TryGet(link.Dimension, out EntityWorld? world) && world.IsAlive(link.Entity))
         {
-            world.Destroy(link.Entity);
+            RaiseRemoving(new PlayerEntityLink(player.Identity, link.Dimension, link.Entity, IsKept: false));
+            if (world.IsAlive(link.Entity))
+            {
+                world.Destroy(link.Entity);
+            }
+        }
+    }
+
+    private void RaiseRemoving(in PlayerEntityLink link)
+    {
+        foreach (RemovingSubscription subscription in _removing.ToArray())
+        {
+            if (subscription.IsDisposed || !subscription.Module.IsModuleActive(subscription.Module.Module.Id))
+            {
+                continue;
+            }
+
+            try
+            {
+                subscription.Handler(link);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                subscription.Module.ReportFault(exception);
+            }
         }
     }
 
@@ -229,6 +263,22 @@ internal sealed class PlayerEntities : IPlayerEntities, ITickSystem, IDisposable
     {
         _bound.Clear();
         _kept.Clear();
+    }
+
+    /// <summary>A handler of the removal of entities.</summary>
+    private sealed class RemovingSubscription(List<RemovingSubscription> list, ModuleContext module, Action<PlayerEntityLink> handler) : IDisposable
+    {
+        public ModuleContext Module { get; } = module;
+
+        public Action<PlayerEntityLink> Handler { get; } = handler;
+
+        public bool IsDisposed { get; private set; }
+
+        public void Dispose()
+        {
+            IsDisposed = true;
+            list.Remove(this);
+        }
     }
 
     /// <summary>The system of nEntity that places the children of entities, which this one runs after.</summary>

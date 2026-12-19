@@ -649,6 +649,13 @@ dimension has its own, created and destroyed by the module that owns the
 dimensions during a [world session](#world-session). See [the nEntity module
 sheet](../../src/nEntity/README.md#worlds).
 
+### Entry step
+
+What a module of a server prepares before a player enters the world, such as
+reading their data from a save. It can let the player in, give the place where
+they enter, or refuse them. See [the nNetwork module
+sheet](../../src/nNetwork/README.md#entry-steps).
+
 ### Entry assembly
 
 The assembly of a game that holds its `main()` for each side and embeds its

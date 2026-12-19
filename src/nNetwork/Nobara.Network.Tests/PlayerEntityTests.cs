@@ -82,6 +82,36 @@ public sealed class PlayerEntityTests
     }
 
     [Fact]
+    public void Announces_the_removal_of_an_entity_while_it_is_alive_and_only_when_it_goes()
+    {
+        bool keep = true;
+        var removed = new List<(PlayerEntityLink Link, bool Alive)>();
+        using Session session = Session.Start(withEvents: true, onRelease: (ref PlayerEntityReleasing e) => e.KeepEntity = keep);
+        session.Entities.SubscribeRemoving(session.Pair.Server.Probe.Context, _ => throw new InvalidOperationException("Never called.")).Dispose();
+        session.Entities.SubscribeRemoving(session.Pair.Server.Probe.Context, link => removed.Add((link, session.World.IsAlive(link.Entity))));
+        EntityId farmer = session.SpawnFor(session.Pair.ServerConnection.Player!);
+        PlayerIdentity player = session.Pair.ServerConnection.Player!.Identity;
+
+        Leave();
+        Assert.Empty(removed);
+
+        session.Pair.Client.Network.Stop();
+        session.Pair.Client.Network.Connect(session.Pair.Address);
+        session.Pair.PumpUntil(() => session.Pair.ClientConnection?.State == ConnectionState.Connected);
+        keep = false;
+        Leave();
+
+        Assert.Equal([(new PlayerEntityLink(player, DimensionId.Default, farmer, IsKept: false), true)], removed);
+        Assert.False(session.World.IsAlive(farmer));
+
+        void Leave()
+        {
+            session.Pair.Client.Network.Disconnect(session.Pair.ClientConnection!);
+            session.Pair.PumpUntil(() => session.Pair.Server.Network.Players.Players.Count == 0);
+        }
+    }
+
+    [Fact]
     public void Hands_the_entity_to_the_new_connection_of_the_same_player()
     {
         var released = new List<PlayerEntityReleasing>();

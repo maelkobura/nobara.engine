@@ -24,6 +24,10 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
     private ServerIdentityKey? _identityKey;
     private Hook<IPlayerAuthenticator>? _authenticator;
     private Hook<IWorldEntryProvider>? _entryProvider;
+
+    // In the order in which they were added; one removed keeps its place, since a handshake may be behind it.
+    private readonly List<Hook<IPlayerEntryStep>> _entrySteps = [];
+
     private Hook<StrongBox<Guid>>? _worldId;
     private Hook<ICredentialsProvider>? _credentialsProvider;
     private Hook<IServerIdentityVerifier>? _identityVerifier;
@@ -73,6 +77,14 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
 
     public NetworkSubscription SetWorldEntryProvider(ModuleContext module, IWorldEntryProvider provider) =>
         SetHook(ref _entryProvider, module, provider, server: true, "chooses where players enter the world");
+
+    public NetworkSubscription AddEntryStep(ModuleContext module, IPlayerEntryStep step)
+    {
+        Hook<IPlayerEntryStep>? hook = null;
+        SetHook(ref hook, module, step, server: true, "prepares the entry of players");
+        _entrySteps.Add(hook!);
+        return hook!;
+    }
 
     public Guid WorldId => Active(_worldId)?.Value.Value ?? Guid.Empty;
 
@@ -576,7 +588,39 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
         }
 
         state.Enter(HandshakeStep.WorldEntry, Deadline);
-        PlayerIdentity identity = state.Identity;
+        PrepareEntry(connection, state.Identity, 0, null);
+    }
+
+    /// <summary>Runs the entry steps from one of them, one after another, then places the player.</summary>
+    private void PrepareEntry(NetworkConnection connection, PlayerIdentity identity, int step, WorldEntry? known)
+    {
+        while (step < _entrySteps.Count && _entrySteps[step].IsRevoked)
+        {
+            step++;
+        }
+
+        if (step < _entrySteps.Count)
+        {
+            Hook<IPlayerEntryStep> current = _entrySteps[step];
+            RunHook(connection, current.Module, token => current.Value.PrepareAsync(connection, identity, token), prepared =>
+            {
+                if (prepared.Refusal is { } refusal)
+                {
+                    Refuse(connection, RefusalReason.HookFailed, current.Module.Module.Id, refusal);
+                    return;
+                }
+
+                PrepareEntry(connection, identity, step + 1, known ?? prepared.Entry);
+            });
+            return;
+        }
+
+        if (known is { } place)
+        {
+            AdmitPlayer(connection, identity, place);
+            return;
+        }
+
         if (Active(_entryProvider) is not { } hook)
         {
             AdmitPlayer(connection, identity, new WorldEntry(default, default));
@@ -853,9 +897,14 @@ internal sealed partial class NetworkService : INetworkPlayers, ISessionTables
                 continue;
             }
 
-            if (state.Pending is { } pending && pending())
+            if (state.Pending is { } pending)
             {
+                // Cleared first: the work that completes may start the next one.
                 state.Pending = null;
+                if (!pending())
+                {
+                    state.Pending = pending;
+                }
             }
 
             if (connection.Closing || connection.Handshake is null)
