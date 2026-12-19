@@ -44,6 +44,7 @@ internal sealed partial class OpenWorld
     private readonly ulong _firstGameTime;
     private readonly List<DimensionCapture> _dimensions = [];
     private readonly JobData[] _reads;
+    private readonly LoopAccess _unloading;
 
     // The records last captured that are compared as a whole: metadata and players.
     private readonly Dictionary<StorageKey, ByteString> _captured = [];
@@ -69,7 +70,8 @@ internal sealed partial class OpenWorld
         }
 
         foreach (LoadedSection section in opening.Sections) _sections.Add((section.Participant, section.Domain));
-        _reads = [services.Worlds.Structure, services.Voxels.ChunkAccess, .. services.Components.Components.Select(c => c.Info.Data)];
+        _reads = [services.Worlds.Structure, services.Voxels.ChunkAccess, .. services.Components.Components.Select(c => c.Info.Data), .. services.Participants.Contributors.SelectMany(c => c.Reads)];
+        _unloading = services.Context.Jobs.DeclareLoopAccess("chunks that nSave copies as they unload", [services.Voxels.ChunkAccess, .. services.Participants.Contributors.SelectMany(c => c.Reads)], []);
     }
 
     /// <summary>Gets the world in the backend.</summary>
@@ -176,6 +178,7 @@ internal sealed partial class OpenWorld
             item.RequireCaptured();
             if (item is not EntityItem entities) continue;
             foreach ((PersistentComponent component, Exception exception) in entities.Faults) faults.Add((component.Module, exception));
+            if (item is ChunkItem chunk) faults.AddRange(chunk.ContributorFaults);
         }
     }
 

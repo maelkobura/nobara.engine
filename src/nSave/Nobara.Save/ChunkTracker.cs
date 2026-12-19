@@ -37,7 +37,7 @@ internal sealed class TrackedChunk
         set => _isWritten = value;
     }
 
-    /// <summary>Gets what modules attached to the chunk in the save, which the next write gives back.</summary>
+    /// <summary>Gets what modules absent from the context attached to the chunk in the save, which the next write gives back.</summary>
     public IReadOnlyList<Section> Sections { get; init; } = [];
 }
 
