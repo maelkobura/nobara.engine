@@ -120,10 +120,15 @@ internal sealed class HeightMaps : IHeightMaps, IVoxelChangeObserver
     }
 
     /// <summary>Keeps heights known from elsewhere, such as from a server, for a column: the map gives the highest of these and of the blocks in memory.</summary>
-    internal void SetKnown(Grid grid, ChunkCoordinate chunk, ReadOnlySpan<int> heights)
+    /// <param name="grid">The grid.</param>
+    /// <param name="chunk">A chunk of the column, about to count as in memory.</param>
+    /// <param name="heights">The heights.</param>
+    /// <param name="keepNewer">Whether a column with a chunk in memory keeps what it knows.</param>
+    internal void SetKnown(Grid grid, ChunkCoordinate chunk, ReadOnlySpan<int> heights, bool keepNewer)
     {
         if (grid.Bounds is not null) return;
         Column column = GetColumn(grid, chunk);
+        if (keepNewer && (column.Resident > 0 || column.Known is not null)) return;
         heights.CopyTo(column.Known ??= new int[ColumnSize]);
     }
 
@@ -176,9 +181,11 @@ internal sealed class HeightMaps : IHeightMaps, IVoxelChangeObserver
             {
                 if (y > column.Heights[at]) column.Heights[at] = y;
             }
-            else if (y == column.Heights[at])
+            else
             {
-                column.Heights[at] = Scan(grid, chunk.Coordinate, x, z, y - 1);
+                // The block that gave a height known from elsewhere is gone: what is below and not in memory is not known.
+                if (column.Known is { } known && y == known[at]) known[at] = Unknown;
+                if (y == column.Heights[at]) column.Heights[at] = Scan(grid, chunk.Coordinate, x, z, y - 1);
             }
         }
     }

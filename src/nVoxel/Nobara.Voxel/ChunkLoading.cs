@@ -187,7 +187,13 @@ public interface IChunkContentProvider
     /// <summary>Fills the content of an accepted chunk.</summary>
     /// <param name="request">The chunk asked for.</param>
     /// <param name="content">The content, empty when the call starts (<see cref="ChunkContent.Clear"/>).</param>
-    /// <remarks>The method runs in a job: the analyzers check it as hot path code.</remarks>
+    /// <remarks>
+    /// The method runs in a job: the analyzers check it as hot path code. It
+    /// may find that the provider does not have the chunk after all
+    /// (<see cref="ChunkContent.Decline"/>: the next provider is asked), or
+    /// that it has it and cannot read it (<see cref="ChunkContent.Refuse"/>:
+    /// the chunk fails, and no other provider makes it).
+    /// </remarks>
     [HotPath]
     void Produce(in ChunkRequest request, ChunkContent content);
 }

@@ -118,7 +118,7 @@ depends on nAudio. nNetwork.Voxel is optional too: it is the isolation class
 | `IChunkLoading` | Chunk tickets, area and viewer tickets (`AreaTickets` lists the area tickets in effect), the chunk provider chain, `Reload` of a chunk in memory, residency subscriptions, chunk status, and the chunk limit of the context (`ChunkLimit`). |
 | `ChunkTicket`, `AreaTicket`, `ViewerTicket`, `TicketLevel`, `ChunkArea` | Revocable tickets that hold chunks loaded, active, or active at a reduced frequency. |
 | `IChunkProvider`, `ChunkRequest` | A source of chunks; the first provider that accepts a chunk produces it in a background job. |
-| `IChunkContentProvider`, `ChunkOffer`, `ChunkContent` | A source of whole chunks, such as a save or the network: blocks, version, natural flags, dense channels, block data, scheduled ticks, and the heights of the column. It may answer that a chunk comes later, and wakes its handle (`ChunkProviderHandle.Wake`) when it has it. |
+| `IChunkContentProvider`, `ChunkOffer`, `ChunkContent` | A source of whole chunks, such as a save or the network: blocks, version, natural flags, dense channels, block data, scheduled ticks, and the heights of the column. It may pass a chunk on once it has looked for it, refuse one it cannot read, or answer that it comes later, and wakes its handle (`ChunkProviderHandle.Wake`) when it has it. |
 | `IBlockTicks` | Scheduled ticks in a queue per chunk, on the dimension clock. Random ticks need no call: subscribe to `RandomTick`. |
 | `IChunkSerialization`, `ChunkBuffer`, `ChunkSections`, `ChunkWriteOptions`, `ChunkReadOptions`, `IChunkStateMap` | The one binary form of a chunk (version, palette and indices, natural flags, dense channels that hold a value other than their default, block data, scheduled ticks) that a save and the network share, each with its own compression; reading checks every value and never throws on a malformed input. |
 | `IHeightMaps` | The highest opaque block known in a column of blocks, and the copy of the map of a column of chunks (`CopyColumn`). |
@@ -246,11 +246,25 @@ join the queue of `IBlockTicks`; heights given with `SetColumnHeights` are
 kept for the column until another content of the column gives its own or
 the column leaves memory, and `IHeightMaps.TryGetHeight` gives the highest of
 those and of the blocks in memory, so a client knows the surface where the
-chunks above are not loaded.
+chunks above are not loaded. A known height is forgotten once its block is
+removed. Heights older than the blocks in memory, such as those of a save,
+are given with `keepNewer: true`: they serve only a column without a chunk
+in memory.
 A provider that must act on a chunk only once it holds its content, such as
 the network applying the later changes of a server to it, sets
 `ChunkContent.Applied` from `Produce`: nVoxel calls it on the loop thread
 right after the chunk took the cells, the metadata, and the version.
+
+`Offer` cannot wait for a medium. A provider that only knows once it has
+looked, such as a save, accepts, then answers from its job:
+
+- `ChunkContent.Decline` passes the chunk on to the next provider. The
+  blocks are dropped; the heights of the column and `Applied` are kept, and go
+  with the chunk whichever provider makes it.
+- `ChunkContent.Refuse` tells that the chunk exists and cannot be read: no
+  other provider makes it, the reason is logged, and the chunk is `Failed`
+  until no ticket holds it and a new ticket does. An exception does the same,
+  and is also a fault of the module of the provider.
 
 ```csharp
 public sealed class SavedChunks(ChunkStore store) : IChunkContentProvider
@@ -277,8 +291,8 @@ as a chunk that a server sends again. The chunk keeps its blocks until the
 new content replaces all of them, metadata, scheduled ticks, and version
 included, at the `World` stage, as a technical batch of cause `generation`;
 the height map follows. A chunk that no provider produces again, or whose
-provider fails, keeps its content; the failure is reported to the module of
-the provider. A `Reload` during a production asks again once it is applied.
+provider fails or refuses, keeps its content; a failure is reported to the
+module of the provider. A `Reload` during a production asks again once it is applied.
 `Reload` returns `false` for a chunk that is not in memory and in a grid that
 keeps its chunks.
 
@@ -370,8 +384,8 @@ batches and deliver the nBlocks `ScheduledTick` and `RandomTick` hooks.
 During `SessionStarting`, nVoxel adds the loading task "chunks of the
 simulation area": it completes once every chunk that an active ticket holds
 is loaded, so a session without such a ticket becomes active one frame after
-it starts. A provider that fails for one of these chunks fails the task, and
-the session.
+it starts. A provider that fails for one of these chunks, or refuses it,
+fails the task, and the session.
 
 nVoxel.Renderer listens to the notifications of batches and to the chunks
 that load and unload, and marks the chunks to remesh: the chunk itself, and
@@ -666,6 +680,7 @@ nVoxel:
 - Each context has its own providers; nVoxel has no provider of its own that reads a save or the network.
 - `voxel.chunkLimit` is not enforced by nVoxel: tickets beyond it still load their chunks.
 - A provider that answers `Later` and never wakes keeps its chunks `Loading` until it is disposed or their tickets are dropped.
+- A known height whose block is removed leaves the height unknown where the chunks below are not in memory, until they load.
 - A batch that writes in a chunk that a provider is producing waits until the chunk is loaded, then applies over the generated blocks; batches submitted after it may apply first. A batch that writes in a chunk that nothing loads creates it empty, and the chunk is unloaded later if no ticket holds it.
 - The freeze of a dimension is one flag shared with other modules: nVoxel unfreezes only a dimension it froze itself, but when another module also freezes a dimension that nVoxel froze, nVoxel still unfreezes it once a chunk becomes active; and a dimension without an active chunk that another module unfreezes is frozen again at the next tick while `voxel.freezeInactiveDimensions` is `true`.
 - A box or sphere query visits every cell of the box around the region in each grid: keep queries small.
