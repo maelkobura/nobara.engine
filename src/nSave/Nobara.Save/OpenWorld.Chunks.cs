@@ -21,6 +21,7 @@ internal sealed partial class OpenWorld
     private readonly List<Departure> _departures = [];
     private readonly HashSet<(DimensionId Dimension, ChunkCoordinate Chunk)> _leaving = [];
     private readonly List<(ModuleContext Module, Exception Exception)> _faults = [];
+    private readonly List<(EntityId Child, EntityId Parent, ParentRecord Place)> _reunited = [];
     private bool _keepsChunksWaiting;
 
     /// <summary>Gets or sets what asks nVoxel again for the chunks that <see cref="Offer"/> kept for later.</summary>
@@ -124,6 +125,7 @@ internal sealed partial class OpenWorld
             _keepsChunksWaiting = false;
         }
 
+        AttachReunited();
         Cache.Flush();
         if (Cache.Current.TakeError() is { } error)
         {
@@ -189,14 +191,26 @@ internal sealed partial class OpenWorld
     {
         if (leaving.Count == 0) return;
         PersistentIds.WorldIds ids = Ids.For(world);
-        var kept = new List<EntityId>();
-        foreach (EntityId entity in leaving) FindKept(entity);
-        foreach (EntityId entity in kept) world.ClearParent(entity);
+        DetachKept(world, leaving);
         foreach (EntityId entity in leaving)
         {
-            ids.Forget(entity);
+            ids.Forget(entity, isDestroyed: !world.IsAlive(entity));
             dimension.Entities.Remove(entity);
             if (world.IsAlive(entity)) world.Destroy(entity);
+        }
+    }
+
+    // Detaches the entities that stay from those that leave; they are attached again when their parent is back.
+    private void DetachKept(EntityWorld world, HashSet<EntityId> leaving)
+    {
+        PersistentIds.WorldIds ids = Ids.For(world);
+        var kept = new List<EntityId>();
+        foreach (EntityId entity in leaving) FindKept(entity);
+        foreach (EntityId entity in kept)
+        {
+            ParentRecord? parent = _services.Tools.Entities.ParentOf(world, entity, Ids);
+            world.ClearParent(entity);
+            if (parent is not null) ids.WaitForParent(entity, parent);
         }
 
         void FindKept(EntityId parent)
@@ -208,6 +222,31 @@ internal sealed partial class OpenWorld
                 if (ids.TryGetId(child, out _)) kept.Add(child);
                 else FindKept(child);
             }
+        }
+    }
+
+    // Attaches entities to their parent, once both are in memory.
+    private void AttachReunited()
+    {
+        foreach (DimensionCapture dimension in _dimensions)
+        {
+            if (!_services.Worlds.TryGet(dimension.Id, out EntityWorld? world)) continue;
+            Ids.For(world).TakeReunited(_reunited);
+            foreach ((EntityId child, EntityId parent, ParentRecord place) in _reunited)
+            {
+                // What the game did since counts before what the save tells.
+                if (!world.IsAlive(child) || !world.IsAlive(parent) || !world.GetParent(child).IsNull) continue;
+                try
+                {
+                    _services.Tools.Entities.Attach(world, child, parent, place);
+                }
+                catch (ArgumentException exception)
+                {
+                    _services.Context.Logger.Warning($"An entity of {dimension.Id} of world '{Info.Name}' is not attached to the persistent entity {place.PersistentId}: {exception.Message}");
+                }
+            }
+
+            _reunited.Clear();
         }
     }
 

@@ -256,6 +256,27 @@ public sealed class PlayerSaveTests : IDisposable
     }
 
     [Fact]
+    public void AnEntityAttachedToAPlayerFindsThemAgainWhenTheyReturn()
+    {
+        using SaveGame game = StartServer(new MemoryStorageBackend(), create: true);
+        using Link link = Connect(game);
+        IPlayerEntities entities = game.Context.Resolve<IPlayerEntities>();
+        NetworkPlayer player = link.Join("Ada");
+        EntityId body = game.SpawnPig(WorldPosition.FromBlocks(1, 1, 1), 8);
+        entities.Bind(player, DimensionId.Default, body);
+        EntityId pet = game.SpawnPig(WorldPosition.FromBlocks(2, 1, 1), 3);
+        game.World.SetParent(pet, body);
+        Assert.True(game.Save().Succeeded);
+
+        link.Leave();
+        Assert.True(game.World.IsAlive(pet) && game.World.GetParent(pet).IsNull);
+        player = link.Join("Ada");
+        game.Tick(2);
+        Assert.True(entities.TryGetEntity(player, out _, out EntityId back));
+        Assert.Equal(back, game.World.GetParent(pet));
+    }
+
+    [Fact]
     public void ASectionThatFailsToSerializeAsAPlayerLeavesDoesNotHideTheOneOfTheSave()
     {
         using SaveGame game = StartServer(new MemoryStorageBackend(), create: true);

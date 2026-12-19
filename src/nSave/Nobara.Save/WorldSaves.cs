@@ -7,6 +7,7 @@ using Nobara.Core;
 using Nobara.Core.Jobs;
 using Nobara.Core.Loop;
 using Nobara.Core.Profiling;
+using Nobara.Entity;
 using Nobara.Game;
 using Nobara.Save.Records;
 using Nobara.Voxel;
@@ -24,6 +25,10 @@ internal sealed class WorldSaves : IWorldSaves
     private readonly StorageBackends _backends;
     private readonly StoredRecords _records;
     private readonly ProfilerMarker _freeze;
+    private readonly EntityReferences _references;
+
+    // The identifiers of a session that keeps no world.
+    private PersistentIds _unsaved = new();
     private readonly Queue<Duplication> _duplications = [];
     private CaptureServices? _services;
     private IGameTime _time = null!;
@@ -49,6 +54,7 @@ internal sealed class WorldSaves : IWorldSaves
         _context = context;
         _backends = backends;
         _records = records;
+        _references = new EntityReferences(this);
         _freeze = context.Profiler.CreateMarker("save point freeze");
         context.Loop.SubscribeFrameStart(new FrameStart(this));
     }
@@ -69,6 +75,9 @@ internal sealed class WorldSaves : IWorldSaves
     /// <summary>Gets the open world, while what leaves memory is still saved; <see langword="null"/> once the session ends.</summary>
     internal OpenWorld? World => _isEnding ? null : _world;
 
+    /// <summary>Gets the lazy references of the context.</summary>
+    internal IEntityReferences References => _references;
+
     /// <summary>Gets or sets the services that the next world opened reads; a test replaces the source of players.</summary>
     internal CaptureServices Services
     {
@@ -88,8 +97,29 @@ internal sealed class WorldSaves : IWorldSaves
         _provider = loading.AddProvider(_context, new SavedChunkProvider(this), SavedChunkProvider.Priority);
         sessions.SubscribeStarting(_context, OnStarting);
         sessions.SubscribeEnding(_context, OnEnding);
-        sessions.SubscribeEnded(_context, _ => Close());
+        sessions.SubscribeEnded(_context, _ =>
+        {
+            Close();
+            _unsaved = new PersistentIds();
+        });
         sessions.RegisterWorldStateCounter(_context, "open worlds", () => _world is null && _opening is null ? 0 : 1);
+    }
+
+    /// <summary>Gets the persistent identifiers of the open world, or of a session that keeps none.</summary>
+    internal PersistentIds RequireIds()
+    {
+        if (_opening is not null) throw new InvalidOperationException("The world is still opening: its persistent identifiers are not known. Wait for the session to be active.");
+        return _world?.Ids ?? _unsaved;
+    }
+
+    /// <summary>Tells whether a save holds an entity, those of players included.</summary>
+    internal bool IsPersistent(EntityWorld world, EntityId entity)
+    {
+        if (_services!.Components.IsPersistent(world, entity)) return true;
+        if (_services.Players is not { } source) return false;
+        var players = new List<SavedPlayer>();
+        source.Get(players);
+        return players.Exists(player => player.Entity == entity && player.Dimension == world.Dimension);
     }
 
     /// <summary>Tells whether a chunk is read from the open world, or will be once it is open.</summary>
@@ -344,6 +374,7 @@ internal sealed class WorldSaves : IWorldSaves
         if (_duplication is { Handle.IsCompleted: true }) FinishDuplication();
 
         _world?.Settle();
+        if (_opening is null) _references.Serve(_world?.Ids ?? _unsaved);
 
         // Between the last tick of the previous frame and the next one: the world is the one that this tick left, paused or not.
         if (_requested is not null && _point is null && _duplication is null && _world is not null) StartPoint();

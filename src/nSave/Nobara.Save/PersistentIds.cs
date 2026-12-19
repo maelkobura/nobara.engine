@@ -55,6 +55,15 @@ internal sealed class PersistentIds
         }
     }
 
+    /// <summary>Adds the entity worlds that have identifiers, with them, to a list.</summary>
+    public void CopyWorlds(List<(EntityWorld World, WorldIds Ids)> worlds)
+    {
+        lock (_lock)
+        {
+            foreach ((EntityWorld world, WorldIds ids) in _worlds) worlds.Add((world, ids));
+        }
+    }
+
     /// <summary>Forgets an entity world and its identifiers, such as when its dimension unloads.</summary>
     /// <param name="world">The entity world.</param>
     public void Forget(EntityWorld world)
@@ -90,6 +99,17 @@ internal sealed class PersistentIds
     {
         private readonly Dictionary<EntityId, Entry> _byEntity = [];
         private readonly Dictionary<ulong, EntityId> _byId = [];
+
+        // The entities that were destroyed since the world opened: not those that left memory.
+        private readonly HashSet<ulong> _destroyed = [];
+
+        // The entities whose parent is not in memory, by the identifier of the parent, and the parents that came back since they were last attached.
+        private readonly Dictionary<ulong, List<EntityId>> _waitingChildren = [];
+        private readonly HashSet<ulong> _returned = [];
+
+        // Those who wait for an entity, and those whose entity is there.
+        private readonly Dictionary<ulong, List<EntityWait>> _waits = [];
+        private readonly List<EntityWait> _served = [];
         private int _orphanHolders;
 
         /// <summary>Gets the number of entities with an identifier.</summary>
@@ -146,20 +166,124 @@ internal sealed class PersistentIds
                 if (_byId.ContainsKey(id) || _byEntity.ContainsKey(entity)) return false;
                 _byEntity.Add(entity, new Entry(id) { Definition = definition.Length == 0 ? null : definition });
                 _byId.Add(id, entity);
+                if (_waitingChildren.ContainsKey(id)) _returned.Add(id);
+                if (_waits.Remove(id, out List<EntityWait>? waits)) _served.AddRange(waits);
             }
 
             owner.Observe(id);
             return true;
         }
 
-        /// <summary>Forgets an entity, such as one destroyed: its identifier is never given again.</summary>
-        public void Forget(EntityId entity)
+        /// <summary>Forgets an entity that leaves memory, or that was destroyed: its identifier is never given again.</summary>
+        /// <param name="entity">The entity.</param>
+        /// <param name="isDestroyed">Whether the entity is gone for good, so that a reference to it tells so until the world closes.</param>
+        public void Forget(EntityId entity, bool isDestroyed = false)
         {
             lock (_byEntity)
             {
                 if (!_byEntity.Remove(entity, out Entry? entry)) return;
                 _byId.Remove(entry.Id);
                 if (entry.Orphans.Length > 0) _orphanHolders--;
+                if (entry.Parent is not null) StopWaiting(entity, entry);
+                if (!isDestroyed) return;
+                _destroyed.Add(entry.Id);
+                _waits.Remove(entry.Id);
+            }
+        }
+
+        /// <summary>Tells whether the entity of an identifier was destroyed since the world opened.</summary>
+        public bool IsDestroyed(ulong id)
+        {
+            lock (_byEntity) return _destroyed.Contains(id);
+        }
+
+        /// <summary>Gets the parent that an entity waits for, or <see langword="null"/>.</summary>
+        public ParentRecord? GetWaitingParent(EntityId entity)
+        {
+            lock (_byEntity) return _byEntity.TryGetValue(entity, out Entry? entry) ? entry.Parent : null;
+        }
+
+        /// <summary>Keeps the parent of an entity until it is in memory, with the place of the entity there.</summary>
+        public void WaitForParent(EntityId entity, ParentRecord parent)
+        {
+            if (parent.PersistentId == 0) return;
+            lock (_byEntity)
+            {
+                if (!_byEntity.TryGetValue(entity, out Entry? entry)) return;
+                if (entry.Parent is not null) StopWaiting(entity, entry);
+                entry.Parent = parent;
+                if (!_waitingChildren.TryGetValue(parent.PersistentId, out List<EntityId>? children))
+                {
+                    children = [];
+                    _waitingChildren.Add(parent.PersistentId, children);
+                }
+
+                children.Add(entity);
+                if (_byId.ContainsKey(parent.PersistentId)) _returned.Add(parent.PersistentId);
+            }
+        }
+
+        /// <summary>Takes the entities whose parent is in memory again.</summary>
+        public void TakeReunited(List<(EntityId Child, EntityId Parent, ParentRecord Place)> reunited)
+        {
+            lock (_byEntity)
+            {
+                if (_returned.Count == 0) return;
+                foreach (ulong id in _returned)
+                {
+                    if (!_byId.TryGetValue(id, out EntityId parent) || !_waitingChildren.Remove(id, out List<EntityId>? children)) continue;
+                    foreach (EntityId child in children)
+                    {
+                        Entry entry = _byEntity[child];
+                        reunited.Add((child, parent, entry.Parent!));
+                        entry.Parent = null;
+                    }
+                }
+
+                _returned.Clear();
+            }
+        }
+
+        /// <summary>Adds someone who waits for an entity.</summary>
+        public void Wait(ulong id, EntityWait wait)
+        {
+            lock (_byEntity)
+            {
+                if (_byId.ContainsKey(id))
+                {
+                    _served.Add(wait);
+                    return;
+                }
+
+                if (!_waits.TryGetValue(id, out List<EntityWait>? waits))
+                {
+                    waits = [];
+                    _waits.Add(id, waits);
+                }
+
+                waits.Add(wait);
+            }
+        }
+
+        /// <summary>Removes someone who waited for an entity.</summary>
+        public void StopWaiting(ulong id, EntityWait wait)
+        {
+            lock (_byEntity)
+            {
+                _served.Remove(wait);
+                if (_waits.TryGetValue(id, out List<EntityWait>? waits) && waits.Remove(wait) && waits.Count == 0) _waits.Remove(id);
+            }
+        }
+
+        /// <summary>Takes those whose entity is in memory.</summary>
+        public EntityWait[] TakeServed()
+        {
+            lock (_byEntity)
+            {
+                if (_served.Count == 0) return [];
+                EntityWait[] served = [.. _served];
+                _served.Clear();
+                return served;
             }
         }
 
@@ -186,6 +310,13 @@ internal sealed class PersistentIds
             }
         }
 
+        private void StopWaiting(EntityId entity, Entry entry)
+        {
+            ulong parent = entry.Parent!.PersistentId;
+            entry.Parent = null;
+            if (_waitingChildren.TryGetValue(parent, out List<EntityId>? children) && children.Remove(entity) && children.Count == 0) _waitingChildren.Remove(parent);
+        }
+
         private sealed class Entry(ulong id)
         {
             public ulong Id { get; } = id;
@@ -193,6 +324,9 @@ internal sealed class PersistentIds
             public string? Definition { get; init; }
 
             public ComponentRecord[] Orphans { get; set; } = [];
+
+            /// <summary>Gets or sets the parent to attach the entity to, once it is in memory.</summary>
+            public ParentRecord? Parent { get; set; }
         }
     }
 }

@@ -38,8 +38,17 @@ public sealed class PersistentReferences
         return _components.IsPersistent(_world, entity) ? _ids.GetOrAssign(entity) : 0;
     }
 
+    /// <summary>Gets the persistent identifier to save for a reference.</summary>
+    /// <param name="reference">The reference.</param>
+    /// <returns>The identifier, whether its entity is in memory or not; 0 for <see cref="EntityReference.None"/>, or when the entity was destroyed since the world opened.</returns>
+    public ulong GetId(EntityReference reference)
+    {
+        if (reference.IsNone || _ids.IsDestroyed(reference.Id)) return 0;
+        return _ids.TryGetEntity(reference.Id, out EntityId entity) && !_world.IsAlive(entity) ? 0 : reference.Id;
+    }
+
     /// <summary>Finds the entity that a persistent identifier names, in the entity world being read.</summary>
     /// <param name="id">The identifier.</param>
-    /// <returns>The entity, or <see cref="EntityId.Null"/> for 0 or an entity that is not in memory.</returns>
-    public EntityId Resolve(ulong id) => id != 0 && _ids.TryGetEntity(id, out EntityId entity) ? entity : EntityId.Null;
+    /// <returns>The entity, or <see cref="EntityId.Null"/> for 0 or an entity that is not in memory. A component that must not lose such an entity holds an <see cref="EntityReference"/> instead of an <see cref="EntityId"/>.</returns>
+    public EntityId Resolve(ulong id) => id != 0 && _ids.TryGetEntity(id, out EntityId entity) && _world.IsAlive(entity) ? entity : EntityId.Null;
 }

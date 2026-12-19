@@ -40,17 +40,29 @@ internal sealed class TransformConverter : IComponentConverter<WorldTransform, T
         return record;
     }
 
-    public WorldTransform Read(TransformRecord message, in WorldTransform current, uint version, PersistentReferences references)
-    {
-        var scale = new Vector3(message.ScaleX, message.ScaleY, message.ScaleZ);
-        var rotation = new Quaternion(message.RotationX, message.RotationY, message.RotationZ, message.RotationW);
+    public WorldTransform Read(TransformRecord message, in WorldTransform current, uint version, PersistentReferences references) => ToTransform(message);
 
-        // A save is data from outside: a rotation that is absent or not a finite, non-zero quaternion reads as none.
+    /// <summary>Reads a world transform. A save is data from outside: what is not usable is replaced.</summary>
+    public static WorldTransform ToTransform(TransformRecord message) => new(
+        new WorldPosition(message.ChunkX, message.ChunkY, message.ChunkZ, new Vector3(message.X, message.Y, message.Z)),
+        ToRotation(message.RotationX, message.RotationY, message.RotationZ, message.RotationW),
+        ToScale(message.ScaleX, message.ScaleY, message.ScaleZ));
+
+    /// <summary>Reads a rotation: one that is absent or not a finite, non-zero quaternion is none.</summary>
+    public static Quaternion ToRotation(float x, float y, float z, float w)
+    {
+        var rotation = new Quaternion(x, y, z, w);
         float length = rotation.Length();
-        rotation = float.IsFinite(length) && length > 1e-6f ? Quaternion.Normalize(rotation) : Quaternion.Identity;
-        return new WorldTransform(
-            new WorldPosition(message.ChunkX, message.ChunkY, message.ChunkZ, new Vector3(message.X, message.Y, message.Z)),
-            rotation,
-            scale == Vector3.Zero ? Vector3.One : scale);
+        return float.IsFinite(length) && length > 1e-6f ? Quaternion.Normalize(rotation) : Quaternion.Identity;
     }
+
+    /// <summary>Reads a scale: one that is absent stands for 1.</summary>
+    public static Vector3 ToScale(float x, float y, float z)
+    {
+        var scale = new Vector3(x, y, z);
+        return scale == Vector3.Zero ? Vector3.One : scale;
+    }
+
+    /// <summary>Reads a vector: one that is not finite is zero.</summary>
+    public static Vector3 ToFinite(Vector3 vector) => float.IsFinite(vector.LengthSquared()) ? vector : Vector3.Zero;
 }

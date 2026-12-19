@@ -348,7 +348,7 @@ internal sealed partial class OpenWorld
             dimension.Entities.Remove(entity, out TrackedEntity tracked);
             dimension.Leave(tracked);
             changed.Add(tracked.Chunk);
-            if (!world.IsAlive(entity)) ids.Forget(entity);
+            if (!world.IsAlive(entity)) ids.Forget(entity, isDestroyed: true);
         }
     }
 

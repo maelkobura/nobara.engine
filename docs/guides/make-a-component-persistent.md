@@ -111,6 +111,11 @@ public Leash Read(LeashRecord message, in Leash current, uint version, Persisten
 persistent entity receives its id the first time it is named. `Resolve` gives
 the null entity for 0 or for an entity that is not loaded.
 
+Such a component loses its target when that one is not in memory as the
+component is read. A reference that must survive, such as the one to a mount or
+to an owner, holds an `EntityReference` instead: see [Reference a saved
+entity](reference-a-saved-entity.md).
+
 ## Change the message later
 
 - To add data, add a field with a new number: an older save reads it as its

@@ -21,6 +21,7 @@ namespace Nobara.Save;
 /// of their data; it opens the world of each session, gives back the chunks
 /// and the players that it holds, and commits save points.
 /// It publishes <see cref="IWorldSaves"/>, <see cref="ISaveParticipants"/>,
+/// <see cref="IEntityReferences"/>,
 /// <see cref="IPersistentComponents"/>, <see cref="IStorageBackends"/>, and
 /// <see cref="SaveCompression"/>. It runs on servers only, and never touches a
 /// file system itself.
@@ -59,6 +60,7 @@ public sealed class SaveModule : IModule
         _records = new StoredRecords(compression);
         _saves = new WorldSaves(context, _backends, _records);
         context.Publish<IWorldSaves>(_saves);
+        context.Publish(_saves.References);
     }
 
     /// <inheritdoc/>
@@ -68,16 +70,18 @@ public sealed class SaveModule : IModule
         IEntityWorlds worlds = context.Resolve<IEntityWorlds>();
         _components.Attach(worlds);
         _components.Mark(context, worlds.WorldTransform, new TransformConverter(), new PersistentComponentOptions { MakesEntityPersistent = false });
-        _entities = new EntityRecords(_components, worlds);
+        IVoxelWorlds voxels = context.Resolve<IVoxelWorlds>();
+        _entities = new EntityRecords(_components, worlds, voxels);
 
-        var chunks = new ChunkTracker(context.Resolve<IBlockTicks>());
+        IBlockTicks ticks = context.Resolve<IBlockTicks>();
+        var chunks = new ChunkTracker(ticks);
         IChunkSerialization serialization = context.Resolve<IChunkSerialization>();
         IBlockRegistry blocks = context.Resolve<IBlockRegistry>();
         ISavedPlayers? linked = context.IsModuleActive(NetworkEntitiesModuleId) ? LinkedSavedPlayers.Create(context) : null;
         var services = new CaptureServices(
             context,
             worlds,
-            context.Resolve<IVoxelWorlds>(),
+            voxels,
             context.Resolve<IHeightMaps>(),
             context.Resolve<IGameTime>(),
             chunks,
