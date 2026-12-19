@@ -53,6 +53,12 @@ public sealed class ChunkContent
     /// </summary>
     public Action? Applied { get; set; }
 
+    /// <summary>Gets whether the provider passed the chunk on to the next provider (<see cref="Decline"/>).</summary>
+    public bool IsDeclined { [HotPath] get; private set; }
+
+    /// <summary>Gets why the provider refused the chunk (<see cref="Refuse"/>), or <see langword="null"/>.</summary>
+    public string? Refusal { [HotPath] get; private set; }
+
     /// <summary>Gets whether the content carries the heights of the column of the chunk (<see cref="SetColumnHeights"/>).</summary>
     public bool HasColumnHeights { get; private set; }
 
@@ -64,6 +70,9 @@ public sealed class ChunkContent
 
     /// <summary>Gets the number of scheduled ticks.</summary>
     public int ScheduledTickCount => _ticks.Count;
+
+    /// <summary>Gets whether the heights only serve a column that no chunk gave heights yet.</summary>
+    internal bool KeepsNewerHeights { get; private set; }
 
     internal ReadOnlySpan<ulong> NaturalSpan => _hasNatural ? _natural : default;
 
@@ -91,15 +100,59 @@ public sealed class ChunkContent
     [HotPath]
     public void Clear()
     {
+        Applied = null;
+        IsDeclined = false;
+        Refusal = null;
+        HasColumnHeights = false;
+        KeepsNewerHeights = false;
+        Empty();
+    }
+
+    /// <summary>
+    /// Passes the chunk on to the next provider, such as a save that looked
+    /// for it and does not hold it: <see cref="IChunkContentProvider.Offer"/>
+    /// cannot wait for the medium, <see cref="IChunkContentProvider.Produce"/>
+    /// can. The blocks and everything that goes with them are dropped; the
+    /// heights of the column and <see cref="Applied"/> are kept, and go with
+    /// the chunk whichever provider makes it, or with an empty chunk when
+    /// none does.
+    /// </summary>
+    [HotPath]
+    public void Decline()
+    {
+        Empty();
+        IsDeclined = true;
+    }
+
+    /// <summary>
+    /// Refuses the chunk: it exists and cannot be read, so that no other
+    /// provider may make it. nVoxel logs the reason, the chunk is
+    /// <see cref="ChunkLoadState.Failed"/>, and a world that needs it to
+    /// start does not start; unlike an exception, a refusal is not a fault of
+    /// the module of the provider.
+    /// </summary>
+    /// <param name="reason">Why, for the log, such as <c>The record is damaged.</c>.</param>
+    [HotPath]
+    public void Refuse(string reason) => Refusal = reason ?? string.Empty;
+
+    /// <summary>Starts the content of the provider that follows one that declined, with the heights it left.</summary>
+    [HotPath]
+    internal void Continue()
+    {
+        Applied = null;
+        IsDeclined = false;
+    }
+
+    [HotPath]
+    private void Empty()
+    {
         Array.Clear(_states);
         Version = null;
-        Applied = null;
         _hasNatural = false;
         foreach (ChannelValues channel in _channels) _spareChannels.Add(channel);
         _channels.Clear();
         _blockData.Clear();
         _ticks.Clear();
-        HasColumnHeights = false;
     }
 
     /// <summary>Marks a cell as changed since the generation of the world (not natural), or natural again. Every cell is natural after <see cref="Clear"/>.</summary>
@@ -171,11 +224,18 @@ public sealed class ChunkContent
     /// where the chunks above are not loaded.
     /// </summary>
     /// <param name="heights">The 32 × 32 heights, X first, <see cref="int.MinValue"/> where none is known.</param>
-    public void SetColumnHeights(ReadOnlySpan<int> heights)
+    /// <param name="keepNewer">
+    /// Whether the column keeps what it knows when a chunk of it is in memory
+    /// already: the heights of a save date from its last save point, and the
+    /// blocks may have changed since. A server, whose heights are the latest,
+    /// leaves it <see langword="false"/>.
+    /// </param>
+    public void SetColumnHeights(ReadOnlySpan<int> heights, bool keepNewer = false)
     {
         if (heights.Length != _heights.Length) throw new ArgumentException("A column has 32 × 32 heights.", nameof(heights));
         heights.CopyTo(_heights);
         HasColumnHeights = true;
+        KeepsNewerHeights = keepNewer;
     }
 
     /// <summary>Gets the words of a channel, all at its default, creating them at the first value.</summary>
