@@ -36,9 +36,10 @@ unchanged.
 nSave opens the world of a [world
 session](../../docs/explanation/glossary.md#world-session) and commits
 [save points](../../docs/explanation/glossary.md#save-point) of it when the
-game asks: each is the world at one tick, written while the game goes on.
-Loading chunks, entities, and players comes later (see
-[Known limitations](#known-limitations)).
+game asks: each is the world at one tick, written while the game goes on. The
+chunks, their entities, and the players [load](#loading) from the world as the
+game needs them, and leave memory through the
+[save cache](../../docs/explanation/glossary.md#save-cache).
 
 ## Status
 
@@ -102,7 +103,7 @@ library. No other module sees its types. nSave.Disk uses nothing but .NET.
 | `IPersistentComponents` | Modules mark the components that a save keeps, each with a converter to its protobuf message. |
 | `SaveKeys` | The key of each record of a world. |
 | `SaveFormat` | The version of the save format, and the reading of a record that checks it. |
-| `Nobara.Save.Records` | The records, as protobuf messages: `WorldRecord`, `DimensionRecord`, `ChunkRecord`, `EntityRecord`, `ComponentRecord`, `Section`, `PlayerRecord`. |
+| `Nobara.Save.Records` | The records, as protobuf messages: `WorldRecord`, `DimensionRecord`, `ChunkRecord`, `ColumnRecord`, `EntityRecord`, `ComponentRecord`, `Section`, `PlayerRecord`. |
 
 ### The storage contract
 
@@ -137,7 +138,8 @@ key, or a later commit would overwrite the stored blob. Every other failure
 is a `StorageException` that names its reason (`StorageFailure`): no room
 left, blob too large, access denied, truncated or corrupted data, unknown
 format, and so on. A write that fails makes its batch fail; the committed data
-is never touched.
+is never touched. What a failed batch wrote can still be read until the batch is
+abandoned, so that the caller can write it again in another one.
 
 Every backend guarantees that a commit is atomic whatever its size, that a
 world reopened after a crash is the one of the last committed batch, and that
@@ -177,14 +179,16 @@ each record:
 - each dimension under `dimensions/<number>`;
 - the chunks of the terrain of a dimension in regions of 8 × 8 × 8 chunks,
   indexed groups of 512 slots;
+- the heights of the columns of chunks of a terrain in regions of 8 × 8
+  columns, indexed groups of 64 slots;
 - each player under `players/<uuid>`;
 - each section of a module that is not in a chunk in a slot
   `section/<module>/<name>` of the group of the world, a dimension, or a
   player.
 
 A chunk record holds the chunk as nVoxel serializes it, the stable
-identifier of each block state its palette uses, its column heights, the
-sections of modules, and its persistent entities. Read in a context whose
+identifier of each block state its palette uses, the sections of modules, and
+its persistent entities. Read in a context whose
 blocks were registered in another order, each state finds its new index.
 The layout is in [the save records](../../docs/reference/formats/save-records.md).
 
@@ -245,7 +249,8 @@ a loading task of the session, in a background job:
    participants of the context, are read;
 3. on the loop thread, the clock of each dimension takes its saved value, each
    participant loads its sections, and nNetwork, when it is active, receives the
-   UUID.
+   UUID. A module that saved the world and is absent from the context is named
+   in a warning.
 
 Anything that fails cancels the session and leaves the world as it is.
 `WorldSession.Failure` holds a `StorageException` that names the reason for a
@@ -287,12 +292,14 @@ A point captures:
   nothing changed is not saved: the generator makes it again;
 - **persistent entities**, with the chunk they are in. An entity that appeared,
   changed, moved to another chunk, or was destroyed makes nSave write the
-  chunks concerned, each with all its entities. When such a chunk is not in
-  memory, its blocks stay the ones of the save;
+  chunks concerned. When such a chunk is not in memory, its blocks and its other
+  entities stay the ones of the save;
+- the **heights** of each column of chunks whose blocks changed;
 - **players**, those connected and those whose entity a module keeps after they
   left, with the entity bound to them in nNetwork.Entities. That entity is
   saved with the player, not with the chunk;
 - **participants** whose data changed;
+- what the [save cache](#loading) holds;
 - the **metadata** of the world and of its dimensions: game time, clocks, next
   persistent id, and modules.
 
@@ -302,7 +309,9 @@ When the storage refuses a point, the committed world is the one of the last
 point, the requester receives the reason, and what the point captured waits in
 memory: the next point writes it, with what changed since. A chunk whose stored
 record cannot be read is never written over for the sake of its entities: the
-error is logged, the rest of the point is committed, and the entities wait.
+error is logged, the rest of the point is committed, and the entities wait. The
+same holds for a chunk that a batch made without loading it when the save holds
+other blocks: the save keeps its own, and the log says so.
 
 A point requested before the session ends is committed before the world closes,
 and the end waits for it; once nSave has ended the session, in a `SessionEnded`
@@ -311,6 +320,46 @@ such as by Ctrl+C or a service manager, nSave commits a last point by itself,
 unless `save.saveOnStop` is `false`. It runs after the `SessionEnding` handlers
 of the modules that depend on nSave. The game that hosts an integrated server
 decides for itself, in a `SessionEnding` handler: nSave adds no point there.
+
+### Loading
+
+While a world is open, nSave is the first
+[chunk provider](../../docs/explanation/glossary.md#chunk-provider) of its
+terrains, with the priority 1,000,000; a generator keeps the default, 0. A
+background job reads the chunk from the save cache, then from the committed
+data, and decompresses it. Three outcomes:
+
+- the save holds the blocks: the chunk has its cells, channels, block data,
+  scheduled ticks, and version back;
+- it holds none: the next provider makes the chunk. The entities that the save
+  knows in it are created all the same;
+- it holds a record that cannot be read, such as one that names a block that
+  the game no longer has: the chunk fails with the reason, and no generator
+  replaces it.
+
+The entities of a chunk are created at the start of the next frame, from their
+definition and their persistent components, with their persistent id. They leave
+memory with their chunk, at the start of the frame after it unloads; an entity
+attached to one that leaves, and that stays, is detached first. An entity that
+is already alive is not created twice.
+
+A **player** who connects is read in an [entry step](../nNetwork/README.md#entry-steps)
+of nNetwork, before they enter the world where they left it. When the connection
+opens, nSave creates their entity, binds it to them, and gives each participant
+its section; the modules that depend on nSave hear of the player after that. A
+player unknown to the save enters as a new one. A player whose data cannot be
+read is refused, and one whose participant throws in `Load` is disconnected: in
+both cases, nothing is written over their data. A player who leaves is captured,
+entity included, unless a module keeps their entity or they are connected again.
+
+The **save cache** holds the chunks and the players that changed and left memory
+since the last point. nSave copies them on the loop thread as they leave, and
+background jobs write them at once in the batch that the next point commits: the
+medium holds them, not the memory. Reads look in the cache first. While a point
+is written, what leaves memory goes to a new batch, for the next point. The index
+of the cache is in memory only, so a crash drops it and its blobs, and the world
+is the one of the last point. When the medium refuses a write, what the batch
+held comes back to memory, the log says so, and the next point tries again.
 
 ### Save participants
 
@@ -321,7 +370,8 @@ initializes, with a name and a version, and calls `MarkChanged` on the handle
 it receives when the data of a domain changes. `Capture` copies the data on
 the loop thread during the freeze; `Serialize` turns the copy into a message in
 a background job; `Load` receives the message when the domain loads, with the
-version that wrote it.
+version that wrote it. A player loads when they connect, and is captured when
+they leave.
 
 Data that did not change keeps its section in the save, and nothing is written
 for it; a domain without a section yet is captured at the first point. A
@@ -439,7 +489,10 @@ None.
 - A converter may run in a background job: it reads its arguments and
   nothing else of the world.
 - `IWorldSaves` is used on the loop thread. Without a point in progress, it adds
-  no allocation to a frame.
+  no allocation to a frame, and none on the loop thread for a chunk that loads
+  without entities: its jobs read and decode. Creating entities, and copying what
+  leaves memory, allocate there.
+- Hold a ticket on a chunk before writing in it, so that the save is read first.
 - The freeze grows with what changed, not with what is in memory. It is
   measured by the profiler marker `save point freeze`, by
   `SavePointResult.FreezeDuration`, and in the log of each point. With one
@@ -451,20 +504,17 @@ None.
 
 ## Known limitations
 
-- nSave loads the metadata, the clocks, and the participants of the world and
-  of its dimensions, but not yet chunks, entities, and players, nor the
-  sections of players. Saving a world that was opened again therefore replaces
-  the records of the chunks and players that the new session changed with what
-  the session holds, without what the save held before.
 - When the stored record of a chunk cannot be read, a point succeeds without the
   entities of that chunk, which only the log tells. A stored chunk that the
   medium fails to read makes every point that needs it fail.
-- The mapping between entities and persistent ids keeps the entities of players,
-  and those that stopped being persistent before they were destroyed, until the
-  world closes.
-- A chunk that changes and leaves memory before the next point loses what
-  changed: nothing keeps it between points yet. Keep such chunks loaded, or
-  save before they unload.
+- The mapping between entities and persistent ids keeps the entities that stopped
+  being persistent before they were destroyed until the world closes.
+- A persistent entity that walks into a chunk that is not loaded stays in memory
+  until that chunk loads and unloads again.
+- The frame that follows the unloading of chunks goes through every persistent
+  entity of the dimension once, to find those that leave.
+- A module that keeps the entity of a player who left keeps their data in memory
+  too: what it holds is saved at each point, and leaves with the world.
 - Grids other than the terrain have no keys yet, and are not saved.
 - A persistent entity without a world transform has no chunk to be saved with:
   it is left out, with a warning. Keep its data in a participant.
@@ -487,7 +537,6 @@ None.
 - nSave.Disk keeps every container it opened open until the world closes,
   and listing the groups opens them all: a large world can reach the limit of
   open files of the process.
-- Reading a key of a group that has no file looks for the file each time.
 - A container never shrinks: the room that replaced versions free is reused
   by later writes, but not given back to the file system.
 - No backend other than nSave.Disk ships, and there is no tool to copy a world

@@ -24,6 +24,9 @@ public sealed class GatedBackend(IStorageBackend inner) : IStorageBackend
     /// <summary>Gets or sets why writes fail; <see cref="StorageFailure.None"/> for writes that succeed.</summary>
     public StorageFailure FailWrites { get; set; }
 
+    /// <summary>Gets or sets why reads of the committed data fail; <see cref="StorageFailure.None"/> for reads that succeed.</summary>
+    public StorageFailure FailReads { get; set; }
+
     /// <summary>Gets or sets whether the next batch runs out of memory, which fails the job that opens it.</summary>
     public bool ExhaustMemory { get; set; }
 
@@ -67,7 +70,8 @@ public sealed class GatedBackend(IStorageBackend inner) : IStorageBackend
 
         public StorageLimits Limits => world.Limits;
 
-        public StorageRead Read(in StorageKey key, IBufferWriter<byte> destination) => world.Read(key, destination);
+        public StorageRead Read(in StorageKey key, IBufferWriter<byte> destination) =>
+            owner.FailReads == StorageFailure.None ? world.Read(key, destination) : StorageRead.Failed(owner.FailReads);
 
         public void Read(ReadOnlySpan<StorageKey> keys, Span<StorageRead> results, IBufferWriter<byte> destination) => world.Read(keys, results, destination);
 
@@ -92,22 +96,39 @@ public sealed class GatedBackend(IStorageBackend inner) : IStorageBackend
         public void Dispose() => world.Dispose();
     }
 
+    /// <summary>A batch that fails when the test asks for it; what it wrote then stays readable, as the contract says.</summary>
     private sealed class Batch(GatedBackend owner, IStorageBatch batch) : IStorageBatch
     {
+        private readonly Dictionary<StorageKey, byte[]> _written = [];
+        private StorageFailure _failure;
+
         public bool IsOpen => batch.IsOpen;
 
-        public StorageFailure Failure => batch.Failure;
+        public StorageFailure Failure => _failure != StorageFailure.None ? _failure : batch.Failure;
 
         public void Write(in StorageKey key, ReadOnlySpan<byte> blob)
         {
-            if (owner.FailWrites != StorageFailure.None) throw new StorageException(owner.FailWrites, "A failure simulated by a test.");
-            owner.LastKeys.Add(key);
+            if (_failure == StorageFailure.None && owner.FailWrites != StorageFailure.None)
+            {
+                _failure = owner.FailWrites;
+                batch.Abandon();
+                throw new StorageException(_failure, "A failure simulated by a test.");
+            }
+
             batch.Write(key, blob);
+            lock (owner.LastKeys) owner.LastKeys.Add(key);
+            _written[key] = blob.ToArray();
         }
 
         public void Delete(in StorageKey key) => batch.Delete(key);
 
-        public StorageRead Read(in StorageKey key, IBufferWriter<byte> destination) => batch.Read(key, destination);
+        public StorageRead Read(in StorageKey key, IBufferWriter<byte> destination)
+        {
+            if (_failure == StorageFailure.None) return batch.Read(key, destination);
+            if (!_written.TryGetValue(key, out byte[]? blob)) return StorageRead.Absent;
+            destination.Write(blob);
+            return StorageRead.Found(0, blob.Length);
+        }
 
         public void Commit()
         {

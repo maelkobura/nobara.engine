@@ -80,7 +80,7 @@ internal sealed class WorldOpening(IStorageBackend backend, string name, bool cr
                 throw new StorageException(StorageFailure.Corrupted, $"The metadata of world '{name}' are malformed.");
             }
 
-            ReadSections(records, Storage, SaveDomain.World, participants, Sections);
+            ReadSections(ReadSection, SaveDomain.World, participants, Sections);
             foreach (DimensionId dimension in dimensions)
             {
                 if (records.Read(Storage, SaveKeys.DimensionMetadata(dimension), DimensionRecord.Parser, static r => r.FormatVersion) is { } record)
@@ -88,7 +88,7 @@ internal sealed class WorldOpening(IStorageBackend backend, string name, bool cr
                     Dimensions.Add(dimension, record);
                 }
 
-                ReadSections(records, Storage, SaveDomain.Of(dimension), participants, Sections);
+                ReadSections(ReadSection, SaveDomain.Of(dimension), participants, Sections);
             }
 
             IsComplete = true;
@@ -103,13 +103,13 @@ internal sealed class WorldOpening(IStorageBackend backend, string name, bool cr
 
     /// <summary>Reads the sections of a domain that a participant of the context owns; the others stay in the save as they are.</summary>
     /// <exception cref="StorageException">A section is stored and cannot be read.</exception>
-    internal static void ReadSections(StoredRecords records, IStorageWorld storage, SaveDomain domain, IReadOnlyList<SaveParticipant> participants, List<LoadedSection> sections)
+    internal static void ReadSections(Func<StorageKey, Section?> read, SaveDomain domain, IReadOnlyList<SaveParticipant> participants, List<LoadedSection> sections)
     {
         foreach (SaveParticipant participant in participants)
         {
             if (participant.Kind != domain.Kind) continue;
             StorageKey key = StorageKey.Named(domain.Group, participant.Slot);
-            if (records.Read(storage, key, Section.Parser, static s => s.FormatVersion) is not { } section) continue;
+            if (read(key) is not { } section) continue;
             try
             {
                 sections.Add(new LoadedSection(participant, domain, section.Version, participant.Parse(section.Data)));
@@ -120,6 +120,8 @@ internal sealed class WorldOpening(IStorageBackend backend, string name, bool cr
             }
         }
     }
+
+    private Section? ReadSection(StorageKey key) => records.Read(Storage!, key, Section.Parser, static s => s.FormatVersion);
 
     private void Create()
     {
@@ -180,6 +182,9 @@ internal sealed class ContextModules
             .Select(module => new ModuleVersion { Id = module.Id, Version = module.Version })
             .ToArray();
     }
+
+    /// <summary>Tells whether the context has a module.</summary>
+    public bool Contains(string id) => Array.Exists(_modules, module => module.Id == id);
 
     /// <summary>Replaces the modules of a record.</summary>
     public void CopyTo(WorldRecord record)

@@ -15,6 +15,8 @@ public sealed class DiskSavePointTests : SavePointSuite, IDisposable
 {
     private static readonly ChunkCoordinate Origin = new(0, 0, 0);
 
+    private static readonly ChunkCoordinate Cached = new(0, 3, 0);
+
     private readonly string _root = Path.Combine(Path.GetTempPath(), "nobara-save-point-tests", Guid.NewGuid().ToString("N"));
     private DiskStorageBackend? _backend;
 
@@ -41,6 +43,7 @@ public sealed class DiskSavePointTests : SavePointSuite, IDisposable
             int ledger = saved.Ledger(SaveDomain.World)!.Value;
             Assert.True(crash < journalWritten ? ledger == 1 : crash < journalFlushed ? ledger is 1 or 2 : ledger == 2, $"After a crash at step {crash}, the world is the one of point {ledger}.");
             Assert.Equal($"block:example.save.lamp[level={ledger}]", saved.FirstBlock(again, Origin));
+            Assert.Equal($"block:example.save.lamp[level={ledger}]", saved.FirstBlock(again, Cached));
             Assert.Equal([(1UL, ledger)], saved.Pigs(new ChunkCoordinate(ledger, 0, 0)));
             Assert.Empty(saved.Pigs(new ChunkCoordinate(3 - ledger, 0, 0)));
 
@@ -70,8 +73,17 @@ public sealed class DiskSavePointTests : SavePointSuite, IDisposable
             game.SetLamp(chunk, 0, 1);
             EntityId pig = game.SpawnPig(WorldPosition.FromBlocks(33, 1, 1), 1);
             game.Ledger.Values[SaveDomain.World] = 1;
+            game.SetLamp(game.Load(Cached), 0, 1);
             Assert.True(game.Save().Succeeded);
 
+            // Written in the cache before the point, in the batch that the point commits.
+            game.UnloadAll();
+            game.SetLamp(game.Load(Cached), 0, 2);
+            game.UnloadAll();
+            game.Load([Origin, new ChunkCoordinate(1, 0, 0)]);
+            game.Tick();
+            chunk = game.Load(Origin);
+            pig = game.Find(1);
             game.SetLamp(chunk, 0, 2);
             game.Move(pig, WorldPosition.FromBlocks(65, 1, 1));
             game.World.Set(pig, game.Health, new Health { Value = 2 });

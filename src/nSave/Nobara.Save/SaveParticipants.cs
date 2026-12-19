@@ -88,7 +88,11 @@ public interface ISaveParticipant<TState, TMessage>
     /// </summary>
     /// <param name="domain">The domain.</param>
     /// <returns>A copy that the game never changes afterwards.</returns>
-    /// <remarks>It runs on the loop thread, between two ticks.</remarks>
+    /// <remarks>
+    /// It runs on the loop thread, between two ticks. The domain of a player
+    /// is also captured when they leave, before the modules that depend on
+    /// nSave hear of it: they may then forget the player.
+    /// </remarks>
     TState Capture(SaveDomain domain);
 
     /// <summary>Turns a copy into the message of the section.</summary>
@@ -101,12 +105,13 @@ public interface ISaveParticipant<TState, TMessage>
     /// Takes the data of a domain from a save, when the domain loads. It is
     /// not called for a domain that the save has no section for, such as in a
     /// new world: the module then keeps its initial data. The world and its
-    /// dimensions load when the world opens; players do not load yet.
+    /// dimensions load when the world opens; a player loads when they
+    /// connect, before the modules that depend on nSave hear of it.
     /// </summary>
     /// <param name="domain">The domain.</param>
     /// <param name="message">The message of the section.</param>
     /// <param name="version">The version of the participant that wrote the message (<see cref="SaveParticipantOptions.Version"/>), which may differ from the current one.</param>
-    /// <remarks>It runs on the loop thread. An exception keeps the domain from loading: for the world or a dimension, the session is canceled, and the save stays as it is.</remarks>
+    /// <remarks>It runs on the loop thread. An exception keeps the domain from loading: for the world or a dimension, the session is canceled; a player is disconnected. The save stays as it is.</remarks>
     void Load(SaveDomain domain, TMessage message, uint version);
 }
 

@@ -1734,6 +1734,13 @@ neutral API modeled on the explicit APIs (immutable pipelines, command
 buffers, bound resource sets). In Nobara it is [nGraphics](#ngraphics); see
 [the rendering layers](rendering-layers.md).
 
+### Save cache
+
+Where nSave keeps the chunks and the players that changed and left memory since
+the last save point. They are read again from it, the next point commits it, and
+a crash before that drops it. See [the nSave module
+sheet](../../src/nSave/README.md#loading).
+
 ### Save participant
 
 What a module registers with nSave to save data that is neither a component nor

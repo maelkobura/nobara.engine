@@ -213,7 +213,7 @@ public sealed class MemoryStorageBackend(long maxBlobSize = MemoryStorageBackend
 
                 foreach (MemoryBatch batch in _batches.ToArray())
                 {
-                    batch.Close();
+                    batch.Abandon();
                 }
 
                 Close();
@@ -256,6 +256,7 @@ public sealed class MemoryStorageBackend(long maxBlobSize = MemoryStorageBackend
         {
             private readonly Dictionary<StorageKey, byte[]?> _changes = [];
             private long _size;
+            private bool _released;
 
             public bool IsOpen { get; private set; } = true;
 
@@ -299,7 +300,11 @@ public sealed class MemoryStorageBackend(long maxBlobSize = MemoryStorageBackend
                 ArgumentNullException.ThrowIfNull(destination);
                 lock (Gate)
                 {
-                    CheckOpen();
+                    if (_released)
+                    {
+                        throw new InvalidOperationException("The batch is committed or abandoned.");
+                    }
+
                     if (world.Mismatch(key.Group) is null && _changes.TryGetValue(key, out byte[]? blob))
                     {
                         return blob is null ? StorageRead.Absent : Copy(blob, destination, 0);
@@ -331,7 +336,7 @@ public sealed class MemoryStorageBackend(long maxBlobSize = MemoryStorageBackend
                         }
                     }
 
-                    Close();
+                    Release();
                 }
             }
 
@@ -339,10 +344,7 @@ public sealed class MemoryStorageBackend(long maxBlobSize = MemoryStorageBackend
             {
                 lock (Gate)
                 {
-                    if (IsOpen)
-                    {
-                        Close();
-                    }
+                    Release();
                 }
             }
 
@@ -351,8 +353,14 @@ public sealed class MemoryStorageBackend(long maxBlobSize = MemoryStorageBackend
             public void Close()
             {
                 IsOpen = false;
-                _changes.Clear();
                 world._batches.Remove(this);
+            }
+
+            private void Release()
+            {
+                Close();
+                _released = true;
+                _changes.Clear();
             }
 
             private void Claim(StorageGroup group)

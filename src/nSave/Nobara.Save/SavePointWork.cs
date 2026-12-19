@@ -23,32 +23,50 @@ namespace Nobara.Save;
 internal sealed record CaptureTools(EntityRecords Entities, ThreadLocal<ChunkRecords> Chunks, StoredRecords Records);
 
 /// <summary>
-/// One blob of a save point. <see cref="Capture"/> copies what the game may
-/// change, during the freeze; <see cref="Encode"/> then makes the blob, in
-/// the background.
+/// One blob of the save that the game changed. <see cref="Capture"/> copies
+/// what the game may change, while it is frozen; <see cref="Encode"/> then
+/// makes the blob, in the background. The blob stays in memory until a batch
+/// holds it.
 /// </summary>
 internal abstract class CapturedItem(StorageKey key)
 {
+    private readonly Lock _lock = new();
+    private byte[]? _blob;
+    private CacheLayer? _layer;
+    private bool _isEncoded;
+
     /// <summary>Gets the key of the blob.</summary>
     public StorageKey Key { get; } = key;
 
-    /// <summary>Gets the blob, once encoded; <see langword="null"/> when there is nothing to write.</summary>
-    public byte[]? Blob { get; protected set; }
+    /// <summary>Gets or sets the item that this one replaces and that no point committed yet, which holds what this one adds to; <see langword="null"/> when the committed data does.</summary>
+    public CapturedItem? Before { get; set; }
+
+    /// <summary>Gets the blob when it is in memory and no batch holds it; <see langword="null"/> before it is encoded, or when there is nothing to write.</summary>
+    public byte[]? Blob
+    {
+        get
+        {
+            lock (_lock) return _blob;
+        }
+    }
 
     /// <summary>Gets whether <see cref="Capture"/> ran to its end. A job that fails leaves it false.</summary>
     public bool IsCaptured { get; private set; }
 
-    /// <summary>Gets what the capture or the encoding threw.</summary>
+    /// <summary>Gets what the capture or the last encoding threw.</summary>
     public Exception? Error { get; private set; }
 
     /// <summary>Gets why the item waits for a later point instead of being written: what it adds to cannot be read.</summary>
     public StorageFailure Postponed { get; protected set; }
 
+    /// <summary>Gets whether the blob is gone: the batch that held it failed, and cannot be read.</summary>
+    public bool IsLost { get; private set; }
+
     /// <summary>Gets the number of entities in the item.</summary>
     public virtual int EntityCount => 0;
 
     /// <summary>Copies the state of the game, while the loop thread waits.</summary>
-    [AllocatingWork("Runs only for what changed, at the save points that the game asks for; records are protobuf messages.")]
+    [AllocatingWork("Runs only for what changed, at the save points that the game asks for and when it leaves memory; records are protobuf messages.")]
     public void Capture(CaptureTools tools)
     {
         try
@@ -68,18 +86,76 @@ internal abstract class CapturedItem(StorageKey key)
         if (!IsCaptured) Error ??= new InvalidOperationException("The job that captures it failed.");
     }
 
-    /// <summary>Makes the blob, unless an earlier point that failed made it.</summary>
+    /// <summary>Makes the blob, once; after a failure, the next call tries again.</summary>
+    [AllocatingWork("Runs in the background, for what a save point or the cache writes; records are protobuf messages.")]
     public void Encode(CaptureTools tools, IStorageWorld storage)
     {
-        if (Blob is not null || Error is not null) return;
-        try
+        lock (_lock)
         {
-            Postponed = StorageFailure.None;
-            if (Build(tools, storage) is { } record) Blob = tools.Records.Encode(record);
+            if (_isEncoded || IsLost) return;
+            try
+            {
+                Error = null;
+                Postponed = StorageFailure.None;
+                IMessage? record = Build(tools, storage);
+                if (Postponed != StorageFailure.None) return;
+                if (record is not null) _blob = tools.Records.Encode(record);
+                _isEncoded = true;
+                Before = null;
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                Error = exception;
+            }
         }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
+    }
+
+    /// <summary>Reads the record of the item, wherever its blob is, encoding it when no job did.</summary>
+    /// <returns>The record, or <see langword="null"/> when the item stores none.</returns>
+    /// <exception cref="StorageException">The record cannot be read.</exception>
+    public T? Read<T>(CaptureTools tools, IStorageWorld storage, MessageParser<T> parser, Func<T, uint> formatVersion)
+        where T : class, IMessage<T>
+    {
+        byte[]? blob;
+        lock (_lock)
         {
-            Error = exception;
+            Encode(tools, storage);
+            if (Postponed != StorageFailure.None) throw new StorageException(Postponed, $"The record '{Key}' of world '{storage.Name}' cannot be read: {Postponed}.");
+            if (Error is StorageException known) throw new StorageException(known.Reason, known.Message, known);
+            if (Error is { } error) throw new InvalidOperationException($"The record '{Key}' cannot be read: {error.Message}", error);
+            blob = _blob ?? _layer?.Read(Key);
+        }
+
+        return blob is null ? null : tools.Records.Decode(blob, Key, storage.Name, parser, formatVersion);
+    }
+
+    /// <summary>Leaves the blob to the batch that holds it.</summary>
+    internal void LeaveMemory(CacheLayer layer)
+    {
+        lock (_lock)
+        {
+            _layer = layer;
+            _blob = null;
+        }
+    }
+
+    /// <summary>Takes the blob back from a batch that failed.</summary>
+    internal void ComeBack(CacheLayer layer)
+    {
+        lock (_lock)
+        {
+            if (_layer != layer) return;
+            try
+            {
+                _blob = layer.Read(Key);
+            }
+            catch (StorageException exception)
+            {
+                Error = exception;
+                IsLost = true;
+            }
+
+            _layer = null;
         }
     }
 
@@ -87,13 +163,26 @@ internal abstract class CapturedItem(StorageKey key)
     {
     }
 
+    /// <summary>Makes the record, from the copy; <see langword="null"/> for nothing to write.</summary>
     protected abstract IMessage? Build(CaptureTools tools, IStorageWorld storage);
+
+    /// <summary>Reads the record that this item replaces.</summary>
+    /// <exception cref="StorageException">Something is stored and cannot be read.</exception>
+    protected T? ReadBefore<T>(CaptureTools tools, IStorageWorld storage, MessageParser<T> parser, Func<T, uint> formatVersion)
+        where T : class, IMessage<T> =>
+        Before is { } before ? before.Read(tools, storage, parser, formatVersion) : tools.Records.Read(storage, Key, parser, formatVersion);
 }
 
 /// <summary>A record made on the loop thread: the metadata of the world or of a dimension.</summary>
 internal sealed class RecordItem(StorageKey key, IMessage record) : CapturedItem(key)
 {
     protected override IMessage Build(CaptureTools tools, IStorageWorld storage) => record;
+}
+
+/// <summary>The heights of a column of chunks of a terrain.</summary>
+internal sealed class ColumnItem(DimensionId dimension, int x, int z, int[] heights) : CapturedItem(SaveKeys.TerrainColumn(dimension, x, z))
+{
+    protected override IMessage Build(CaptureTools tools, IStorageWorld storage) => new ColumnRecord { FormatVersion = SaveFormat.Version, Heights = { heights } };
 }
 
 /// <summary>The section of a save participant.</summary>
@@ -104,14 +193,33 @@ internal sealed class SectionItem(SaveParticipant participant, SaveDomain domain
 
     public SaveDomain Domain { get; } = domain;
 
-    protected override IMessage Build(CaptureTools tools, IStorageWorld storage) => new Section
+    /// <summary>Gets what the participant threw: the section then stays as it was.</summary>
+    public Exception? Fault { get; private set; }
+
+    protected override IMessage? Build(CaptureTools tools, IStorageWorld storage)
     {
-        FormatVersion = SaveFormat.Version,
-        Module = Participant.ModuleId,
-        Name = Participant.Name,
-        Version = Participant.Version,
-        Data = serialize(),
-    };
+        ByteString data;
+        try
+        {
+            data = serialize();
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            Fault = exception;
+
+            // This item takes the place of the section until a point commits it: it must not hide it.
+            return ReadBefore(tools, storage, Section.Parser, static r => r.FormatVersion);
+        }
+
+        return new Section
+        {
+            FormatVersion = SaveFormat.Version,
+            Module = Participant.ModuleId,
+            Name = Participant.Name,
+            Version = Participant.Version,
+            Data = data,
+        };
+    }
 }
 
 /// <summary>An item that holds entities.</summary>
@@ -125,7 +233,11 @@ internal abstract class EntityItem(StorageKey key, PersistentIds ids) : Captured
 }
 
 /// <summary>A player and their entity.</summary>
-internal sealed class PlayerItem(SavedPlayer player, EntityWorld? world, PersistentIds ids) : EntityItem(SaveKeys.PlayerRecord(player.Id), ids)
+/// <param name="player">The player.</param>
+/// <param name="world">The world of their entity, or <see langword="null"/> when none lives.</param>
+/// <param name="ids">The persistent identifiers.</param>
+/// <param name="kept">What the save knew of the player and this context could not use: the entity to write when none lives, with its dimension.</param>
+internal sealed class PlayerItem(SavedPlayer player, EntityWorld? world, PersistentIds ids, PlayerRecord? kept = null) : EntityItem(SaveKeys.PlayerRecord(player.Id), ids)
 {
     /// <summary>Gets the record, once captured.</summary>
     public PlayerRecord? Record { get; private set; }
@@ -141,56 +253,99 @@ internal sealed class PlayerItem(SavedPlayer player, EntityWorld? world, Persist
             Name = player.Name,
             Dimension = checked((uint)player.Dimension.Value),
         };
-        if (world is not null) record.Entity = Write(tools, world, player.Entity, always: true);
+        if (world is not null)
+        {
+            record.Entity = Write(tools, world, player.Entity, always: true);
+        }
+        else if (kept is not null)
+        {
+            record.Dimension = kept.Dimension;
+            record.Entity = kept.Entity;
+        }
+
         Record = record;
     }
 
     protected override IMessage? Build(CaptureTools tools, IStorageWorld storage) => Record;
 }
 
-/// <summary>
-/// A chunk of the terrain with the persistent entities in it. When the chunk
-/// is not in memory, its blocks are the ones of the save, and only its
-/// entities are replaced.
-/// </summary>
-internal sealed class ChunkItem(DimensionId dimension, ChunkCoordinate coordinate, Grid terrain, Chunk? chunk, EntityWorld world, EntityId[] entities, int[]? heights, PersistentIds ids)
-    : EntityItem(SaveKeys.TerrainChunk(dimension, coordinate), ids)
+/// <summary>What a capture copies of a chunk of the terrain.</summary>
+internal sealed class ChunkCapture
 {
-    private readonly List<EntityRecord> _entities = new(entities.Length);
-    private ChunkRecord? _blocks;
-    private int[]? _heights = heights;
+    /// <summary>Gets the dimension of the terrain.</summary>
+    public required DimensionId Dimension { get; init; }
 
-    public DimensionId Dimension { get; } = dimension;
+    /// <summary>Gets the coordinate of the chunk.</summary>
+    public required ChunkCoordinate Coordinate { get; init; }
 
-    public ChunkCoordinate Coordinate { get; } = coordinate;
+    /// <summary>Gets the world of the entities.</summary>
+    public required EntityWorld World { get; init; }
+
+    /// <summary>Gets the terrain.</summary>
+    public required Grid Terrain { get; init; }
+
+    /// <summary>Gets the chunk, when it is in memory.</summary>
+    public Chunk? Chunk { get; init; }
+
+    /// <summary>Gets the blocks, when the chunk left memory after they changed; <see langword="null"/> with no <see cref="Chunk"/> either for those of the save.</summary>
+    public ChunkRecord? Blocks { get; init; }
+
+    /// <summary>Gets what the save knows of the chunk in memory, or of the one that just left it.</summary>
+    public TrackedChunk? Tracked { get; init; }
+
+    /// <summary>Gets the persistent entities in the chunk.</summary>
+    public EntityId[] Entities { get; init; } = [];
+
+    /// <summary>Gets the identifiers of the entities that left the chunk, or <see langword="null"/>.</summary>
+    public HashSet<ulong>? Left { get; init; }
+}
+
+/// <summary>
+/// A chunk of the terrain with the persistent entities in it. A chunk that
+/// was loaded from the save, or found absent from it, is written whole. The
+/// record of any other is completed: it keeps the blocks and the entities of
+/// the save that are not in memory.
+/// </summary>
+internal sealed class ChunkItem(ChunkCapture source, PersistentIds ids) : EntityItem(SaveKeys.TerrainChunk(source.Dimension, source.Coordinate), ids)
+{
+    private readonly List<EntityRecord> _entities = new(source.Entities.Length);
+    private ChunkRecord? _blocks = source.Blocks;
+
+    // Read now: the chunk may be loaded again before a job builds the record.
+    private readonly bool _isWhole = source.Tracked is { IsFromSave: true };
+
+    public DimensionId Dimension => source.Dimension;
+
+    public ChunkCoordinate Coordinate => source.Coordinate;
+
+    /// <summary>Gets the identifiers of the entities that left the chunk, or <see langword="null"/>.</summary>
+    public HashSet<ulong>? Left => source.Left;
+
+    /// <summary>Gets whether the save holds other blocks than those of the chunk in memory, which was never loaded: its blocks are not written.</summary>
+    public bool IsInConflict { get; private set; }
 
     public override int EntityCount => _entities.Count;
 
-    /// <summary>Takes the blocks of an earlier point that was not committed, when this one has none: the chunk left memory since.</summary>
-    public void Inherit(ChunkItem earlier)
-    {
-        if (_blocks is not null || earlier._blocks is null) return;
-        _blocks = earlier._blocks;
-        _heights = earlier._heights;
-    }
+    /// <summary>Tells whether an entity that the save held in the chunk is no longer there, once captured.</summary>
+    public bool HasLost(ulong persistentId) => source.Left?.Contains(persistentId) == true && _entities.TrueForAll(e => e.PersistentId != persistentId);
 
     protected override void CaptureCore(CaptureTools tools)
     {
-        if (chunk is not null) _blocks = tools.Chunks.Value!.Write(terrain, chunk, ChunkSections.All, default);
-        foreach (EntityId entity in entities)
+        if (source.Chunk is not null) _blocks = tools.Chunks.Value!.Write(source.Terrain, source.Chunk, ChunkSections.All);
+        foreach (EntityId entity in source.Entities)
         {
-            if (Write(tools, world, entity, always: false) is { } record) _entities.Add(record);
+            if (Write(tools, source.World, entity, always: false) is { } record) _entities.Add(record);
         }
     }
 
     protected override IMessage? Build(CaptureTools tools, IStorageWorld storage)
     {
-        ChunkRecord? record = _blocks;
-        if (record is null)
+        ChunkRecord? before = null;
+        if (_blocks is null || !_isWhole)
         {
             try
             {
-                record = tools.Records.Read(storage, Key, ChunkRecord.Parser, static r => r.FormatVersion);
+                before = ReadBefore(tools, storage, ChunkRecord.Parser, static r => r.FormatVersion);
             }
             catch (StorageException exception) when (exception.Reason is not (StorageFailure.IOError or StorageFailure.AccessDenied))
             {
@@ -198,27 +353,47 @@ internal sealed class ChunkItem(DimensionId dimension, ChunkCoordinate coordinat
                 Postponed = exception.Reason;
                 return null;
             }
-
-            if (record is null && _entities.Count == 0) return null;
-            record ??= new ChunkRecord { FormatVersion = SaveFormat.Version };
         }
 
-        if (_heights is not null)
+        ChunkRecord? blocks = _blocks;
+        if (blocks is not null && source.Tracked is { IsFromSave: false } tracked)
         {
-            record.ColumnHeights.Clear();
-            record.ColumnHeights.AddRange(_heights);
+            // A batch made the chunk without loading it: the save may hold it already.
+            IsInConflict = before is { Voxel.IsEmpty: false } && !tracked.IsWritten;
+            if (IsInConflict) blocks = before;
+            else tracked.IsWritten = true;
         }
 
-        record.Entities.Clear();
-        record.Entities.Add(_entities);
-        return record;
+        blocks ??= before;
+        var record = new ChunkRecord { FormatVersion = SaveFormat.Version };
+        if (blocks is not null)
+        {
+            record.Voxel = blocks.Voxel;
+            record.BlockStates.Add(blocks.BlockStates);
+        }
+
+        if (_isWhole && _blocks is not null) record.Sections.Add(source.Tracked!.Sections);
+        else if (before is not null) record.Sections.Add(before.Sections);
+        IEnumerable<EntityRecord> entities = _entities;
+        if (!_isWhole && before is not null)
+        {
+            HashSet<ulong> here = [.. _entities.Select(e => e.PersistentId)];
+            entities = entities.Concat(before.Entities.Where(e => !here.Contains(e.PersistentId) && source.Left?.Contains(e.PersistentId) != true));
+        }
+
+        record.Entities.Add(entities.OrderBy(static e => e.PersistentId));
+        return before is null && blocks is null && record.Entities.Count == 0 ? null : record;
     }
 }
 
 /// <summary>A save point once captured: what its jobs encode, write, and commit while the game goes on.</summary>
-internal sealed class SavePointWork(CaptureTools tools, IStorageWorld storage, List<CapturedItem> items, ulong tick, long started)
+/// <param name="layer">The layer that the point commits, or <see langword="null"/> when the capture failed.</param>
+/// <param name="items">The items of the point, what left memory since the last one included.</param>
+/// <param name="tick">The tick captured.</param>
+/// <param name="started">When the capture started.</param>
+internal sealed class SavePointWork(CacheLayer? layer, List<CapturedItem> items, ulong tick, long started)
 {
-    /// <summary>Gets the blobs of the point, those that an earlier point failed to write included.</summary>
+    /// <summary>Gets the items of the point, what left memory since the last one and what an earlier point failed to write included.</summary>
     public List<CapturedItem> Items { get; } = items;
 
     /// <summary>Gets the tick captured.</summary>
@@ -239,15 +414,8 @@ internal sealed class SavePointWork(CaptureTools tools, IStorageWorld storage, L
     /// <summary>Gets whether the job of the commit ran to its end: only then is the point saved. A job that fails leaves it false.</summary>
     public bool IsCommitted { get; private set; }
 
-    /// <summary>Gets the bytes written.</summary>
-    public long BytesWritten { get; private set; }
-
     /// <summary>Gets how long the point took, once <see cref="Finish"/> ran.</summary>
     public TimeSpan Duration { get; private set; }
-
-    /// <summary>Encodes an item, in a job.</summary>
-    [AllocatingWork("Runs in the background, at the save points that the game asks for; records are protobuf messages.")]
-    public void Encode(int index) => Items[index].Encode(tools, storage);
 
     /// <summary>Writes the blobs in one batch and commits it, in a job. The committed data does not change when it fails.</summary>
     [AllocatingWork("Runs in the background, once per save point; storage backends allocate.")]
@@ -255,32 +423,7 @@ internal sealed class SavePointWork(CaptureTools tools, IStorageWorld storage, L
     {
         try
         {
-            foreach (CapturedItem item in Items)
-            {
-                // A participant that fails keeps its previous section; anything else that fails would leave a hole in the point.
-                if (item is { Error: { } error } and not SectionItem) throw new InvalidOperationException($"The record '{item.Key}' cannot be written: {error.Message}", error);
-            }
-
-            if (!Items.Exists(item => item.Blob is not null))
-            {
-                IsCommitted = true;
-                return;
-            }
-
-            long bytes = 0;
-            using (IStorageBatch batch = storage.OpenBatch())
-            {
-                foreach (CapturedItem item in Items)
-                {
-                    if (item.Blob is not { } blob) continue;
-                    batch.Write(item.Key, blob);
-                    bytes += blob.Length;
-                }
-
-                batch.Commit();
-            }
-
-            BytesWritten = bytes;
+            layer!.Commit(Items);
             IsCommitted = true;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -307,9 +450,10 @@ internal sealed class SavePointWork(CaptureTools tools, IStorageWorld storage, L
     {
         Exception? cause = Error;
         while (cause is not (null or StorageException)) cause = cause.InnerException;
+        bool succeeded = Error is null;
         return new SavePointResult
         {
-            Succeeded = Error is null,
+            Succeeded = succeeded,
             Failure = (cause as StorageException)?.Reason ?? StorageFailure.None,
             Message = Error?.Message,
             Tick = Tick,
@@ -318,8 +462,8 @@ internal sealed class SavePointWork(CaptureTools tools, IStorageWorld storage, L
             Chunks = Items.Count(item => item is ChunkItem),
             Entities = Items.Sum(item => item.EntityCount),
             Players = Items.Count(item => item is PlayerItem),
-            Sections = Items.Count(item => item is SectionItem { Error: null }),
-            BytesWritten = BytesWritten,
+            Sections = Items.Count(item => item is SectionItem { Fault: null }),
+            BytesWritten = succeeded ? layer?.BytesWritten ?? 0 : 0,
         };
     }
 }
@@ -328,12 +472,6 @@ internal sealed class SavePointWork(CaptureTools tools, IStorageWorld storage, L
 internal readonly struct CaptureJob(List<CapturedItem> items, CaptureTools tools) : IJobFor
 {
     public void Execute(int index) => items[index].Capture(tools);
-}
-
-/// <summary>Encodes the items of a point in the background.</summary>
-internal readonly struct EncodeJob(SavePointWork work) : IJobFor
-{
-    public void Execute(int index) => work.Encode(index);
 }
 
 /// <summary>Writes and commits a point in the background.</summary>

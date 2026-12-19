@@ -300,6 +300,38 @@ public abstract class StorageConformanceTests
     }
 
     [Fact]
+    public void LeavesWhatAFailedBatchWroteReadableUntilItIsAbandoned()
+    {
+        using IStorageWorld world = CreateBackend(maxBlobSize: 4096).CreateWorld("Alpha");
+        StorageKey key = StorageKey.Indexed(Region, 0);
+        StorageKey deleted = StorageKey.Indexed(Region, 1);
+        Commit(world, batch => batch.Write(deleted, Bytes(9)));
+
+        IStorageBatch failed = world.OpenBatch();
+        failed.Write(key, Random(3000, seed: 5));
+        failed.Delete(deleted);
+        IStorageBatch next = world.OpenBatch();
+        Assert.Throws<StorageException>(() => failed.Write(key, new byte[4097]));
+        Assert.Throws<InvalidOperationException>(() => failed.Write(key, Bytes(1)));
+        Assert.Throws<InvalidOperationException>(failed.Commit);
+
+        // The blob goes to another batch, which the failed one no longer holds back.
+        var buffer = new ArrayBufferWriter<byte>();
+        Assert.True(failed.Read(key, buffer).IsFound);
+        Assert.Equal(Random(3000, seed: 5), buffer.WrittenSpan.ToArray());
+        Assert.Equal(StorageReadStatus.Absent, failed.Read(deleted, new ArrayBufferWriter<byte>()).Status);
+        next.Write(key, buffer.WrittenSpan);
+        next.Commit();
+        Assert.True(failed.Read(key, new ArrayBufferWriter<byte>()).IsFound);
+
+        failed.Abandon();
+        failed.Abandon();
+        Assert.Throws<InvalidOperationException>(() => failed.Read(key, new ArrayBufferWriter<byte>()));
+        Assert.Equal(Random(3000, seed: 5), ReadBytes(world, key));
+        Assert.Equal([9], ReadBytes(world, deleted));
+    }
+
+    [Fact]
     public void CommitsBatchesInTheOrderInWhichTheyWereOpened()
     {
         using IStorageWorld world = CreateBackend().CreateWorld("Alpha");

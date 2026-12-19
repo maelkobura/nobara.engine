@@ -9,6 +9,7 @@ using Nobara.Core.Loop;
 using Nobara.Core.Profiling;
 using Nobara.Game;
 using Nobara.Save.Records;
+using Nobara.Voxel;
 
 namespace Nobara.Save;
 
@@ -34,7 +35,8 @@ internal sealed class WorldSaves : IWorldSaves
 
     private (string Name, bool Create)? _next;
     private WorldOpening? _opening;
-    private OpenWorld? _world;
+    private volatile OpenWorld? _world;
+    private ChunkProviderHandle? _provider;
     private IDisposable? _identity;
 
     private TaskCompletionSource<SavePointResult>? _requested;
@@ -64,6 +66,9 @@ internal sealed class WorldSaves : IWorldSaves
     /// <summary>Gets the storage of the open world, for the tests.</summary>
     internal IStorageWorld? Storage => _world?.Storage;
 
+    /// <summary>Gets the open world, while what leaves memory is still saved; <see langword="null"/> once the session ends.</summary>
+    internal OpenWorld? World => _isEnding ? null : _world;
+
     /// <summary>Gets or sets the services that the next world opened reads; a test replaces the source of players.</summary>
     internal CaptureServices Services
     {
@@ -78,10 +83,29 @@ internal sealed class WorldSaves : IWorldSaves
         _time = services.Time;
         _sessions = sessions;
         _saveOnStop = saveOnStop;
+        IChunkLoading loading = _context.Resolve<IChunkLoading>();
+        loading.SubscribeResidency(_context, OnResidencyChanged);
+        _provider = loading.AddProvider(_context, new SavedChunkProvider(this), SavedChunkProvider.Priority);
         sessions.SubscribeStarting(_context, OnStarting);
         sessions.SubscribeEnding(_context, OnEnding);
         sessions.SubscribeEnded(_context, _ => Close());
         sessions.RegisterWorldStateCounter(_context, "open worlds", () => _world is null && _opening is null ? 0 : 1);
+    }
+
+    /// <summary>Tells whether a chunk is read from the open world, or will be once it is open.</summary>
+    internal ChunkOffer OfferChunk(in ChunkRequest request)
+    {
+        if (!request.IsTerrain) return ChunkOffer.Declined;
+        if (_opening is not null) return ChunkOffer.Later;
+        return World?.Offer(request) ?? ChunkOffer.Declined;
+    }
+
+    /// <summary>Reads a chunk from the open world, in a job.</summary>
+    [AllocatingWork("Runs in a background job, once per chunk loaded.")]
+    internal void ReadChunk(in ChunkRequest request, ChunkContent content)
+    {
+        if (_world is { } world) world.Read(request, content);
+        else content.Decline();
     }
 
     public void OpenInNextSession(string name) => Choose(name, create: false);
@@ -161,8 +185,15 @@ internal sealed class WorldSaves : IWorldSaves
         foreach (LoadedSection section in opening.Sections) section.Apply();
         _world = new OpenWorld(_services, opening);
         _opening = null;
+        _world.WakeProvider = _provider!.Wake;
+        _provider.Wake();
         if (_context.IsModuleActive(SaveModule.NetworkModuleId)) _identity = NetworkWorldIdentity.Publish(_context, _world.Info.Id);
         _context.Logger.Info($"World '{_world.Info.Name}' ({_world.Info.Id}) is open, at game time {_world.GameTime}.");
+        foreach (ModuleVersion module in opening.Metadata.Modules)
+        {
+            if (_services.Modules.Contains(module.Id)) continue;
+            _context.Logger.Warning($"World '{_world.Info.Name}' was saved with module '{module.Id}' {module.Version}, which is absent: its data stays in the save, unused, until the module is back.");
+        }
     }
 
     // The modules that depend on nSave have ended before it: what they left is what is saved.
@@ -170,6 +201,7 @@ internal sealed class WorldSaves : IWorldSaves
     {
         CompleteRunning();
         if (_world is null) return;
+        _world.Settle();
         if (_requested is null && _saveOnStop && session.EndsForStopRequest)
         {
             _context.Logger.Info($"The server is asked to stop: world '{_world.Info.Name}' is saved a last time.");
@@ -199,6 +231,7 @@ internal sealed class WorldSaves : IWorldSaves
         _identity?.Dispose();
         _identity = null;
         if (_world is not { } world) return;
+        world.Cache.Close();
         CloseStorage(world.Storage);
         _world = null;
         _services!.Participants.ForgetChanges();
@@ -208,6 +241,20 @@ internal sealed class WorldSaves : IWorldSaves
     private void CloseStorage(IStorageWorld? storage)
     {
         if (storage is not null) _context.Jobs.Schedule(new CloseWorldJob(storage), default(JobHandle), JobPriority.Background).Complete();
+    }
+
+    private void OnResidencyChanged(ChunkResidencyChange change)
+    {
+        if (!change.Grid.IsTerrain) return;
+        ChunkTracker chunks = _services!.Chunks;
+        if (change.Kind == ChunkResidencyKind.Loaded)
+        {
+            chunks.OnLoaded(change.Grid, change.Chunk);
+            return;
+        }
+
+        // Once the session ended, what is in memory is dropped, as everything since the last point.
+        if (chunks.TryRemove(change.Grid, change.Chunk, out TrackedChunk? tracked, out bool changed)) World?.OnUnloading(change.Grid, change.Chunk, tracked, changed);
     }
 
     private void StartPoint()
@@ -222,8 +269,7 @@ internal sealed class WorldSaves : IWorldSaves
             return;
         }
 
-        JobHandle encoded = _context.Jobs.ScheduleFor(new EncodeJob(_point), _point.Items.Count, batchSize: 4, default(JobHandle), JobPriority.Background);
-        _point.Handle = _context.Jobs.Schedule(new CommitJob(_point), encoded, JobPriority.Background);
+        _point.Handle = _world.Cache.Commit(_point);
     }
 
     private void FinishPoint()
@@ -296,6 +342,8 @@ internal sealed class WorldSaves : IWorldSaves
     {
         if (_point is { Handle.IsCompleted: true }) FinishPoint();
         if (_duplication is { Handle.IsCompleted: true }) FinishDuplication();
+
+        _world?.Settle();
 
         // Between the last tick of the previous frame and the next one: the world is the one that this tick left, paused or not.
         if (_requested is not null && _point is null && _duplication is null && _world is not null) StartPoint();

@@ -95,16 +95,10 @@ client that keeps data per world must not mix the two. A backup that replaces
 the world later keeps the UUID, with `KeepId`. `Duplicate` fails with a
 `StorageException` when the name is taken, and leaves no world half copied.
 
-## What does not load yet
-
-nSave opens a world with its clocks and the participants of the world and of its
-dimensions. It does not load chunks, entities, or players yet: saving a world
-that was opened again replaces the records of the chunks and players that the
-new session changed. Keep a copy of a world that matters before you open it
-again.
-
 ## Go further
 
+- Get the chunks, the entities, and the players back: [Reload a
+  world](reload-a-world.md).
 - Save the data of your module that is not in components: [Write a save
   participant](write-a-save-participant.md).
 - What a point captures, and what it does not yet: [the nSave module

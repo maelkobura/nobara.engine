@@ -18,7 +18,8 @@ namespace Nobara.Save;
 /// the storage backends, chooses one when it starts, and compresses blobs in
 /// the save format. It defines the records of the format, the components
 /// that modules mark as persistent, and the participants that save the rest
-/// of their data; it opens the world of each session, and commits save points.
+/// of their data; it opens the world of each session, gives back the chunks
+/// and the players that it holds, and commits save points.
 /// It publishes <see cref="IWorldSaves"/>, <see cref="ISaveParticipants"/>,
 /// <see cref="IPersistentComponents"/>, <see cref="IStorageBackends"/>, and
 /// <see cref="SaveCompression"/>. It runs on servers only, and never touches a
@@ -70,7 +71,6 @@ public sealed class SaveModule : IModule
         _entities = new EntityRecords(_components, worlds);
 
         var chunks = new ChunkTracker(context.Resolve<IBlockTicks>());
-        context.Resolve<IChunkLoading>().SubscribeResidency(context, chunks.OnResidencyChanged);
         IChunkSerialization serialization = context.Resolve<IChunkSerialization>();
         IBlockRegistry blocks = context.Resolve<IBlockRegistry>();
         ISavedPlayers? linked = context.IsModuleActive(NetworkEntitiesModuleId) ? LinkedSavedPlayers.Create(context) : null;
@@ -90,6 +90,8 @@ public sealed class SaveModule : IModule
         // The game that hosts an integrated server asks for the last point itself.
         bool saveOnStop = context.Settings.GetBool(SaveSettings.SaveOnStop) && !context.Resolve<IIntegratedServer>().IsIntegratedServer;
         _saves!.Initialize(services, context.Resolve<IWorldSessions>(), saveOnStop);
+        if (!context.IsModuleActive(NetworkModuleId)) return;
+        NetworkPlayerData.Follow(context, _saves, context.IsModuleActive(NetworkEntitiesModuleId) ? NetworkPlayerLinks.Create(context, _saves) : null);
     }
 
     /// <inheritdoc/>

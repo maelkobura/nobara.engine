@@ -37,6 +37,7 @@ backend: on disk, each group of keys is a
 | `WorldRecord` | `world` | `world` |
 | `DimensionRecord` | `dimensions/<number>` | `dimension` |
 | `ChunkRecord` of the terrain | `dimensions/<number>/terrain/<x>.<y>.<z>`, indexed, 512 slots | the chunk in its region |
+| `ColumnRecord` of the terrain | `dimensions/<number>/columns/<x>.<z>`, indexed, 64 slots | the column in its region |
 | `PlayerRecord` | `players/<uuid>` | `player` |
 | `Section` | the group of the world, a dimension, or a player | `section/<module>/<name>` |
 
@@ -44,7 +45,8 @@ backend: on disk, each group of keys is a
 one. A region holds 8 × 8 × 8 chunks of the terrain: its coordinates are the
 ones of its chunks shifted right by 3, with their sign, and the slot of a
 chunk is `(x & 7) + 8 × (y & 7) + 64 × (z & 7)`. The chunk `(9, 2, -17)` is
-in the region `1.0.-3`, slot `1 + 16 + 448 = 465`. `<uuid>` is the UUID of
+in the region `1.0.-3`, slot `1 + 16 + 448 = 465`. A region of columns holds 8 × 8
+columns of chunks in the same way, in the slot `(x & 7) + 8 × (z & 7)`. `<uuid>` is the UUID of
 the player in lowercase, with hyphens.
 
 `SaveKeys` gives each key, so that no module writes a path by hand.
@@ -77,7 +79,6 @@ the player in lowercase, with hyphens.
 | `format_version` | The version of the format. |
 | `voxel` | The chunk as nVoxel serializes it: palette, block states, natural flags, dense channels, block data, scheduled ticks. Empty when only the entities of the chunk were ever saved: its blocks come from the generator. |
 | `block_states` | The stable identifier of each block state that the palette uses: the palette of `voxel` holds positions in this list, not runtime indices. |
-| `column_heights` | The highest opaque block of each of the 1,024 columns of blocks of the column of chunks, X first, `-2147483648` where none is known; empty when the chunk does not carry them. |
 | `sections` | What modules attach to the chunk, as `Section` messages without `format_version`. |
 | `entities` | The persistent entities whose position is in the chunk, as `EntityRecord` messages. |
 
@@ -85,8 +86,21 @@ A chunk that nothing changed since the generator made it has no record. The
 entity of a player is in their `PlayerRecord`, not in a chunk.
 
 Reading a chunk maps each identifier of `block_states` to the runtime index
-of the state in this context. A record whose `column_heights` holds neither
-0 nor 1,024 values is refused.
+of the state in this context.
+
+### `ColumnRecord`
+
+| Field | Content |
+| --- | --- |
+| `format_version` | The version of the format. |
+| `heights` | The highest opaque block of each of the 1,024 columns of blocks of the column of chunks, X first, `-2147483648` where none is known. |
+
+The chunks of a column are saved at different times, and those that nothing
+changed are not saved: the heights of the column are therefore in a record of
+their own, written when the blocks of one of its chunks changed. A chunk that
+loads receives them, so that the column knows its high chunks before they are in
+memory. A record without exactly 1,024 heights is left out: heights come from
+blocks.
 
 ### `EntityRecord`
 

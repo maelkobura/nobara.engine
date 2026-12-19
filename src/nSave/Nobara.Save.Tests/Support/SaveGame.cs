@@ -189,14 +189,47 @@ internal sealed class SaveGame : IDisposable
         chunk.Fill(states, null);
     }
 
-    /// <summary>Lets the chunks loaded leave memory.</summary>
+    /// <summary>Lets the chunks loaded leave memory, with their entities.</summary>
     public void UnloadAll()
     {
         List<ChunkCoordinate> loaded = _tickets.Select(t => t.Chunk).ToList();
         foreach (ChunkTicket ticket in _tickets) ticket.Dispose();
         _tickets.Clear();
         Harness.TickUntil(Engine, () => loaded.TrueForAll(c => !Terrain.Storage.TryGetChunk(c, out _)));
+
+        // Their entities leave at the start of the next frame.
+        Tick();
     }
+
+    /// <summary>Places a lamp through a batch, as a game does, so that the height map follows.</summary>
+    public void Place(BlockCoordinate position, int level) => Place(position, LampState(level));
+
+    /// <summary>Places a state through a batch, and runs the game until it is there.</summary>
+    public void Place(BlockCoordinate position, uint state) => Place([new BlockPlacement(position, state)]);
+
+    /// <summary>Places states through a batch, and runs the game until they are there.</summary>
+    public void Place(BlockPlacement[] placements)
+    {
+        Context.Resolve<IVoxelBatches>().Place(Terrain, BlockActor.OfCommand("test"), BlockCause.Command, placements);
+        Harness.TickUntil(Engine, () => Array.TrueForAll(placements, p => Terrain.GetBlock(p.Position) == p.State));
+    }
+
+    /// <summary>Gets the pigs alive, by persistent identifier; 0 for one that the save never saw.</summary>
+    public (ulong Id, int Health)[] LivingPigs()
+    {
+        PersistentIds.WorldIds ids = ((WorldSaves)Saves).World!.Ids.For(World);
+        var pigs = new List<(ulong, int)>();
+        foreach (ChunkView view in World.Query(new QueryDescription { All = [Health] }))
+        {
+            foreach (EntityId pig in view.Entities) pigs.Add((ids.TryGetId(pig, out ulong id) ? id : 0, World.Read(pig, Health).Value));
+        }
+
+        return [.. pigs.Order()];
+    }
+
+    /// <summary>Finds an entity by its persistent identifier.</summary>
+    public EntityId Find(ulong id) =>
+        ((WorldSaves)Saves).World!.Ids.For(World).TryGetEntity(id, out EntityId entity) ? entity : throw new InvalidOperationException($"No entity {id}.");
 
     /// <summary>Puts a lamp in a cell of a chunk.</summary>
     public void SetLamp(Chunk chunk, int cell, int level) => chunk.SetState(cell, LampState(level));

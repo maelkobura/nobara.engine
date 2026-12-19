@@ -128,6 +128,12 @@ public interface IStorageWorld : IDisposable
 /// One thread at a time uses a batch. The blobs are written as they come, so
 /// that the commit itself is short; reading a key through the batch finds
 /// what the batch wrote or deleted, then the committed data.
+/// <para>
+/// A batch that fails takes no more writes, cannot be committed, and no longer
+/// holds back the batches opened after it. What it wrote can still be read
+/// until it is abandoned or disposed, so that the caller can write it again
+/// in another batch: a full medium costs nothing that was written before.
+/// </para>
 /// </remarks>
 public interface IStorageBatch : IDisposable
 {
@@ -154,7 +160,7 @@ public interface IStorageBatch : IDisposable
     /// <param name="key">The key.</param>
     /// <param name="destination">Receives the blob when it is found.</param>
     /// <returns>What the read found.</returns>
-    /// <exception cref="InvalidOperationException">The batch is not open.</exception>
+    /// <exception cref="InvalidOperationException">The batch is committed or abandoned.</exception>
     StorageRead Read(in StorageKey key, IBufferWriter<byte> destination);
 
     /// <summary>Makes every write and deletion of the batch committed, at once.</summary>
@@ -162,6 +168,6 @@ public interface IStorageBatch : IDisposable
     /// <exception cref="InvalidOperationException">The batch is not open, or a batch opened before it is still open.</exception>
     void Commit();
 
-    /// <summary>Throws away every write and deletion of the batch; does nothing when it is not open.</summary>
+    /// <summary>Throws away every write and deletion of the batch, open or failed; does nothing once it is committed or abandoned.</summary>
     void Abandon();
 }

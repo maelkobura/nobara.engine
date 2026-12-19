@@ -12,7 +12,7 @@ namespace Nobara.Save;
 /// <summary>
 /// Writes chunks into records and reads them back: the cells, metadata, and
 /// scheduled ticks through the serialization of nVoxel, with stable
-/// identifiers for the block states, and the heights of the column. A read
+/// identifiers for the block states. A read
 /// keeps the dense channels and block data of modules absent from the
 /// context, which the next write gives back as they were read.
 /// </summary>
@@ -36,11 +36,9 @@ internal sealed class ChunkRecords
     /// <param name="grid">The grid of the chunk.</param>
     /// <param name="chunk">The chunk.</param>
     /// <param name="sections">The parts of the chunk to write besides its blocks: scheduled ticks are written on the loop thread only.</param>
-    /// <param name="columnHeights">The 1,024 heights of the column (<see cref="IHeightMaps.CopyColumn"/>), or empty.</param>
     /// <returns>The record.</returns>
-    public ChunkRecord Write(Grid grid, Chunk chunk, ChunkSections sections, ReadOnlySpan<int> columnHeights)
+    public ChunkRecord Write(Grid grid, Chunk chunk, ChunkSections sections)
     {
-        if (!columnHeights.IsEmpty && columnHeights.Length != ColumnHeightCount) throw new ArgumentException("A column has 32 × 32 heights.", nameof(columnHeights));
         _buffer.Clear();
         _states.Begin();
         _serialization.Write(grid, chunk, _buffer, new ChunkWriteOptions(sections, States: _states));
@@ -50,11 +48,10 @@ internal sealed class ChunkRecords
             Voxel = ByteString.CopyFrom(_buffer.WrittenSpan),
         };
         _states.CopyTo(record.BlockStates);
-        foreach (int height in columnHeights) record.ColumnHeights.Add(height);
         return record;
     }
 
-    /// <summary>Reads the cells, metadata, scheduled ticks, and column heights of a record into a content.</summary>
+    /// <summary>Reads the cells, metadata, and scheduled ticks of a record into a content.</summary>
     /// <param name="record">The record.</param>
     /// <param name="content">The content, emptied by the caller.</param>
     /// <param name="error">Why the record is refused, or <see langword="null"/>.</param>
@@ -69,21 +66,22 @@ internal sealed class ChunkRecords
             return false;
         }
 
-        if (record.ColumnHeights.Count is not (0 or ColumnHeightCount))
-        {
-            error = $"The chunk record carries {record.ColumnHeights.Count} column heights, neither 0 nor {ColumnHeightCount}.";
-            return false;
-        }
-
         if (!_states.TryLoad(record.BlockStates, out error)) return false;
-        if (!_serialization.TryRead(record.Voxel.Span, content, new ChunkReadOptions(States: _states, KeepUnknown: true), out error)) return false;
-        if (record.ColumnHeights.Count == ColumnHeightCount)
-        {
-            Span<int> heights = stackalloc int[ColumnHeightCount];
-            for (int i = 0; i < heights.Length; i++) heights[i] = record.ColumnHeights[i];
-            content.SetColumnHeights(heights);
-        }
+        return _serialization.TryRead(record.Voxel.Span, content, new ChunkReadOptions(States: _states, KeepUnknown: true), out error);
+    }
 
+    /// <summary>Gives a content the heights of its column, for a column that knows none yet.</summary>
+    /// <param name="record">The record of the column.</param>
+    /// <param name="content">The content.</param>
+    /// <returns><see langword="false"/> when the record does not hold the heights of a column.</returns>
+    public static bool TryReadHeights(ColumnRecord record, ChunkContent content)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        ArgumentNullException.ThrowIfNull(content);
+        if (record.Heights.Count != ColumnHeightCount) return false;
+        Span<int> heights = stackalloc int[ColumnHeightCount];
+        for (int i = 0; i < heights.Length; i++) heights[i] = record.Heights[i];
+        content.SetColumnHeights(heights, keepNewer: true);
         return true;
     }
 }

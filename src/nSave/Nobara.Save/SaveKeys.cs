@@ -12,8 +12,9 @@ namespace Nobara.Save;
 /// The keys of the save format: where each record of a world is stored, the
 /// same with every backend. A world holds its metadata in the group
 /// <c>world</c>, each dimension in <c>dimensions/&lt;number&gt;</c>, the
-/// chunks of the terrain of a dimension in regions of 8 × 8 × 8 chunks, and
-/// each player in <c>players/&lt;uuid&gt;</c>.
+/// chunks of the terrain of a dimension in regions of 8 × 8 × 8 chunks, the
+/// heights of its columns of chunks in regions of 8 × 8 columns, and each
+/// player in <c>players/&lt;uuid&gt;</c>.
 /// </summary>
 public static class SaveKeys
 {
@@ -22,6 +23,9 @@ public static class SaveKeys
 
     /// <summary>The number of slots of a region, one per chunk.</summary>
     public const int RegionSlots = RegionSize * RegionSize * RegionSize;
+
+    /// <summary>The number of slots of a region of columns, one per column of chunks.</summary>
+    public const int ColumnRegionSlots = RegionSize * RegionSize;
 
     /// <summary>The slot of the metadata of a world in <see cref="World"/>.</summary>
     public const string WorldSlot = "world";
@@ -72,6 +76,16 @@ public static class SaveKeys
     /// <returns><c>(x &amp; 7) + 8 × (y &amp; 7) + 64 × (z &amp; 7)</c>.</returns>
     public static int RegionSlot(ChunkCoordinate chunk) =>
         (chunk.X & (RegionSize - 1)) + (RegionSize * (chunk.Y & (RegionSize - 1))) + (RegionSize * RegionSize * (chunk.Z & (RegionSize - 1)));
+
+    /// <summary>Gets the key of the heights of a column of chunks of the terrain (<c>ColumnRecord</c>).</summary>
+    /// <param name="dimension">The dimension.</param>
+    /// <param name="x">The X coordinate of the chunks of the column.</param>
+    /// <param name="z">Their Z coordinate.</param>
+    /// <returns>The key: in the indexed group <c>dimensions/&lt;number&gt;/columns/&lt;x&gt;.&lt;z&gt;</c>, of <see cref="ColumnRegionSlots"/> slots, where each coordinate is the one of the chunks shifted right by 3, the slot <c>(x &amp; 7) + 8 × (z &amp; 7)</c>.</returns>
+    public static StorageKey TerrainColumn(DimensionId dimension, int x, int z) =>
+        StorageKey.Indexed(
+            StorageGroup.Indexed(string.Create(CultureInfo.InvariantCulture, $"dimensions/{dimension.Value}/columns/{x >> 3}.{z >> 3}"), ColumnRegionSlots),
+            (x & (RegionSize - 1)) + (RegionSize * (z & (RegionSize - 1))));
 
     /// <summary>Gets the group of a player: its record and its sections.</summary>
     /// <param name="player">The UUID of the player.</param>
