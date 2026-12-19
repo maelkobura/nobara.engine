@@ -37,7 +37,8 @@ nSave opens the world of a [world
 session](../../docs/explanation/glossary.md#world-session) and commits
 [save points](../../docs/explanation/glossary.md#save-point) of it when the
 game asks: each is the world at one tick, written while the game goes on. The
-chunks, their entities, and the players [load](#loading) from the world as the
+chunks, their entities, the [grids](#grids) that move, and the players
+[load](#loading) from the world as the
 game needs them, and leave memory through the
 [save cache](../../docs/explanation/glossary.md#save-cache).
 
@@ -99,12 +100,15 @@ library. No other module sees its types. nSave.Disk uses nothing but .NET.
 | `SavePointResult` | How a point ended: success or the reason of the failure, the tick, the time, the freeze, what was captured, and the bytes written. |
 | `ISaveParticipants`, `ISaveParticipant<TState, TMessage>` | Modules save data that is neither a component nor in a chunk, for the world, a dimension, or a player. |
 | `IChunkContributor<TContent, TMessage>` | Modules save data with each chunk of the terrain, such as its light. |
+| `ISavedGrids`, `IGridOwner` | A module takes back the grids it created, such as ships, as they load, and keeps some out of the save. |
+| `IGridContributor<TMessage>` | Modules save data with each grid, such as its motion. |
+| `IEntityReferences`, `EntityReference` | References to persistent entities that may not be in memory. |
 | `IStorageBackends` | Backends register here during their initialization; `Active` is the backend nSave chose when it started. |
 | `SaveCompression` | Compresses a blob into one zstd frame, and decompresses a frame, refusing malformed input. |
 | `IPersistentComponents` | Modules mark the components that a save keeps, each with a converter to its protobuf message. |
 | `SaveKeys` | The key of each record of a world. |
 | `SaveFormat` | The version of the save format, and the reading of a record that checks it. |
-| `Nobara.Save.Records` | The records, as protobuf messages: `WorldRecord`, `DimensionRecord`, `ChunkRecord`, `ColumnRecord`, `EntityRecord`, `ComponentRecord`, `Section`, `PlayerRecord`. |
+| `Nobara.Save.Records` | The records, as protobuf messages: `WorldRecord`, `DimensionRecord`, `ChunkRecord`, `ColumnRecord`, `GridRecord`, `EntityRecord`, `ComponentRecord`, `Section`, `PlayerRecord`. |
 
 ### The storage contract
 
@@ -182,8 +186,12 @@ each record:
   indexed groups of 512 slots;
 - the heights of the columns of chunks of a terrain in regions of 8 × 8
   columns, indexed groups of 64 slots;
+- the record of each other grid in a slot `grid/<id>` of the group of its
+  dimension, and its chunks in the [grid
+  pack](../../docs/explanation/glossary.md#grid-pack) of the dimension, or in
+  regions of its own;
 - each player under `players/<uuid>`;
-- each section of a module that is not in a chunk in a slot
+- each section of a module that is neither in a chunk nor with a grid in a slot
   `section/<module>/<name>` of the group of the world, a dimension, or a
   player.
 
@@ -208,7 +216,8 @@ guide [Make a component persistent](../../docs/guides/make-a-component-persisten
 walks through it.
 
 An entity record holds the persistent id of the entity, the entity
-definition it was created from, and the value of each persistent component.
+definition it was created from, the value of each persistent component, and the
+persistent entity it is attached to, with its place there.
 Reading it creates the entity from its definition, then gives it each value;
 an unknown definition gives an entity without it, and is reported. A
 converter that throws is charged to its module, and its component is
@@ -223,6 +232,24 @@ Reading an entity moves the counter past its id. A converter turns the
 entities that a component names into ids with `PersistentReferences.GetId`,
 and back with `Resolve`. nSave holds the mapping between runtime entities
 and persistent ids; no component carries it.
+
+### Lazy references
+
+A [lazy reference](../../docs/explanation/glossary.md#lazy-reference)
+(`EntityReference`) is a persistent id that a component of the server holds, so
+that it survives a target that is not in memory. `IEntityReferences` makes one
+(`Of`), and finds its entity (`Resolve`): the answer is `Loaded`, `NotLoaded`,
+`Destroyed`, or `None`. nSave never loads an entity because something names it.
+The module decides to place a ticket on its chunk or to wait, and `WhenLoaded`
+tells it once, at the start of a frame, that the entity is there. `Destroyed` is
+known for the entities destroyed since the world opened; the save keeps no
+trace of those destroyed before, which stay `NotLoaded`.
+
+The parent link of a persistent entity is saved with it. While the parent or the
+child is not in memory, the other one is detached and waits; once both are, the
+child is attached again at the same place, unless the game attached it to
+something else. The guide [Reference a saved
+entity](../../docs/guides/reference-a-saved-entity.md) walks through both.
 
 ### Absent modules
 
@@ -296,6 +323,8 @@ A point captures:
   chunks concerned. When such a chunk is not in memory, its blocks and its other
   entities stay the ones of the save;
 - the **heights** of each column of chunks whose blocks changed;
+- the other **grids** in memory, with their chunks that changed, and the removal
+  of those that were destroyed or merged;
 - **players**, those connected and those whose entity a module keeps after they
   left, with the entity bound to them in nNetwork.Entities. That entity is
   saved with the player, not with the chunk;
@@ -303,8 +332,6 @@ A point captures:
 - what the [save cache](#loading) holds;
 - the **metadata** of the world and of its dimensions: game time, clocks, next
   persistent id, and modules.
-
-Grids other than the terrain, and their entities, are not captured.
 
 When the storage refuses a point, the committed world is the one of the last
 point, the requester receives the reason, and what the point captured waits in
@@ -361,6 +388,69 @@ is written, what leaves memory goes to a new batch, for the next point. The inde
 of the cache is in memory only, so a crash drops it and its blobs, and the world
 is the one of the last point. When the medium refuses a write, what the batch
 held comes back to memory, the log says so, and the next point tries again.
+
+### Grids
+
+nSave saves every grid other than the terrain that keeps its chunks
+(`GridResidency.Kept`) and holds a block, without being asked. A module that
+makes a grid for a moment leaves it out with `ISavedGrids.Exclude`. The entity of
+a saved grid is persistent: its components, its place, and the entities attached
+to it are saved. `ISaveParticipants.AddToGrids` registers a contributor, which
+adds the data of a module to the record of each grid. The body of a grid is not
+saved unless a module does so.
+
+**Storage.** The records of the grids of a dimension are its
+[grid index](../../docs/explanation/glossary.md#grid-index), read when the world
+opens. Each tells where the grid is, the chunks of the terrain it covers, and
+where its own chunks are:
+
+- in the grid pack of the dimension, one named group for all, while the chunks
+  that hold something fit in 8 × 8 × 8, wherever they are in the grid;
+- in regions of its own, like the terrain, once they do not. Such a grid returns
+  to the pack when its chunks fit in 4 × 4 × 4, so that one near the limit does
+  not move at each point.
+
+The point that finds a grid on the other side of the limit writes all its chunks
+in the new place and deletes the old ones, in its batch: a crash leaves the grid
+whole, in one place or the other.
+
+**Loading.** A grid loads as a whole. When a chunk of the terrain that its box
+covers enters memory, a background job reads its chunks; the grid is then created
+at the start of a frame, complete, with its components and sections. Whatever
+holds the terrain there, a player, a body, or a module, thus loads the grids. No
+chunk of a grid is ever missing: one that the index does not list is air. When a
+chunk cannot be read, the grid is not created, the log tells why, and the save
+keeps it.
+
+**Unloading.** About once per second, nSave looks for the grids that the loaded
+terrain left. It captures such a grid into the save cache, like a chunk that
+leaves memory, then destroys it. A grid created away from any loaded chunk stays
+until the terrain has reached it once. A grid that a waiting batch changes, such as
+one that is being split or merged, leaves once the batch has applied.
+
+**Owners.** A grid belongs to the module that created it. A module that calls
+`ISavedGrids.AddOwner` while it initializes gets its grids back in its name
+(`OnLoaded`), and hears of those that leave (`OnUnloading`):
+
+```csharp
+public sealed class Shipyard : IGridOwner
+{
+    private readonly HashSet<Grid> _ships = [];
+
+    public void OnLoaded(Grid grid) => _ships.Add(grid);
+
+    public void OnUnloading(Grid grid) => _ships.Remove(grid);
+}
+```
+
+What the module changes in `OnUnloading` is saved, batches included; it then stops
+changing the grid, which could not leave otherwise. When the grid stays after all,
+because the terrain came back meanwhile, `OnLoaded` gives it back.
+
+It destroys its grids when the session ended, as it does for those it created.
+nSave holds the grids whose module is absent or did not register: they are there,
+and keep the name of their module in the save. Those that such a module created
+in the session itself stay in memory until it destroys them.
 
 ### Save participants
 
@@ -500,7 +590,11 @@ None.
 - Nothing on the medium depends on the order of a session: no runtime index is
   stored.
 - Components are marked while modules initialize, before any entity world
-  exists; marking later throws.
+  exists; marking later throws. Owners of grids and contributors are registered
+  then too.
+- Destroy the grids of a session in a `SessionEnded` handler, never in a
+  `SessionEnding` one: the last save point may come after it, and a grid that is
+  destroyed leaves the save.
 - A converter may run in a background job: it reads its arguments and
   nothing else of the world.
 - `IWorldSaves` is used on the loop thread. Without a point in progress, it adds
@@ -530,13 +624,28 @@ None.
   entity of the dimension once, to find those that leave.
 - A module that keeps the entity of a player who left keeps their data in memory
   too: what it holds is saved at each point, and leaves with the world.
-- Grids other than the terrain have no keys yet, and are not saved.
+- A grid that loads its chunks through tickets is not saved; the log says so once.
+- A grid loads all its chunks at once, on one thread for their creation: a very
+  large one takes time in the frame where it appears.
+- A grid that moves into a place whose terrain is not loaded leaves memory, and
+  stops there.
+- A grid that some module changes through a batch at every tick never leaves memory.
+- Chunk contributors are for the terrain: the chunks of a grid are saved without
+  their sections, so their light is computed again.
+- Two grids linked by a joint load and leave each on its own, and the joint is not
+  saved.
+- The groups of regions of a grid that returned to the pack, or that is gone, stay
+  on the medium, empty.
 - A persistent entity without a world transform has no chunk to be saved with:
   it is left out, with a warning. Keep its data in a participant.
 - A point cannot be canceled, and nothing saves periodically.
 - A chunk that names a block state unknown to the context is refused: there
   is no substitute block yet.
-- A reference to an entity that is not in memory reads as the null entity.
+- `PersistentReferences.Resolve` gives the null entity for one that is not in
+  memory, and saving the component again then loses the reference. Hold an
+  `EntityReference` to keep it.
+- The persistent ids of the entities destroyed since the world opened stay in
+  memory until it closes.
 - When the medium fails while nSave.Disk writes the root of the one
   container of a commit, the outcome of the commit is unknown: the new
   version may or may not be committed. The container then frees nothing and
