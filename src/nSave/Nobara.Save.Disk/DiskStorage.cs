@@ -256,6 +256,8 @@ internal sealed class OpenFile(StorageGroup group, ContainerFile file, bool isNe
 /// </remarks>
 internal sealed class DiskWorld : IStorageWorld
 {
+    private const int MaxAbsentGroups = 16_384;
+
     private readonly DiskStorageBackend _backend;
     private readonly SessionLock _lock;
     private readonly SafeFileHandle _journal;
@@ -263,6 +265,9 @@ internal sealed class DiskWorld : IStorageWorld
     private readonly ReaderWriterLockSlim _visible = new(LockRecursionPolicy.NoRecursion);
     private readonly Dictionary<string, OpenFile> _files = new(StringComparer.Ordinal);
     private readonly List<DiskBatch> _batches = [];
+
+    // The groups that have no file: the world is locked, so only this object creates one.
+    private readonly HashSet<string> _absent = new(StringComparer.Ordinal);
     private readonly Lock _commit = new();
     private string? _broken;
     private bool _closed;
@@ -536,6 +541,11 @@ internal sealed class DiskWorld : IStorageWorld
                 return known.Group == group ? (known, StorageFailure.None) : (null, StorageFailure.GroupMismatch);
             }
 
+            if (!create && _absent.Contains(group.Path))
+            {
+                return (null, StorageFailure.None);
+            }
+
             string named = FilePath(group.Path, DiskStorageBackend.NamedExtension);
             string indexed = FilePath(group.Path, DiskStorageBackend.IndexedExtension);
             string own = group.IsIndexed ? indexed : named;
@@ -555,9 +565,17 @@ internal sealed class DiskWorld : IStorageWorld
 
                 if (!create)
                 {
+                    // A world that generates goes through many regions that it never saves: the set starts again rather than grow with them.
+                    if (_absent.Count >= MaxAbsentGroups)
+                    {
+                        _absent.Clear();
+                    }
+
+                    _absent.Add(group.Path);
                     return (null, StorageFailure.None);
                 }
 
+                _absent.Remove(group.Path);
                 var created = new OpenFile(group, CreateFile(own + DiskStorageBackend.TemporaryExtension, group), isNew: true);
                 _files.Add(group.Path, created);
                 return (created, StorageFailure.None);
@@ -940,10 +958,15 @@ internal sealed class DiskWorld : IStorageWorld
     }
 }
 
-/// <summary>A batch of the disk backend: its blobs are written out of place as they come, and published at the commit.</summary>
+/// <summary>
+/// A batch of the disk backend: its blobs are written out of place as they
+/// come, and published at the commit. Where each one lies is known in memory
+/// only: after a crash, nothing refers to their segments, which are free.
+/// </summary>
 internal sealed class DiskBatch(DiskWorld world) : IStorageBatch
 {
     private readonly Dictionary<StorageKey, (OpenFile File, SlotEntry? Entry)> _changes = [];
+    private bool _released;
 
     /// <inheritdoc/>
     public bool IsOpen { get; private set; } = true;
@@ -1004,7 +1027,11 @@ internal sealed class DiskBatch(DiskWorld world) : IStorageBatch
     public StorageRead Read(in StorageKey key, IBufferWriter<byte> destination)
     {
         ArgumentNullException.ThrowIfNull(destination);
-        CheckOpen();
+        if (_released)
+        {
+            throw new InvalidOperationException("The batch is committed or abandoned.");
+        }
+
         if (_changes.TryGetValue(key, out (OpenFile File, SlotEntry? Entry) change))
         {
             return change.Entry is { } entry ? change.File.File.Read(entry, destination, 0) : StorageRead.Absent;
@@ -1033,16 +1060,28 @@ internal sealed class DiskBatch(DiskWorld world) : IStorageBatch
 
         // The blobs are published: closing must not free them.
         _changes.Clear();
-        Close();
+        Abandon();
     }
 
     /// <inheritdoc/>
     public void Abandon()
     {
-        if (IsOpen)
+        if (_released)
         {
-            Close();
+            return;
         }
+
+        _released = true;
+        Close();
+        foreach ((OpenFile file, SlotEntry? entry) in _changes.Values)
+        {
+            if (entry is { } written)
+            {
+                file.File.Discard(written);
+            }
+        }
+
+        _changes.Clear();
     }
 
     /// <inheritdoc/>
@@ -1065,18 +1104,10 @@ internal sealed class DiskBatch(DiskWorld world) : IStorageBatch
         return new StorageException(reason, message);
     }
 
+    // The batch takes nothing more and leaves the order of commits; a failed one keeps its blobs until it is abandoned.
     private void Close()
     {
         IsOpen = false;
-        foreach ((OpenFile file, SlotEntry? entry) in _changes.Values)
-        {
-            if (entry is { } written)
-            {
-                file.File.Discard(written);
-            }
-        }
-
-        _changes.Clear();
         world.Forget(this);
     }
 
