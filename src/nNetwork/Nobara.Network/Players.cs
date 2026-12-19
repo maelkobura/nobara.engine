@@ -178,6 +178,53 @@ public interface IWorldEntryProvider
     ValueTask<WorldEntry> GetEntryAsync(NetworkConnection connection, PlayerIdentity player, CancellationToken cancellation);
 }
 
+/// <summary>What a module answers once it prepared the entry of a player (<see cref="IPlayerEntryStep"/>).</summary>
+public readonly struct PlayerEntryPreparation
+{
+    private PlayerEntryPreparation(WorldEntry? entry, string? refusal) => (Entry, Refusal) = (entry, refusal);
+
+    /// <summary>Gets the answer of a module that is ready, and does not know where the player enters.</summary>
+    public static PlayerEntryPreparation Ready => default;
+
+    /// <summary>Gets where the player enters, or <see langword="null"/> when the module does not know.</summary>
+    public WorldEntry? Entry { get; }
+
+    /// <summary>Gets why the player cannot enter, or <see langword="null"/> when they can.</summary>
+    public string? Refusal { get; }
+
+    /// <summary>The module is ready, and knows where the player enters, such as where they left.</summary>
+    /// <param name="entry">The dimension and the position.</param>
+    /// <returns>The answer.</returns>
+    public static PlayerEntryPreparation At(WorldEntry entry) => new(entry, null);
+
+    /// <summary>The player cannot enter, such as when their data cannot be read.</summary>
+    /// <param name="message">Why, sent to the client.</param>
+    /// <returns>The answer.</returns>
+    public static PlayerEntryPreparation Refuse(string message) => new(null, message ?? string.Empty);
+}
+
+/// <summary>
+/// Prepares the entry of a player into the world, on a server: a module that
+/// keeps data of players, such as a save, reads them here, so that they are
+/// ready when the connection becomes <see cref="ConnectionState.Connected"/>.
+/// </summary>
+public interface IPlayerEntryStep
+{
+    /// <summary>
+    /// Prepares the entry of a player. Called on the loop thread, once the
+    /// world session of the server is active and before
+    /// <see cref="IWorldEntryProvider"/> is asked; an <see langword="await"/>
+    /// resumes on the loop thread. The player may never enter: the connection
+    /// may close in the meantime. They may also be in the world already,
+    /// through a connection that this one replaces.
+    /// </summary>
+    /// <param name="connection">The connection of the client, in the handshake.</param>
+    /// <param name="player">Who the player is.</param>
+    /// <param name="cancellation">Canceled when the connection closes or the step times out.</param>
+    /// <returns>Whether the player may enter, and where when the module knows.</returns>
+    ValueTask<PlayerEntryPreparation> PrepareAsync(NetworkConnection connection, PlayerIdentity player, CancellationToken cancellation);
+}
+
 /// <summary>Gives the credentials a client sends to the server. Implemented by an authentication module.</summary>
 public interface ICredentialsProvider
 {
@@ -234,7 +281,19 @@ public interface INetworkPlayers
     /// <exception cref="InvalidOperationException">The context is not a server, or another module authenticates already.</exception>
     NetworkSubscription SetAuthenticator(ModuleContext module, IPlayerAuthenticator authenticator);
 
-    /// <summary>Sets the module that chooses where players enter the world, on a server. Without one, they enter dimension 0 at the origin.</summary>
+    /// <summary>
+    /// Adds a module that prepares the entry of players, on a server. Several
+    /// modules may: they run one after another, in the order in which they
+    /// were added, and the first one that knows where the player enters
+    /// decides it. <see cref="IWorldEntryProvider"/> is asked only when none does.
+    /// </summary>
+    /// <param name="module">The module; an exception of the step is charged to it, and refuses the connection.</param>
+    /// <param name="step">The step.</param>
+    /// <returns>The registration; dispose it to remove the step.</returns>
+    /// <exception cref="InvalidOperationException">The context is not a server.</exception>
+    NetworkSubscription AddEntryStep(ModuleContext module, IPlayerEntryStep step);
+
+    /// <summary>Sets the module that chooses where players enter the world, on a server, when no entry step knows it (<see cref="AddEntryStep"/>). Without one, they enter dimension 0 at the origin.</summary>
     /// <param name="module">The module.</param>
     /// <param name="provider">The provider.</param>
     /// <returns>The registration; dispose it to remove the provider.</returns>

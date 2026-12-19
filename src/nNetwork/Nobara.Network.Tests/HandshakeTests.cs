@@ -138,6 +138,59 @@ public sealed class HandshakeTests
     }
 
     [Fact]
+    public void Runs_the_entry_steps_in_order_and_the_first_that_knows_places_the_player()
+    {
+        var order = new List<string>();
+        var left = new WorldEntry(new DimensionId(2), new WorldPosition(5, 6, 7, default));
+        var later = new TaskCompletionSource<PlayerEntryPreparation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using Pair pair = Start(server: p =>
+        {
+            INetworkPlayers players = p.Network.Players;
+            players.AddEntryStep(p.Context, new Step(() => order.Add("removed"), PlayerEntryPreparation.Ready)).Dispose();
+            players.AddEntryStep(p.Context, new Step(() => order.Add("first"), later.Task));
+            players.AddEntryStep(p.Context, new Step(() => order.Add("second"), PlayerEntryPreparation.At(left)));
+            players.AddEntryStep(p.Context, new Step(() => order.Add("third"), PlayerEntryPreparation.At(default)));
+            players.SetWorldEntryProvider(p.Context, new Entry(new WorldEntry(new DimensionId(9), default)));
+        });
+        pair.PumpUntil(() => order.Count == 1);
+        for (int i = 0; i < 5; i++) pair.Frame();
+        Assert.Equal(["first"], order);
+
+        later.SetResult(PlayerEntryPreparation.Ready);
+        pair.PumpUntil(() => pair.ClientConnection?.State == ConnectionState.Connected);
+
+        Assert.Equal(["first", "second", "third"], order);
+        Assert.Equal(left, pair.ClientConnection!.Player!.Entry);
+    }
+
+    [Fact]
+    public void Asks_the_entry_provider_when_no_step_knows_the_player()
+    {
+        var entry = new WorldEntry(new DimensionId(9), default);
+        using Pair pair = Pair.Udp(server: p =>
+        {
+            p.Network.Players.AddEntryStep(p.Context, new Step(() => { }, PlayerEntryPreparation.Ready));
+            p.Network.Players.SetWorldEntryProvider(p.Context, new Entry(entry));
+        });
+
+        Assert.Equal(entry, pair.ClientConnection!.Player!.Entry);
+    }
+
+    [Fact]
+    public void Refuses_a_player_whose_entry_step_refuses_without_charging_the_module()
+    {
+        using Pair pair = Start(server: p => p.Network.Players.AddEntryStep(p.Context, new Step(() => { }, PlayerEntryPreparation.Refuse("Your data cannot be read."))));
+        NetworkConnection atClient = pair.Client.Network.Connections[0];
+        pair.PumpUntil(() => atClient.State == ConnectionState.Disconnected);
+
+        Assert.Equal(RefusalReason.HookFailed, atClient.Refusal!.Reason);
+        Assert.Equal("Your data cannot be read.", atClient.Refusal.Message);
+        Assert.Empty(pair.Server.Network.Players.Players);
+        Assert.DoesNotContain(pair.Server.Log.Entries, e => e.Level >= LogLevel.Error);
+        Assert.Throws<InvalidOperationException>(() => pair.Client.Network.Players.AddEntryStep(pair.Client.Probe.Context, new Step(() => { }, PlayerEntryPreparation.Ready)));
+    }
+
+    [Fact]
     public void Tells_the_client_the_identity_of_the_world()
     {
         var world = new Guid("0f8fad5b-d9cb-469f-a165-70867728950e");
@@ -759,6 +812,20 @@ public sealed class HandshakeTests
         {
             seen?.Invoke(identity);
             return ValueTask.FromResult(accept);
+        }
+    }
+
+    private sealed class Step(Action called, Task<PlayerEntryPreparation> answer) : IPlayerEntryStep
+    {
+        public Step(Action called, PlayerEntryPreparation answer)
+            : this(called, Task.FromResult(answer))
+        {
+        }
+
+        public ValueTask<PlayerEntryPreparation> PrepareAsync(NetworkConnection connection, PlayerIdentity player, CancellationToken cancellation)
+        {
+            called();
+            return new ValueTask<PlayerEntryPreparation>(answer);
         }
     }
 
