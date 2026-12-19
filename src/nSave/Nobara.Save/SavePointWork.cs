@@ -72,6 +72,9 @@ internal abstract class CapturedItem(StorageKey key)
     /// <summary>Gets whether the blob is gone: the batch that held it failed, and cannot be read.</summary>
     public bool IsLost { get; private set; }
 
+    /// <summary>Gets whether the item removes the blob of its key, instead of writing one.</summary>
+    public virtual bool IsDeletion => false;
+
     /// <summary>Gets the number of entities in the item.</summary>
     public virtual int EntityCount => 0;
 
@@ -107,7 +110,7 @@ internal abstract class CapturedItem(StorageKey key)
             {
                 Error = null;
                 Postponed = StorageFailure.None;
-                IMessage? record = Build(tools, storage);
+                IMessage? record = IsDeletion ? null : Build(tools, storage);
                 if (Postponed != StorageFailure.None) return;
                 if (record is not null) _blob = tools.Records.Encode(record);
                 _isEncoded = true;
@@ -187,6 +190,14 @@ internal abstract class CapturedItem(StorageKey key)
 internal sealed class RecordItem(StorageKey key, IMessage record) : CapturedItem(key)
 {
     protected override IMessage Build(CaptureTools tools, IStorageWorld storage) => record;
+}
+
+/// <summary>The removal of what the save holds under a key.</summary>
+internal sealed class DeletionItem(StorageKey key) : CapturedItem(key)
+{
+    public override bool IsDeletion => true;
+
+    protected override IMessage? Build(CaptureTools tools, IStorageWorld storage) => null;
 }
 
 /// <summary>The heights of a column of chunks of a terrain.</summary>
@@ -473,7 +484,8 @@ internal sealed class SavePointWork(CacheLayer? layer, List<CapturedItem> items,
             Tick = Tick,
             FreezeDuration = FreezeDuration,
             Duration = Duration,
-            Chunks = Items.Count(item => item is ChunkItem),
+            Chunks = Items.Count(item => item is ChunkItem or GridChunkItem),
+            Grids = Items.Count(item => item is GridItem),
             Entities = Items.Sum(item => item.EntityCount),
             Players = Items.Count(item => item is PlayerItem),
             Sections = Items.Count(item => item is SectionItem { Fault: null }),

@@ -2,9 +2,11 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+using System.Numerics;
 using Google.Protobuf;
 using Nobara.Entity;
 using Nobara.Save.Records;
+using Nobara.Voxel;
 
 namespace Nobara.Save;
 
@@ -14,7 +16,7 @@ namespace Nobara.Save;
 /// persistent component it holds; the components of modules absent from the
 /// context, read with it, are written again as they were read.
 /// </summary>
-internal sealed class EntityRecords(PersistentComponentRegistry components, IEntityWorlds worlds)
+internal sealed class EntityRecords(PersistentComponentRegistry components, IEntityWorlds worlds, IVoxelWorlds voxels)
 {
     /// <summary>Writes an entity into a new record.</summary>
     /// <param name="world">The world of the entity.</param>
@@ -63,7 +65,49 @@ internal sealed class EntityRecords(PersistentComponentRegistry components, IEnt
         }
 
         record.Components.Add(orphans);
+
+        // A grid moves by its own: the parent of its entity, if any, means nothing for it.
+        if (!world.Has(entity, voxels.GridComponent)) record.Parent = ParentOf(world, entity, references) ?? worldIds.GetWaitingParent(entity);
         return record;
+    }
+
+    /// <summary>Describes what an entity is attached to, and where, for its record or until its parent is back in memory.</summary>
+    /// <returns>The parent, or <see langword="null"/> for a root, or when the parent is not persistent.</returns>
+    public ParentRecord? ParentOf(EntityWorld world, EntityId entity, PersistentIds ids) =>
+        ParentOf(world, entity, new PersistentReferences(world, ids.For(world), components));
+
+    private ParentRecord? ParentOf(EntityWorld world, EntityId entity, PersistentReferences references)
+    {
+        ulong parent = references.GetId(world.GetParent(entity));
+        if (parent == 0) return null;
+        LocalTransform local = world.Read(entity, worlds.LocalTransform);
+        var record = new ParentRecord
+        {
+            PersistentId = parent,
+            X = local.Position.X,
+            Y = local.Position.Y,
+            Z = local.Position.Z,
+            RotationX = local.Rotation.X,
+            RotationY = local.Rotation.Y,
+            RotationZ = local.Rotation.Z,
+            RotationW = local.Rotation.W,
+            DestroyedWithParent = world.Read(entity, worlds.ParentLink).WhenParentDestroyed == OrphanPolicy.Destroy,
+        };
+        if (local.Scale != Vector3.One) (record.ScaleX, record.ScaleY, record.ScaleZ) = (local.Scale.X, local.Scale.Y, local.Scale.Z);
+        return record;
+    }
+
+    /// <summary>Attaches an entity to its parent, at the place that its record gives.</summary>
+    /// <exception cref="ArgumentException">The parent cannot have this child: it has no world transform, or is attached to it.</exception>
+    public void Attach(EntityWorld world, EntityId child, EntityId parent, ParentRecord place)
+    {
+        var local = new LocalTransform(
+            TransformConverter.ToFinite(new Vector3(place.X, place.Y, place.Z)),
+            TransformConverter.ToRotation(place.RotationX, place.RotationY, place.RotationZ, place.RotationW),
+            TransformConverter.ToScale(place.ScaleX, place.ScaleY, place.ScaleZ));
+        if (world.Has(child, worlds.LocalTransform)) world.Set(child, worlds.LocalTransform, local);
+        else world.Add(child, worlds.LocalTransform, local);
+        world.SetParent(child, parent, place.DestroyedWithParent ? OrphanPolicy.Destroy : OrphanPolicy.Detach, keepWorldTransform: false);
     }
 
     /// <summary>
@@ -103,37 +147,62 @@ internal sealed class EntityRecords(PersistentComponentRegistry components, IEnt
         }
 
         bool isComplete = true;
-        var references = new PersistentReferences(world, worldIds, components);
-        List<ComponentRecord>? orphans = null;
         for (int i = 0; i < records.Count; i++)
         {
-            EntityId entity = created[i];
-            if (entity.IsNull) continue;
-            orphans?.Clear();
-            foreach (ComponentRecord value in records[i].Components)
-            {
-                if (!components.TryGet(value.Type, out PersistentComponent? component))
-                {
-                    // A component of a module absent from the context, or no longer persistent: kept as it is.
-                    (orphans ??= []).Add(value);
-                    continue;
-                }
-
-                try
-                {
-                    component.Read(world, entity, value.Data, value.Version, references);
-                }
-                catch (Exception exception) when (exception is not OutOfMemoryException)
-                {
-                    isComplete = false;
-                    problems.Add($"The persistent component '{component.Name}' of entity {records[i].PersistentId} cannot be read: {exception.Message}");
-                    if (exception is not InvalidProtocolBufferException) component.Module.ReportFault(exception);
-                }
-            }
-
-            if (orphans is { Count: > 0 }) worldIds.SetOrphans(entity, [.. orphans]);
+            if (created[i].IsNull) continue;
+            isComplete &= ReadComponents(world, created[i], records[i], worldIds, problems);
+            if (records[i].Parent is { } parent) worldIds.WaitForParent(created[i], parent);
         }
 
+        return isComplete;
+    }
+
+    /// <summary>Gives an entity that exists, such as the one of a grid, the identifier and the components of a record, except its world transform.</summary>
+    /// <param name="world">The world.</param>
+    /// <param name="entity">The entity, without an identifier.</param>
+    /// <param name="record">The record.</param>
+    /// <param name="ids">The persistent identifiers of the world.</param>
+    /// <param name="problems">Receives what could not be read, for the log.</param>
+    /// <returns><see langword="false"/> when the identifier is 0 or taken: nothing was read.</returns>
+    public bool TryReadInto(EntityWorld world, EntityId entity, EntityRecord record, PersistentIds ids, List<string> problems)
+    {
+        PersistentIds.WorldIds worldIds = ids.For(world);
+        if (!worldIds.TryBind(entity, record.PersistentId, record.Definition)) return false;
+        ReadComponents(world, entity, record, worldIds, problems, TransformName);
+        return true;
+    }
+
+    /// <summary>Gets the name of the component that holds the world transform.</summary>
+    public string TransformName => worlds.GetComponent(worlds.WorldTransform).Name;
+
+    private bool ReadComponents(EntityWorld world, EntityId entity, EntityRecord record, PersistentIds.WorldIds worldIds, List<string> problems, string? except = null)
+    {
+        bool isComplete = true;
+        var references = new PersistentReferences(world, worldIds, components);
+        List<ComponentRecord>? orphans = null;
+        foreach (ComponentRecord value in record.Components)
+        {
+            if (value.Type == except) continue;
+            if (!components.TryGet(value.Type, out PersistentComponent? component))
+            {
+                // A component of a module absent from the context, or no longer persistent: kept as it is.
+                (orphans ??= []).Add(value);
+                continue;
+            }
+
+            try
+            {
+                component.Read(world, entity, value.Data, value.Version, references);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                isComplete = false;
+                problems.Add($"The persistent component '{component.Name}' of entity {record.PersistentId} cannot be read: {exception.Message}");
+                if (exception is not InvalidProtocolBufferException) component.Module.ReportFault(exception);
+            }
+        }
+
+        if (orphans is not null) worldIds.SetOrphans(entity, [.. orphans]);
         return isComplete;
     }
 

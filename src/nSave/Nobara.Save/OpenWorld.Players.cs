@@ -154,7 +154,14 @@ internal sealed partial class OpenWorld
     {
         if (_refused.Contains(player) || !_services.Worlds.TryGet(dimension, out EntityWorld? world) || !world.IsAlive(entity)) return;
         _removed[player] = (dimension, _services.Tools.Entities.Write(world, entity, Ids, always: true));
-        Ids.For(world).Forget(entity);
+        PersistentIds.WorldIds ids = Ids.For(world);
+        foreach (EntityId child in world.GetChildren(entity))
+        {
+            // Destroying the entity detaches its children, such as a pet, which find it again when the player is back.
+            if (ids.TryGetId(child, out _) && _services.Tools.Entities.ParentOf(world, child, Ids) is { } parent) ids.WaitForParent(child, parent);
+        }
+
+        ids.Forget(entity);
     }
 
     /// <summary>Writes a player who left in the cache, and forgets them.</summary>

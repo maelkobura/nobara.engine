@@ -20,11 +20,14 @@ internal sealed record CaptureServices(
     ModuleContext Context,
     IEntityWorlds Worlds,
     IVoxelWorlds Voxels,
+    IVoxelBatches Batches,
     IHeightMaps Heights,
     IGameTime Time,
     ChunkTracker Chunks,
     PersistentComponentRegistry Components,
     SaveParticipantRegistry Participants,
+    SavedGrids Grids,
+    IBlockTicks Ticks,
     ISavedPlayers? Players,
     ContextModules Modules,
     CaptureTools Tools);
@@ -46,7 +49,7 @@ internal sealed partial class OpenWorld
     private readonly JobData[] _reads;
     private readonly LoopAccess _unloading;
 
-    // The records last captured that are compared as a whole: metadata and players.
+    // The records last captured that are compared as a whole: metadata, players, and grids.
     private readonly Dictionary<StorageKey, ByteString> _captured = [];
     private readonly HashSet<(SaveParticipant Participant, SaveDomain Domain)> _sections = [];
     private bool _warnedOfUnplaced;
@@ -66,7 +69,9 @@ internal sealed partial class OpenWorld
         {
             DimensionRecord record = opening.Dimensions.TryGetValue(dimension, out DimensionRecord? read) ? read : new DimensionRecord { FormatVersion = SaveFormat.Version };
             if (read is not null) _captured.Add(SaveKeys.DimensionMetadata(dimension), read.ToByteString());
-            _dimensions.Add(new DimensionCapture(dimension, record));
+            var capture = new DimensionCapture(dimension, record);
+            _dimensions.Add(capture);
+            if (opening.Grids.TryGetValue(dimension, out List<GridRecord>? grids)) AddIndex(capture, grids);
         }
 
         foreach (LoadedSection section in opening.Sections) _sections.Add((section.Participant, section.Domain));
@@ -101,14 +106,22 @@ internal sealed partial class OpenWorld
         Settle();
         var items = new List<CapturedItem>();
         List<SavedPlayer> players = GetPlayers();
+        var faults = new List<(ModuleContext Module, Exception Exception)>();
+
+        // Grids first, like players, so that the entities that name them find their identifier.
+        foreach (DimensionCapture dimension in _dimensions)
+        {
+            if (_services.Worlds.TryGet(dimension.Id, out EntityWorld? world)) AddGrids(dimension, world, items, faults);
+        }
+
         foreach (DimensionCapture dimension in _dimensions) AddDimension(dimension, players, items);
         foreach (SavedPlayer player in players)
         {
             items.Add(new PlayerItem(player, WorldOf(player), Ids, _unused.GetValueOrDefault(player.Id)));
         }
 
-        var faults = new List<(ModuleContext Module, Exception Exception)>();
         CopyAll(items, faults);
+        TakeGrids(items);
         items.RemoveAll(item => item is PlayerItem { Record: { } record } && !TakeIfChanged(item.Key, record));
         AddSections(players, items, faults);
         AddMetadata(items);
@@ -152,6 +165,9 @@ internal sealed partial class OpenWorld
             else if (item.IsLost)
             {
                 _services.Context.Logger.Error($"The record '{item.Key}' of world '{Info.Name}' is lost: its batch failed, and cannot be read ({item.Error?.Message}). The save keeps the one of the last point.", item.Error);
+
+                // A grid in memory still has the chunk: the next point writes it again.
+                (item as GridChunkItem)?.Forget();
             }
             else if (item.Postponed != StorageFailure.None)
             {
@@ -185,6 +201,12 @@ internal sealed partial class OpenWorld
     // Makes the next point capture again an item that could not be captured.
     private void Retry(CapturedItem item)
     {
+        if (item is GridChunkItem gridChunk)
+        {
+            gridChunk.Forget();
+            return;
+        }
+
         if (item is not ChunkItem chunk)
         {
             _captured.Remove(item.Key);
@@ -348,7 +370,7 @@ internal sealed partial class OpenWorld
             dimension.Entities.Remove(entity, out TrackedEntity tracked);
             dimension.Leave(tracked);
             changed.Add(tracked.Chunk);
-            if (!world.IsAlive(entity)) ids.Forget(entity);
+            if (!world.IsAlive(entity)) ids.Forget(entity, isDestroyed: true);
         }
     }
 
@@ -436,6 +458,24 @@ internal sealed partial class OpenWorld
 
         /// <summary>Gets or sets the entities of the dimension, grids excepted; its entity world lives as long as the session.</summary>
         public EntityQuery? Query { get; set; }
+
+        /// <summary>Gets the grids of the index, in memory or not, by persistent identifier.</summary>
+        public Dictionary<ulong, SavedGrid> Grids { get; } = [];
+
+        /// <summary>Gets the saved grids that are in memory.</summary>
+        public Dictionary<Grid, SavedGrid> Live { get; } = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>Gets the grids whose module was told that they leave memory, until they do.</summary>
+        public List<SavedGrid> Leaving { get; } = [];
+
+        /// <summary>Gets the chunks of the terrain loaded since the last look at the grids out of memory.</summary>
+        public HashSet<ChunkCoordinate> Reached { get; } = [];
+
+        /// <summary>Gets the chunks of the terrain unloaded since the last look at the grids in memory.</summary>
+        public HashSet<ChunkCoordinate> LeftTerrain { get; } = [];
+
+        /// <summary>Gets or sets the number of the last capture of the grids, which those it saw carry.</summary>
+        public int GridPass { get; set; }
 
         /// <summary>Gets or sets the number of the last scan, which the entities it saw carry.</summary>
         public int Pass { get; set; }

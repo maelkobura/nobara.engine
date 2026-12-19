@@ -25,6 +25,17 @@ message HungerRecord {
   uint32 meals = 2;
 }
 
+// The sample of the guide on references between saved entities.
+message RiderRecord {
+  // The persistent identifier of the horse; 0 for none.
+  uint64 horse = 1;
+
+  // The chunk where the rider left it.
+  sint32 x = 2;
+  sint32 y = 3;
+  sint32 z = 4;
+}
+
 // The sample of the guide on save participants.
 message WeatherRecord {
   float rain = 1;

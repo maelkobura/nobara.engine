@@ -234,6 +234,17 @@ public interface ISaveParticipants
     void AddToChunks<TContent, TMessage>(ModuleContext module, string name, IChunkContributor<TContent, TMessage> contributor, ChunkContributorOptions? options = null)
         where TContent : class
         where TMessage : class, IMessage<TMessage>, new();
+
+    /// <summary>Registers data that a module saves with each grid other than the terrains. Call it while the module initializes.</summary>
+    /// <typeparam name="TMessage">The message of the section.</typeparam>
+    /// <param name="module">The module that registers it; its exceptions are charged to the module.</param>
+    /// <param name="name">The name of the section in the module, such as <c>motion</c>.</param>
+    /// <param name="contributor">The contributor.</param>
+    /// <param name="version">The version of the section, at least 1, stored with it. Raise it when the meaning of the message changes.</param>
+    /// <exception cref="ArgumentException">The module has a contributor of that name already, the name is not valid, or the version is 0.</exception>
+    /// <exception cref="InvalidOperationException">The context started: register contributors while initializing.</exception>
+    void AddToGrids<TMessage>(ModuleContext module, string name, IGridContributor<TMessage> contributor, uint version = 1)
+        where TMessage : class, IMessage<TMessage>, new();
 }
 
 /// <summary>A participant, typed.</summary>
@@ -261,6 +272,10 @@ internal sealed class SaveParticipantRegistry : ISaveParticipants
 {
     private readonly List<SaveParticipant> _participants = [];
     private readonly List<ChunkContributor> _contributors = [];
+    private readonly List<GridContributor> _gridContributors = [];
+
+    /// <summary>Gets what modules save with each grid.</summary>
+    public IReadOnlyList<GridContributor> GridContributors => _gridContributors;
 
     /// <summary>Gets what modules save with each chunk.</summary>
     public IReadOnlyList<ChunkContributor> Contributors => _contributors;
@@ -307,6 +322,24 @@ internal sealed class SaveParticipantRegistry : ISaveParticipants
         }
 
         _contributors.Add(new ChunkContributor<TContent, TMessage>(module, name, options, contributor));
+    }
+
+    public void AddToGrids<TMessage>(ModuleContext module, string name, IGridContributor<TMessage> contributor, uint version = 1)
+        where TMessage : class, IMessage<TMessage>, new()
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(contributor);
+        if (version == 0) throw new ArgumentException("The version of a grid contributor is 1 or more.", nameof(version));
+        if (Closed) throw new InvalidOperationException($"Module '{module.Module.Id}' registers the grid contributor '{name}' after nSave started: register contributors while the module initializes.");
+
+        // The same rules as the name of a participant, though the section is in the record of the grid.
+        _ = SaveKeys.SectionSlot(module.Module.Id, name);
+        if (_gridContributors.Exists(c => c.Module.Module.Id == module.Module.Id && c.Name == name))
+        {
+            throw new ArgumentException($"Module '{module.Module.Id}' has a grid contributor named '{name}' already.", nameof(name));
+        }
+
+        _gridContributors.Add(new GridContributor<TMessage>(module, name, version, contributor));
     }
 
     /// <summary>Finds the participant of a section.</summary>

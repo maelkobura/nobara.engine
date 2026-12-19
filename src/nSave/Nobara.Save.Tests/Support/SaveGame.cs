@@ -326,6 +326,13 @@ internal sealed class SavedWorldReader : IDisposable
     public ChunkRecord? Chunk(ChunkCoordinate chunk) =>
         _records.Read(_world, SaveKeys.TerrainChunk(DimensionId.Default, chunk), ChunkRecord.Parser, static r => r.FormatVersion);
 
+    /// <summary>Reads the record of a grid other than the terrain.</summary>
+    public GridRecord? Grid(ulong grid) =>
+        _records.Read(_world, SaveKeys.Grid(DimensionId.Default, grid), GridRecord.Parser, static r => r.FormatVersion);
+
+    /// <summary>Reads a chunk of a grid, where its key tells.</summary>
+    public ChunkRecord? GridChunk(StorageKey key) => _records.Read(_world, key, ChunkRecord.Parser, static r => r.FormatVersion);
+
     public PlayerRecord? Player(Guid player) =>
         _records.Read(_world, SaveKeys.PlayerRecord(player), PlayerRecord.Parser, static r => r.FormatVersion);
 

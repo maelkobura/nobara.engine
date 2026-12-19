@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using Nobara.Game;
+using Nobara.Save.Records;
 using Nobara.Voxel;
 
 namespace Nobara.Save.Tests;
@@ -51,6 +52,30 @@ public sealed class SaveKeyTests
         }
 
         Assert.Equal(SaveKeys.RegionSlots, slots.Count);
+    }
+
+    [Fact]
+    public void AGridHasARecordInItsDimensionAndChunksInThePackOrInItsRegions()
+    {
+        var dimension = new DimensionId(2);
+        var chunk = new ChunkCoordinate(-1, 2, 9);
+        Assert.Equal("dimensions/2:grid/18446744073709551615", SaveKeys.Grid(dimension, ulong.MaxValue).ToString());
+        Assert.Equal("dimensions/2/grids:12/-1.2.9", SaveKeys.PackedGridChunk(dimension, 12, chunk).ToString());
+        StorageKey key = SaveKeys.GridRegionChunk(dimension, 12, chunk);
+        Assert.Equal(("dimensions/2/grids/12/-1.0.1", SaveKeys.RegionSlots, 7 + 16 + 64), (key.Group.Path, key.Group.SlotCount, key.Index));
+    }
+
+    [Theory]
+    [InlineData(GridStorageMode.Unspecified, 8, GridStorageMode.Pack)]
+    [InlineData(GridStorageMode.Pack, 8, GridStorageMode.Pack)]
+    [InlineData(GridStorageMode.Pack, 9, GridStorageMode.Regions)]
+    [InlineData(GridStorageMode.Regions, 5, GridStorageMode.Regions)]
+    [InlineData(GridStorageMode.Regions, 4, GridStorageMode.Pack)]
+    public void AGridLeavesThePackBeyondARegionAndReturnsAtHalfOfOne(GridStorageMode current, int length, GridStorageMode expected)
+    {
+        // Its place does not count: these chunks are in two regions of a terrain.
+        ChunkCoordinate[] chunks = [new(5, 0, 0), new(4 + length, 0, 0)];
+        Assert.Equal(expected, GridRecords.ChooseStorage(current, chunks));
     }
 
     [Fact]

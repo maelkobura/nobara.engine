@@ -50,6 +50,12 @@ internal sealed class WorldOpening(IStorageBackend backend, string name, bool cr
     /// <summary>Gets the sections of the world and of the dimensions, in the order of the participants.</summary>
     public List<LoadedSection> Sections { get; } = [];
 
+    /// <summary>Gets the index of the grids of each dimension that has some.</summary>
+    public Dictionary<DimensionId, List<GridRecord>> Grids { get; } = [];
+
+    /// <summary>Gets what is wrong in the save without keeping the world from opening, for the log.</summary>
+    public List<string> Problems { get; } = [];
+
     /// <summary>Gets why the opening failed, or <see langword="null"/>.</summary>
     public Exception? Error { get; private set; }
 
@@ -89,6 +95,7 @@ internal sealed class WorldOpening(IStorageBackend backend, string name, bool cr
                 }
 
                 ReadSections(ReadSection, SaveDomain.Of(dimension), participants, Sections);
+                ReadGrids(dimension);
             }
 
             IsComplete = true;
@@ -119,6 +126,31 @@ internal sealed class WorldOpening(IStorageBackend backend, string name, bool cr
                 throw new StorageException(StorageFailure.Corrupted, $"The section '{participant}' of the {domain} cannot be read: {exception.Message}", exception);
             }
         }
+    }
+
+    // A damaged grid is left out, and stays as it is in the save: its identifier is never given again.
+    private void ReadGrids(DimensionId dimension)
+    {
+        var grids = new List<GridRecord>();
+        foreach (StorageKey key in Storage!.ListSlots(SaveKeys.Dimension(dimension)))
+        {
+            if (key.Name?.StartsWith(SaveKeys.GridPrefix, StringComparison.Ordinal) != true) continue;
+            string? problem;
+            try
+            {
+                GridRecord record = records.Read(Storage, key, GridRecord.Parser, static r => r.FormatVersion)!;
+                problem = GridRecords.Check(record, key, dimension);
+                if (problem is null) grids.Add(record);
+            }
+            catch (StorageException exception) when (exception.Reason is not (StorageFailure.IOError or StorageFailure.AccessDenied))
+            {
+                problem = exception.Message;
+            }
+
+            if (problem is not null) Problems.Add($"The grid '{key}' is left out, and stays in the save as it is: {problem}");
+        }
+
+        if (grids.Count > 0) Grids.Add(dimension, grids);
     }
 
     private Section? ReadSection(StorageKey key) => records.Read(Storage!, key, Section.Parser, static s => s.FormatVersion);

@@ -37,8 +37,11 @@ public sealed record SavePointResult
     /// <summary>Gets how long the point took, from the start of the capture to the end of the commit.</summary>
     public TimeSpan Duration { get; init; }
 
-    /// <summary>Gets the number of chunks captured.</summary>
+    /// <summary>Gets the number of chunks captured, those of every grid included.</summary>
     public int Chunks { get; init; }
+
+    /// <summary>Gets the number of grids captured, besides the terrains: those that moved, or that changed otherwise.</summary>
+    public int Grids { get; init; }
 
     /// <summary>Gets the number of entities captured, those of players included.</summary>
     public int Entities { get; init; }

@@ -213,7 +213,7 @@ public sealed class EntityRecordTests : IDisposable
 
     private IPersistentComponents Persistent => Context.Resolve<IPersistentComponents>();
 
-    private EntityRecords Records => new((PersistentComponentRegistry)Persistent, Worlds);
+    private EntityRecords Records => new((PersistentComponentRegistry)Persistent, Worlds, Context.Resolve<Voxel.IVoxelWorlds>());
 
     private EntityWorld World
     {

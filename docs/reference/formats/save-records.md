@@ -2,8 +2,8 @@
 
 This page is the reference for the records that
 [nSave](../../../src/nSave/README.md) stores for the game: the metadata of
-a world and of its dimensions, chunks, entities and their components,
-sections, and players. Each record is a protobuf message, defined in
+a world and of its dimensions, chunks, grids, entities and their
+components, sections, and players. Each record is a protobuf message, defined in
 `src/nSave/Nobara.Save/Schemas/save.proto`, which a backend stores as one
 blob under a key, once compressed with zstd. Records are the same with every
 backend: on disk, each group of keys is a
@@ -38,6 +38,9 @@ backend: on disk, each group of keys is a
 | `DimensionRecord` | `dimensions/<number>` | `dimension` |
 | `ChunkRecord` of the terrain | `dimensions/<number>/terrain/<x>.<y>.<z>`, indexed, 512 slots | the chunk in its region |
 | `ColumnRecord` of the terrain | `dimensions/<number>/columns/<x>.<z>`, indexed, 64 slots | the column in its region |
+| `GridRecord` | `dimensions/<number>` | `grid/<id>` |
+| `ChunkRecord` of a grid in the [grid pack](../../explanation/glossary.md#grid-pack) | `dimensions/<number>/grids` | `<id>/<x>.<y>.<z>` |
+| `ChunkRecord` of a grid with regions of its own | `dimensions/<number>/grids/<id>/<x>.<y>.<z>`, indexed, 512 slots | the chunk in its region |
 | `PlayerRecord` | `players/<uuid>` | `player` |
 | `Section` | the group of the world, a dimension, or a player | `section/<module>/<name>` |
 
@@ -46,8 +49,10 @@ one. A region holds 8 × 8 × 8 chunks of the terrain: its coordinates are the
 ones of its chunks shifted right by 3, with their sign, and the slot of a
 chunk is `(x & 7) + 8 × (y & 7) + 64 × (z & 7)`. The chunk `(9, 2, -17)` is
 in the region `1.0.-3`, slot `1 + 16 + 448 = 465`. A region of columns holds 8 × 8
-columns of chunks in the same way, in the slot `(x & 7) + 8 × (z & 7)`. `<uuid>` is the UUID of
-the player in lowercase, with hyphens.
+columns of chunks in the same way, in the slot `(x & 7) + 8 × (z & 7)`. `<id>` is
+the persistent id of a grid in decimal: in the pack, `<x>.<y>.<z>` is the chunk
+in the grid, and in a region, the chunk shifted right by 3, as for the terrain.
+`<uuid>` is the UUID of the player in lowercase, with hyphens.
 
 `SaveKeys` gives each key, so that no module writes a path by hand.
 
@@ -102,6 +107,26 @@ loads receives them, so that the column knows its high chunks before they are in
 memory. A record without exactly 1,024 heights is left out: heights come from
 blocks.
 
+### `GridRecord`
+
+A grid other than the terrain, such as a ship. The records of the grids of a
+dimension are its index: they are read when the world opens, without the chunks.
+
+| Field | Content |
+| --- | --- |
+| `format_version` | The version of the format. |
+| `entity` | The entity of the grid, as an `EntityRecord`: its transform tells where the grid is. It never has a `parent`. |
+| `owner` | The identifier of the module that created the grid. |
+| `storage` | Where the chunks are: `PACK` or `REGIONS`. A record with another value is left out. |
+| `chunks` | The coordinates of the chunks, three numbers for each, sorted. |
+| `box` | The chunks of the terrain that the grid covers, both corners included. The grid loads when one of them does. |
+| `bounds` | The bounds the grid was created with, in blocks; absent without any. |
+| `sections` | What modules attach to the grid, as `Section` messages without `format_version`. |
+
+The chunks of a grid are `ChunkRecord` messages without entities. A chunk that
+holds nothing has no record and is not listed. A grid whose record or one of
+whose chunks is damaged is not loaded, and the save keeps it as it is.
+
 ### `EntityRecord`
 
 | Field | Content |
@@ -109,10 +134,24 @@ blocks.
 | `persistent_id` | The persistent id of the entity, never 0. |
 | `definition` | The object identifier of the entity definition it was created from, such as `entity:example.animals.pig`; empty when it has none. |
 | `components` | Its persistent components, as `ComponentRecord` messages, those of absent modules included. |
+| `parent` | What the entity is attached to, as a `ParentRecord`; absent for a root, and when the parent is not persistent. |
 
 An entity is created again from its definition, then each component of the
 record replaces the value that the definition gives. A component that the
 definition has and the record lacks keeps the value of the definition.
+
+### `ParentRecord`
+
+| Field | Content |
+| --- | --- |
+| `persistent_id` | The persistent id of the parent, which may be in another chunk, a player, or a grid. |
+| `x`, `y`, `z` | The position in the frame of the parent. |
+| `rotation_x` to `rotation_w` | The rotation in the frame of the parent, as a quaternion. |
+| `scale_x`, `scale_y`, `scale_z` | The scale relative to the parent; three zeros stand for 1. |
+| `destroyed_with_parent` | Whether the entity is destroyed with its parent, instead of detached. |
+
+An entity whose parent is not in memory is where its transform puts it, and
+keeps this record until the parent loads.
 
 ### `ComponentRecord`
 
@@ -136,11 +175,12 @@ stands for 1; a rotation that is absent, zero, or not finite reads as none.
 | `name` | The name of the section in its module. |
 | `version` | The version of the section that wrote `data`. |
 | `data` | The content, which the module defines. |
-| `format_version` | The version of the format when the section is a blob of its own; 0 in a chunk record, which carries its own. |
+| `format_version` | The version of the format when the section is a blob of its own; 0 in a chunk or grid record, which carries its own. |
 
 In a chunk record, a section belongs to a [chunk
 contributor](../../../src/nSave/README.md#chunk-contributors), and is written
-with the blocks of the chunk. Elsewhere, it belongs to a [save
+with the blocks of the chunk. In a grid record, it belongs to a [grid
+contributor](../../../src/nSave/README.md#grids). Elsewhere, it belongs to a [save
 participant](../../explanation/glossary.md#save-participant). It is written
 when the data of its domain changed; until then, the one of an earlier save
 point stays.
@@ -165,7 +205,9 @@ was read and written again byte for byte.
 - **A component** of an absent module stays with its entity, and is written
   again after the components of the context. An entity that only such
   components made persistent stays persistent.
-- **A section** of an absent module stays in its slot, or in its chunk.
+- **A section** of an absent module stays in its slot, in its chunk, or with its
+  grid. A grid that an absent module created loads all the same, and keeps the
+  name of that module.
 - **A dense channel or a block data type** of an absent module stays in the
   chunk, which nVoxel reads with `KeepUnknown`. When a block of the chunk is
   replaced, the cell of such a channel returns to the default value that the

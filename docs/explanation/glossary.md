@@ -827,6 +827,12 @@ A [grid](#grid) that Motion makes a [body](#body) of nPhysics: its mass,
 [center of mass](#center-of-mass), and inertia come from its blocks, and it
 moves dynamically or kinematically. See [grids that move](moving-grids.md).
 
+### Grid index
+
+The records of the saved grids of a dimension other than its terrain, which nSave
+reads when a world opens: where each grid is, what it covers, and where its chunks
+are stored. See [the nSave module sheet](../../src/nSave/README.md#grids).
+
 ### Grid joint
 
 A hinge, a slider, or a fixed joint that Motion makes between a grid and its
@@ -849,6 +855,13 @@ sheet](../../src/nPhysics/README.md#prediction).
 The technical operation that rotates and moves every occupied cell of one
 voxel grid into another, then destroys the absorbed grid after its removal
 batch completes. See [the voxel batch cycle](voxel-batch-cycle.md#placement-and-grid-moves).
+
+### Grid pack
+
+The group of a save where nSave keeps the chunks of all the small grids of a
+dimension, so that hundreds of them do not make hundreds of files. A grid too
+large for a [region](#region) leaves it for regions of its own. See [the nSave
+module sheet](../../src/nSave/README.md#grids).
 
 ### Grid split
 
@@ -1035,6 +1048,13 @@ format](../reference/formats/save-journal.md).
 A [body](#body) that code moves, through velocities or a target to reach at
 the end of the next step: it pushes dynamic bodies and is never pushed, as
 an elevator or a scripted platform.
+
+### Lazy reference
+
+A reference to a persistent entity by its [persistent id](#persistent-id), which
+stays good while the entity is not in memory, and tells when it is not. nSave does
+not load an entity because something refers to it. See [Reference a saved
+entity](../guides/reference-a-saved-entity.md).
 
 ### Level
 

@@ -7,6 +7,7 @@ using Nobara.Core;
 using Nobara.Core.Jobs;
 using Nobara.Core.Loop;
 using Nobara.Core.Profiling;
+using Nobara.Entity;
 using Nobara.Game;
 using Nobara.Save.Records;
 using Nobara.Voxel;
@@ -24,6 +25,10 @@ internal sealed class WorldSaves : IWorldSaves
     private readonly StorageBackends _backends;
     private readonly StoredRecords _records;
     private readonly ProfilerMarker _freeze;
+    private readonly EntityReferences _references;
+
+    // The identifiers of a session that keeps no world.
+    private PersistentIds _unsaved = new();
     private readonly Queue<Duplication> _duplications = [];
     private CaptureServices? _services;
     private IGameTime _time = null!;
@@ -49,6 +54,7 @@ internal sealed class WorldSaves : IWorldSaves
         _context = context;
         _backends = backends;
         _records = records;
+        _references = new EntityReferences(this);
         _freeze = context.Profiler.CreateMarker("save point freeze");
         context.Loop.SubscribeFrameStart(new FrameStart(this));
     }
@@ -69,6 +75,9 @@ internal sealed class WorldSaves : IWorldSaves
     /// <summary>Gets the open world, while what leaves memory is still saved; <see langword="null"/> once the session ends.</summary>
     internal OpenWorld? World => _isEnding ? null : _world;
 
+    /// <summary>Gets the lazy references of the context.</summary>
+    internal IEntityReferences References => _references;
+
     /// <summary>Gets or sets the services that the next world opened reads; a test replaces the source of players.</summary>
     internal CaptureServices Services
     {
@@ -88,8 +97,31 @@ internal sealed class WorldSaves : IWorldSaves
         _provider = loading.AddProvider(_context, new SavedChunkProvider(this), SavedChunkProvider.Priority);
         sessions.SubscribeStarting(_context, OnStarting);
         sessions.SubscribeEnding(_context, OnEnding);
-        sessions.SubscribeEnded(_context, _ => Close());
+        sessions.SubscribeEnded(_context, _ =>
+        {
+            // The modules that own grids destroyed theirs before.
+            _world?.DestroyHeldGrids();
+            Close();
+            _unsaved = new PersistentIds();
+        });
         sessions.RegisterWorldStateCounter(_context, "open worlds", () => _world is null && _opening is null ? 0 : 1);
+    }
+
+    /// <summary>Gets the persistent identifiers of the open world, or of a session that keeps none.</summary>
+    internal PersistentIds RequireIds()
+    {
+        if (_opening is not null) throw new InvalidOperationException("The world is still opening: its persistent identifiers are not known. Wait for the session to be active.");
+        return _world?.Ids ?? _unsaved;
+    }
+
+    /// <summary>Tells whether a save holds an entity, those of players included.</summary>
+    internal bool IsPersistent(EntityWorld world, EntityId entity)
+    {
+        if (_services!.Components.IsPersistent(world, entity)) return true;
+        if (_services.Players is not { } source) return false;
+        var players = new List<SavedPlayer>();
+        source.Get(players);
+        return players.Exists(player => player.Entity == entity && player.Dimension == world.Dimension);
     }
 
     /// <summary>Tells whether a chunk is read from the open world, or will be once it is open.</summary>
@@ -189,6 +221,7 @@ internal sealed class WorldSaves : IWorldSaves
         _provider.Wake();
         if (_context.IsModuleActive(SaveModule.NetworkModuleId)) _identity = NetworkWorldIdentity.Publish(_context, _world.Info.Id);
         _context.Logger.Info($"World '{_world.Info.Name}' ({_world.Info.Id}) is open, at game time {_world.GameTime}.");
+        foreach (string problem in opening.Problems) _context.Logger.Error($"In world '{_world.Info.Name}': {problem}");
         foreach (ModuleVersion module in opening.Metadata.Modules)
         {
             if (_services.Modules.Contains(module.Id)) continue;
@@ -201,6 +234,7 @@ internal sealed class WorldSaves : IWorldSaves
     {
         CompleteRunning();
         if (_world is null) return;
+        _world.IsEnding = true;
         _world.Settle();
         if (_requested is null && _saveOnStop && session.EndsForStopRequest)
         {
@@ -231,6 +265,7 @@ internal sealed class WorldSaves : IWorldSaves
         _identity?.Dispose();
         _identity = null;
         if (_world is not { } world) return;
+        world.StopReading();
         world.Cache.Close();
         CloseStorage(world.Storage);
         _world = null;
@@ -250,8 +285,11 @@ internal sealed class WorldSaves : IWorldSaves
         if (change.Kind == ChunkResidencyKind.Loaded)
         {
             chunks.OnLoaded(change.Grid, change.Chunk);
+            World?.OnTerrainLoaded(change.Grid, change.Chunk);
             return;
         }
+
+        World?.OnTerrainUnloaded(change.Grid, change.Chunk);
 
         // Once the session ended, what is in memory is dropped, as everything since the last point.
         if (chunks.TryRemove(change.Grid, change.Chunk, out TrackedChunk? tracked, out bool changed)) World?.OnUnloading(change.Grid, change.Chunk, tracked, changed);
@@ -286,7 +324,7 @@ internal sealed class WorldSaves : IWorldSaves
         string name = _world.Info.Name;
         if (result.Succeeded)
         {
-            _context.Logger.Info($"World '{name}' is saved at tick {result.Tick}: {result.Chunks} chunks, {result.Entities} entities, {result.Players} players, {result.Sections} sections, {result.BytesWritten} bytes, in {result.Duration.TotalMilliseconds:F1} ms, of which {result.FreezeDuration.TotalMilliseconds:F1} ms frozen.");
+            _context.Logger.Info($"World '{name}' is saved at tick {result.Tick}: {result.Chunks} chunks, {result.Grids} grids, {result.Entities} entities, {result.Players} players, {result.Sections} sections, {result.BytesWritten} bytes, in {result.Duration.TotalMilliseconds:F1} ms, of which {result.FreezeDuration.TotalMilliseconds:F1} ms frozen.");
         }
         else
         {
@@ -344,6 +382,7 @@ internal sealed class WorldSaves : IWorldSaves
         if (_duplication is { Handle.IsCompleted: true }) FinishDuplication();
 
         _world?.Settle();
+        if (_opening is null) _references.Serve(_world?.Ids ?? _unsaved);
 
         // Between the last tick of the previous frame and the next one: the world is the one that this tick left, paused or not.
         if (_requested is not null && _point is null && _duplication is null && _world is not null) StartPoint();
