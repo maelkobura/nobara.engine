@@ -113,7 +113,7 @@ depends on nAudio. nNetwork.Voxel is optional too: it is the isolation class
 | `IShapeRegistry`, `IBlockShape`, `ShapeEvaluation` | Shape registration, cached oriented collision, face opacity, contact masks, instance-dependent queries, and the rotation of the orientation of a state (`GetOrientation`). |
 | `IMultiBlockRegistry`, `MultiBlockCell` | Rotated footprints, part indices, and calculated origins. |
 | `BlockRotation` | Quarter-turn transformations for block states and block-data values. |
-| `IVoxelBatches`, `CellMetadataWrite` | Tick-aligned placement, breaking, interaction, technical batches, writes of block data and dense channels (`WriteMetadata`), and chunk notifications. |
+| `IVoxelBatches`, `CellMetadataWrite` | Tick-aligned placement, breaking, interaction, technical batches, writes of block data and dense channels (`WriteMetadata`), whether a batch waits for a grid (`HasPending`), and chunk notifications. |
 | `IProvisionalBlocks`, `IBlockRequestRouter`, `BlockRequest`, `ProvisionalStatistics` | The [provisional changes](#provisional-changes) of a client connected to a server: the router that sends its actions as requests, their settlement, and the state the server gave a cell shown ahead of it. |
 | `VoxelBatchNotification`, `VoxelBlockChange`, `RemovedBlockData` | Per-chunk results with the cause and the actor of the batch, removed block data, and optional notification filters. |
 | `IChunkLoading` | Chunk tickets, area and viewer tickets (`AreaTickets` lists the area tickets in effect), the chunk provider chain, `Reload` of a chunk in memory, residency subscriptions, chunk status, and the chunk limit of the context (`ChunkLimit`). |

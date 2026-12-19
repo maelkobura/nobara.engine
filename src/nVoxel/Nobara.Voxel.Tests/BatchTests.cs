@@ -256,7 +256,9 @@ public sealed class BatchTests : IDisposable
         sourceChunk.SetBlockData(data, VoxelCoordinates.ToIndex(sourcePosition), new Vector2(1, 0));
 
         Grid split = _harness.Owner.Worlds.Split(_harness.Owner.Context, source, [sourcePosition]);
+        Assert.Equal((true, true, false), (_harness.Owner.Batches.HasPending(source), _harness.Owner.Batches.HasPending(split), _harness.Owner.Batches.HasPending(destination)));
         _harness.Tick(engine);
+        Assert.Equal((false, false), (_harness.Owner.Batches.HasPending(source), _harness.Owner.Batches.HasPending(split)));
         Assert.Equal(_harness.Owner.Blocks.Air.DefaultState, source.GetBlock(sourcePosition));
         Assert.Equal(state, split.GetBlock(sourcePosition));
         Chunk splitChunk = split.Storage.GetOrCreateChunk(new ChunkCoordinate(0, 0, 0));
