@@ -98,6 +98,7 @@ library. No other module sees its types. nSave.Disk uses nothing but .NET.
 | `IWorldSaves` | A game module chooses the world that the next session opens or creates, asks for save points, and duplicates worlds. |
 | `SavePointResult` | How a point ended: success or the reason of the failure, the tick, the time, the freeze, what was captured, and the bytes written. |
 | `ISaveParticipants`, `ISaveParticipant<TState, TMessage>` | Modules save data that is neither a component nor in a chunk, for the world, a dimension, or a player. |
+| `IChunkContributor<TContent, TMessage>` | Modules save data with each chunk of the terrain, such as its light. |
 | `IStorageBackends` | Backends register here during their initialization; `Active` is the backend nSave chose when it started. |
 | `SaveCompression` | Compresses a blob into one zstd frame, and decompresses a frame, refusing malformed input. |
 | `IPersistentComponents` | Modules mark the components that a save keeps, each with a converter to its protobuf message. |
@@ -379,6 +380,20 @@ participant that throws in `Capture` or `Serialize` is charged to its module
 once the point ended: the save keeps its previous section, and the next point
 asks it again. The guide [Write a save
 participant](../../docs/guides/write-a-save-participant.md) walks through it.
+
+### Chunk contributors
+
+A module adds a section to the record of each chunk of the terrain with
+`ISaveParticipants.AddToChunks`. Its contributor makes the message when the
+chunk is copied, in a job; reads it in the job that loads the chunk; and
+receives the result on the loop thread just before nVoxel announces the chunk.
+
+The section is written with the blocks, when they or the entities of the chunk
+change: a change of the data alone writes nothing. When a contributor throws, or
+returns nothing, the chunk is saved without its section. Use it for what can be
+computed again, as nLighting does for [light](../nLighting/README.md#saved-light);
+data that must not be lost belongs in the block data or a dense channel of
+nVoxel.
 
 ### Identity of the world
 

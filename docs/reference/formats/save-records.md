@@ -138,7 +138,9 @@ stands for 1; a rotation that is absent, zero, or not finite reads as none.
 | `data` | The content, which the module defines. |
 | `format_version` | The version of the format when the section is a blob of its own; 0 in a chunk record, which carries its own. |
 
-A section belongs to a [save
+In a chunk record, a section belongs to a [chunk
+contributor](../../../src/nSave/README.md#chunk-contributors), and is written
+with the blocks of the chunk. Elsewhere, it belongs to a [save
 participant](../../explanation/glossary.md#save-participant). It is written
 when the data of its domain changed; until then, the one of an earlier save
 point stays.
