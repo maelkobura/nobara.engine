@@ -248,6 +248,18 @@ internal sealed class CacheLayer(IStorageWorld storage, CaptureTools tools)
 
     private void Write(CapturedItem item)
     {
+        if (item.IsDeletion)
+        {
+            // Writing it twice does no harm: the batch reads as if the key held nothing.
+            lock (_batchLock)
+            {
+                _batch ??= storage.OpenBatch();
+                _batch.Delete(item.Key);
+            }
+
+            return;
+        }
+
         if (item.Blob is not { } blob) return;
         lock (_batchLock)
         {
