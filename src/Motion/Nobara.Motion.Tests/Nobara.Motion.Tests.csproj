@@ -29,13 +29,14 @@
   <!--
     The tests run the real modules from nGame to nVoxel, nPhysics, the
     BEPUphysics backend, and Motion on a server context, with the real job
-    system. The resource compiler compiles the blocks of the tests.
+    system; those of saves add nSave and the memory backend of its tests. The resource compiler compiles the blocks of the tests.
   -->
   <ItemGroup>
     <ProjectReference Include="..\Nobara.Motion\Nobara.Motion.csproj" />
     <ProjectReference Include="..\..\nPhysics\Nobara.Physics.Bepu\Nobara.Physics.Bepu.csproj" />
     <ProjectReference Include="..\..\nPhysics\Nobara.Physics\Nobara.Physics.csproj" />
     <ProjectReference Include="..\..\nVoxel\Nobara.Voxel\Nobara.Voxel.csproj" />
+    <ProjectReference Include="..\..\nSave\Nobara.Save.Tests\Nobara.Save.Tests.csproj" />
     <ProjectReference Include="..\..\Core\Nobara.Core\Nobara.Core.csproj" />
     <ProjectReference Include="..\..\..\tools\Nobara.ResourceCompiler\Nobara.ResourceCompiler.csproj" />
     <ProjectReference Include="..\..\nItems\Nobara.Items.Build\Nobara.Items.Build.csproj" />

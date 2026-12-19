@@ -396,8 +396,8 @@ nSave saves every grid other than the terrain that keeps its chunks
 makes a grid for a moment leaves it out with `ISavedGrids.Exclude`. The entity of
 a saved grid is persistent: its components, its place, and the entities attached
 to it are saved. `ISaveParticipants.AddToGrids` registers a contributor, which
-adds the data of a module to the record of each grid. The body of a grid is not
-saved unless a module does so.
+adds the data of a module to the record of each grid: Motion saves [the motion of
+the bodies](../Motion/README.md#saved-motion) that way.
 
 **Storage.** The records of the grids of a dimension are its
 [grid index](../../docs/explanation/glossary.md#grid-index), read when the world

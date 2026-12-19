@@ -1,0 +1,37 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// What Motion adds to a grid in a save.
+syntax = "proto3";
+
+package nobara.motion;
+
+option csharp_namespace = "Nobara.Motion.Schemas";
+
+// The motion of a grid that Motion moves. Its place is in the transform of its
+// entity, and its mass comes from its blocks.
+message MotionRecord {
+  MotionMode mode = 1;
+
+  // Whether the grid is frozen; it keeps the mode it returns to.
+  bool frozen = 2;
+
+  // Absent for 1.
+  optional float gravity_scale = 3;
+
+  // The velocity of its center of mass, in blocks per second.
+  float linear_x = 4;
+  float linear_y = 5;
+  float linear_z = 6;
+
+  // Its angular velocity, in radians per second, along the axes of the world.
+  float angular_x = 7;
+  float angular_y = 8;
+  float angular_z = 9;
+}
+
+enum MotionMode {
+  MOTION_MODE_DYNAMIC = 0;
+  MOTION_MODE_KINEMATIC = 1;
+}
