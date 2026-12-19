@@ -108,6 +108,16 @@ internal sealed class ChunkTracker(IBlockTicks ticks)
         }
     }
 
+    /// <summary>Adds the chunks of a terrain that are in memory to a set.</summary>
+    public void AddLoaded(Grid terrain, HashSet<ChunkCoordinate> loaded)
+    {
+        if (_grids.TryGetValue(terrain, out Dictionary<ChunkCoordinate, TrackedChunk>? chunks)) loaded.UnionWith(chunks.Keys);
+    }
+
+    /// <summary>Tells whether a chunk of a terrain in a box is in memory.</summary>
+    public bool IsAnyLoaded(Grid terrain, ChunkBox box) =>
+        _grids.TryGetValue(terrain, out Dictionary<ChunkCoordinate, TrackedChunk>? chunks) && GridRecords.Meets(box, chunks.Keys, chunks.Count, chunks.ContainsKey);
+
     private bool HasChanged(TrackedChunk tracked, Grid terrain, ChunkCoordinate coordinate) =>
         tracked.Version != tracked.Chunk!.Version || tracked.Scheduled != ticks.GetScheduledVersion(terrain, coordinate);
 

@@ -140,7 +140,7 @@ public interface IPersistentComponents
     /// <returns><see langword="true"/> when a marked component has the name.</returns>
     bool TryGet(string name, [NotNullWhen(true)] out PersistentComponent? component);
 
-    /// <summary>Tells whether an entity is persistent: whether it holds a marked component that makes it so.</summary>
+    /// <summary>Tells whether an entity is persistent: whether it holds a marked component that makes it so, or is the one of a grid that is saved.</summary>
     /// <param name="world">The world of the entity.</param>
     /// <param name="entity">The entity, alive.</param>
     /// <returns><see langword="true"/> when the entity is saved.</returns>
@@ -196,6 +196,9 @@ internal sealed class PersistentComponentRegistry : IPersistentComponents
     /// <summary>Gets or sets whether marking is over: set when nSave starts.</summary>
     public bool Closed { get; set; }
 
+    /// <summary>Gets or sets what tells whether an entity is the one of a grid that is saved.</summary>
+    public Func<EntityWorld, EntityId, bool>? IsSavedGrid { get; set; }
+
     /// <summary>Takes the entity worlds of the context, as nSave initializes.</summary>
     public void Attach(IEntityWorlds worlds) => _worlds = worlds;
 
@@ -241,6 +244,6 @@ internal sealed class PersistentComponentRegistry : IPersistentComponents
             if (component.MakesEntityPersistent && world.Has(entity, component.Handle)) return true;
         }
 
-        return false;
+        return IsSavedGrid?.Invoke(world, entity) == true;
     }
 }

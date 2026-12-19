@@ -99,6 +99,8 @@ internal sealed class WorldSaves : IWorldSaves
         sessions.SubscribeEnding(_context, OnEnding);
         sessions.SubscribeEnded(_context, _ =>
         {
+            // The modules that own grids destroyed theirs before.
+            _world?.DestroyHeldGrids();
             Close();
             _unsaved = new PersistentIds();
         });
@@ -219,6 +221,7 @@ internal sealed class WorldSaves : IWorldSaves
         _provider.Wake();
         if (_context.IsModuleActive(SaveModule.NetworkModuleId)) _identity = NetworkWorldIdentity.Publish(_context, _world.Info.Id);
         _context.Logger.Info($"World '{_world.Info.Name}' ({_world.Info.Id}) is open, at game time {_world.GameTime}.");
+        foreach (string problem in opening.Problems) _context.Logger.Error($"In world '{_world.Info.Name}': {problem}");
         foreach (ModuleVersion module in opening.Metadata.Modules)
         {
             if (_services.Modules.Contains(module.Id)) continue;
@@ -231,6 +234,7 @@ internal sealed class WorldSaves : IWorldSaves
     {
         CompleteRunning();
         if (_world is null) return;
+        _world.IsEnding = true;
         _world.Settle();
         if (_requested is null && _saveOnStop && session.EndsForStopRequest)
         {
@@ -261,6 +265,7 @@ internal sealed class WorldSaves : IWorldSaves
         _identity?.Dispose();
         _identity = null;
         if (_world is not { } world) return;
+        world.StopReading();
         world.Cache.Close();
         CloseStorage(world.Storage);
         _world = null;
@@ -280,8 +285,11 @@ internal sealed class WorldSaves : IWorldSaves
         if (change.Kind == ChunkResidencyKind.Loaded)
         {
             chunks.OnLoaded(change.Grid, change.Chunk);
+            World?.OnTerrainLoaded(change.Grid, change.Chunk);
             return;
         }
+
+        World?.OnTerrainUnloaded(change.Grid, change.Chunk);
 
         // Once the session ended, what is in memory is dropped, as everything since the last point.
         if (chunks.TryRemove(change.Grid, change.Chunk, out TrackedChunk? tracked, out bool changed)) World?.OnUnloading(change.Grid, change.Chunk, tracked, changed);
@@ -316,7 +324,7 @@ internal sealed class WorldSaves : IWorldSaves
         string name = _world.Info.Name;
         if (result.Succeeded)
         {
-            _context.Logger.Info($"World '{name}' is saved at tick {result.Tick}: {result.Chunks} chunks, {result.Entities} entities, {result.Players} players, {result.Sections} sections, {result.BytesWritten} bytes, in {result.Duration.TotalMilliseconds:F1} ms, of which {result.FreezeDuration.TotalMilliseconds:F1} ms frozen.");
+            _context.Logger.Info($"World '{name}' is saved at tick {result.Tick}: {result.Chunks} chunks, {result.Grids} grids, {result.Entities} entities, {result.Players} players, {result.Sections} sections, {result.BytesWritten} bytes, in {result.Duration.TotalMilliseconds:F1} ms, of which {result.FreezeDuration.TotalMilliseconds:F1} ms frozen.");
         }
         else
         {

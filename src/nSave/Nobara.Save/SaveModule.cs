@@ -21,7 +21,7 @@ namespace Nobara.Save;
 /// of their data; it opens the world of each session, gives back the chunks
 /// and the players that it holds, and commits save points.
 /// It publishes <see cref="IWorldSaves"/>, <see cref="ISaveParticipants"/>,
-/// <see cref="IEntityReferences"/>,
+/// <see cref="ISavedGrids"/>, <see cref="IEntityReferences"/>,
 /// <see cref="IPersistentComponents"/>, <see cref="IStorageBackends"/>, and
 /// <see cref="SaveCompression"/>. It runs on servers only, and never touches a
 /// file system itself.
@@ -41,6 +41,7 @@ public sealed class SaveModule : IModule
     private StoredRecords? _records;
     private WorldSaves? _saves;
     private EntityRecords? _entities;
+    private SavedGrids? _grids;
 
     /// <summary>Gets the writing and reading of entity records, for the tests.</summary>
     internal EntityRecords Entities => _entities ?? throw new InvalidOperationException("nSave has not initialized.");
@@ -61,6 +62,8 @@ public sealed class SaveModule : IModule
         _saves = new WorldSaves(context, _backends, _records);
         context.Publish<IWorldSaves>(_saves);
         context.Publish(_saves.References);
+        _grids = new SavedGrids(context);
+        context.Publish<ISavedGrids>(_grids);
     }
 
     /// <inheritdoc/>
@@ -72,6 +75,7 @@ public sealed class SaveModule : IModule
         _components.Mark(context, worlds.WorldTransform, new TransformConverter(), new PersistentComponentOptions { MakesEntityPersistent = false });
         IVoxelWorlds voxels = context.Resolve<IVoxelWorlds>();
         _entities = new EntityRecords(_components, worlds, voxels);
+        _components.IsSavedGrid = (world, entity) => _grids!.IsSaved(voxels, world, entity);
 
         IBlockTicks ticks = context.Resolve<IBlockTicks>();
         var chunks = new ChunkTracker(ticks);
@@ -82,11 +86,14 @@ public sealed class SaveModule : IModule
             context,
             worlds,
             voxels,
+            context.Resolve<IVoxelBatches>(),
             context.Resolve<IHeightMaps>(),
             context.Resolve<IGameTime>(),
             chunks,
             _components,
             _participants,
+            _grids!,
+            ticks,
             context.IsModuleActive(NetworkModuleId) ? NetworkSavedPlayers.Create(context, linked) : null,
             new ContextModules(context),
             new CaptureTools(_entities, new ThreadLocal<ChunkRecords>(() => new ChunkRecords(serialization, blocks)), _records!, new ChunkContributions(_participants.Contributors)));
@@ -104,6 +111,7 @@ public sealed class SaveModule : IModule
     {
         _components.Closed = true;
         _participants.Closed = true;
+        _grids!.Closed = true;
         _backends!.Choose(context.Settings);
     }
 

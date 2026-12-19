@@ -125,6 +125,7 @@ internal sealed partial class OpenWorld
             _keepsChunksWaiting = false;
         }
 
+        SettleGrids();
         AttachReunited();
         Cache.Flush();
         if (Cache.Current.TakeError() is { } error)
