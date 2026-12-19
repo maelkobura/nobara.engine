@@ -125,6 +125,11 @@ internal sealed partial class PhysicsSimulation
                     body.Linear = command.A;
                     body.Angular = command.B;
                     body.TargetPending = false;
+                    if (backend is null)
+                    {
+                        // No step of a world writes the velocity of a frozen body.
+                        body.EntityWorld!.Set(body.Entity, _velocityComponent, new BodyVelocity { Linear = command.A, Angular = command.B });
+                    }
                 }
 
                 break;

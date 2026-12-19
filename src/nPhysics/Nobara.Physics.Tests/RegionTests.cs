@@ -193,6 +193,7 @@ public sealed class RegionTests : IDisposable
         _harness.Tick(engine, 5);
 
         Assert.Equal(far, probe.TransformOf(body).Position);
+        Assert.Equal(new Vector3(0, 0, 3), probe.Physics.GetState(body).LinearVelocity);
         Assert.Equal(1, probe.Physics.Statistics.FrozenBodies);
         Assert.True(probe.Entities.TryGetComponent(out ComponentType<PhysicsBody> component));
         Assert.Equal(BodyFlags.Frozen, probe.World.Read(probe.Physics.GetState(body).Entity, component).Flags & BodyFlags.Frozen);
