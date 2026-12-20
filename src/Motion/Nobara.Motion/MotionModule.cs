@@ -56,6 +56,11 @@ public sealed class MotionModule : IModule
         {
             _debug = AddDebugWindow(context, _system);
         }
+
+        if (context.IsModuleActive(SavedMotion.SaveModuleId))
+        {
+            AddToSave(context, _system);
+        }
     }
 
     /// <inheritdoc/>
@@ -79,6 +84,8 @@ public sealed class MotionModule : IModule
         }
     }
 
-    // A method of its own, so that the types of nDebug load only when it runs.
+    // Methods of their own, so that the types of an optional dependency load only when they run.
+    private static void AddToSave(ModuleContext context, MotionSystem system) => SavedMotion.Add(context, system);
+
     private static IDisposable? AddDebugWindow(ModuleContext context, MotionSystem system) => MotionDebugWindow.Add(context, system);
 }

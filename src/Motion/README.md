@@ -46,6 +46,7 @@ Platform module, on the server.
 | `nobara.physics` | `^1.0` | Required |
 | `nobara.voxel` | `^1.0` | Required |
 | `nobara.debug` | `^1.0` | Optional |
+| `nobara.save` | `^1.0` | Optional |
 <!-- nobara:generated:end -->
 
 Motion runs on the server only, which is the authority over the grids: a
@@ -61,7 +62,8 @@ they sleep or are frozen; and, for their collision with other voxels, the
 mode of their surface cells, the pairs, tests, and deferred cells of the last
 step, the load of the tick, and the switches of mode; the joints, with their
 carrier, kind, and motor; and the crushes of the last step, with the response
-of the handlers.
+of the handlers. The one on nSave is used by `SavedMotion`, described in
+[Saved motion](#saved-motion).
 
 ## Entry points
 
@@ -248,6 +250,16 @@ motion.SetMotor(hinge, null);   // free, at the next step
 - A kinematic or a frozen grid ignores its joints: its module moves it. A
   dynamic grid linked to it follows.
 
+### Saved motion
+
+When nSave is active, Motion adds to each [saved
+grid](../nSave/README.md#grids) that it moves its mode, whether it is frozen, its
+gravity scale, and its velocities. When the grid loads, Motion makes it a body
+again with them, before the module that owns the grid hears of it: that module
+does not call `Add`. The mass and the shape come from the blocks. A grid that
+Motion does not move, and one whose module removed it from Motion, load without a
+body.
+
 ### Crushes
 
 A kinematic grid that moves into a character pushes it; when the character
@@ -352,6 +364,8 @@ Motion reads the free property `Weight` of the blocks, and its qualified form
 - A small grid scans the chunks of its grid in memory each time it changes.
 - A client does not predict the grids: the grid a player steers answers after
   a round trip and the interpolation delay of the replicated entities.
+- Joints are not saved: the module that links two grids links them again once both
+  have loaded, such as from `IGridOwner.OnLoaded`.
 - Joints have no limits: a hinge turns all the way round, and a slider goes
   on until something stops its grid. They do not break under a force.
 - A joint between grids of two regions takes effect at the next step, once

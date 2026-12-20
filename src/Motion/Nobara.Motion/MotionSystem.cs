@@ -184,6 +184,23 @@ internal sealed partial class MotionSystem : IMotionSystem, ITickSystem, IDispos
         return new GridMotionState(record.Mode, state.Transform, state.LinearVelocity, state.AngularVelocity, record.AppliedMass, record.Center, record.Mass.Blocks, state.IsAsleep, record.Frozen, record.Small);
     }
 
+    /// <summary>Gets what a save keeps of the motion of a grid.</summary>
+    /// <returns><see langword="false"/> when Motion does not move the grid.</returns>
+    internal bool TryGetSavedState(Grid grid, out GridMotionState state, out float gravityScale)
+    {
+        if (!_records.TryGetValue(grid, out GridRecord? record) || !_physics!.IsAlive(record.Body))
+        {
+            (state, gravityScale) = (default, 1);
+            return false;
+        }
+
+        (state, gravityScale) = (GetState(grid), record.GravityScale);
+
+        // nPhysics applies a velocity at the next step, which does not come while the simulation is paused.
+        if (record.IsGiven) state = state with { LinearVelocity = record.GivenLinear, AngularVelocity = record.GivenAngular };
+        return true;
+    }
+
     public void SetMode(Grid grid, GridMotionMode mode)
     {
         GridRecord record = Require(grid);
@@ -272,6 +289,7 @@ internal sealed partial class MotionSystem : IMotionSystem, ITickSystem, IDispos
         if (!record.Frozen)
         {
             _physics!.SetVelocity(record.Body, linear, angular);
+            record.Give(linear, angular);
         }
     }
 
@@ -301,6 +319,7 @@ internal sealed partial class MotionSystem : IMotionSystem, ITickSystem, IDispos
         record.Frozen = true;
         _physics!.SetKind(record.Body, BodyKind.Kinematic);
         _physics.SetVelocity(record.Body, Vector3.Zero, Vector3.Zero);
+        record.Give(Vector3.Zero, Vector3.Zero);
     }
 
     public void Release(Grid grid)
@@ -314,6 +333,7 @@ internal sealed partial class MotionSystem : IMotionSystem, ITickSystem, IDispos
         record.Frozen = false;
         _physics!.SetKind(record.Body, KindOf(record.Mode));
         _physics.SetVelocity(record.Body, Vector3.Zero, Vector3.Zero);
+        record.Give(Vector3.Zero, Vector3.Zero);
     }
 
     public Grid Split(ModuleContext owner, Grid source, IReadOnlyCollection<BlockCoordinate> selection)
@@ -343,6 +363,7 @@ internal sealed partial class MotionSystem : IMotionSystem, ITickSystem, IDispos
         for (int i = _list.Count - 1; i >= 0; i--)
         {
             GridRecord record = _list[i];
+            record.IsGiven = false;
             if (record.Grid.IsDestroyed || !_physics.IsAlive(record.Body))
             {
                 Forget(record);   // a grid absorbed by a merge, or destroyed: nPhysics removes its body
@@ -768,6 +789,15 @@ internal sealed partial class MotionSystem : IMotionSystem, ITickSystem, IDispos
         public Vector3 InheritLinear;
         public Vector3 InheritAngular;
         public WorldPosition InheritCenter;
+
+        // The velocities given since the last step.
+        public bool IsGiven;
+        public Vector3 GivenLinear;
+        public Vector3 GivenAngular;
+
+        [HotPath]
+        public void Give(Vector3 linear, Vector3 angular) => (IsGiven, GivenLinear, GivenAngular) = (true, linear, angular);
+
         public GridVoxelCollision? Collision;
         public bool Heavy;
         public VoxelContactCounts Counts;
