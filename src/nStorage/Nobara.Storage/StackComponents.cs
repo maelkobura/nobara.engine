@@ -37,6 +37,7 @@ public sealed class StackComponents
         Changed = changed;
         _removed = removed;
         Removed = Array.AsReadOnly(removed);
+        Identity = changed.TryGet(owner.Identity, out UniqueItemId identity) ? identity : null;
         _hash = ComputeHash();
     }
 
@@ -48,6 +49,9 @@ public sealed class StackComponents
 
     /// <summary>Gets the default components of the item that the stack does not have, sorted by name.</summary>
     public IReadOnlyList<ItemComponentType> Removed { get; }
+
+    /// <summary>Gets the unique identity of the stack, or <see langword="null"/> when it has none.</summary>
+    public UniqueItemId? Identity { get; }
 
     /// <summary>Gets whether the stack has the default components of its item, and nothing else.</summary>
     public bool IsDefault => Changed.Count == 0 && _removed.Length == 0;

@@ -22,6 +22,11 @@ namespace Nobara.Storage;
 /// <see cref="CanStackWith"/> compares two references and allocates nothing,
 /// and so do <see cref="Equals(ItemStack)"/> and the properties.
 /// </para>
+/// <para>
+/// A stack with a <see cref="Identity">unique identity</see> holds one item.
+/// Copying the struct copies its identity: whoever stores stacks keeps a
+/// stack with an identity in one place, as the transactions of an inventory do.
+/// </para>
 /// </remarks>
 public readonly struct ItemStack : IEquatable<ItemStack>
 {
@@ -66,6 +71,9 @@ public readonly struct ItemStack : IEquatable<ItemStack>
     /// <exception cref="InvalidOperationException">The stack is empty.</exception>
     public ItemComponents Components => Set.Components;
 
+    /// <summary>Gets the unique identity of the stack, or <see langword="null"/>.</summary>
+    public UniqueItemId? Identity => _components?.Identity;
+
     /// <summary>
     /// Gets the largest number of items of the stack: 1 for an item with a
     /// unique identity, otherwise the maximum stack size of the item. An
@@ -76,7 +84,8 @@ public readonly struct ItemStack : IEquatable<ItemStack>
     {
         get
         {
-            return Set.Item.MaxStack;
+            StackComponents set = Set;
+            return set.Identity is not null || set.Owner.IsUnique(set.Item) ? 1 : set.Item.MaxStack;
         }
     }
 
@@ -101,7 +110,7 @@ public readonly struct ItemStack : IEquatable<ItemStack>
     /// <returns><see langword="true"/> when they merge.</returns>
     [HotPath]
     public bool CanStackWith(in ItemStack other) =>
-        _components is not null && ReferenceEquals(_components, other._components);
+        _components is not null && ReferenceEquals(_components, other._components) && _components.Identity is null;
 
     /// <summary>Returns the stack with another number of items.</summary>
     /// <param name="count">The number, from 1 to <see cref="MaxCount"/>.</param>
@@ -133,6 +142,7 @@ public readonly struct ItemStack : IEquatable<ItemStack>
     /// <param name="type">The type of the component.</param>
     /// <param name="value">The value. The default value of the item makes the component a difference no more.</param>
     /// <returns>The stack.</returns>
+    /// <exception cref="ArgumentException">The type is the unique identity, which <see cref="IItemStacks.AssignIdentity"/> gives.</exception>
     /// <exception cref="InvalidOperationException">The stack is empty.</exception>
     public ItemStack With<T>(ItemComponentType<T> type, T value)
         where T : notnull
@@ -140,28 +150,45 @@ public readonly struct ItemStack : IEquatable<ItemStack>
         ArgumentNullException.ThrowIfNull(type);
         ArgumentNullException.ThrowIfNull(value);
         StackComponents set = Set;
+        if (ReferenceEquals(type, set.Owner.Identity))
+        {
+            throw new ArgumentException("A unique identity is given by IItemStacks.AssignIdentity, never set.", nameof(type));
+        }
+
         return new ItemStack(set.Owner.WithValue(set, type, value), Count);
     }
 
     /// <summary>Returns the stack without a component, whether the item or the stack gave it.</summary>
     /// <param name="type">The type of the component.</param>
     /// <returns>The stack; this one when it does not have the component.</returns>
+    /// <exception cref="ArgumentException">The type is the unique identity, which a stack keeps.</exception>
     /// <exception cref="InvalidOperationException">The stack is empty.</exception>
     public ItemStack Without(ItemComponentType type)
     {
         ArgumentNullException.ThrowIfNull(type);
         StackComponents set = Set;
+        if (ReferenceEquals(type, set.Owner.Identity))
+        {
+            throw new ArgumentException("A stack keeps its unique identity.", nameof(type));
+        }
+
         return new ItemStack(set.Owner.WithoutValue(set, type), Count);
     }
 
     /// <summary>Returns the stack with the default value of the item for a component: the difference is dropped.</summary>
     /// <param name="type">The type of the component.</param>
     /// <returns>The stack; this one when the component does not differ.</returns>
+    /// <exception cref="ArgumentException">The type is the unique identity, which a stack keeps.</exception>
     /// <exception cref="InvalidOperationException">The stack is empty.</exception>
     public ItemStack Reset(ItemComponentType type)
     {
         ArgumentNullException.ThrowIfNull(type);
         StackComponents set = Set;
+        if (ReferenceEquals(type, set.Owner.Identity))
+        {
+            throw new ArgumentException("A stack keeps its unique identity.", nameof(type));
+        }
+
         return new ItemStack(set.Owner.Reset(set, type), Count);
     }
 

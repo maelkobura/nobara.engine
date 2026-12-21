@@ -63,6 +63,7 @@ internal sealed class StorageHarness : IDisposable
           <Component ref="example.arms.mark"><Value>1</Value></Component>
         </Content></Item>
         <Item><Name>Relic</Name>
+          <Properties><UniqueIdentity>true</UniqueIdentity></Properties>
           <Content><Component ref="example.arms.sword"><Name>Ancient</Name><Wear>0</Wear></Component></Content>
         </Item>
         <Item><Name>Chest</Name><Content>

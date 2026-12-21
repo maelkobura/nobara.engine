@@ -88,6 +88,7 @@ public sealed class ItemStackTests : IDisposable
         Assert.False(empty.CanStackWith(ItemStack.Empty));
         Assert.False(empty.CanStackWith(Create(Blade)));
         Assert.False(Create(Blade).CanStackWith(empty));
+        Assert.Null(empty.Identity);
         Assert.Equal("empty", empty.ToString());
         Assert.Throws<InvalidOperationException>(() => empty.Item);
         Assert.Throws<InvalidOperationException>(() => empty.Components);

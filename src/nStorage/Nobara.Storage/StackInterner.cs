@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using Nobara.Core;
+using Nobara.Core.Resources;
 using Nobara.Items;
 
 namespace Nobara.Storage;
@@ -32,8 +33,19 @@ internal sealed class StackInterner
     private readonly Lock _lock = new();
     private readonly Dictionary<int, List<WeakReference<StackComponents>>> _buckets = [];
     private StackComponents?[] _defaults = [];
+    private readonly FreeProperty? _uniqueProperty;
+    private Uniqueness?[] _unique = [];
     private int _entries;
     private int _nextSweep = MinimumSweep;
+
+    public StackInterner(ItemComponentType<UniqueItemId> identity, FreeProperty? uniqueProperty)
+    {
+        Identity = identity;
+        _uniqueProperty = uniqueProperty;
+    }
+
+    /// <summary>Gets the component type of the unique identity.</summary>
+    public ItemComponentType<UniqueItemId> Identity { get; }
 
     /// <summary>Gets the number of entries, dead or alive, of the weak part of the table.</summary>
     public int Entries
@@ -139,6 +151,32 @@ internal sealed class StackInterner
 
             return candidate;
         }
+    }
+
+    /// <summary>
+    /// Tells whether an item receives a unique identity: whether its resource
+    /// sets the free property <c>UniqueIdentity</c>. The answer is kept with the
+    /// resource it was read from, and read again once the item reloads.
+    /// </summary>
+    public bool IsUnique(ItemType item)
+    {
+        Uniqueness?[] known = Volatile.Read(ref _unique);
+        if ((uint)item.Index < (uint)known.Length && known[item.Index] is { } entry && ReferenceEquals(entry.Data, item.Data))
+        {
+            return entry.Unique;
+        }
+
+        bool unique = _uniqueProperty is not null && _uniqueProperty.TryGet(item.Data, out GenericElement? element)
+            && element.Value is { } value && value.TryGetBoolean(out bool set) && set;
+        lock (_lock)
+        {
+            Uniqueness?[] copy = _unique;
+            copy = item.Index < copy.Length ? (Uniqueness?[])copy.Clone() : [.. copy, .. new Uniqueness?[item.Index + 1 - copy.Length]];
+            copy[item.Index] = new Uniqueness(item.Data, unique);
+            Volatile.Write(ref _unique, copy);
+        }
+
+        return unique;
     }
 
     /// <summary>Gets the set of an item with effective components, as a stack would have them.</summary>
@@ -257,4 +295,7 @@ internal sealed class StackInterner
         _entries = alive;
         _nextSweep = Math.Max(MinimumSweep, alive * 2);
     }
+
+    /// <summary>Whether an item receives a unique identity, as its resource said.</summary>
+    private sealed record Uniqueness(ResourceData Data, bool Unique);
 }

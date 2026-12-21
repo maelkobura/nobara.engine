@@ -3,7 +3,9 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using Nobara.Core;
+using Nobara.Core.Resources;
 using Nobara.Items;
+using Nobara.Network;
 
 [assembly: ModuleEntry(typeof(Nobara.Storage.StorageModule))]
 
@@ -11,7 +13,7 @@ namespace Nobara.Storage;
 
 /// <summary>
 /// The storage module: stacks of items with interned components, their size
-/// in a spatial grid. It publishes
+/// in a spatial grid, their unique identities. It publishes
 /// <see cref="IItemStacks"/>.
 /// </summary>
 public sealed class StorageModule : IModule
@@ -19,6 +21,10 @@ public sealed class StorageModule : IModule
     /// <summary>The identifier of the module.</summary>
     public const string ModuleId = "nobara.storage";
 
+    /// <summary>The free property of an <c>Item</c> resource that gives each of its stacks a unique identity.</summary>
+    public const string UniqueIdentityProperty = "UniqueIdentity";
+
+    private FreeProperty? _unique;
     private ItemStacks? _stacks;
 
     /// <summary>Gets the stacks, for the tests.</summary>
@@ -27,6 +33,7 @@ public sealed class StorageModule : IModule
     /// <inheritdoc/>
     public void Register(ModuleContext context)
     {
+        _unique = context.Resources.DeclareProperty(UniqueIdentityProperty, PropertyType.Bool);
         _stacks = new ItemStacks();
         context.Publish<IItemStacks>(_stacks);
     }
@@ -35,8 +42,10 @@ public sealed class StorageModule : IModule
     public void Initialize(ModuleContext context)
     {
         IItemRegistry items = context.Resolve<IItemRegistry>();
+        INetwork network = context.Resolve<INetwork>();
         ItemComponentType<ItemSize> size = StorageComponents.RegisterSize(context, items);
+        ItemComponentType<UniqueItemId> identity = StorageComponents.RegisterIdentity(context, items);
         ItemStacks stacks = _stacks!;
-        stacks.Initialize(items, size);
+        stacks.Initialize(items, network, size, identity, _unique!);
     }
 }
