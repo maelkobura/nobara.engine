@@ -1,0 +1,14 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// The message of the sample of the guide "Declare a persistent item component".
+syntax = "proto3";
+
+package example.arms;
+
+option csharp_namespace = "Nobara.Storage.Tests.Samples";
+
+message EngravingRecord {
+  string text = 1;
+}

@@ -332,6 +332,9 @@ internal sealed class StorageProbe(LinkHub hub, bool extraComponent) : IModule
 
     public ItemComponentType<int> Mark { get; private set; } = null!;
 
+    /// <summary>Gets the sample of the guide, which registers the engraving.</summary>
+    public Samples.Forge Forge { get; } = new();
+
     /// <summary>Gets the component type registered first when the harness asks for it, or <see langword="null"/>.</summary>
     public ItemComponentType<bool>? Extra { get; private set; }
 
@@ -357,6 +360,7 @@ internal sealed class StorageProbe(LinkHub hub, bool extraComponent) : IModule
             Tests.Support.Sword.Equality,
             new SwordConverter());
         Mark = Registry.RegisterComponent(context, StorageHarness.MarkName, v => v.GetInt("Value"), EqualityComparer<int>.Default);
+        Forge.Register(context, Registry);
     }
 }
 

@@ -1000,6 +1000,14 @@ A way of using an item that handlers are attached to, such as `Use`,
 input triggers which kind is up to the game. See [the nItems module
 sheet](../../src/nItems/README.md#usage).
 
+### Interned components
+
+The differences of an [item stack](#item-stack) from the default components
+of its item, kept once per context and shared by every stack with the same
+item and the same differences: comparing two stacks compares two
+references, and many identical stacks cost one set. See [the nStorage module
+sheet](../../src/nStorage/README.md#interned-components).
+
 ### Interpolation delay
 
 How far in the past a client shows the replicated entities it does not own:
@@ -1028,6 +1036,14 @@ default values in the `.nof` file of the item, such as the nourishment of a
 food. A stack may change the value for itself. Not to be confused with a
 [component](#component) of an entity. See [the nItems module
 sheet](../../src/nItems/README.md#item-components).
+
+### Item stack
+
+An [item](#item), a quantity, and the [item components](#item-component)
+of the stack, as [interned components](#interned-components): the value that
+inventories, items on the ground, and loot hold. A stack never changes;
+its operations return another stack. See [the nStorage module
+sheet](../../src/nStorage/README.md#stacks).
 
 ### Job
 
@@ -2128,6 +2144,14 @@ chunk geometry on the GPU and draws the scene in [HDR](#hdr) at a render
 resolution apart from the window, transparent geometry last, with passes
 that can be turned off. See [the UNGP module
 sheet](../../src/UNGP/README.md).
+
+### Unique identity
+
+A number that a server gives to one item, such as a rare sword, from a
+counter of its world distinct from the persistent ids of entities, to trace
+it and tell duplicates apart. An item with a unique identity is alone in its
+[stack](#item-stack). See [the nStorage module
+sheet](../../src/nStorage/README.md#unique-identities).
 
 ### Variant
 

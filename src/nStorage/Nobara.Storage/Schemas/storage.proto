@@ -3,7 +3,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // The messages of nStorage in a save: a stack of items, the components that
-// nStorage registers, and the counter of unique identities of a world.
+// nStorage registers, and the counter of unique identities of a world. See
+// docs/reference/formats/item-stack.md.
 syntax = "proto3";
 
 package nobara.storage;
