@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using System.Diagnostics.CodeAnalysis;
+using Google.Protobuf;
 using Nobara.Core;
 
 namespace Nobara.Items;
@@ -83,11 +84,43 @@ public interface IItemRegistry
     /// <param name="name">The qualified name: the identifier of the module, a dot, and a lowercase name, such as <c>example.food.edible</c>.</param>
     /// <param name="read">Converts the values that an item writes; see <see cref="ComponentValues"/>.</param>
     /// <param name="equality">The equality of the values, which decides whether two stacks merge.</param>
-    /// <returns>The component type.</returns>
+    /// <returns>The component type, which is not serializable: see <see cref="ItemComponentType.IsSerializable"/>.</returns>
     /// <exception cref="ArgumentException">The name does not start with the identifier of the module, or is already registered.</exception>
     /// <exception cref="InvalidOperationException">The registry is frozen: component types are registered while modules initialize.</exception>
     ItemComponentType<T> RegisterComponent<T>(ModuleContext module, string name, Func<ComponentValues, T> read, IEqualityComparer<T> equality)
         where T : notnull;
+
+    /// <summary>
+    /// Registers a serializable type of item component: its values are saved
+    /// and sent over the network as the protobuf message that the converter
+    /// gives, the same bytes for both.
+    /// </summary>
+    /// <remarks>
+    /// Raise <paramref name="version"/> when the message changes in a way that
+    /// the converter must know to read older bytes; the converter receives
+    /// the version that wrote each value.
+    /// </remarks>
+    /// <typeparam name="T">The type of the values, immutable.</typeparam>
+    /// <typeparam name="TMessage">The protobuf message that carries a value.</typeparam>
+    /// <param name="module">The module that registers the type.</param>
+    /// <param name="name">The qualified name: the identifier of the module, a dot, and a lowercase name, such as <c>example.food.edible</c>.</param>
+    /// <param name="read">Converts the values that an item writes; see <see cref="ComponentValues"/>.</param>
+    /// <param name="equality">The equality of the values, which decides whether two stacks merge.</param>
+    /// <param name="converter">Converts the values to and from their message.</param>
+    /// <param name="version">The version of the format of the values, from 1 on.</param>
+    /// <returns>The component type.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="version"/> is 0.</exception>
+    /// <exception cref="ArgumentException">The name does not start with the identifier of the module, or is already registered.</exception>
+    /// <exception cref="InvalidOperationException">The registry is frozen: component types are registered while modules initialize.</exception>
+    ItemComponentType<T> RegisterComponent<T, TMessage>(
+        ModuleContext module,
+        string name,
+        Func<ComponentValues, T> read,
+        IEqualityComparer<T> equality,
+        IItemComponentConverter<T, TMessage> converter,
+        uint version = 1)
+        where T : notnull
+        where TMessage : IMessage<TMessage>, new();
 
     /// <summary>Finds a component type by its qualified name.</summary>
     /// <param name="name">The qualified name.</param>

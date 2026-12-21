@@ -1,0 +1,16 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// The message of a serializable component type of the tests.
+syntax = "proto3";
+
+package nobara.itemtests;
+
+option csharp_namespace = "Nobara.Items.Tests.Schemas";
+
+message SwordState {
+  string name = 1;
+  repeated string enchantments = 2;
+  int32 wear = 3;
+}

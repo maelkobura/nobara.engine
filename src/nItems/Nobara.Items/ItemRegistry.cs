@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using System.Diagnostics.CodeAnalysis;
+using Google.Protobuf;
 using Nobara.Core;
 using Nobara.Core.Resources;
 using Nobara.Items.Schemas;
@@ -80,6 +81,32 @@ internal sealed class ItemRegistry : IItemRegistry
     }
 
     public ItemComponentType<T> RegisterComponent<T>(ModuleContext module, string name, Func<ComponentValues, T> read, IEqualityComparer<T> equality)
+        where T : notnull =>
+        Register(module, name, read, equality, serializer: null, version: 0);
+
+    public ItemComponentType<T> RegisterComponent<T, TMessage>(
+        ModuleContext module,
+        string name,
+        Func<ComponentValues, T> read,
+        IEqualityComparer<T> equality,
+        IItemComponentConverter<T, TMessage> converter,
+        uint version = 1)
+        where T : notnull
+        where TMessage : IMessage<TMessage>, new()
+    {
+        ArgumentNullException.ThrowIfNull(converter);
+        ArgumentOutOfRangeException.ThrowIfZero(version);
+        ArgumentNullException.ThrowIfNull(name);
+        return Register(module, name, read, equality, new ItemComponentSerializer<T, TMessage>(name, converter), version);
+    }
+
+    private ItemComponentType<T> Register<T>(
+        ModuleContext module,
+        string name,
+        Func<ComponentValues, T> read,
+        IEqualityComparer<T> equality,
+        ItemComponentSerializer<T>? serializer,
+        uint version)
         where T : notnull
     {
         ArgumentNullException.ThrowIfNull(module);
@@ -97,7 +124,7 @@ internal sealed class ItemRegistry : IItemRegistry
             throw new ArgumentException($"The item component '{name}' is already registered by module '{existing.ModuleId}'.", nameof(name));
         }
 
-        var type = new ItemComponentType<T>(name, module.Module.Id, _componentTypes.Count, read, equality);
+        var type = new ItemComponentType<T>(name, module.Module.Id, _componentTypes.Count, read, equality, serializer, version);
         _componentTypes.Add(type);
         _componentsByName[name] = type;
         return type;
