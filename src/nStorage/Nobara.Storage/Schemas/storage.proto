@@ -1,0 +1,17 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// The messages of nStorage in a save: the components that
+// nStorage registers.
+syntax = "proto3";
+
+package nobara.storage;
+
+option csharp_namespace = "Nobara.Storage.Records";
+
+// The value of nobara.storage.size: the cells an item covers in a spatial grid.
+message ItemSizeRecord {
+  uint32 width = 1;
+  uint32 height = 2;
+}
