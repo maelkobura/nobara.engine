@@ -83,7 +83,7 @@ identifiers, and are unique in the shader.
 
 ## Sources
 
-Each source is one GLSL stage written for OpenGL: it starts with
+Each source is one GLSL stage: it starts with
 `#version 460`, its entry point is `main`, and its resources have explicit
 `binding` qualifiers without `set`, and its inputs and outputs explicit
 `location` qualifiers. Binding numbers are counted per class of resource:
@@ -93,23 +93,41 @@ samplers, uniform blocks, and storage buffers each have their own numbers
 A source may include a file of the shader library of nRenderer, on a line of
 its own: `#include <nobara/renderer/chunk.glsl>` decodes the vertices of chunk
 geometry (see [the nRenderer module
-sheet](../../../src/nRenderer/README.md#shaders-of-chunk-geometry)). Each file is
-included once; the lines after an include keep their numbers in the messages
-of the compiler. An include of any other file is an error on its line.
+sheet](../../../src/nRenderer/README.md#shaders-of-chunk-geometry)), and
+`#include <nobara/renderer/target.glsl>` names the inputs that differ between
+graphics APIs (see [Targets](#targets)). Each file is included once; the lines
+after an include keep their numbers in the messages of the compiler. An include
+of any other file is an error on its line.
 
 The build compiles each source to SPIR-V with shaderc, once as written and
 once for each set of macros of the variants of the shaders that use it, and
 embeds the result in place of the source. A source can be shared by several
 shaders, as the same stage. An error of the GLSL compiler fails the build
-with the file and the line of the source; a variant that does not compile
-is named in the message.
+with the file and the line of the source; the message names the target, and
+the variant when it is one that does not compile.
+
+## Targets
+
+A target is the graphics API that loads the SPIR-V. The GLSL sources are the
+same for every target, but each target needs its own SPIR-V: the rules of GLSL
+and the versions of SPIR-V differ from one API to another. OpenGL is the only
+target that the build compiles and embeds.
+
+Write sources that compile for Vulkan too. The compiler defines the macro
+`NOBARA_VULKAN` for this target, and no macro for OpenGL. In a vertex shader,
+`#include <nobara/renderer/target.glsl>` gives the names that fit the target:
+
+| Name | OpenGL | Vulkan |
+| --- | --- | --- |
+| `nobara_VertexIndex` | `gl_VertexID` | `gl_VertexIndex` |
+| `nobara_InstanceIndex` | `gl_BaseInstance + gl_InstanceID` | `gl_InstanceIndex` |
 
 ## Variants
 
 A variant is the same sources compiled with more macros, as if each source
 began with `#define NAME VALUE` (`1` when the value is absent). Macros whose
-name starts with `GL_` are reserved. A material chooses a variant by name;
-nRenderer creates the GPU shaders of every variant when it starts.
+name starts with `GL_` or `NOBARA_` are reserved. A material chooses a variant
+by name; nRenderer creates the GPU shaders of every variant when it starts.
 
 ## Textures
 

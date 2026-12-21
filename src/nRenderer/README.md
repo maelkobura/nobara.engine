@@ -530,6 +530,18 @@ light of blocks, and of the light of blocks around its group, scaled by its
 sky light. `nobara_chunkLight(vertex, daylight)` leaves out the light around
 the group.
 
+#### Shaders and graphics APIs
+
+`#include <nobara/renderer/target.glsl>` gives a vertex shader the index of
+the vertex and of the instance under names that fit every graphics API,
+`nobara_VertexIndex` and `nobara_InstanceIndex`. See [the `Shader`
+reference](../../docs/reference/formats/shader.md#targets).
+
+The tests of nRenderer compile every GLSL source of the modules of the
+engine, with the macros of each variant, for OpenGL and for Vulkan. They find
+the sources by themselves, and need no GPU. The shaders of nRenderer itself
+are embedded from the `.spv` files kept next to their sources, for OpenGL.
+
 ## Events
 
 None.
@@ -551,9 +563,9 @@ in their references: [`Shader`](../../docs/reference/formats/shader.md),
 shaderc, and checks what the schema cannot: the stages, variants, bindings,
 and parameters of a shader, the form of a material, the PNG files and the
 settings of textures, and the glTF files and material slots of meshes
-(`NREN001` to `NREN007`). An error of the GLSL compiler names the file and
-the line of the source. A material is checked against its shader when
-nRenderer starts, since the shader may come from another module.
+(`NREN001` to `NREN007`). An error of the GLSL compiler names the file, the
+line of the source, and the target. A material is checked against its shader
+when nRenderer starts, since the shader may come from another module.
 
 PNG and GLB files are embedded as they are, and decoded once per process
 when the game loads; every context shares the decoded data and creates its
@@ -628,6 +640,11 @@ warning and need a restart.
   faces of chunk geometry are sorted by nRenderer and drawn by
   `ChunkGeometry.Draw`.
 - GLSL `#include` reads only the files of the shader library of nRenderer.
+- Shaders are embedded for OpenGL only. The build of a module does not check
+  that its shaders compile for Vulkan; only the tests of the engine do, for
+  the shaders of the engine. That check covers the GLSL, not the bindings:
+  resources of different classes may share a binding number, which Vulkan
+  does not allow within a descriptor set.
 - Chunk geometry: the shared buffers never shrink. Transparent faces are
   sorted by the centers of their triangles, which does not order faces that
   cross. The visibility graph covers the box of the sections of a group, one
