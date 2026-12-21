@@ -13,7 +13,7 @@ namespace Nobara.Storage;
 
 /// <summary>
 /// The storage module: stacks of items with interned components, their size
-/// in a spatial grid, their unique identities. It publishes
+/// in a spatial grid, their unique identities, and their form in a save. It publishes
 /// <see cref="IItemStacks"/>.
 /// </summary>
 public sealed class StorageModule : IModule

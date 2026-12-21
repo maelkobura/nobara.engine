@@ -2,13 +2,41 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// The messages of nStorage in a save: the components that
+// The messages of nStorage in a save: a stack of items, the components that
 // nStorage registers.
 syntax = "proto3";
 
 package nobara.storage;
 
 option csharp_namespace = "Nobara.Storage.Records";
+
+// A stack of items. A module that saves stacks nests this message in its own.
+message ItemStackRecord {
+  // The object identifier of the item, such as item:example.steak.
+  string item = 1;
+
+  // The number of items, at least 1.
+  uint32 count = 2;
+
+  // How the components of the stack differ from the defaults of the item,
+  // sorted by name.
+  repeated StackComponentRecord components = 3;
+}
+
+// One difference of a stack from the default components of its item.
+message StackComponentRecord {
+  // The qualified name of the component type.
+  string name = 1;
+
+  // The version of the type that wrote the value, at least 1; 0 when removed.
+  uint32 version = 2;
+
+  // The message of the value, as the type writes it; empty when removed.
+  bytes value = 3;
+
+  // Whether the stack removed the default component of that name.
+  bool removed = 4;
+}
 
 // The value of nobara.storage.size: the cells an item covers in a spatial grid.
 message ItemSizeRecord {

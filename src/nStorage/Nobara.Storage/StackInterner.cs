@@ -106,7 +106,7 @@ internal sealed class StackInterner
                 defaults = (StackComponents?[])defaults.Clone();
             }
 
-            var created = new StackComponents(this, item, ItemComponents.Empty, []);
+            var created = new StackComponents(this, item, ItemComponents.Empty, [], []);
             defaults[item.Index] = created;
             Volatile.Write(ref _defaults, defaults);
             return created;
@@ -117,15 +117,16 @@ internal sealed class StackInterner
     /// <param name="item">The item.</param>
     /// <param name="changed">The values that differ from the defaults of the item.</param>
     /// <param name="removed">The default components removed, sorted by name.</param>
+    /// <param name="unknown">The components of absent modules, sorted by name.</param>
     /// <returns>The set that every stack with these differences shares.</returns>
-    public StackComponents Intern(ItemType item, ItemComponents changed, ItemComponentType[] removed)
+    public StackComponents Intern(ItemType item, ItemComponents changed, ItemComponentType[] removed, UnknownComponent[] unknown)
     {
-        if (changed.Count == 0 && removed.Length == 0)
+        if (changed.Count == 0 && removed.Length == 0 && unknown.Length == 0)
         {
             return Default(item);
         }
 
-        var candidate = new StackComponents(this, item, changed, removed);
+        var candidate = new StackComponents(this, item, changed, removed, unknown);
         lock (_lock)
         {
             if (!_buckets.TryGetValue(candidate.Hash, out List<WeakReference<StackComponents>>? bucket))
@@ -206,7 +207,7 @@ internal sealed class StackInterner
             }
         }
 
-        return Intern(item, changed, Sorted(removed));
+        return Intern(item, changed, Sorted(removed), []);
     }
 
     /// <summary>Gets the set with a component set to a value.</summary>
@@ -219,7 +220,7 @@ internal sealed class StackInterner
         ItemComponentType[] removed = Remove(set.RemovedSpan, type);
         return ReferenceEquals(changed, set.Changed) && removed.Length == set.RemovedSpan.Length
             ? set
-            : Intern(set.Item, changed, removed);
+            : Intern(set.Item, changed, removed, set.UnknownSpan.ToArray());
     }
 
     /// <summary>Gets the set without a component.</summary>
@@ -234,7 +235,7 @@ internal sealed class StackInterner
 
         return ReferenceEquals(changed, set.Changed) && removed.Length == set.RemovedSpan.Length
             ? set
-            : Intern(set.Item, changed, removed);
+            : Intern(set.Item, changed, removed, set.UnknownSpan.ToArray());
     }
 
     /// <summary>Gets the set where a component has the default of the item.</summary>
@@ -244,7 +245,7 @@ internal sealed class StackInterner
         ItemComponentType[] removed = Remove(set.RemovedSpan, type);
         return ReferenceEquals(changed, set.Changed) && removed.Length == set.RemovedSpan.Length
             ? set
-            : Intern(set.Item, changed, removed);
+            : Intern(set.Item, changed, removed, set.UnknownSpan.ToArray());
     }
 
     /// <summary>Sorts component types by name, the order of <see cref="StackComponents.Removed"/>.</summary>
