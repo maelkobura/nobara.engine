@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // The messages of nStorage in a save: a stack of items, the components that
-// nStorage registers.
+// nStorage registers, and the counter of unique identities of a world.
 syntax = "proto3";
 
 package nobara.storage;
@@ -47,4 +47,10 @@ message ItemSizeRecord {
 // The value of nobara.storage.identity.
 message UniqueItemIdRecord {
   fixed64 value = 1;
+}
+
+// The section "identities" of the world: the counter of unique identities.
+message ItemIdentitiesRecord {
+  // The identity the next unique item receives. Never lowered.
+  uint64 next = 1;
 }

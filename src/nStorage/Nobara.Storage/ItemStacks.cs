@@ -30,6 +30,9 @@ internal sealed class ItemStacks : IItemStacks
 
     public ulong NextIdentity => Interlocked.Read(ref _nextIdentity);
 
+    /// <summary>Gets or sets what is told when the counter of identities moves: the save participant of the world, when nSave is present.</summary>
+    internal Action? IdentitiesChanged { get; set; }
+
     /// <summary>Gets the table of interned components.</summary>
     internal StackInterner Interner => _interner;
 
@@ -68,6 +71,10 @@ internal sealed class ItemStacks : IItemStacks
 
     /// <summary>Gives the names of the component types in the order of their session indices.</summary>
     public IReadOnlyList<string> ComponentNames() => _items.ComponentTypes.Select(t => t.Name).ToArray();
+
+    /// <summary>Sets the counter of identities, as the save of a world holds it.</summary>
+    /// <remarks>The counter never goes down: a stack read before the section keeps it past its identity.</remarks>
+    public void LoadIdentities(ulong next) => MovePast(Math.Max(1, next) - 1);
 
     public ItemStack Create(ItemType item, int count = 1)
     {
@@ -112,6 +119,7 @@ internal sealed class ItemStacks : IItemStacks
         }
 
         ulong identity = Interlocked.Increment(ref _nextIdentity) - 1;
+        IdentitiesChanged?.Invoke();
         StackComponents set = stack.Differences;
         return new ItemStack(_interner.Intern(set.Item, set.Changed.With(Identity, new UniqueItemId(identity)), set.RemovedSpan.ToArray(), set.UnknownSpan.ToArray()), 1);
     }

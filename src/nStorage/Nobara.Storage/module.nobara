@@ -13,5 +13,6 @@
   <Dependencies>
     <Module id="nobara.items" version="^1.0" />
     <Module id="nobara.network" version="^1.0" />
+    <Module id="nobara.save" version="^1.0" optional="true" />
   </Dependencies>
 </NobaraModule>

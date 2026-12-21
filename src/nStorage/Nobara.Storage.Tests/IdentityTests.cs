@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using Nobara.Items;
+using Nobara.Storage.Records;
 using Nobara.Storage.Tests.Support;
 using static Nobara.Storage.Tests.Support.StorageHarness;
 
@@ -103,5 +104,25 @@ public sealed class IdentityTests : IDisposable
 
         Assert.Throws<ArgumentException>(() => stack.Without(Stacks.Identity));
         Assert.Throws<ArgumentException>(() => Stacks.Create(_harness.Item(Blade)).Without(Stacks.Identity));
+    }
+
+    [Fact]
+    public void LoadingTheCounterNeverMovesItBack()
+    {
+        ItemStackRecord record = Stacks.ToRecord(Stacks.Create(_harness.Item(Relic)));
+        using StorageHarness other = new StorageHarness().Start();
+        StackComponentRecord identity = record.Components.Single(c => c.Name == other.Stacks.Identity.Name);
+        identity.Value = other.Stacks.Identity.WriteValue(new UniqueItemId(50));
+
+        ItemStack read = other.Stacks.FromRecord(record);
+        Assert.Equal(new UniqueItemId(50), read.Identity);
+        Assert.Equal(51ul, other.Stacks.NextIdentity);
+
+        other.Internal.LoadIdentities(10);
+        Assert.Equal(51ul, other.Stacks.NextIdentity);
+
+        other.Internal.LoadIdentities(100);
+        Assert.Equal(100ul, other.Stacks.NextIdentity);
+        Assert.Equal(new UniqueItemId(100), other.Stacks.Create(other.Item(Relic)).Identity);
     }
 }

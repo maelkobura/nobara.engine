@@ -27,6 +27,9 @@ public sealed class StorageModule : IModule
     /// <summary>The free property of an <c>Item</c> resource that gives each of its stacks a unique identity.</summary>
     public const string UniqueIdentityProperty = "UniqueIdentity";
 
+    /// <summary>The identifier of the save module, an optional dependency.</summary>
+    internal const string SaveModuleId = "nobara.save";
+
     private FreeProperty? _unique;
     private ItemStacks? _stacks;
 
@@ -54,6 +57,10 @@ public sealed class StorageModule : IModule
             ?? throw new InvalidOperationException("nItems registers no session table 'items.types'.");
         SessionTableRegistration componentTable = network.SessionTables.Register(context, ComponentsTable, stacks.ComponentNames);
         stacks.AttachTables(itemTable, componentTable);
+        if (context.IsModuleActive(SaveModuleId))
+        {
+            SavedIdentities.Add(context, stacks);
+        }
     }
 
     /// <inheritdoc/>

@@ -34,7 +34,8 @@
     The tests compile .nof files with the resource compiler and the item
     plugin, then load them with the real modules nGame, nContext, nNetwork,
     nItems, and nStorage. A server and a client, each in its own engine, are
-    linked in memory by the test link of the network tests.
+    linked in memory by the test link of the network tests. The tests of the
+    saved identities start nSave with its harness and its memory backend.
   -->
   <ItemGroup>
     <ProjectReference Include="..\Nobara.Storage\Nobara.Storage.csproj" />
@@ -43,6 +44,7 @@
     <ProjectReference Include="..\..\nNetwork\Nobara.Network\Nobara.Network.csproj" />
     <ProjectReference Include="..\..\nContext\Nobara.Context\Nobara.Context.csproj" />
     <ProjectReference Include="..\..\nGame\Nobara.Game\Nobara.Game.csproj" />
+    <ProjectReference Include="..\..\nSave\Nobara.Save.Tests\Nobara.Save.Tests.csproj" />
     <ProjectReference Include="..\..\Core\Nobara.Core\Nobara.Core.csproj" />
     <ProjectReference Include="..\..\..\tools\Nobara.ResourceCompiler\Nobara.ResourceCompiler.csproj" />
   </ItemGroup>
