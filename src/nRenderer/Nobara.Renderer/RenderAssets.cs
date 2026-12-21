@@ -78,15 +78,15 @@ internal sealed class ShaderAsset
         }
     }
 
-    /// <summary>Gets the SPIR-V of a stage for a set of macros.</summary>
+    /// <summary>Gets the SPIR-V of a stage for OpenGL, the only graphics API with a backend, and a set of macros.</summary>
     /// <exception cref="InvalidDataException">The build did not compile that set.</exception>
     public byte[] SpirV(string stage, string definesKey)
     {
         S.CompiledVariant? variant = Stages.TryGetValue(stage, out S.CompiledStage? compiled)
-            ? compiled.Variant.FirstOrDefault(v => v.Defines == definesKey)
+            ? compiled.Variant.FirstOrDefault(v => v.Target == S.ShaderTarget.Opengl && v.Defines == definesKey)
             : null;
         return variant?.Spirv.ToByteArray()
-            ?? throw new InvalidDataException($"'{Data.ObjectId}' has no SPIR-V for its {stage} stage with the macros [{definesKey.Replace('\n', ' ')}]; build the module again.");
+            ?? throw new InvalidDataException($"'{Data.ObjectId}' has no OpenGL SPIR-V for its {stage} stage with the macros [{definesKey.Replace('\n', ' ')}]; build the module again.");
     }
 }
 

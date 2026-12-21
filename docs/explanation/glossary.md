@@ -1846,10 +1846,17 @@ page](../../src/Core/README.md#configuration-keys).
 ### Shader
 
 A resource of type `Shader`: GLSL sources, one per stage, compiled to
-[SPIR-V](#spir-v) when the module is built, with its variants and the
-textures, parameters, and buffers it reads. Distinct from the shader object
-of nGraphics, one stage of one variant on the GPU. See [the `Shader`
-reference](../reference/formats/shader.md).
+[SPIR-V](#spir-v) for a [shader target](#shader-target) when the module is
+built, with its variants and the textures, parameters, and buffers it reads.
+Distinct from the shader object of nGraphics, one stage of one variant on the
+GPU. See [the `Shader` reference](../reference/formats/shader.md).
+
+### Shader target
+
+The graphics API that a SPIR-V module of a [shader](#shader) is compiled for.
+The GLSL source is the same for every target. The build embeds the modules
+for OpenGL. See [the `Shader`
+reference](../reference/formats/shader.md#targets).
 
 ### Shader variant
 

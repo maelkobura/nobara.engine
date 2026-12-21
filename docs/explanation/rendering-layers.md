@@ -30,8 +30,10 @@ state of each pipeline as it goes. The cost is a slightly heavier layer from
 the start.
 
 The backend creates and changes every object through direct state access, and
-binds an object only to use it. Shaders are SPIR-V compiled ahead of time, so
-the same shaders can serve a Vulkan backend later.
+binds an object only to use it. Shaders are SPIR-V compiled ahead of time.
+The GLSL sources can serve a Vulkan backend later, but not the SPIR-V: each
+graphics API needs its own, compiled from the same sources (see [the `Shader`
+reference](../reference/formats/shader.md#targets)).
 
 ## Why backends are extensions
 

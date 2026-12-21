@@ -193,7 +193,7 @@ internal sealed class ChunkDrawPass : IRenderPass, IDisposable
     public static byte[] Compile(string source, string stage)
     {
         using var compiler = new Build.GlslCompiler();
-        Build.GlslResult result = compiler.Compile(System.Text.Encoding.UTF8.GetBytes(source), "test." + stage, stage, []);
+        Build.GlslResult result = compiler.Compile(System.Text.Encoding.UTF8.GetBytes(source), "test." + stage, stage, Schemas.ShaderTarget.Opengl, []);
         Assert.True(result.SpirV is not null, string.Join(Environment.NewLine, result.Messages));
         return result.SpirV;
     }

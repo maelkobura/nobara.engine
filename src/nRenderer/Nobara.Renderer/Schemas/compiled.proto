@@ -2,29 +2,43 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// What the build embeds in place of a GLSL source: its SPIR-V, once per set
-// of macros that the shaders that use the source ask for. Not a resource
-// type.
+// What the build embeds in place of a GLSL source: its SPIR-V, once per
+// graphics API and per set of macros that the shaders that use the source ask
+// for. Not a resource type.
 syntax = "proto3";
 
 package nobara.renderer;
 
 option csharp_namespace = "Nobara.Renderer.Schemas";
 
+// The graphics API that a SPIR-V module is compiled for. The rules of GLSL and
+// the versions of SPIR-V differ from one to the other, so a module compiled for
+// one does not load in the other.
+enum ShaderTarget {
+  // OpenGL 4.6. The default value, so a module for OpenGL does not write it.
+  SHADER_TARGET_OPENGL = 0;
+
+  // Vulkan. No module is embedded for it: the engine has no Vulkan backend.
+  SHADER_TARGET_VULKAN = 1;
+}
+
 // The SPIR-V of one GLSL source.
 message CompiledStage {
   // vertex, fragment, or compute.
   string stage = 1;
 
-  // One module per set of macros.
+  // One module per target and set of macros.
   repeated CompiledVariant variant = 2;
 }
 
-// The SPIR-V of a source compiled with one set of macros.
+// The SPIR-V of a source compiled for one target with one set of macros.
 message CompiledVariant {
   // The macros, sorted and joined by line breaks; empty for none.
   string defines = 1;
 
   // The SPIR-V module, entry point main.
   bytes spirv = 2;
+
+  // The graphics API of the module.
+  ShaderTarget target = 3;
 }
