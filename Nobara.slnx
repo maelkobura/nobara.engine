@@ -108,6 +108,10 @@
     <Project Path="src/nSave/Nobara.Save.Disk.Tests/Nobara.Save.Disk.Tests.csproj" />
     <Project Path="src/nSave/Nobara.Save.Tests/Nobara.Save.Tests.csproj" />
   </Folder>
+  <Folder Name="/src/nStorage/">
+    <Project Path="src/nStorage/Nobara.Storage/Nobara.Storage.csproj" />
+    <Project Path="src/nStorage/Nobara.Storage.Tests/Nobara.Storage.Tests.csproj" />
+  </Folder>
   <Folder Name="/src/nVoxel/">
     <Project Path="src/nVoxel/Nobara.Voxel/Nobara.Voxel.csproj" />
     <Project Path="src/nVoxel/Nobara.Voxel.Renderer/Nobara.Voxel.Renderer.csproj" />

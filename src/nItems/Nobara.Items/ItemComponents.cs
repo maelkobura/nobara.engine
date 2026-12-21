@@ -119,6 +119,38 @@ public sealed class ItemComponents : IEquatable<ItemComponents>
         return Create(entries);
     }
 
+    /// <summary>Returns a set where a component has a value, added or replaced, without knowing the C# type of the value.</summary>
+    /// <param name="type">The type of the component.</param>
+    /// <param name="value">The value, of <see cref="ItemComponentType.ValueType"/>.</param>
+    /// <returns>The new set; this one when the component already has an equal value.</returns>
+    /// <exception cref="ArgumentException">The value is not of the type of the values.</exception>
+    public ItemComponents WithValue(ItemComponentType type, object value)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        type.CheckValue(value, nameof(value));
+        int index = IndexOf(type);
+        if (index >= 0)
+        {
+            if (type.ValuesEqual(_values[index], value))
+            {
+                return this;
+            }
+
+            object[] values = (object[])_values.Clone();
+            values[index] = value;
+            return new ItemComponents(_types, values);
+        }
+
+        var entries = new List<(ItemComponentType, object)>(_types.Length + 1);
+        for (int i = 0; i < _types.Length; i++)
+        {
+            entries.Add((_types[i], _values[i]));
+        }
+
+        entries.Add((type, value));
+        return Create(entries);
+    }
+
     /// <summary>Returns a set without a component.</summary>
     /// <param name="type">The type of the component.</param>
     /// <returns>The new set; this one when it does not have the component.</returns>

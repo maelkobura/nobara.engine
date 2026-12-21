@@ -42,6 +42,7 @@ actor, so the pause and a frozen dimension suspend them.
 | `IItemRegistry` | The items (`Get`, `TryGet`, `GetByIndex`, `Items`), the tags (`TryGetTag`, `Tags`), the default stack size, and the component types (`RegisterComponent`, `TryGetComponentType`). |
 | `ItemType`, `ItemVisual`, `ItemTag` | An item type with its native fields, its look, its resource, and its default components; a tag of the registry. |
 | `ItemComponentType<T>`, `ItemComponents`, `ComponentValues` | A type of item component; an immutable set of components and values; the values of a `.nof` file given to the reader of a type. |
+| `IItemComponentConverter<T, TMessage>`, `ItemComponentNotSerializableException` | The protobuf message of a component type, for saves and the network; the error of a type without one. |
 | `IItemUsage` | The kinds of interaction (`Use`, `UseOnBlock`, `UseOnEntity`, `Attack`, `DeclareInteraction`), the handlers (`AddHandler`), the usage service (`UseItem`, `Interrupt`, `TryGetProlongedUse`), and whether the uses are predictions (`IsPredicting`). |
 | `IItemHandler<T>`, `ItemUse<T>`, `UseResult` | The code that runs when an item with a component is used, what it receives, and what it answers. |
 | `ItemActor`, `UseTarget`, `ItemStackView` | Who uses the item, on what (for a block, optionally the direction of the ray that hit it), and the item with the components of its stack, in a neutral form. |
@@ -113,6 +114,46 @@ public void Initialize(ModuleContext context)
   `ItemComponents.With` and `Without` return a new set.
 - A component marked `optional="true"` is ignored when its module is
   declared by the distribution and not active in the context.
+
+### Persistent item components
+
+A component type that stacks may change for themselves gives a protobuf
+message, from a `.proto` file of the `Schemas` folder of its module, and a
+converter. The same message carries the value in a save and on the network:
+
+```csharp
+_engraving = items.RegisterComponent(
+    context,
+    "example.arms.engraving",
+    values => new Engraving(values.GetString("Text")),
+    EqualityComparer<Engraving>.Default,
+    new EngravingConverter(),
+    version: 1);
+
+public sealed class EngravingConverter : IItemComponentConverter<Engraving, EngravingRecord>
+{
+    public EngravingRecord Write(Engraving value) => new() { Text = value.Text };
+
+    public Engraving Read(EngravingRecord message, uint version) => new(message.Text);
+}
+```
+
+- The version, at least 1, is stored with each value; raise it when the
+  meaning of the message changes, and `Read` receives the version that wrote
+  a value.
+- The converter may run in a background job: it reads its arguments only.
+- `WriteValue` and `ReadValue` turn a value into the bytes of its message and
+  back; the module that stores stacks calls them.
+- A type registered without a converter is not serializable
+  (`IsSerializable` is false): a stack that changes it cannot be saved or
+  sent, and `WriteValue` throws `ItemComponentNotSerializableException`. A
+  component that no stack changes needs no converter.
+- `ItemComponents.WithValue` and `ItemComponentType.AreEqual` set and compare
+  values without knowing their C# type.
+
+The guide [Declare a persistent item
+component](../../docs/guides/declare-a-persistent-item-component.md) walks
+through it.
 
 ### Usage
 
@@ -262,10 +303,9 @@ refused with a warning and needs a restart of the context.
 
 ## Known limitations
 
-- Item stacks, their storage, and their transactions are not part of nItems.
+- Item stacks, their storage, and their transactions are not part of nItems:
+  see [nStorage](../nStorage/README.md).
 - Icons and the rendering of items are not provided.
-- Component types provide their equality only: no network serialization and
-  no persistence yet.
 - A predicted use is not undone when the server refuses it: the handler
   shows it, and the replication corrects what the server owns. The service
   sends no event on the event bus.
