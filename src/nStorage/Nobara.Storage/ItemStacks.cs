@@ -13,9 +13,15 @@ namespace Nobara.Storage;
 /// <summary>The stacks of one context.</summary>
 internal sealed class ItemStacks : IItemStacks
 {
+    /// <summary>The longest message of one component on the network, in bytes.</summary>
+    internal const int MaxWireValueBytes = 64 * 1024;
+
     private IItemRegistry _items = null!;
     private INetwork _network = null!;
     private StackInterner _interner = null!;
+    private SessionTableRegistration? _itemTable;
+    private SessionTableRegistration? _componentTable;
+    private Dictionary<ItemComponentType, int> _componentIndices = [];
     private ulong _nextIdentity = 1;
 
     public ItemComponentType<ItemSize> Size { get; private set; } = null!;
@@ -40,6 +46,28 @@ internal sealed class ItemStacks : IItemStacks
         Identity = identity;
         _interner = new StackInterner(identity, uniqueProperty);
     }
+
+    /// <summary>Takes the session tables: the one of the item types, which nItems registered, and the one of the component types.</summary>
+    public void AttachTables(SessionTableRegistration itemTable, SessionTableRegistration componentTable)
+    {
+        _itemTable = itemTable;
+        _componentTable = componentTable;
+    }
+
+    /// <summary>Numbers the component types, once the registry froze: no type is registered after.</summary>
+    public void NumberComponents()
+    {
+        var indices = new Dictionary<ItemComponentType, int>();
+        for (int i = 0; i < _items.ComponentTypes.Count; i++)
+        {
+            indices.Add(_items.ComponentTypes[i], i);
+        }
+
+        _componentIndices = indices;
+    }
+
+    /// <summary>Gives the names of the component types in the order of their session indices.</summary>
+    public IReadOnlyList<string> ComponentNames() => _items.ComponentTypes.Select(t => t.Name).ToArray();
 
     public ItemStack Create(ItemType item, int count = 1)
     {
@@ -174,8 +202,153 @@ internal sealed class ItemStacks : IItemStacks
         return new ItemStack(set, (int)Math.Min(record.Count, int.MaxValue));
     }
 
+    public void Write(ref BitWriter writer, in ItemStack stack, NetworkConnection connection)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        if (stack.IsEmpty)
+        {
+            writer.WriteVarUInt32(0);
+            return;
+        }
+
+        SessionTable items = Table(_itemTable, connection);
+        SessionTable components = Table(_componentTable, connection);
+        StackComponents set = stack.Differences;
+        int item = items.ToServer(set.Item.Index);
+        if (item < 0)
+        {
+            throw new InvalidOperationException($"The server has no item '{set.Item.ObjectId}'.");
+        }
+
+        writer.WriteVarUInt32((uint)item + 1);
+        writer.WriteVarUInt32((uint)stack.Count);
+        writer.WriteVarUInt32((uint)set.Changed.Count);
+        foreach (ItemComponentType type in set.Changed.Types)
+        {
+            writer.WriteVarUInt32((uint)ServerIndex(components, type));
+            ByteString value = type.WriteValue(set.Changed.GetValue(type)!);
+            writer.WriteVarUInt32((uint)value.Length);
+            writer.WriteBytes(value.Span);
+        }
+
+        writer.WriteVarUInt32((uint)set.RemovedSpan.Length);
+        foreach (ItemComponentType type in set.RemovedSpan)
+        {
+            writer.WriteVarUInt32((uint)ServerIndex(components, type));
+        }
+    }
+
+    public bool TryRead(ref BitReader reader, NetworkConnection connection, out ItemStack stack)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        stack = ItemStack.Empty;
+        uint itemCode = reader.ReadVarUInt32();
+        if (reader.HasError)
+        {
+            return false;
+        }
+
+        if (itemCode == 0)
+        {
+            return true;
+        }
+
+        SessionTable? items = _itemTable?.GetTable(connection);
+        SessionTable? components = _componentTable?.GetTable(connection);
+        int index = items?.ToLocal((int)Math.Min(itemCode - 1, int.MaxValue)) ?? -1;
+        uint count = reader.ReadVarUInt32();
+        uint changedCount = reader.ReadVarUInt32();
+        if (reader.HasError || components is null || index < 0 || count == 0 || count > int.MaxValue || changedCount > _componentIndices.Count)
+        {
+            return Fail(ref reader);
+        }
+
+        ItemType item = _items.GetByIndex(index);
+        if (count > (uint)new ItemStack(_interner.Default(item), 1).MaxCount)
+        {
+            return Fail(ref reader);
+        }
+
+        ItemComponents changed = ItemComponents.Empty;
+        for (uint i = 0; i < changedCount; i++)
+        {
+            ItemComponentType? type = LocalType(components, reader.ReadVarUInt32());
+            uint length = reader.ReadVarUInt32();
+            if (reader.HasError || type is null || !type.IsSerializable || length > MaxWireValueBytes || length * 8L > reader.RemainingBits)
+            {
+                return Fail(ref reader);
+            }
+
+            byte[] bytes = new byte[length];
+            if (!reader.ReadBytes(bytes))
+            {
+                return Fail(ref reader);
+            }
+
+            object value;
+            try
+            {
+                value = type.ReadValue(bytes, type.Version);
+            }
+            catch (InvalidProtocolBufferException)
+            {
+                return Fail(ref reader);
+            }
+
+            // A server gives identities: one that a client sends is a forgery.
+            if (ReferenceEquals(type, Identity) && _network.Role == NetworkRole.Server)
+            {
+                return Fail(ref reader);
+            }
+
+            changed = changed.WithValue(type, value);
+        }
+
+        uint removedCount = reader.ReadVarUInt32();
+        if (reader.HasError || removedCount > _componentIndices.Count)
+        {
+            return Fail(ref reader);
+        }
+
+        var removed = new ItemComponentType[removedCount];
+        for (uint i = 0; i < removedCount; i++)
+        {
+            ItemComponentType? type = LocalType(components, reader.ReadVarUInt32());
+            if (reader.HasError || type is null || !item.Components.Contains(type))
+            {
+                return Fail(ref reader);
+            }
+
+            removed[i] = type;
+        }
+
+        stack = new ItemStack(_interner.Intern(item, changed, StackInterner.Sorted(removed), []), (int)count);
+        return true;
+    }
+
     /// <summary>Gets whether this context gives identities: a server, or a context that is not a client of one.</summary>
     private bool IsAuthority => _network.Role != NetworkRole.Client;
+
+    private static bool Fail(ref BitReader reader)
+    {
+        reader.Fail();
+        return false;
+    }
+
+    private static SessionTable Table(SessionTableRegistration? registration, NetworkConnection connection) =>
+        registration?.GetTable(connection) ?? throw new InvalidOperationException($"The session tables of {connection} have not arrived.");
+
+    private int ServerIndex(SessionTable components, ItemComponentType type)
+    {
+        int index = _componentIndices.TryGetValue(type, out int local) ? components.ToServer(local) : -1;
+        return index >= 0 ? index : throw new InvalidOperationException($"The server has no item component '{type.Name}'.");
+    }
+
+    private ItemComponentType? LocalType(SessionTable components, uint serverIndex)
+    {
+        int local = components.ToLocal((int)Math.Min(serverIndex, int.MaxValue));
+        return local >= 0 && local < _items.ComponentTypes.Count ? _items.ComponentTypes[local] : null;
+    }
 
     private void MovePast(ulong identity)
     {

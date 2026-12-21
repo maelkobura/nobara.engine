@@ -3,13 +3,14 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using Nobara.Items;
+using Nobara.Network;
 using Nobara.Storage.Records;
 
 namespace Nobara.Storage;
 
 /// <summary>
 /// Creates stacks of items, interns their components, gives unique
-/// identities, and writes stacks to a save. There is one
+/// identities, and writes stacks to a save and to the network. There is one
 /// per context; resolve it with <c>context.Resolve&lt;IItemStacks&gt;()</c>
 /// once nStorage has started.
 /// </summary>
@@ -97,6 +98,30 @@ public interface IItemStacks
     /// <returns>The stack.</returns>
     /// <exception cref="ItemStackFormatException">The record names an unknown item, holds no item, or holds a value that is not a valid message of its type.</exception>
     ItemStack FromRecord(ItemStackRecord record);
+
+    /// <summary>
+    /// Writes a stack to the network: the item by its session index, and each
+    /// difference by the session index of its type and the message of its
+    /// value. The components of absent modules are left out. The empty stack
+    /// takes one byte.
+    /// </summary>
+    /// <param name="writer">The writer.</param>
+    /// <param name="stack">The stack.</param>
+    /// <param name="connection">The connection the bytes go to, whose session tables translate the indices.</param>
+    /// <exception cref="ItemComponentNotSerializableException">A component that differs has no protobuf message.</exception>
+    /// <exception cref="InvalidOperationException">The session tables of the connection have not arrived, or the server lacks the item or a component.</exception>
+    void Write(ref BitWriter writer, in ItemStack stack, NetworkConnection connection);
+
+    /// <summary>
+    /// Reads a stack that <see cref="Write"/> wrote on the other side. A
+    /// server refuses a unique identity that a client sends, and every side
+    /// refuses more items than the maximum of the item.
+    /// </summary>
+    /// <param name="reader">The reader.</param>
+    /// <param name="connection">The connection the bytes came from.</param>
+    /// <param name="stack">The stack, or the empty stack when the bytes are not valid.</param>
+    /// <returns><see langword="true"/> when the bytes are a valid stack; otherwise the reader is marked failed.</returns>
+    bool TryRead(ref BitReader reader, NetworkConnection connection, out ItemStack stack);
 }
 
 /// <summary>A stack that a save holds cannot be read.</summary>

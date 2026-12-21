@@ -370,6 +370,75 @@ internal sealed class IdleState : ApplicationState
 {
 }
 
+/// <summary>A server and a client, each in its own engine, run frame after frame by the test.</summary>
+internal sealed class StoragePair : IDisposable
+{
+    public const string Address = "server";
+
+    private StoragePair(StorageHarness server, StorageHarness client)
+    {
+        Server = server;
+        Client = client;
+    }
+
+    public StorageHarness Server { get; }
+
+    public StorageHarness Client { get; }
+
+    /// <summary>Gets the connection of the server to the client.</summary>
+    public NetworkConnection ServerConnection => Server.Network.Connections[0];
+
+    /// <summary>Gets the connection of the client to the server.</summary>
+    public NetworkConnection ClientConnection => Client.Network.Connections[0];
+
+    /// <summary>Starts a server that listens on the link, and a client that connects to it.</summary>
+    /// <param name="configureClient">Changes the client before it starts, such as to give it other indices.</param>
+    public static StoragePair Start(Action<StorageHarness>? configureClient = null)
+    {
+        var hub = new LinkHub();
+        var pair = new StoragePair(new StorageHarness(Side.Server, hub), new StorageHarness(Side.Client, hub));
+        try
+        {
+            configureClient?.Invoke(pair.Client);
+            pair.Server.Start();
+            pair.Server.Probe.Sessions.Start();
+            pair.Server.Network.Listen(TestLink.TransportName, Address);
+            pair.Client.Start();
+            pair.Client.Network.Connect(Address, TestLink.TransportName);
+            pair.PumpUntil(() => pair.Server.Network.Connections.Count == 1
+                && pair.Client.Network.Connections.Count == 1
+                && pair.Client.Network.Connections[0].State == ConnectionState.Connected);
+            return pair;
+        }
+        catch
+        {
+            pair.Dispose();
+            throw;
+        }
+    }
+
+    public void PumpUntil(Func<bool> condition, int maxFrames = 600)
+    {
+        for (int i = 0; i < maxFrames && !condition(); i++)
+        {
+            Client.Frame();
+            Server.Frame();
+        }
+
+        if (!condition())
+        {
+            IEnumerable<string> lines = Server.Log.Entries.Select(e => "server: " + e.Message).TakeLast(10).Concat(Client.Log.Entries.Select(e => "client: " + e.Message).TakeLast(10));
+            throw new TimeoutException("The condition did not hold in time. Last messages:" + Environment.NewLine + string.Join(Environment.NewLine, lines));
+        }
+    }
+
+    public void Dispose()
+    {
+        Client.Dispose();
+        Server.Dispose();
+    }
+}
+
 /// <summary>A clock that moves only when the test advances it.</summary>
 internal sealed class ManualClock : TimeProvider
 {

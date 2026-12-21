@@ -12,14 +12,17 @@ using Nobara.Network;
 namespace Nobara.Storage;
 
 /// <summary>
-/// The storage module: stacks of items with interned components, their size
-/// in a spatial grid, their unique identities, and their form in a save. It publishes
+/// The storage module: stacks of items with interned components, their unique
+/// identities, and their forms in a save and on the network. It publishes
 /// <see cref="IItemStacks"/>.
 /// </summary>
 public sealed class StorageModule : IModule
 {
     /// <summary>The identifier of the module.</summary>
     public const string ModuleId = "nobara.storage";
+
+    /// <summary>The name of the session index table of the item component types.</summary>
+    public const string ComponentsTable = "storage.components";
 
     /// <summary>The free property of an <c>Item</c> resource that gives each of its stacks a unique identity.</summary>
     public const string UniqueIdentityProperty = "UniqueIdentity";
@@ -47,5 +50,12 @@ public sealed class StorageModule : IModule
         ItemComponentType<UniqueItemId> identity = StorageComponents.RegisterIdentity(context, items);
         ItemStacks stacks = _stacks!;
         stacks.Initialize(items, network, size, identity, _unique!);
+        SessionTableRegistration itemTable = network.SessionTables.Registrations.FirstOrDefault(r => r.Name == "items.types")
+            ?? throw new InvalidOperationException("nItems registers no session table 'items.types'.");
+        SessionTableRegistration componentTable = network.SessionTables.Register(context, ComponentsTable, stacks.ComponentNames);
+        stacks.AttachTables(itemTable, componentTable);
     }
+
+    /// <inheritdoc/>
+    public void Start(ModuleContext context) => _stacks!.NumberComponents();
 }
