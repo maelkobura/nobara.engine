@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using Nobara.Renderer.Build;
+using Nobara.Renderer.Schemas;
 
 namespace Nobara.Renderer.Tests;
 
@@ -20,7 +21,7 @@ public sealed class EmbeddedShaderTests
     {
         string source = Path.Combine(SourceFolder(), file);
         using var compiler = new GlslCompiler();
-        GlslResult result = compiler.Compile(File.ReadAllBytes(source), file, stage, []);
+        GlslResult result = compiler.Compile(File.ReadAllBytes(source), file, stage, ShaderTarget.Opengl, []);
         Assert.True(result.SpirV is not null, string.Join(Environment.NewLine, result.Messages));
 
         if (Environment.GetEnvironmentVariable(UpdateVariable) == "1")

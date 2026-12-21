@@ -4,6 +4,7 @@
 
 using System.Text;
 using Nobara.Renderer.Build;
+using Nobara.Renderer.Schemas;
 
 namespace Nobara.Renderer.Tests;
 
@@ -14,7 +15,7 @@ public sealed class ShaderLibraryTests
     {
         const string Source = "#version 460\n#include <nobara/renderer/chunk.glsl>\nvoid main()\n{\n    undefined_name = 1;\n}\n";
         using var compiler = new GlslCompiler();
-        GlslResult result = compiler.Compile(Encoding.UTF8.GetBytes(Source), "test.vert", "vertex", []);
+        GlslResult result = compiler.Compile(Encoding.UTF8.GetBytes(Source), "test.vert", "vertex", ShaderTarget.Opengl, []);
 
         Assert.Null(result.SpirV);
         GlslMessage error = Assert.Single(result.Messages, m => m.IsError && m.Text.Contains("undefined_name", StringComparison.Ordinal));
@@ -34,7 +35,7 @@ public sealed class ShaderLibraryTests
     public void AnIncludeOutsideTheLibraryIsAnErrorOnItsLine()
     {
         using var compiler = new GlslCompiler();
-        GlslResult result = compiler.Compile(Encoding.UTF8.GetBytes("#version 460\n\n#include <common/lighting.glsl>\nvoid main() {}\n"), "test.frag", "fragment", []);
+        GlslResult result = compiler.Compile(Encoding.UTF8.GetBytes("#version 460\n\n#include <common/lighting.glsl>\nvoid main() {}\n"), "test.frag", "fragment", ShaderTarget.Opengl, []);
 
         Assert.Null(result.SpirV);
         GlslMessage error = Assert.Single(result.Messages);

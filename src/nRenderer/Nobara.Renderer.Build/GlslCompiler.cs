@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using Nobara.Renderer.Schemas;
 using Silk.NET.Core.Contexts;
 using Silk.NET.Shaderc;
 
@@ -20,13 +21,16 @@ internal sealed record GlslMessage(bool IsError, int Line, string Text);
 /// <summary>The outcome of a compilation: the SPIR-V, or <see langword="null"/> on error, and the messages.</summary>
 internal sealed record GlslResult(byte[]? SpirV, IReadOnlyList<GlslMessage> Messages);
 
-/// <summary>Compiles GLSL to SPIR-V for OpenGL with shaderc.</summary>
+/// <summary>Compiles GLSL to SPIR-V for a graphics API with shaderc.</summary>
 /// <remarks>
 /// The native library of shaderc is loaded from the folder of the plugin, or
 /// from <c>runtimes/&lt;rid&gt;/native/</c> in it, where the build copies it.
 /// </remarks>
 internal sealed unsafe partial class GlslCompiler : IDisposable
 {
+    /// <summary>The macro that sources see when they are compiled for Vulkan.</summary>
+    public const string VulkanMacro = "NOBARA_VULKAN";
+
     private readonly Shaderc _shaderc;
     private readonly Compiler* _compiler;
 
@@ -36,7 +40,8 @@ internal sealed unsafe partial class GlslCompiler : IDisposable
         _compiler = _shaderc.CompilerInitialize();
     }
 
-    public GlslResult Compile(byte[] source, string name, string stage, IReadOnlyList<string> defines)
+    /// <summary>Compiles a source for a target; the messages of shaderc end with the name of the target.</summary>
+    public GlslResult Compile(byte[] source, string name, string stage, ShaderTarget target, IReadOnlyList<string> defines)
     {
         if (ExpandIncludes(source) is not { } expanded)
         {
@@ -47,8 +52,18 @@ internal sealed unsafe partial class GlslCompiler : IDisposable
         CompileOptions* options = _shaderc.CompileOptionsInitialize();
         try
         {
-            _shaderc.CompileOptionsSetTargetEnv(options, TargetEnv.Opengl, (uint)EnvVersion.Opengl45);
             _shaderc.CompileOptionsSetSourceLanguage(options, SourceLanguage.Glsl);
+            if (target == ShaderTarget.Vulkan)
+            {
+                // SPIR-V 1.5: ray queries need 1.4, and OpenGL 4.6 only guarantees 1.0.
+                _shaderc.CompileOptionsSetTargetEnv(options, TargetEnv.Vulkan, (uint)EnvVersion.Vulkan12);
+                defines = [.. defines, VulkanMacro];
+            }
+            else
+            {
+                _shaderc.CompileOptionsSetTargetEnv(options, TargetEnv.Opengl, (uint)EnvVersion.Opengl45);
+            }
+
             foreach (string define in defines)
             {
                 int equals = define.IndexOf('=', StringComparison.Ordinal);
@@ -75,12 +90,13 @@ internal sealed unsafe partial class GlslCompiler : IDisposable
 
             try
             {
-                List<GlslMessage> messages = Parse(_shaderc.ResultGetErrorMessageS(result) ?? string.Empty, name);
+                string label = $" (target {TargetName(target)})";
+                List<GlslMessage> messages = [.. Parse(_shaderc.ResultGetErrorMessageS(result) ?? string.Empty, name).Select(m => m with { Text = m.Text + label })];
                 if (_shaderc.ResultGetCompilationStatus(result) != CompilationStatus.Success)
                 {
                     if (!messages.Any(m => m.IsError))
                     {
-                        messages.Add(new GlslMessage(true, 0, $"shaderc cannot compile the {stage} stage ({_shaderc.ResultGetCompilationStatus(result)})"));
+                        messages.Add(new GlslMessage(true, 0, $"shaderc cannot compile the {stage} stage ({_shaderc.ResultGetCompilationStatus(result)}){label}"));
                     }
 
                     return new GlslResult(null, messages);
@@ -98,6 +114,9 @@ internal sealed unsafe partial class GlslCompiler : IDisposable
             _shaderc.CompileOptionsRelease(options);
         }
     }
+
+    /// <summary>Gets the name of a target, as messages give it.</summary>
+    public static string TargetName(ShaderTarget target) => target.ToString().ToLowerInvariant();
 
     public void Dispose()
     {

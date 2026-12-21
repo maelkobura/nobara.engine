@@ -46,6 +46,9 @@ public sealed class RendererPlugin : ResourcePlugin
     /// <summary>The diagnostic of a GLSL warning, at its line.</summary>
     public const string GlslWarning = "NREN007";
 
+    // The graphics APIs whose SPIR-V a module embeds: those that have a backend.
+    private static readonly ShaderTarget[] EmbeddedTargets = [ShaderTarget.Opengl];
+
     /// <inheritdoc/>
     public override IReadOnlyCollection<string> ResourceTypes { get; } = ["Shader", "Material", "Mesh", "Texture"];
 
@@ -216,7 +219,7 @@ public sealed class RendererPlugin : ResourcePlugin
 
     private static byte[] CompileShader(FileContext context)
     {
-        // The stage of the source, and every set of macros that its shaders ask for.
+        // The stage of the source, and every set of macros that its shaders ask for, compiled for each embedded target.
         var stages = new HashSet<string>(StringComparer.Ordinal);
         var sets = new SortedSet<string>(StringComparer.Ordinal);
         var variants = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -250,25 +253,28 @@ public sealed class RendererPlugin : ResourcePlugin
         string stageName = stages.Single();
         var compiled = new CompiledStage { Stage = stageName };
         using var compiler = new GlslCompiler();
-        foreach (string set in sets)
+        foreach (ShaderTarget target in EmbeddedTargets)
         {
-            GlslResult result = compiler.Compile(context.Content, context.Path, stageName, set.Length == 0 ? [] : set.Split('\n'));
-            string label = variants[set].Length == 0 ? string.Empty : $" (variant {variants[set]})";
-            foreach (GlslMessage message in result.Messages)
+            foreach (string set in sets)
             {
-                if (message.IsError)
+                GlslResult result = compiler.Compile(context.Content, context.Path, stageName, target, set.Length == 0 ? [] : set.Split('\n'));
+                string label = variants[set].Length == 0 ? string.Empty : $" (variant {variants[set]})";
+                foreach (GlslMessage message in result.Messages)
                 {
-                    context.Error(GlslError, message.Text + label, message.Line);
+                    if (message.IsError)
+                    {
+                        context.Error(GlslError, message.Text + label, message.Line);
+                    }
+                    else
+                    {
+                        context.Warning(GlslWarning, message.Text + label, message.Line);
+                    }
                 }
-                else
-                {
-                    context.Warning(GlslWarning, message.Text + label, message.Line);
-                }
-            }
 
-            if (result.SpirV is not null)
-            {
-                compiled.Variant.Add(new CompiledVariant { Defines = set, Spirv = ByteString.CopyFrom(result.SpirV) });
+                if (result.SpirV is not null)
+                {
+                    compiled.Variant.Add(new CompiledVariant { Target = target, Defines = set, Spirv = ByteString.CopyFrom(result.SpirV) });
+                }
             }
         }
 

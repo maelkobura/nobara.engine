@@ -55,6 +55,9 @@ public sealed class CompilationTests : IDisposable
         Assert.Equal(["", "ALPHA_CUTOUT"], vertex.Variant.Select(v => v.Defines));
         Assert.All(vertex.Variant, v => Assert.Equal(0x07230203u, BitConverter.ToUInt32(v.Spirv.Span)));
 
+        // Only OpenGL has a backend, so nothing is embedded for another target.
+        Assert.All(vertex.Variant, v => Assert.Equal(ShaderTarget.Opengl, v.Target));
+
         CompiledStage unlit = CompiledStage.Parser.ParseFrom(files["Shaders/unlit.frag"].Span);
         Assert.Equal("fragment", unlit.Stage);
         Assert.Equal([""], unlit.Variant.Select(v => v.Defines));
@@ -86,7 +89,7 @@ public sealed class CompilationTests : IDisposable
 
         Assert.EndsWith(Path.Combine("Shaders", "lit.frag"), error.File, StringComparison.Ordinal);
         Assert.True(error.Line > 0);
-        Assert.Contains("(variant Cutout)", error.Message, StringComparison.Ordinal);
+        Assert.Contains("(target opengl) (variant Cutout)", error.Message, StringComparison.Ordinal);
     }
 
     [Theory]
