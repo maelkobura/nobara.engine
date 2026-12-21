@@ -324,6 +324,7 @@ internal sealed partial class PhysicsSimulation
             ChangeSupport(ref record, feet, null);
             ref CharacterState state = ref world.Write(entity, _characterStateComponent);
             state.Support = EntityId.Null;
+            state.Velocity = record.Velocity;
         }
         else
         {

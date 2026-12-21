@@ -121,7 +121,7 @@ movement of the local player (see
 | `PhysicsBody`, `BodyShape`, `BodyMaterial`, `BodyMass`, `BodyVelocity`, `BodyFlags` | The components of a body, written by nPhysics only. |
 | `PhysicsShape`, `ShapeKind`, `ShapeDescription`, `CompoundChild` | Shapes, shared by the bodies that use them. |
 | `JointDescription`, `JointKind`, `JointHandle`, `JointMotor` | Hinges, sliders, and fixed joints, with an optional motor. |
-| `CharacterBody`, `MovementIntent`, `CharacterState`, `CharacterGround`, `CharacterGroundKind`, `CharacterController` | The components of a character, what it stands on, and the fixed rules of the character controller. |
+| `CharacterBody`, `MovementIntent`, `MovementMode`, `CharacterState`, `CharacterGround`, `CharacterGroundKind`, `CharacterController` | The components of a character, what it stands on, and the fixed rules of the character controller. |
 | `PredictionCorrection`, `MovementPrediction`, `PredictionStatistics` | The offset of the last correction of the player that the display adds, the fixed rules of the prediction, and what it measured. |
 | `ICrushResolver`, `CharacterCrush`, `CrushResponse`, `CrushResponseKind`, `CrushResolverHandle` | What happens when a kinematic grid crushes a character. |
 | `IPhysicsStepObserver`, `PhysicsStepEnd`, `BodyPose`, `CharacterStep`, `CharacterLanding`, `PhysicsStepSubscription` | The end of each step, with the bodies whose transform it wrote, the contact events, and the steps and landings of the characters. |
@@ -434,7 +434,8 @@ each player the state of its entity, as a byte message
 160 bytes: the network tick the state belongs to, the position, whether the
 entity is a character, and for a character whether it stands on the ground,
 its steps in the air, its support grid and its position on it, its velocity
-in the frame of the grid, and its `CharacterBody`. The state goes at every
+in the frame of the grid, the memory of its movement rules
+(`MovementIntent.Memory`), and its `CharacterBody`. The state goes at every
 tick, even when nothing changed, so that a state that does not change still
 confirms or corrects what the client predicted. It does not go through the
 snapshots: neither their budget nor their priorities delay it.
@@ -448,10 +449,10 @@ On the client:
   entity for the tick, 64 ticks back;
 - before `Intents`, in the stage `nobara.physics.prediction`, the system
   `nobara.physics.prediction.reconcile` compares the newest state received
-  with what was kept for its tick. A character differs when its support grid
-  or its contact with the ground differs, when its position is more than
-  `MovementPrediction.PositionTolerance` (0.01 block) away, in the frame of
-  its support grid when it has one, or its velocity more than
+  with what was kept for its tick. A character differs when its support grid,
+  its contact with the ground, or the memory of its rules differs, when its
+  position is more than `MovementPrediction.PositionTolerance` (0.01 block)
+  away, in the frame of its support grid when it has one, or its velocity more than
   `MovementPrediction.VelocityTolerance` (0.05 block per second). An entity
   that is not a character, such as a spectator the rules move themselves,
   differs by its position only;
@@ -627,6 +628,29 @@ world.Set(farmer, intent, new MovementIntent { Velocity = new Vector3(4.3f, 0, 0
   jumps each time it stands on the ground. In the air, gravity times
   `GravityScale` pulls it, and its horizontal velocity turns toward the wanted
   one at `AirAcceleration`, or stays when the wanted one is zero.
+- **Full velocity.** With `MovementIntent.Mode` set to
+  `MovementMode.FullVelocity`, the module gives the velocity of the step on
+  its three parts, and nPhysics only resolves the collisions: `JumpSpeed`,
+  `GravityScale`, `AirAcceleration`, and the gravity of the world are ignored,
+  and a velocity that is not finite counts as zero. The rest does not change:
+  steps, ground, support grid, freezing, pushed bodies, events. The character
+  stands on the ground only when its velocity goes down into it, so the module
+  keeps a small downward velocity while it walks. A velocity that goes up
+  against a step climbs the step when the character stood on the ground: it
+  loses its vertical part, and the character does not stand on the ground at
+  the end of that step. The mode may change at any tick; the velocity goes on.
+- **Velocity.** `CharacterState.Velocity` is the velocity after the
+  collisions, relative to the support grid: the part a wall or the ground
+  stopped, along the axes of that grid, is gone, and a character at rest on a moving grid has none, while `BodyVelocity`
+  holds its velocity in the world. On a grid, its axes, which are also those
+  of a full velocity, are the axes of the world laid on the grid: the vertical
+  is the vertical of the grid, so that a downward velocity does not slide the
+  character along a tilted grid.
+- **Memory.** `MovementIntent.Memory` holds 32 bits for the movement rules,
+  whatever the mode. nPhysics gives them no meaning; while the entity is a
+  character, the prediction restores them with the rest of its state (see
+  [Prediction of the player](#prediction-of-the-player)). Rules that write a
+  whole new intent carry them over.
 - **Collision.** The box moves along the vertical, then X, then Z, and stops
   at each box it meets on the way: it slides along walls and out of inner
   corners. It meets the collision boxes of the voxels of every grid, read as
@@ -1154,6 +1178,9 @@ None.
   bodies it pushed, or that a joint ties to it, saw it move forward, and may
   spring back at the next step. A kinematic grid teleported by a command does
   not push characters on its jump.
+- A character with a full velocity that a crush resolver moves off its
+  support grid (`CrushResponse.MoveTo`) loses the motion of that grid: the
+  velocity its module gave for the step is then relative to the world.
 - A character pushes a dynamic body by the sphere that holds its shape,
   starting before their surfaces touch for a box.
 - Each character looks at every body of the context for static bodies to
@@ -1185,5 +1212,5 @@ None.
   controller; what the game does to the entity in other systems is not
   replayed, and differs until the next correction.
 - The state of the player goes to its client at every tick, whether it
-  changed or not: about 70 bytes for a character on the terrain, and about
-  100 on a grid far from the origin.
+  changed or not: about 75 bytes for a character on the terrain, and about
+  105 on a grid far from the origin.

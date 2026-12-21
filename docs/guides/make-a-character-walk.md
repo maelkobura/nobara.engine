@@ -103,6 +103,10 @@ _world.Set(farmer, _intent, new MovementIntent { Velocity = velocity, JumpSpeed 
 - While `JumpSpeed` is above 0, the character jumps each time it stands on
   the ground. A game that wants one jump per press writes it once.
 - A mob writes its intent the same way, from its artificial intelligence.
+- A game that wants its own gravity, jumps, or drag gives the
+  [full velocity](../explanation/glossary.md#full-velocity) of each step
+  instead: see
+  [Write your own movement formulas](make-a-player-controller-predictable.md#7-write-your-own-movement-formulas).
 
 ## 4. Read the state
 

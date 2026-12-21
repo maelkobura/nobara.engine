@@ -41,6 +41,9 @@ internal struct CharacterMotion
     /// <summary>The velocity of the character in its frame: along the axes of its support grid, or of the world.</summary>
     public Vector3 Velocity;
 
+    /// <summary>The bits the movement rules keep in <see cref="MovementIntent.Memory"/>.</summary>
+    public uint Memory;
+
     /// <summary>The body of the character.</summary>
     public CharacterBody Body;
 }
@@ -72,6 +75,7 @@ internal sealed partial class PhysicsSimulation
             motion.IsGrounded = state.IsGrounded;
             motion.AirSteps = state.AirSteps;
             motion.Velocity = record.Velocity;
+            motion.Memory = world.Has(entity, _intentComponent) ? world.Read(entity, _intentComponent).Memory : 0;
             motion.Body = world.Has(entity, _characterComponent) ? world.Read(entity, _characterComponent) : CharacterBody.Default;
             if (record.Support is { IsDestroyed: false } support && world.GetParent(entity) == support.Entity)
             {
@@ -90,9 +94,14 @@ internal sealed partial class PhysicsSimulation
     /// grid that is gone, or cannot carry it, leaves it at the position of the
     /// state in the world.
     /// </summary>
+    /// <param name="dimension">The dimension of the entity.</param>
+    /// <param name="world">Its entity world.</param>
+    /// <param name="entity">The entity.</param>
+    /// <param name="motion">The state.</param>
+    /// <param name="lead">How far ahead of the shown replicated grids the state is, in seconds; 0 for none.</param>
     /// <returns><see langword="false"/> when the entity is not alive or has no world transform.</returns>
     [HotPath]
-    internal bool RestoreMotion(DimensionId dimension, EntityWorld world, EntityId entity, in CharacterMotion motion)
+    internal bool RestoreMotion(DimensionId dimension, EntityWorld world, EntityId entity, in CharacterMotion motion, float lead = 0)
     {
         if (world.IsDestroyed || !world.IsAlive(entity) || !world.Has(entity, _transform))
         {
@@ -163,6 +172,26 @@ internal sealed partial class PhysicsSimulation
         state.AirSteps = motion.AirSteps;
         state.IsFrozen = false;
         state.Support = next?.Entity ?? EntityId.Null;
+        state.Velocity = motion.Velocity;
+        if (next is not null)
+        {
+            // The rules read it at the tick replayed next, along the axes the grid had on the server.
+            BeginLead(lead);
+            try
+            {
+                state.Velocity = Vector3.Transform(motion.Velocity, LaidAxes(Quaternion.Normalize(PoseOf(next).Rotation)));
+            }
+            finally
+            {
+                EndLead();
+            }
+        }
+
+        if (world.Has(entity, _intentComponent))
+        {
+            world.Write(entity, _intentComponent).Memory = motion.Memory;
+        }
+
         world.Set(entity, _characterStateComponent, state);
         Quaternion frame = next is null ? Quaternion.Identity : Quaternion.Normalize(next.Transform.Rotation);
         world.Set(entity, _velocityComponent, new BodyVelocity { Linear = Vector3.Transform(motion.Velocity, frame) });

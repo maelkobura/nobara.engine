@@ -237,6 +237,13 @@ the backend.
   decisions of a mob, with its own rules; nPhysics turns intents into
   movement. A game can replace its rules, its input, or its camera without
   touching the physics.
+- **Formulas of the game.** The gravity, the jump, and the steering of the
+  controller suit many games, not all. Rather than a setting for each
+  formula, a game can give the [full velocity](glossary.md#full-velocity) of
+  each step and keep only the collisions of nPhysics. It starts from the
+  velocity the last collisions left, and keeps what else it needs in the
+  [movement memory](glossary.md#movement-memory), so that a prediction can
+  replay its rules.
 - **Axis by axis.** The box moves along the vertical, then along X, then
   along Z, and each motion stops at the first box in its way. A wall stops
   only the part of the motion that goes into it, so the character slides

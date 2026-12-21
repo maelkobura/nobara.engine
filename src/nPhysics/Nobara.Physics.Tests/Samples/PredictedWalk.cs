@@ -97,7 +97,7 @@ internal sealed class WalkRules(IPhysicsSystem physics, IEntityWorlds worlds, Co
 /// to each entity that has an input: on a server, the farmers of the
 /// players; on a client, the farmer the local player owns.
 /// </summary>
-internal sealed class WalkSystem(IEntityWorlds worlds, ComponentType<Walk> input, ComponentType<PreviousWalk> previous, WalkRules rules) : ITickSystem
+internal sealed class WalkSystem(IEntityWorlds worlds, ComponentType<Walk> input, ComponentType<PreviousWalk> previous, IInputRules<Walk> rules) : ITickSystem
 {
     // Made once: a query description allocates.
     private readonly QueryDescription _walkers = new() { All = [input] };
@@ -143,7 +143,7 @@ internal static class PredictedWalk
 {
     /// <summary>Links the inputs to their component and to the rules, on both sides, while the module initializes.</summary>
     /// <returns>The data the rules write, which the systems that apply them declare too.</returns>
-    public static JobData[] Link(ModuleContext context, INetworkEntities entities, IEntityWorlds worlds, InputType<Walk> type, ComponentType<Walk> component, WalkRules rules)
+    public static JobData[] Link(ModuleContext context, INetworkEntities entities, IEntityWorlds worlds, InputType<Walk> type, ComponentType<Walk> component, IInputRules<Walk> rules)
     {
         // What the rules touch: the intent, the transforms, and the components a character comes and goes with.
         JobData[] writes =

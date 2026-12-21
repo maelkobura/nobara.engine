@@ -230,6 +230,7 @@ internal sealed class CharacterPrediction : IDisposable
             }
 
             writer.WriteVector3(motion.Velocity);
+            writer.WriteUInt32(motion.Memory);
             writer.WriteVector3(motion.Body.Size);
             writer.WriteSingle(motion.Body.StepHeight);
             writer.WriteSingle(motion.Body.GravityScale);
@@ -265,6 +266,7 @@ internal sealed class CharacterPrediction : IDisposable
             }
 
             motion.Velocity = reader.ReadVector3();
+            motion.Memory = reader.ReadUInt32();
             motion.Body.Size = reader.ReadVector3();
             motion.Body.StepHeight = reader.ReadSingle();
             motion.Body.GravityScale = reader.ReadSingle();
@@ -340,7 +342,8 @@ internal sealed class CharacterPrediction : IDisposable
 
         _simulation.TryCaptureMotion(world, _entity, out CharacterMotion before);
         DimensionId dimension = world.Dimension;
-        if (!_simulation.RestoreMotion(dimension, world, _entity, server))
+        float delta = (float)time.Delta.TotalSeconds;
+        if (!_simulation.RestoreMotion(dimension, world, _entity, server, LeadOf(confirmed, delta)))
         {
             return;
         }
@@ -348,7 +351,6 @@ internal sealed class CharacterPrediction : IDisposable
         _placed = true;
 
         Keep(confirmed, world);
-        float delta = (float)time.Delta.TotalSeconds;
         ulong replayed = 0;
         for (ulong tick = confirmed + 1; tick < now; tick++)
         {
@@ -543,7 +545,7 @@ internal sealed class CharacterPrediction : IDisposable
             return predicted.Position.RelativeTo(server.Position).Length() > MovementPrediction.PositionTolerance;
         }
 
-        if (predicted.Support != server.Support || predicted.IsGrounded != server.IsGrounded)
+        if (predicted.Support != server.Support || predicted.IsGrounded != server.IsGrounded || predicted.Memory != server.Memory)
         {
             return true;
         }

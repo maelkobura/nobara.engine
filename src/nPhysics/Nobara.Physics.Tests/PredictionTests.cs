@@ -359,9 +359,119 @@ public sealed class PredictionTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void The_prediction_allocates_nothing_each_tick_once_stable()
+    public void Rules_that_give_the_whole_velocity_walk_and_leap_without_a_correction()
     {
-        using PredictionPair pair = Ready();
+        using PredictionPair pair = Ready(leaps: true);
+        long corrections = pair.Prediction.Corrections;
+        WorldPosition start = pair.ClientPosition;
+
+        float highest = 0;
+        for (int i = 0; i < 240; i++)
+        {
+            pair.Client.Game.Input = new Walk { X = i < 120 ? 0.4f : -0.4f, Z = 0.8f, Jump = true };
+            pair.Frame();
+            highest = MathF.Max(highest, Height(pair.ClientPosition) - Height(start));
+        }
+
+        pair.Client.Game.Input = default;
+        pair.Frames(90);
+
+        output.WriteLine($"Leapt {highest} blocks; {pair.Prediction}");
+        Assert.True(highest > 1, $"The client leapt {highest} blocks.");
+        Assert.True(pair.ClientPosition.RelativeTo(start).Z > 5);
+        Assert.Equal(corrections, pair.Prediction.Corrections);
+        AssertTogether(pair);
+    }
+
+    [Fact]
+    public void A_push_of_the_server_makes_one_correction()
+    {
+        using PredictionPair pair = Ready(leaps: true);
+        long corrections = pair.Prediction.Corrections;
+        WorldPosition start = pair.ServerPosition;
+
+        pair.Server.Game.Push = new Vector3(-6, 7, 0);
+        pair.RunUntil(() => pair.Prediction.Corrections > corrections, "the correction of the push");
+        pair.Frames(120);
+
+        output.WriteLine($"Pushed {pair.ServerPosition.RelativeTo(start)}; {pair.Prediction}");
+        Assert.True(pair.ServerPosition.RelativeTo(start).X < -1, "The push did not move the player.");
+        Assert.Equal(corrections + 1, pair.Prediction.Corrections);
+        AssertTogether(pair);
+    }
+
+    [Fact]
+    public void The_memory_of_the_rules_is_corrected_and_replayed()
+    {
+        using PredictionPair pair = Ready(leaps: true);
+        long corrections = pair.Prediction.Corrections;
+
+        // The server makes the player rest for 60 ticks: nothing else differs, and the client learns it from the memory alone.
+        pair.Server.Game.Memory = (60 << 1) | 1;
+        pair.RunUntil(() => pair.Prediction.Corrections > corrections, "the correction of the memory");
+        pair.Client.Game.Input = new Walk { Jump = true };
+        pair.Frames(30);
+        Assert.True(State(pair.Client).IsGrounded, "The client leapt before the end of the rest.");
+
+        float ground = Height(pair.ClientPosition);
+        float highest = 0;
+        for (int i = 0; i < 120; i++)
+        {
+            pair.Frame();
+            highest = MathF.Max(highest, Height(pair.ClientPosition) - ground);
+        }
+
+        pair.Client.Game.Input = default;
+        pair.Frames(90);
+
+        Assert.True(highest > 1, $"The client leapt {highest} blocks after the rest.");
+        Assert.Equal(corrections + 1, pair.Prediction.Corrections);
+        Assert.Equal(Memory(pair.Server), Memory(pair.Client));
+        AssertTogether(pair);
+    }
+
+    [Fact]
+    public void A_whole_velocity_on_a_turning_grid_is_restored_as_the_step_left_it()
+    {
+        // The rules read the velocity along the axes the grid has at the tick replayed, not where the client shows it.
+        WorldPosition origin = WorldPosition.FromBlocks(8, 4, 8);
+        using var pair = new PredictionPair(origin.Offset(new Vector3(0.5f, 1.2f, 0.5f)), leaps: true);
+        pair.SetNetwork(OneWay, Jitter, loss: 0.05);
+        PredictionGame server = pair.Server.Game;
+        pair.UntilServerSession();
+        Grid grid = server.Platform(origin, Quaternion.Identity);
+        pair.UntilPredicting();
+        BodyHandle body = server.Physics.AddBody(DimensionId.Default, grid.Entity, new BodyDescription { Kind = BodyKind.Kinematic, Shape = server.Physics.CreateVoxels(grid, Vector3.Zero), Mass = 1 });
+        server.Physics.SetVelocity(body, new Vector3(0.2f, 0, 0), new Vector3(0, 0.5f, 0));
+        pair.Frames(60);
+        AssertStill(pair.Server);
+        AssertStill(pair.Client);
+        long corrections = pair.Prediction.Corrections;
+
+        server.Push = new Vector3(6, 0, 0);
+        pair.RunUntil(() => pair.Prediction.Corrections > corrections, "the correction of the push");
+        pair.Frames(90);
+
+        output.WriteLine(pair.Prediction.ToString());
+        Assert.Equal(grid.Entity, State(pair.Server).Support);
+        Assert.Equal(corrections + 1, pair.Prediction.Corrections);
+        Assert.True(Vector3.Distance(Local(pair.Client), Local(pair.Server)) < MovementPrediction.PositionTolerance, "The client and the server do not agree on the place of the player on the grid.");
+        AssertStill(pair.Server);
+        AssertStill(pair.Client);
+
+        static void AssertStill(PredictionEngine engine)
+        {
+            Vector3 velocity = State(engine).Velocity;
+            Assert.True(new Vector2(velocity.X, velocity.Z).Length() < 1e-3f, $"The player at rest on the grid moves at {velocity} on the {engine.Side}.");
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_prediction_allocates_nothing_each_tick_once_stable(bool leaps)
+    {
+        using PredictionPair pair = Ready(leaps: leaps);
         PredictionGame client = pair.Client.Game;
         EntityId player = pair.Server.Game.Player!.Value;
         int step = 0;
@@ -502,9 +612,9 @@ public sealed class PredictionTests(ITestOutputHelper output)
         return buffer.AsSpan(0, writer.BytesWritten).ToArray();
     }
 
-    private static PredictionPair Ready(WorldPosition? spawn = null)
+    private static PredictionPair Ready(WorldPosition? spawn = null, bool leaps = false)
     {
-        var pair = new PredictionPair(spawn);
+        var pair = new PredictionPair(spawn, leaps: leaps);
         try
         {
             pair.SetNetwork(OneWay, Jitter, loss: 0.05);
@@ -529,6 +639,8 @@ public sealed class PredictionTests(ITestOutputHelper output)
     /// <summary>Gets the state of the character of the player; none while it is not a character.</summary>
     private static CharacterState State(PredictionEngine engine) =>
         engine.Game.World.Has(engine.Game.Player!.Value, engine.Game.CharacterStateComponent.Untyped) ? engine.Game.World.Read(engine.Game.Player!.Value, engine.Game.CharacterStateComponent) : default;
+
+    private static uint Memory(PredictionEngine engine) => engine.Game.World.Read(engine.Game.Player!.Value, engine.Game.IntentComponent).Memory;
 
     private static Vector3 Local(PredictionEngine engine) => engine.Game.World.Read(engine.Game.Player!.Value, engine.Game.Worlds.LocalTransform).Position;
 

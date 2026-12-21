@@ -485,6 +485,189 @@ public sealed class CharacterTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void AWallStopsOnlyItsAxisOfAWholeVelocity()
+    {
+        using var scene = new CharacterScene(Small);
+        uint stone = scene.Voxels.State("stone");
+        scene.Voxels.Place([.. Row(scene, 18, 0, stone, 8, 26), .. Row(scene, 18, 1, stone, 8, 26)]);
+        EntityId character = scene.AddCharacter(scene.Voxels.At(16.5, 0, 12.5));
+        scene.Voxels.Tick();
+
+        scene.Drive(character, new Vector3(3, -1, 2));
+        scene.Voxels.Tick(30);
+
+        Assert.Equal(18f - 0.3f, scene.Offset(character).X, 3);
+        Assert.Equal(12.5f + 2, scene.Offset(character).Z, 3);
+        Assert.True(scene.State(character).IsGrounded);
+        Assert.Equal(new Vector3(0, 0, 2), scene.State(character).Velocity);
+        Assert.Contains(scene.Events.Steps, step => step.Entity == character);
+    }
+
+    [Fact]
+    public void AWholeVelocityThatRisesAgainstAStepClimbsItAndLosesItsRise()
+    {
+        using var scene = new CharacterScene(Small);
+        uint slab = scene.Voxels.State("slab");
+        scene.Voxels.Place([.. Row(scene, 18, 0, slab), .. Row(scene, 19, 0, slab)]);
+        EntityId character = scene.AddCharacter(scene.Voxels.At(17.65, 0, 16.5));   // 5 cm from the slab
+        scene.Voxels.Tick();
+
+        scene.Drive(character, new Vector3(6, 9, 0));   // a jump of 0.3 block in the tick, below the top of the slab
+        scene.Voxels.Tick();
+
+        CharacterState state = scene.State(character);
+        Assert.Equal(0.5f, scene.Offset(character).Y, 3);
+        Assert.Equal(17.65f + 0.2f, scene.Offset(character).X, 3);
+        Assert.Equal(new Vector3(6, 0, 0), state.Velocity);
+        Assert.False(state.IsGrounded);
+
+        scene.Drive(character, new Vector3(0, -1, 0));
+        scene.Voxels.Tick();
+        Assert.True(scene.State(character).IsGrounded);
+        Assert.Equal(0.5f, scene.Offset(character).Y, 3);
+    }
+
+    [Fact]
+    public void ACharacterStandsStillOnATiltedGridThatMovesWithAWholeVelocity()
+    {
+        using var scene = new CharacterScene(Small);
+        Grid grid = scene.Platform(scene.Voxels.At(14, 4, 16), Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.7f));
+        BodyHandle body = scene.MakeKinematic(grid);
+        EntityId character = scene.AddCharacter(grid.Transform.TransformPoint(new Vector3(0.5f, 1.2f, 0.5f)));
+        scene.Drive(character, new Vector3(0, -1, 0));
+        scene.Voxels.Tick(10);
+        scene.Physics.SetVelocity(body, Vector3.Zero, new Vector3(0, 0, 0.35f));
+        scene.Voxels.Tick(30);   // tilted by 20 degrees under the character
+        Assert.Equal(grid.Entity, scene.State(character).Support);
+        Assert.True(Vector3.Transform(Vector3.UnitY, grid.Transform.Rotation).Y < 0.95f, "The grid is not tilted.");
+        scene.Physics.SetVelocity(body, new Vector3(1, 0, 0), new Vector3(0, 0.5f, 0));
+        scene.Voxels.Tick(2);
+        Vector3 place = scene.Local(character);
+
+        for (int tick = 0; tick < 60; tick++)
+        {
+            scene.Voxels.Tick();
+            Assert.True(scene.State(character).IsGrounded, $"The character left the grid at tick {tick}.");
+            Assert.True(scene.State(character).Velocity.Length() < 1e-5f, $"The character moves at {scene.State(character).Velocity} on the grid.");
+        }
+
+        Assert.True(Vector3.Distance(place, scene.Local(character)) < 1e-3f, "The character slid along the tilted grid.");
+        Assert.True(scene.Velocity(character).X > 0.5f);   // in the world, the grid carries it
+
+        // What a character reads is what it gives back: a walk on the tilted grid keeps its speed.
+        scene.Drive(character, new Vector3(1, -1, 0));
+        scene.Voxels.Tick();
+        for (int tick = 0; tick < 20; tick++)
+        {
+            Vector3 velocity = scene.State(character).Velocity;
+            Assert.Equal(1f, new Vector2(velocity.X, velocity.Z).Length(), 4);
+            scene.Drive(character, velocity with { Y = -1 });
+            scene.Voxels.Tick();
+        }
+    }
+
+    [Fact]
+    public void ACharacterWithAWholeVelocityKeepsTheMotionOfAGridItLeaves()
+    {
+        using var scene = new CharacterScene(Small);
+        Grid grid = scene.Platform(scene.Voxels.At(12, 4, 16), Quaternion.Identity);
+        BodyHandle body = scene.MakeKinematic(grid);
+        EntityId character = scene.AddCharacter(grid.Transform.TransformPoint(new Vector3(0.5f, 1.2f, 0.5f)));
+        scene.Drive(character, new Vector3(0, -1, 0));
+        scene.Voxels.Tick(10);
+        scene.Physics.SetVelocity(body, new Vector3(3, 0, 0), Vector3.Zero);
+        scene.Voxels.Tick(5);
+        Assert.Equal(0f, scene.State(character).Velocity.X, 3);
+
+        scene.Drive(character, new Vector3(0, 6, 0));
+        for (int tick = 0; tick <= CharacterController.SupportGraceSteps; tick++)
+        {
+            scene.Voxels.Tick();
+            scene.Drive(character, scene.State(character).Velocity);
+        }
+
+        Assert.True(scene.State(character).Support.IsNull);
+        Assert.Equal(3f, scene.State(character).Velocity.X, 2);   // relative to the world from now on
+        Assert.Equal(scene.State(character).Velocity, scene.Velocity(character));
+    }
+
+    [Fact]
+    public void ACharacterWithAWholeVelocityKeepsTheMotionOfAGridThatIsDestroyed()
+    {
+        using var scene = new CharacterScene(Small);
+        Grid grid = scene.Platform(scene.Voxels.At(12, 4, 16), Quaternion.Identity);
+        BodyHandle body = scene.MakeKinematic(grid);
+        EntityId character = scene.AddCharacter(grid.Transform.TransformPoint(new Vector3(0.5f, 1.2f, 0.5f)));
+        scene.Drive(character, new Vector3(0, -1, 0));
+        scene.Voxels.Tick(10);
+        scene.Physics.SetVelocity(body, new Vector3(3, 0, 0), Vector3.Zero);
+        scene.Voxels.Tick(5);
+
+        scene.Physics.RemoveBody(body);
+        scene.Voxels.Probe.Voxels.Destroy(scene.Voxels.Probe.Context, grid);
+        scene.Voxels.Tick();
+
+        Assert.True(scene.State(character).Support.IsNull);
+        Assert.Equal(3f, scene.State(character).Velocity.X, 2);
+        Assert.Equal(-1f, scene.State(character).Velocity.Y, 2);
+    }
+
+    [Fact]
+    public void ACharacterWithAWholeVelocityLandsOnAGridThatGoesDownWithoutABounce()
+    {
+        using var scene = new CharacterScene(Small);
+        Grid grid = scene.Platform(scene.Voxels.At(14, 8, 16), Quaternion.Identity);
+        BodyHandle body = scene.MakeKinematic(grid);
+        EntityId character = scene.AddCharacter(grid.Transform.TransformPoint(new Vector3(0.5f, 1.3f, 0.5f)));
+        scene.Physics.SetVelocity(body, new Vector3(0, -2, 0), Vector3.Zero);
+        scene.Drive(character, new Vector3(0, -5, 0));
+        for (int tick = 0; tick < 20 && !scene.State(character).IsGrounded; tick++)
+        {
+            scene.Voxels.Tick();
+        }
+
+        Assert.Equal(grid.Entity, scene.State(character).Support);
+        Assert.Equal(Vector3.Zero, scene.State(character).Velocity);   // not the 2 blocks per second at which the grid leaves it
+    }
+
+    [Fact]
+    public void WholeVelocitiesAllocateNothingOnceStable()
+    {
+        using var scene = new CharacterScene(Small);
+        Grid grid = scene.Platform(scene.Voxels.At(10, 4, 10), Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.3f));
+        EntityId walker = scene.AddCharacter(scene.Voxels.At(16.5, 0, 16.5));
+        EntityId rider = scene.AddCharacter(grid.Transform.TransformPoint(new Vector3(0.5f, 1.2f, 0.5f)));
+        void Run(int tick)
+        {
+            float way = tick / 10 % 2 == 0 ? 2 : -2;
+            scene.Drive(walker, new Vector3(way, tick % 15 == 0 ? 4 : scene.State(walker).Velocity.Y - 0.3f, way));
+            scene.Drive(rider, new Vector3(0, -1, way / 2));
+            scene.Voxels.Tick();
+        }
+
+        for (int tick = 0; tick < 40; tick++)
+        {
+            Run(tick);
+        }
+
+        // As above: a round without allocation must come.
+        long allocated = -1;
+        for (int round = 0; round < 10 && allocated != 0; round++)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int tick = 40 + (30 * round); tick < 70 + (30 * round); tick++)
+            {
+                Run(tick);
+            }
+
+            allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+
+        Assert.Equal(0, allocated);
+        Assert.Equal(grid.Entity, scene.State(rider).Support);
+    }
+
+    [Fact]
     public void TwoHundredCharactersWalkWithinABudget()
     {
         using var scene = new CharacterScene(Small);
@@ -574,6 +757,10 @@ internal sealed class CharacterScene : IDisposable
 
     public void Walk(EntityId character, Vector3 velocity, float jumpSpeed = 0) =>
         World.Set(character, Intent, new MovementIntent { Velocity = velocity, JumpSpeed = jumpSpeed });
+
+    /// <summary>Gives a character the whole velocity of its steps.</summary>
+    public void Drive(EntityId character, Vector3 velocity) =>
+        World.Set(character, Intent, new MovementIntent { Mode = MovementMode.FullVelocity, Velocity = velocity });
 
     public CharacterState State(EntityId character) => World.Read(character, StateComponent);
 

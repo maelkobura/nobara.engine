@@ -762,6 +762,12 @@ chunk of the terrain that is not loaded or not active: nPhysics keeps its
 position and velocities, and simulates it again once a region holds it and
 those chunks are active.
 
+### Full velocity
+
+The mode of a [movement intent](#movement-intent) in which the module of a
+character gives the velocity of the step on its three parts, and nPhysics
+only resolves the collisions: a game writes its own gravity, jumps, and drag.
+
 ### Game module
 
 A module that implements a feature of a game, such as a world generator or a
@@ -1230,7 +1236,14 @@ The component `MovementIntent` of a character: the horizontal velocity it
 wants, relative to the ground it stands on, and the speed of a jump. Any
 module writes it at the stage `Intents`, from the input of a player or the
 decisions of a mob; the [character controller](#character-controller)
-follows it.
+follows it. In the mode [full velocity](#full-velocity), it gives the whole
+velocity instead.
+
+### Movement memory
+
+The 32 bits of a [movement intent](#movement-intent) in which the movement
+rules of a game keep what they need at the next tick. nPhysics gives them no
+meaning; the [prediction](#prediction) restores them before a replay.
 
 ### nAudio
 

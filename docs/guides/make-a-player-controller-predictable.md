@@ -194,6 +194,62 @@ nothing disturbs the player point to rules that depend on something else
 than their input and their entity, or to code that moves the entity outside
 the rules.
 
+## 7. Write your own movement formulas
+
+The rules above leave the gravity, the jump, and the steering in the air to
+nPhysics. Rules can give the whole velocity of each step instead, in the
+mode [full velocity](../explanation/glossary.md#full-velocity): nPhysics
+then only resolves the collisions. The excerpts of this section come from
+`src/nPhysics/Nobara.Physics.Tests/Samples/PredictedLeap.cs`.
+
+```csharp
+CharacterState now = world.Read(entity, state);
+uint memory = world.Read(entity, intent).Memory;
+bool stood = (memory & StoodOnGround) != 0;   // before the last step
+uint rest = memory >> 1;
+float delta = (float)time.Delta.TotalSeconds;
+
+// The drag of the last step, then the gravity, from the velocity the collisions left.
+Vector3 velocity = now.Velocity;
+float keep = stood ? GroundKeep : AirKeep;
+velocity = new Vector3(velocity.X * keep, (velocity.Y - (Gravity * delta)) * FallKeep, velocity.Z * keep);
+velocity += new Vector3(input.X, 0, input.Z) * (Acceleration * delta);
+rest = rest > 0 ? rest - 1 : 0;
+if (input.Jump && now.IsGrounded && rest == 0)
+{
+    velocity.Y = LeapSpeed;
+    rest = Rest;
+}
+
+world.Set(entity, intent, new MovementIntent
+{
+    Mode = MovementMode.FullVelocity,
+    Velocity = velocity,
+    Memory = (rest << 1) | (now.IsGrounded ? StoodOnGround : 0),
+});
+```
+
+- Start from `CharacterState.Velocity`, not from `BodyVelocity`: it is
+  relative to the ground, as the velocity of the intent, and a replay
+  restores it.
+- Keep a small downward velocity on the ground, here the gravity of one tick:
+  without it, the character no longer stands on the ground.
+- What the rules must remember from one tick to the next goes into
+  `MovementIntent.Memory`, 32 bits that the prediction restores. Any
+  difference there is a correction: keep flags and whole numbers, not the
+  bits of a computed number.
+- Declare `CharacterState` in the data the rules read, or write, as in step 3.
+
+A push the server decides, such as the charge of a ram, is added to the
+velocity the rules gave, on the server only, between the rules and the step:
+
+```csharp
+public void Knock(EntityWorld world, EntityId farmer, Vector3 push) => world.Write(farmer, intent).Velocity += push;
+```
+
+No message is needed: the state of the server carries the velocity, the
+client corrects itself once, and its rules go on from there.
+
 See [the nPhysics module
 sheet](../../src/nPhysics/README.md#prediction-of-the-player) for what the
 server sends, the tolerances, and the limits of the prediction.
