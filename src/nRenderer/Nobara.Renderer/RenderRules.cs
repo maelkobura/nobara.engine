@@ -212,6 +212,7 @@ internal static class RenderRules
             && (char.IsAsciiLetter(name[0]) || name[0] == '_')
             && name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_')
             && !name.StartsWith("GL_", StringComparison.Ordinal)
+            && !name.StartsWith("NOBARA_", StringComparison.Ordinal)
             && (equals < 0 || !define[(equals + 1)..].Any(char.IsWhiteSpace));
     }
 
@@ -251,7 +252,7 @@ internal static class RenderRules
             {
                 if (!IsDefine(define.Trim()))
                 {
-                    yield return ($"'{define}' is not a macro: write NAME or NAME=VALUE, with a name that does not start with GL_", "Variant", variant.Name);
+                    yield return ($"'{define}' is not a macro: write NAME or NAME=VALUE, with a name that does not start with GL_ or NOBARA_", "Variant", variant.Name);
                 }
             }
         }

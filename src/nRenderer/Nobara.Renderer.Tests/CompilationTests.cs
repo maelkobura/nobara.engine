@@ -102,6 +102,7 @@ public sealed class CompilationTests : IDisposable
     [InlineData("<Vertex>Shaders/lit.vert</Vertex><Fragment>Shaders/unlit.frag</Fragment><Parameters binding=\"1\"><Parameter name=\"Tint\" type=\"color\" /></Parameters>", "'color' is not a parameter type")]
     [InlineData("<Vertex>Shaders/lit.vert</Vertex><Fragment>Shaders/unlit.frag</Fragment><Parameters binding=\"0\"><Parameter name=\"A\" type=\"float\" /></Parameters><Uniform name=\"Camera\" binding=\"0\" />", "two uniform blocks use the binding 0")]
     [InlineData("<Vertex>Shaders/lit.vert</Vertex><Fragment>Shaders/unlit.frag</Fragment><Variant name=\"Fog\"><Define>GL_FOG</Define></Variant>", "'GL_FOG' is not a macro")]
+    [InlineData("<Vertex>Shaders/lit.vert</Vertex><Fragment>Shaders/unlit.frag</Fragment><Variant name=\"Fog\"><Define>NOBARA_VULKAN</Define></Variant>", "'NOBARA_VULKAN' is not a macro")]
     public void AnInvalidShaderDeclarationFailsTheBuild(string content, string message)
     {
         Add($"<Shader><Name>Broken</Name><Content>{content}</Content></Shader>");
