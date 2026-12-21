@@ -125,12 +125,15 @@ internal sealed class PhysicsHarness : IDisposable
         return engine;
     }
 
+    /// <summary>Gets or sets the ticks per second, before the start.</summary>
+    public uint TickRate { get; set; } = 30;
+
     /// <summary>Advances the clock by one tick and runs a frame, as many times as asked.</summary>
     public void Tick(Engine engine, int count = 1)
     {
         for (int i = 0; i < count; i++)
         {
-            Clock.Advance(TimeSpan.FromSeconds(1.0 / 30));
+            Clock.Advance(TimeSpan.FromSeconds(1.0 / TickRate));
             engine.MainContext.RunFrame();
         }
     }
@@ -143,9 +146,9 @@ internal sealed class PhysicsHarness : IDisposable
         }
     }
 
-    private static F.Loop StandardLoop()
+    private F.Loop StandardLoop()
     {
-        var loop = new F.Loop { TickRate = 30 };
+        var loop = new F.Loop { TickRate = TickRate };
         loop.Phases.Add(new F.Phase { Name = "Input" });
         loop.Phases.Add(new F.Phase { Name = "Simulation", Fixed = true });
         loop.Phases.Add(new F.Phase { Name = "PostSimulation" });

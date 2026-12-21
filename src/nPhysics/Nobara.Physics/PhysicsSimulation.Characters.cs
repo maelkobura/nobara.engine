@@ -94,7 +94,7 @@ internal sealed partial class PhysicsSimulation
         record.Support = null;
         record.Velocity = world.Has(entity, _velocityComponent) ? world.Read(entity, _velocityComponent).Linear : Vector3.Zero;   // a character back from a ragdoll goes on with its velocity
         world.Add(entity, _characterComponent, character);
-        world.Add(entity, _characterStateComponent, new CharacterState { Slot = slot });
+        world.Add(entity, _characterStateComponent, new CharacterState { Slot = slot, Velocity = record.Velocity });
         if (!world.Has(entity, _intentComponent))
         {
             world.Add(entity, _intentComponent, default);
@@ -201,18 +201,25 @@ internal sealed partial class PhysicsSimulation
         MovementIntent intent = world.Read(entity, _intentComponent);
         CharacterState state = world.Read(entity, _characterStateComponent);
         Grid? support = record.Support;
+        Vector3 inherited = Vector3.Zero;
         if (support is not null && (support.IsDestroyed || world.GetParent(entity) != support.Entity))
         {
             support = null;   // its grid is gone, which detached it where it was
             record.Support = null;
             record.Velocity = world.Read(entity, _velocityComponent).Linear;
+            inherited = record.Velocity - state.Velocity;   // its module still gives a velocity relative to that grid
+            state.Velocity = record.Velocity;
+            state.Support = EntityId.Null;
         }
 
         WorldTransform transform = world.Read(entity, _transform);
         FrameOf(world, entity, support, out Frame frame, out Vector3 feet);
 
         var half = new Vector3(body.Size.X / 2, 0, body.Size.Z / 2);
-        Vector3 v = record.Velocity;
+        bool full = intent.Mode == MovementMode.FullVelocity;
+        Vector3 v = full
+            ? Vector3.Transform((IsFinite(intent.Velocity) ? intent.Velocity : Vector3.Zero) + inherited, Quaternion.Conjugate(LaidAxes(frame.Rotation)))
+            : record.Velocity;
         float reachHorizontal = MathF.Sqrt((v.X * v.X) + (v.Z * v.Z)) * delta;
         if (TouchesInactive(record.Dimension, frame.ToWorld(feet + new Vector3(0, body.Size.Y / 2, 0)), MathF.Max(half.X, MathF.Max(half.Z, body.Size.Y / 2)) + reachHorizontal + MathF.Abs(v.Y * delta) + FreezeMargin))
         {
@@ -223,39 +230,13 @@ internal sealed partial class PhysicsSimulation
 
         state.IsFrozen = false;
         bool wasGrounded = state.IsGrounded;
-        Quaternion inverse = Quaternion.Conjugate(frame.Rotation);
-        Vector3 gravity = Vector3.Transform(_gravity * body.GravityScale, inverse);
-        Vector3 wanted = Wanted(intent.Velocity, inverse);
         bool jumped = false;
-        if (wasGrounded)
+        if (!full)
         {
-            v.X = wanted.X;
-            v.Z = wanted.Z;
-            v.Y = MathF.Max(v.Y, 0f);
-            if (intent.JumpSpeed > 0 && float.IsFinite(intent.JumpSpeed))
-            {
-                v.Y = intent.JumpSpeed;
-                jumped = true;
-            }
-        }
-        else if (wanted.X != 0 || wanted.Z != 0)
-        {
-            float dx = wanted.X - v.X;
-            float dz = wanted.Z - v.Z;
-            float change = MathF.Sqrt((dx * dx) + (dz * dz));
-            float most = body.AirAcceleration * delta;
-            if (change > most)
-            {
-                dx *= most / change;
-                dz *= most / change;
-            }
-
-            v.X += dx;
-            v.Z += dz;
+            v = Steer(v, intent, body, Quaternion.Conjugate(frame.Rotation), wasGrounded, delta, out jumped);
         }
 
-        // On the ground, only the part of the gravity across the floor pulls: a character does not slide down a tilted support grid.
-        v += wasGrounded && !jumped ? new Vector3(0, gravity.Y * delta, 0) : gravity * delta;
+        float impact = -v.Y;
         Vector3 move = v * delta;
         Vector3 minimum = feet - half;
         Vector3 maximum = feet + half + new Vector3(0, body.Size.Y, 0);
@@ -266,12 +247,13 @@ internal sealed partial class PhysicsSimulation
             Vector3 stepped = StepUp(minimum, maximum, move, body.StepHeight, out bool landed);
             if (landed && (stepped.X * stepped.X) + (stepped.Z * stepped.Z) > (moved.X * moved.X) + (moved.Z * moved.Z) + (Skin * Skin))
             {
+                // A whole velocity that goes up, such as a jump against a step, climbs the step, loses its vertical part, and does not land on it.
                 moved = stepped;
-                hitDown = true;
+                hitDown = !full || move.Y < 0;
+                v.Y = 0;
             }
         }
 
-        float impact = -v.Y;
         if (moved.Y != move.Y)
         {
             v.Y = 0;
@@ -315,6 +297,11 @@ internal sealed partial class PhysicsSimulation
         {
             Vector3 frameVelocity = next is null ? velocity : velocity - SupportVelocity(next, feetInWorld);
             v = Vector3.Transform(frameVelocity, next is null ? Quaternion.Identity : Quaternion.Conjugate(Quaternion.Normalize(PoseOf(next).Rotation)));
+            if (full && grounded)
+            {
+                v.Y = 0;   // the ground stopped it, however fast that ground moves: its module would start a bounce from the rest
+            }
+
             ChangeSupport(ref record, feetInWorld, next);
             state.Support = next?.Entity ?? EntityId.Null;
         }
@@ -331,6 +318,7 @@ internal sealed partial class PhysicsSimulation
         }
 
         record.Velocity = v;
+        state.Velocity = Vector3.Transform(v, LaidAxes(record.Support is null ? Quaternion.Identity : Quaternion.Normalize(PoseOf(record.Support).Rotation)));
         Vector3 angular = record.Support is { } holder && TryGetGridBody(holder, out int slot) ? _bodies[slot].Angular : Vector3.Zero;
         world.Set(entity, _velocityComponent, new BodyVelocity { Linear = velocity, Angular = angular });
         state.IsGrounded = grounded;
@@ -356,6 +344,55 @@ internal sealed partial class PhysicsSimulation
 
         Push(record.Dimension, frame, feet, half, body, velocity);
     }
+
+    /// <summary>Makes the velocity of a step from a wanted horizontal velocity and a jump: at once on the ground, little by little in the air, then the gravity.</summary>
+    /// <returns>The velocity of the step, in the frame of the character.</returns>
+    [HotPath]
+    private Vector3 Steer(Vector3 v, in MovementIntent intent, in CharacterBody body, Quaternion inverse, bool wasGrounded, float delta, out bool jumped)
+    {
+        Vector3 gravity = Vector3.Transform(_gravity * body.GravityScale, inverse);
+        Vector3 wanted = Wanted(intent.Velocity, inverse);
+        jumped = false;
+        if (wasGrounded)
+        {
+            v.X = wanted.X;
+            v.Z = wanted.Z;
+            v.Y = MathF.Max(v.Y, 0f);
+            if (intent.JumpSpeed > 0 && float.IsFinite(intent.JumpSpeed))
+            {
+                v.Y = intent.JumpSpeed;
+                jumped = true;
+            }
+        }
+        else if (wanted.X != 0 || wanted.Z != 0)
+        {
+            float dx = wanted.X - v.X;
+            float dz = wanted.Z - v.Z;
+            float change = MathF.Sqrt((dx * dx) + (dz * dz));
+            float most = body.AirAcceleration * delta;
+            if (change > most)
+            {
+                dx *= most / change;
+                dz *= most / change;
+            }
+
+            v.X += dx;
+            v.Z += dz;
+        }
+
+        // On the ground, only the part of the gravity across the floor pulls: a character does not slide down a tilted support grid.
+        return v + (wasGrounded && !jumped ? new Vector3(0, gravity.Y * delta, 0) : gravity * delta);
+    }
+
+    /// <summary>
+    /// Gets the rotation from the frame of a character to the axes of the world
+    /// laid on its support grid: the turn of the frame about its vertical,
+    /// without its tilt, so that a downward velocity never slides a character
+    /// along a tilted grid.
+    /// </summary>
+    [HotPath]
+    private static Quaternion LaidAxes(Quaternion frame) =>
+        frame.Y == 0 ? Quaternion.Identity : Quaternion.Normalize(new Quaternion(0, frame.Y, 0, frame.W));   // a support grid is never upside down: the length is above 0
 
     /// <summary>Gets the frame in which a character is resolved, and its feet in that frame: the frame of its support grid, or the corner of its chunk.</summary>
     [HotPath]

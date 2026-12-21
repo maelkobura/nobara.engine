@@ -123,6 +123,84 @@ public sealed class CharacterTests : IDisposable
         Assert.Throws<ArgumentException>(() => probe.Physics.RemoveCharacter(DimensionId.Default, free));
     }
 
+    [Fact]
+    public void AWholeVelocityFollowsTheFormulaOfTheModuleTickByTick()
+    {
+        _harness.TickRate = 20;
+        using Engine engine = _harness.Start();
+        PhysicsProbe probe = _harness.Probe;
+        EntityId entity = probe.CreateEntity(WorldTransform.At(WorldPosition.FromBlocks(16, 20, 16)));
+        probe.Physics.AddCharacter(DimensionId.Default, entity, CharacterBody.Default);
+        ComponentType<MovementIntent> intent = Component<MovementIntent>();
+        ComponentType<CharacterState> state = Component<CharacterState>();
+
+        // The formula in blocks per tick, by hand: the move, then the gravity and the drag.
+        double height = 20;
+        double speed = 0.42;
+        probe.World.Set(entity, intent, Whole(new Vector3(0, 0.42f * 20, 0)));
+        for (int tick = 0; tick < 40; tick++)
+        {
+            _harness.Tick(engine);
+            height += speed;
+            speed = (speed - 0.08) * 0.98;
+            Assert.True(Math.Abs(Height(probe, entity) - height) < 0.001, $"At tick {tick}, the character is at {Height(probe, entity)} instead of {height}.");
+
+            Vector3 velocity = probe.World.Read(entity, state).Velocity;
+            probe.World.Set(entity, intent, Whole(new Vector3(0, ((velocity.Y / 20) - 0.08f) * 0.98f * 20, 0)));
+        }
+    }
+
+    [Fact]
+    public void AWholeVelocityIgnoresTheRulesOfTheWalk()
+    {
+        using Engine engine = _harness.Start();
+        PhysicsProbe probe = _harness.Probe;
+        EntityId entity = probe.CreateEntity(WorldTransform.At(WorldPosition.FromBlocks(16, 20, 16)));
+        probe.Physics.AddCharacter(DimensionId.Default, entity, CharacterBody.Default);
+        ComponentType<MovementIntent> intent = Component<MovementIntent>();
+        _harness.Tick(engine, 10);   // it falls
+        float before = Height(probe, entity);
+
+        MovementIntent up = Whole(new Vector3(0, 3, 0));
+        up.JumpSpeed = 50;
+        probe.World.Set(entity, intent, up);
+        _harness.Tick(engine, 30);
+
+        Assert.Equal(before + 3, Height(probe, entity), 3);   // up from the air, with neither gravity nor jump
+        Assert.Equal(new Vector3(0, 3, 0), probe.World.Read(entity, Component<CharacterState>()).Velocity);
+
+        probe.World.Set(entity, intent, Whole(new Vector3(float.NaN, 5, 0)));
+        _harness.Tick(engine, 5);
+        Assert.Equal(before + 3, Height(probe, entity), 3);   // not finite: zero
+    }
+
+    [Fact]
+    public void TheModeChangesAtAnyTickAndTheVelocityGoesOn()
+    {
+        using Engine engine = _harness.Start();
+        PhysicsProbe probe = _harness.Probe;
+        EntityId entity = probe.CreateEntity(WorldTransform.At(WorldPosition.FromBlocks(16, 20, 16)));
+        probe.Physics.AddCharacter(DimensionId.Default, entity, CharacterBody.Default);
+        ComponentType<MovementIntent> intent = Component<MovementIntent>();
+        ComponentType<CharacterState> state = Component<CharacterState>();
+        probe.World.Set(entity, intent, Whole(new Vector3(2, 4, -1)));
+        _harness.Tick(engine);
+
+        probe.World.Set(entity, intent, default);
+        _harness.Tick(engine);
+
+        Vector3 velocity = probe.World.Read(entity, state).Velocity;
+        Assert.Equal(new Vector2(2, -1), new Vector2(velocity.X, velocity.Z));   // the momentum of the air
+        Assert.Equal(4 - (9.81f / 30), velocity.Y, 4);
+        Assert.Equal(velocity, probe.World.Read(entity, Component<BodyVelocity>()).Linear);
+
+        probe.World.Set(entity, intent, Whole(velocity));
+        _harness.Tick(engine);
+        Assert.Equal(velocity, probe.World.Read(entity, state).Velocity);
+    }
+
+    private static MovementIntent Whole(Vector3 velocity) => new() { Mode = MovementMode.FullVelocity, Velocity = velocity };
+
     private ComponentType<T> Component<T>()
         where T : unmanaged
     {

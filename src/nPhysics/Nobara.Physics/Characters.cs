@@ -58,6 +58,20 @@ public struct CharacterBody
     }
 }
 
+/// <summary>How a character follows its <see cref="MovementIntent"/>.</summary>
+public enum MovementMode : byte
+{
+    /// <summary>nPhysics makes the velocity of the step: the wanted horizontal velocity, the jumps, the steering in the air, and the gravity.</summary>
+    Walk,
+
+    /// <summary>
+    /// The module gives the whole velocity of the step, its vertical part
+    /// included, and nPhysics only resolves the collisions: no gravity, no
+    /// steering in the air, and no jump of its own.
+    /// </summary>
+    FullVelocity,
+}
+
 /// <summary>
 /// The component <c>nobara.physics.movement_intent</c>: how a character wants
 /// to move at the next step. Any module writes it, at the stage
@@ -71,12 +85,27 @@ public struct MovementIntent
     /// the world, relative to the ground the character stands on; its vertical
     /// part is ignored. On the ground, the character takes it at once; in the
     /// air, it turns toward it at <see cref="CharacterBody.AirAcceleration"/>,
-    /// and keeps its velocity when this is zero.
+    /// and keeps its velocity when this is zero. With
+    /// <see cref="MovementMode.FullVelocity"/>, the velocity of the step on its
+    /// three parts, in the axes of <see cref="CharacterState.Velocity"/>; a
+    /// velocity that is not finite counts as zero.
     /// </summary>
     public Vector3 Velocity;
 
-    /// <summary>The upward speed of a jump, in blocks per second: while it is above 0, the character jumps each time it stands on the ground.</summary>
+    /// <summary>The upward speed of a jump, in blocks per second: while it is above 0, the character jumps each time it stands on the ground. Ignored with <see cref="MovementMode.FullVelocity"/>.</summary>
     public float JumpSpeed;
+
+    /// <summary>
+    /// How the character follows the intent; a module may change it at any
+    /// tick, and the velocity of the character goes on. With
+    /// <see cref="MovementMode.FullVelocity"/>, <see cref="JumpSpeed"/>,
+    /// <see cref="CharacterBody.GravityScale"/>,
+    /// <see cref="CharacterBody.AirAcceleration"/>, and the gravity of the
+    /// world are ignored. The character stands on the ground only when its
+    /// velocity goes down into it: the module keeps a small downward velocity
+    /// while it walks.
+    /// </summary>
+    public MovementMode Mode;
 }
 
 /// <summary>The fixed rules of the character controller of nPhysics.</summary>
@@ -115,7 +144,7 @@ public enum CharacterGroundKind : byte
 public readonly record struct CharacterGround(CharacterGroundKind Kind, GridHandle Grid, BlockCoordinate Block, uint State, BodyHandle Body);
 
 /// <summary>The component <c>nobara.physics.character_state</c>: the state of a character after the last step, written by nPhysics only.</summary>
-/// <remarks>Its velocity is in <see cref="BodyVelocity"/>, in the world, the motion of its support grid included.</remarks>
+/// <remarks>Its velocity in the world, the motion of its support grid included, is in <see cref="BodyVelocity"/>.</remarks>
 public struct CharacterState
 {
     /// <summary>Whether the character stands on the ground.</summary>
@@ -132,6 +161,17 @@ public struct CharacterState
 
     /// <summary>The number of steps since it last stood on the ground; 0 on the ground.</summary>
     public int AirSteps;
+
+    /// <summary>
+    /// The velocity after the collisions of the step, in blocks per second,
+    /// relative to the support grid of the character. The collisions stop the
+    /// axes of the frame of the character, those of its grid when it has one:
+    /// the part a wall or the ground stopped is gone. Off a grid, it is along the axes of the world;
+    /// on one, along the axes of the world laid on the grid, whose vertical is
+    /// the vertical of the grid. A module that gives the whole velocity
+    /// (<see cref="MovementMode.FullVelocity"/>) starts the next one from it.
+    /// </summary>
+    public Vector3 Velocity;
 
     internal int Slot;
 }
