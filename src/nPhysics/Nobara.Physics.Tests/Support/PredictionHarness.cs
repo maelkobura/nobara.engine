@@ -47,12 +47,13 @@ internal sealed class PredictionPair : IDisposable
 
     /// <param name="spawn">Where the player enters the world.</param>
     /// <param name="clientRules">Whether the client links its inputs to the rules; without, the server alone applies them, and the client does not predict.</param>
-    public PredictionPair(WorldPosition? spawn = null, bool clientRules = true)
+    /// <param name="leaps">Whether the rules are <see cref="LeapRules"/>, which give the whole velocity, instead of <see cref="WalkRules"/>.</param>
+    public PredictionPair(WorldPosition? spawn = null, bool clientRules = true, bool leaps = false)
     {
-        Server = new PredictionEngine(Side.Server, _hub) { Spawn = spawn ?? WorldPosition.FromBlocks(8, 0, 8) };
+        Server = new PredictionEngine(Side.Server, _hub) { Spawn = spawn ?? WorldPosition.FromBlocks(8, 0, 8), Leaps = leaps };
         Server.Start();
         Server.Network.Listen("link", "server");
-        Client = new PredictionEngine(Side.Client, _hub) { LinksRules = clientRules };
+        Client = new PredictionEngine(Side.Client, _hub) { LinksRules = clientRules, Leaps = leaps };
         Client.Start();
         Client.Network.Connect("server", "link");
         Client.Game.Sessions.Start();
@@ -170,6 +171,9 @@ internal sealed class PredictionEngine(Side side, LinkHub hub) : IDisposable
 
     /// <summary>Gets or sets whether the game links its inputs to its rules and applies them; when not, on a client, it only writes its inputs.</summary>
     public bool LinksRules { get; set; } = true;
+
+    /// <summary>Gets or sets whether the rules of the player are <see cref="LeapRules"/> instead of <see cref="WalkRules"/>.</summary>
+    public bool Leaps { get; set; }
 
     public Engine Engine { get; private set; } = null!;
 
@@ -401,7 +405,13 @@ internal sealed class PredictionGame(PredictionEngine engine) : IModule
 
     public ComponentType<PredictionCorrection> CorrectionComponent { get; private set; }
 
-    public WalkRules Rules { get; private set; } = null!;
+    public ComponentType<MovementIntent> IntentComponent { get; private set; }
+
+    /// <summary>Gets or sets a push the server gives its player at the next tick, after the rules.</summary>
+    public Vector3 Push { get; set; }
+
+    /// <summary>Gets or sets the memory the server gives the rules of its player at the next tick, after the rules, as a game that changes it would.</summary>
+    public uint? Memory { get; set; }
 
     /// <summary>Gets the factory of the entity of a player.</summary>
     public EntityFactory Factory { get; private set; } = null!;
@@ -476,15 +486,17 @@ internal sealed class PredictionGame(PredictionEngine engine) : IModule
         WalkComponent = Worlds.RegisterComponent<Walk>(context, "example.game.walk");
         InputType<Walk> type = Network.Inputs.Declare<Walk>("example.walk");
         Assert.True(Worlds.TryGetComponent(out ComponentType<MovementIntent> intent));
-        Rules = new WalkRules(Physics, Worlds, intent);
+        IntentComponent = intent;
+        var leaps = new LeapRules(Physics, intent, state);
+        IInputRules<Walk> played = engine.Leaps ? leaps : new WalkRules(Physics, Worlds, intent);
         // The systems of the game also write the input and the input before, and the server replicates the entities it makes.
         ComponentType<PreviousWalk> previous = Worlds.RegisterComponent<PreviousWalk>(context, "example.game.previous_walk");
         JobData[] touched;
         if (engine.LinksRules)
         {
-            JobData[] rules = PredictedWalk.Link(context, Entities, Worlds, type, WalkComponent, Rules);
+            JobData[] rules = PredictedWalk.Link(context, Entities, Worlds, type, WalkComponent, played);
             touched = [.. rules, Worlds.GetComponent(WalkComponent).Data, Worlds.GetComponent(previous).Data, Worlds.GetComponent(Entities.Replicated).Data];
-            PredictedWalk.AddRules(context, new WalkSystem(Worlds, WalkComponent, previous, Rules), touched);
+            PredictedWalk.AddRules(context, new WalkSystem(Worlds, WalkComponent, previous, played), touched);
         }
         else
         {
@@ -500,6 +512,10 @@ internal sealed class PredictionGame(PredictionEngine engine) : IModule
             Network.Players.SetWorldEntryProvider(context, new FixedEntry(() => new WorldEntry(DimensionId.Default, engine.Spawn)));
             context.Resolve<IChunkLoading>().AddProvider(context, new GroundTerrain(() => Stone));
             schedule.AddSystem(context, PredictionEngine.GameId + ".players", TickStages.Intents, new TickCall(ServerTick), new TickSystemOptions { Writes = touched, Side = Side.Server });
+            if (engine.LinksRules)
+            {
+                schedule.AddSystem(context, PredictionEngine.GameId + ".push", TickStages.World, new TickCall((in TickTime _) => PushPlayer(leaps)), new TickSystemOptions { After = ["example.game.walk"], Writes = touched, Side = Side.Server });
+            }
         }
         else
         {
@@ -573,6 +589,27 @@ internal sealed class PredictionGame(PredictionEngine engine) : IModule
                 Entities.Replicate(DimensionId.Default, entity, Factory, default, connection);
                 Players.Bind(player, DimensionId.Default, entity);
             }
+        }
+    }
+
+    /// <summary>On a server, after the rules: gives the player the push and the memory a test asked for, once.</summary>
+    private void PushPlayer(LeapRules leaps)
+    {
+        if (Player is not { } player)
+        {
+            return;
+        }
+
+        if (Push != Vector3.Zero)
+        {
+            leaps.Knock(World, player, Push);
+            Push = Vector3.Zero;
+        }
+
+        if (Memory is { } memory)
+        {
+            World.Write(player, IntentComponent).Memory = memory;
+            Memory = null;
         }
     }
 

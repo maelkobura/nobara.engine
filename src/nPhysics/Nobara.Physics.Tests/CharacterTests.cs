@@ -186,13 +186,14 @@ public sealed class CharacterTests : IDisposable
         probe.World.Set(entity, intent, Whole(new Vector3(2, 4, -1)));
         _harness.Tick(engine);
 
-        probe.World.Set(entity, intent, default);
+        probe.World.Set(entity, intent, new MovementIntent { Memory = 7 });
         _harness.Tick(engine);
 
         Vector3 velocity = probe.World.Read(entity, state).Velocity;
         Assert.Equal(new Vector2(2, -1), new Vector2(velocity.X, velocity.Z));   // the momentum of the air
         Assert.Equal(4 - (9.81f / 30), velocity.Y, 4);
         Assert.Equal(velocity, probe.World.Read(entity, Component<BodyVelocity>()).Linear);
+        Assert.Equal(7u, probe.World.Read(entity, intent).Memory);   // a step never changes it
 
         probe.World.Set(entity, intent, Whole(velocity));
         _harness.Tick(engine);

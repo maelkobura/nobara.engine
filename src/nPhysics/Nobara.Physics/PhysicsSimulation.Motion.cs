@@ -41,6 +41,9 @@ internal struct CharacterMotion
     /// <summary>The velocity of the character in its frame: along the axes of its support grid, or of the world.</summary>
     public Vector3 Velocity;
 
+    /// <summary>The bits the movement rules keep in <see cref="MovementIntent.Memory"/>.</summary>
+    public uint Memory;
+
     /// <summary>The body of the character.</summary>
     public CharacterBody Body;
 }
@@ -72,6 +75,7 @@ internal sealed partial class PhysicsSimulation
             motion.IsGrounded = state.IsGrounded;
             motion.AirSteps = state.AirSteps;
             motion.Velocity = record.Velocity;
+            motion.Memory = world.Has(entity, _intentComponent) ? world.Read(entity, _intentComponent).Memory : 0;
             motion.Body = world.Has(entity, _characterComponent) ? world.Read(entity, _characterComponent) : CharacterBody.Default;
             if (record.Support is { IsDestroyed: false } support && world.GetParent(entity) == support.Entity)
             {
@@ -181,6 +185,11 @@ internal sealed partial class PhysicsSimulation
             {
                 EndLead();
             }
+        }
+
+        if (world.Has(entity, _intentComponent))
+        {
+            world.Write(entity, _intentComponent).Memory = motion.Memory;
         }
 
         world.Set(entity, _characterStateComponent, state);

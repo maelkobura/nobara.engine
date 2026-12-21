@@ -106,6 +106,18 @@ public struct MovementIntent
     /// while it walks.
     /// </summary>
     public MovementMode Mode;
+
+    /// <summary>
+    /// What the movement rules remember from one tick to the next, whatever
+    /// the mode: nPhysics gives no meaning to these bits and never changes
+    /// them in a step. The prediction of the player keeps them for each tick,
+    /// receives them from the server, puts them back before a replay, and
+    /// takes any difference as a divergence: keep whole numbers and flags
+    /// there, not the bits of a computed number. It does so while the entity
+    /// is a character, not while it spectates. Rules that write a whole new
+    /// intent carry them over.
+    /// </summary>
+    public uint Memory;
 }
 
 /// <summary>The fixed rules of the character controller of nPhysics.</summary>
