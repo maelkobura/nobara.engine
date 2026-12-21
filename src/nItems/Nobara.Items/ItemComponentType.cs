@@ -64,12 +64,7 @@ public abstract class ItemComponentType
     /// <exception cref="ItemComponentNotSerializableException">The type has no converter.</exception>
     public ByteString WriteValue(object value)
     {
-        ArgumentNullException.ThrowIfNull(value);
-        if (!ValueType.IsInstanceOfType(value))
-        {
-            throw new ArgumentException($"The item component '{Name}' holds values of type {ValueType}, not {value.GetType()}.", nameof(value));
-        }
-
+        CheckValue(value, nameof(value));
         return WriteObject(value);
     }
 
@@ -108,6 +103,28 @@ public abstract class ItemComponentType
 
     /// <summary>Compares two values of the type with its equality.</summary>
     internal abstract bool ValuesEqual(object left, object right);
+
+    /// <summary>Compares two values of the type with its equality, without knowing their C# type.</summary>
+    /// <param name="left">A value of the type.</param>
+    /// <param name="right">Another value of the type.</param>
+    /// <returns><see langword="true"/> when the equality of the type finds them equal.</returns>
+    /// <exception cref="ArgumentException">A value is not of <see cref="ValueType"/>.</exception>
+    public bool AreEqual(object left, object right)
+    {
+        CheckValue(left, nameof(left));
+        CheckValue(right, nameof(right));
+        return ValuesEqual(left, right);
+    }
+
+    /// <summary>Checks that a value is of the type of the values.</summary>
+    internal void CheckValue(object value, string parameter)
+    {
+        ArgumentNullException.ThrowIfNull(value, parameter);
+        if (!ValueType.IsInstanceOfType(value))
+        {
+            throw new ArgumentException($"A value of '{Name}' is a {ValueType.Name}, not a {value.GetType().Name}.", parameter);
+        }
+    }
 
     /// <summary>Hashes a value of the type with its equality.</summary>
     internal abstract int HashValue(object value);

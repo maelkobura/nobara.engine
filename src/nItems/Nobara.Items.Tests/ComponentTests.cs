@@ -214,4 +214,33 @@ public sealed class ComponentTests : IDisposable
         Assert.Equal(0, missing);
         Assert.Throws<KeyNotFoundException>(() => defaults.Get(durability!));
     }
+
+    [Fact]
+    public void ComponentsCanBeSetAndComparedWithoutTheirType()
+    {
+        ItemComponentType<Edible>? edible = null;
+        ItemComponentType<int>? durability = null;
+        IItemRegistry registry = null!;
+        _harness.Module("example.food", Steak("<Food>3</Food>"), p =>
+        {
+            p.OnInitialize = probe =>
+            {
+                edible = RegisterEdible(probe);
+                durability = probe.Registry.RegisterComponent(probe.Context, "example.food.durability", v => v.GetInt("Value"), EqualityComparer<int>.Default);
+            };
+            p.OnStart = probe => registry = probe.Registry;
+        });
+        using Engine engine = _harness.Start();
+
+        ItemComponents defaults = registry.Get("item:example.food.steak").Components;
+        ItemComponentType untyped = durability!;
+        object food = defaults.GetValue(edible!)!;
+
+        Assert.Equal(defaults.With(durability!, 37), defaults.WithValue(untyped, 37));
+        Assert.Same(defaults, defaults.WithValue(edible!, new Edible(3, 30, false, "none")));
+        Assert.True(edible!.AreEqual(food, new Edible(3, 30, false, "none")));
+        Assert.False(edible.AreEqual(food, new Edible(5, 30, false, "none")));
+        Assert.Throws<ArgumentException>(() => defaults.WithValue(untyped, "37"));
+        Assert.Throws<ArgumentException>(() => untyped.AreEqual(37, 37L));
+    }
 }
