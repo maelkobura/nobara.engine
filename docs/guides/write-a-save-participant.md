@@ -42,8 +42,10 @@ first one:
 
 `Load` takes the message back, on the loop thread: when the world opens, or when
 the player connects for the domain `Player`. The data of a player is also
-captured when they leave, before the modules that depend on nSave hear of it:
-the module may then forget the player.
+captured when they leave, before the modules that depend on nSave hear of it;
+nSave then calls `Unload`, where the module forgets the player. Do not forget
+them when their connection closes: a module may keep their entity in the world
+for a while, and nSave their data with it.
 
 ```csharp
 public sealed class WeatherParticipant(FarmWeather weather) : ISaveParticipant<WeatherState, WeatherRecord>

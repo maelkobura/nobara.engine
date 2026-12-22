@@ -280,6 +280,28 @@ public sealed unsafe partial class EntityWorld
         DestroyCore(entity);
     }
 
+    /// <summary>
+    /// Tells the subscribers of <see cref="IEntityWorlds.SubscribeRemoving"/>
+    /// that an entity leaves memory with what it holds, rather than being
+    /// destroyed by the game: the module that unloads it calls this just
+    /// before the entity is destroyed, which they are then not told.
+    /// </summary>
+    /// <param name="entity">The entity.</param>
+    /// <remarks>Its children are not told: call it for each of those that leave with it.</remarks>
+    /// <exception cref="ArgumentException">The entity is not alive in this world.</exception>
+    [HotPath]
+    public void AnnounceUnloading(EntityId entity)
+    {
+        ref EntityRecord record = ref Record(entity);
+        if (record.IsAnnounced)
+        {
+            return;
+        }
+
+        TellRemoving(entity, EntityRemovalReason.Unloaded);
+        _records[entity.Index].IsAnnounced = true;
+    }
+
     /// <summary>Destroys entities, as <see cref="Destroy(EntityId)"/> does for each.</summary>
     /// <param name="entities">The entities; those already destroyed, by this call or before, are skipped.</param>
     /// <exception cref="InvalidOperationException">A system runs on the world: use its command buffer.</exception>
@@ -659,6 +681,11 @@ public sealed unsafe partial class EntityWorld
     [HotPath]
     private void DestroyCore(EntityId entity)
     {
+        if (!_records[entity.Index].IsAnnounced)
+        {
+            TellRemoving(entity, EntityRemovalReason.Destroyed);
+        }
+
         ref EntityRecord record = ref _records[entity.Index];
 
         // Children first: each is detached or destroyed as its link says.
@@ -694,8 +721,39 @@ public sealed unsafe partial class EntityWorld
         }
 
         record.Archetype = -1;
+        record.IsAnnounced = false;
         _free.Add(entity.Index);
         EntityCount--;
+    }
+
+    // The world is locked meanwhile: an entity half removed is no time to change its structure.
+    [HotPath]
+    private void TellRemoving(EntityId entity, EntityRemovalReason reason)
+    {
+        EntityRemovalSubscription[] subscriptions = _owner.Removing;
+        if (subscriptions.Length == 0)
+        {
+            return;
+        }
+
+        EntityArchetype archetype = _archetypes[_records[entity.Index].Archetype];
+        foreach (EntityRemovalSubscription subscription in subscriptions)
+        {
+            if (archetype.SlotOf(subscription.Component) < 0)
+            {
+                continue;
+            }
+
+            _lock++;
+            try
+            {
+                subscription.Notify(new EntityRemoval(this, entity, reason));
+            }
+            finally
+            {
+                _lock--;
+            }
+        }
     }
 
     /// <summary>Where an entity is stored, and its links in the hierarchy.</summary>
@@ -712,6 +770,9 @@ public sealed unsafe partial class EntityWorld
 
         /// <summary>The index of the definition the entity was instantiated from, plus 1; 0 for none.</summary>
         public int Definition;
+
+        /// <summary>Whether the subscribers to removals were told that the entity leaves memory.</summary>
+        public bool IsAnnounced;
     }
 
     /// <summary>A set of components, as sorted indices, compared by value.</summary>

@@ -40,6 +40,11 @@ internal sealed class Ledger : ISaveParticipant<int, HealthRecord>
 
     public bool FailLoad { get; set; }
 
+    /// <summary>Gets the domains that left memory.</summary>
+    public List<SaveDomain> Unloaded { get; } = [];
+
+    public void Unload(SaveDomain domain) => Unloaded.Add(domain);
+
     public int Capture(SaveDomain domain)
     {
         if (FailCapture) throw new InvalidOperationException("The ledger cannot be captured.");
@@ -119,6 +124,9 @@ internal sealed class SaveGame : IDisposable
 
     /// <summary>Gets the ledger as registered for each kind of domain.</summary>
     public Dictionary<SaveDomainKind, SaveParticipant> Participants { get; } = [];
+
+    /// <summary>Gets the health of the entities that left the world, and why they did.</summary>
+    public List<(int Health, EntityRemovalReason Reason)> Removals { get; } = [];
 
     public FakePlayers Players { get; } = new();
 
@@ -306,6 +314,7 @@ internal sealed class SaveGame : IDisposable
     {
         IEntityWorlds worlds = context.Resolve<IEntityWorlds>();
         Health = worlds.RegisterComponent<Health>(context, "example.save.health");
+        worlds.SubscribeRemoving(context, Health, r => Removals.Add((r.World.Read(r.Entity, Health).Value, r.Reason)));
         context.Resolve<IPersistentComponents>().Mark(context, Health, new HealthConverter(this), new PersistentComponentOptions { Version = 2 });
         context.Resolve<IChunkSerialization>().Declare(context, Box);
         foreach (SaveDomainKind kind in Enum.GetValues<SaveDomainKind>())

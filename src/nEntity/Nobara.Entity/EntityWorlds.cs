@@ -132,6 +132,19 @@ internal sealed class EntityWorlds : IEntityWorlds, IDisposable
         return world;
     }
 
+    /// <summary>Gets the subscriptions to the removal of entities; the array is replaced, never changed.</summary>
+    internal EntityRemovalSubscription[] Removing { [HotPath] get; private set; } = [];
+
+    public EntityRemovalSubscription SubscribeRemoving(ModuleContext module, ComponentType component, Action<EntityRemoval> handler)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(handler);
+        Registry.Require(component);
+        var subscription = new EntityRemovalSubscription(module, component.Index, handler, s => Removing = [.. Removing.Where(other => other != s)]);
+        Removing = [.. Removing, subscription];
+        return subscription;
+    }
+
     public void Destroy(ModuleContext owner, DimensionId dimension)
     {
         ArgumentNullException.ThrowIfNull(owner);

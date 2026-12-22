@@ -193,6 +193,26 @@ public interface IEntityWorlds
     EntityConverterHandle AddConverter(ModuleContext module, EntityConverter converter);
 
     /// <summary>
+    /// Calls a handler just before an entity that has a component leaves its
+    /// world, whether the game destroys it or it leaves memory: the module of
+    /// a component that refers to something outside the world frees it there.
+    /// </summary>
+    /// <param name="module">The module that subscribes: an exception of the handler follows its error policy, and the handler is not called while the module is disabled.</param>
+    /// <param name="component">The component.</param>
+    /// <param name="handler">The handler, on the loop thread. It reads the entity and its components, and changes nothing in the world: a structural change throws.</param>
+    /// <returns>The subscription; dispose it to unsubscribe.</returns>
+    /// <remarks>
+    /// The handler runs with the accesses of the code that destroys the
+    /// entity, such as a tick system: to read components, it enters a
+    /// <see cref="LoopAccess"/> that declares them and <see cref="Structure"/>.
+    /// Each entity is told once. Nothing is told of the entities of a world
+    /// that is destroyed whole, at the end of a session, nor of a component
+    /// removed from an entity that stays.
+    /// </remarks>
+    /// <exception cref="ArgumentException">The handle is not valid in this context.</exception>
+    EntityRemovalSubscription SubscribeRemoving(ModuleContext module, ComponentType component, Action<EntityRemoval> handler);
+
+    /// <summary>
     /// Registers an entity system: one tick system of nGame, under the same
     /// name, that runs the system once per world, in the order of the
     /// dimensions, and skips frozen dimensions.

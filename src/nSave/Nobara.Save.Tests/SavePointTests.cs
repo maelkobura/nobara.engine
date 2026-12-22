@@ -5,6 +5,7 @@
 using Nobara.Context;
 using Nobara.Core;
 using Nobara.Core.Mathematics;
+using Nobara.Entity;
 using Nobara.Game;
 using Nobara.Save.Records;
 using Nobara.Save.Tests.Schemas;
@@ -36,6 +37,50 @@ public sealed class SavePointTests : SavePointSuite
         SavePointResult complete = game.Save();
         Assert.Equal((true, 1, 2), (complete.Succeeded, complete.Chunks, complete.Sections));
         using (var reader = new SavedWorldReader(game)) Assert.Equal("block:example.save.lamp[level=4]", reader.FirstBlock(game, new ChunkCoordinate(0, 0, 0)));
+    }
+
+    [Fact]
+    public void WhatAModulePutsOffIsInThePointAndInTheChunkThatLeaves()
+    {
+        EntityId pig = default;
+        int health = 4;
+        using SaveGame game = SaveGame.Start(_backend, "Alpha", create: true, configure: g =>
+        {
+            Action<ModuleContext>? before = g.Harness.OnInitialize;
+            g.Harness.OnInitialize = context =>
+            {
+                before?.Invoke(context);
+                context.Resolve<ISaveParticipants>().AddSettling(context, () =>
+                {
+                    if (!pig.IsNull && g.World.IsAlive(pig) && g.World.Read(pig, g.Health).Value != health) g.World.Set(pig, g.Health, new Health { Value = health, Maximum = 10 });
+                });
+            };
+        });
+        var origin = new ChunkCoordinate(0, 0, 0);
+        game.Load(origin);
+        pig = game.SpawnPig(WorldPosition.FromBlocks(1, 1, 1), 4);
+        game.Save();
+
+        health = 7;
+        game.Save();
+        using (var reader = new SavedWorldReader(game)) Assert.Equal(7, reader.Pigs(origin).Single().Health);
+
+        // The handler of an entity that loaded runs between the start of the frame and the point.
+        IEntityReferences references = game.Context.Resolve<IEntityReferences>();
+        Task<SavePointResult>? point = null;
+        references.WhenLoaded(game.Context, game.World, references.Of(game.World, pig), _ =>
+        {
+            health = 8;
+            point = game.Saves.RequestPoint();
+        });
+        game.Harness.TickUntil(game.Engine, () => point is { IsCompleted: true });
+        using (var reader = new SavedWorldReader(game)) Assert.Equal(8, reader.Pigs(origin).Single().Health);
+
+        health = 9;
+        game.UnloadAll();
+        game.Load(origin);
+        game.Tick();
+        Assert.Equal(9, game.LivingPigs().Single().Health);
     }
 
     [Fact]

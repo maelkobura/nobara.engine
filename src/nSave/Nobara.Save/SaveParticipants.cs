@@ -91,7 +91,7 @@ public interface ISaveParticipant<TState, TMessage>
     /// <remarks>
     /// It runs on the loop thread, between two ticks. The domain of a player
     /// is also captured when they leave, before the modules that depend on
-    /// nSave hear of it: they may then forget the player.
+    /// nSave hear of it; <see cref="Unload"/> then tells to forget them.
     /// </remarks>
     TState Capture(SaveDomain domain);
 
@@ -113,6 +113,19 @@ public interface ISaveParticipant<TState, TMessage>
     /// <param name="version">The version of the participant that wrote the message (<see cref="SaveParticipantOptions.Version"/>), which may differ from the current one.</param>
     /// <remarks>It runs on the loop thread. An exception keeps the domain from loading: for the world or a dimension, the session is canceled; a player is disconnected. The save stays as it is.</remarks>
     void Load(SaveDomain domain, TMessage message, uint version);
+
+    /// <summary>
+    /// Tells that a player leaves memory: what the module holds of them was
+    /// captured, and <see cref="Load"/> gives it back when they return. The
+    /// module forgets it there rather than when the player disconnects: a
+    /// module may keep their entity, and their data with it, for longer.
+    /// Does nothing by default.
+    /// </summary>
+    /// <param name="domain">The domain of the player. The world and its dimensions leave memory with the session, which nSave does not repeat here.</param>
+    /// <remarks>It runs on the loop thread, before the modules that depend on nSave hear that the player left when nothing keeps their entity.</remarks>
+    void Unload(SaveDomain domain)
+    {
+    }
 }
 
 /// <summary>How the data of a participant is saved.</summary>
@@ -194,6 +207,9 @@ public abstract class SaveParticipant
     /// <summary>Reads the message of a section, on any thread.</summary>
     /// <returns>What gives the message to the participant, on the loop thread.</returns>
     internal abstract Action<SaveDomain, uint> Parse(ByteString data);
+
+    /// <summary>Tells the module that a player leaves memory; what it throws follows its error policy.</summary>
+    internal abstract void Unload(SaveDomain domain);
 }
 
 /// <summary>
@@ -221,6 +237,16 @@ public interface ISaveParticipants
     /// <exception cref="InvalidOperationException">The context started: register participants while initializing.</exception>
     SaveParticipant Add<TState, TMessage>(ModuleContext module, SaveDomainKind kind, string name, ISaveParticipant<TState, TMessage> participant, SaveParticipantOptions? options = null)
         where TMessage : IMessage<TMessage>, new();
+
+    /// <summary>
+    /// Registers what a module does just before nSave looks at what changed:
+    /// it writes what it put off, so that neither a save point nor a chunk
+    /// that leaves memory misses it. Call it while the module initializes.
+    /// </summary>
+    /// <param name="module">The module that registers it; its exceptions are charged to the module.</param>
+    /// <param name="handler">The handler. It runs on the loop thread, outside any tick, at the start of each frame, again before a save point, and as the session ends, while a world is open.</param>
+    /// <exception cref="InvalidOperationException">The context started: register handlers while initializing.</exception>
+    void AddSettling(ModuleContext module, Action handler);
 
     /// <summary>Registers data that a module saves with each chunk of the terrains. Call it while the module initializes.</summary>
     /// <typeparam name="TContent">What the contributor prepares in a job for the loop thread.</typeparam>
@@ -265,6 +291,18 @@ internal sealed class SaveParticipant<TState, TMessage>(ModuleContext module, Sa
         TMessage message = Parser.ParseFrom(data);
         return (domain, version) => participant.Load(domain, message, version);
     }
+
+    internal override void Unload(SaveDomain domain)
+    {
+        try
+        {
+            participant.Unload(domain);
+        }
+        catch (Exception exception) when (exception is not (OutOfMemoryException or EngineStopException))
+        {
+            Module.ReportFault(exception);
+        }
+    }
 }
 
 /// <summary>The registry of the participants of a context.</summary>
@@ -273,6 +311,7 @@ internal sealed class SaveParticipantRegistry : ISaveParticipants
     private readonly List<SaveParticipant> _participants = [];
     private readonly List<ChunkContributor> _contributors = [];
     private readonly List<GridContributor> _gridContributors = [];
+    private readonly List<(ModuleContext Module, Action Handler)> _settling = [];
 
     /// <summary>Gets what modules save with each grid.</summary>
     public IReadOnlyList<GridContributor> GridContributors => _gridContributors;
@@ -302,6 +341,14 @@ internal sealed class SaveParticipantRegistry : ISaveParticipants
 
         _participants.Add(added);
         return added;
+    }
+
+    public void AddSettling(ModuleContext module, Action handler)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(handler);
+        if (Closed) throw new InvalidOperationException($"Module '{module.Module.Id}' registers a settling handler after nSave started: register handlers while the module initializes.");
+        _settling.Add((module, handler));
     }
 
     public void AddToChunks<TContent, TMessage>(ModuleContext module, string name, IChunkContributor<TContent, TMessage> contributor, ChunkContributorOptions? options = null)
@@ -347,6 +394,23 @@ internal sealed class SaveParticipantRegistry : ISaveParticipants
     {
         participant = _participants.Find(p => p.Kind == kind && p.Slot == slot);
         return participant is not null;
+    }
+
+    /// <summary>Lets the modules write what they put off.</summary>
+    internal void Settle()
+    {
+        foreach ((ModuleContext module, Action handler) in _settling)
+        {
+            if (!module.IsModuleActive(module.Module.Id)) continue;
+            try
+            {
+                handler();
+            }
+            catch (Exception exception) when (exception is not (OutOfMemoryException or EngineStopException))
+            {
+                module.ReportFault(exception);
+            }
+        }
     }
 
     /// <summary>Forgets the changes of every participant.</summary>

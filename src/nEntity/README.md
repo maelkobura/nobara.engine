@@ -42,6 +42,7 @@ Platform module, on the client and on the server.
 | `ComponentType`, `ComponentType<T>`, `ComponentOptions`, `ComponentInfo` | The handles and the description of a component type. |
 | `EntityArchetype`, `EntityQuery`, `QueryDescription`, `ChunkView` | Storage by archetype, and iteration block by block. |
 | `IEntitySystem`, `EntitySystemRun`, `EntitySystemOptions`, `EntitySystemHandle`, `IChunkJob` | Entity systems, and the work they spread over worker threads. |
+| `EntityRemoval`, `EntityRemovalReason`, `EntityRemovalSubscription` | An entity about to leave its world, and why (`IEntityWorlds.SubscribeRemoving`). |
 | `EntityCommandBuffer` | Structural changes recorded while a system runs. |
 | `ChangeVersions` | Comparing the change versions of tracked components. |
 | `LocalTransform`, `ParentLink`, `OrphanPolicy` | The hierarchy of entities. |
@@ -135,6 +136,17 @@ new generation, so an old identifier names no entity.
 
 `Create(archetype, span)` creates many entities at once, and
 `Destroy(query)` destroys every entity a query matches.
+
+A component that refers to something outside the world, such as an inventory,
+needs to know when its entity goes.
+`IEntityWorlds.SubscribeRemoving` calls a handler just before an entity that
+has a given component leaves the world, while its components can still be read.
+The reason tells an entity that the game destroyed from one that only leaves
+memory, such as with its chunk. A module that unloads entities says so with
+`EntityWorld.AnnounceUnloading` before it destroys them: nSave does for the
+entities and the grids that it unloads, and nNetwork.Entities for the entity
+of a player who leaves. A handler changes nothing in the world. The end of a
+world and the removal of a single component tell nothing.
 
 ### Transient states
 
