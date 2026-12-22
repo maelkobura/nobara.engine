@@ -149,6 +149,17 @@ public abstract class ReplicatedObject : IDisposable
         }
     }
 
+    /// <summary>Notes that the object has pending changes to send at the end of the frame.</summary>
+    [HotPath]
+    private protected void MarkPublished()
+    {
+        if (!IsDirty)
+        {
+            IsDirty = true;
+            Service.MarkDirty(this);
+        }
+    }
+
     /// <summary>Writes the initial state, and queues it for a new subscriber.</summary>
     private protected abstract void SendInitialState(NetworkConnection connection);
 
@@ -221,11 +232,7 @@ public sealed class ReplicatedObject<TState, TChange> : ReplicatedObject
         }
 
         Pending.Append(in change);
-        if (!IsDirty)
-        {
-            IsDirty = true;
-            Service.MarkDirty(this);
-        }
+        MarkPublished();
     }
 
     /// <inheritdoc/>
