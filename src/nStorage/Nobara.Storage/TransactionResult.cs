@@ -56,14 +56,21 @@ public enum TransactionRefusal
 
     /// <summary>An acceptance rule refuses the changes; <see cref="TransactionResult.Rule"/> names it.</summary>
     Rule,
+
+    /// <summary>On a client, a section is hidden from it: <see cref="InventorySection.IsHidden"/>.</summary>
+    Hidden,
+
+    /// <summary>On a client, the server cannot be asked: an inventory is closed, or this client sent too many requests.</summary>
+    Unavailable,
 }
 
 /// <summary>Whether a transaction is accepted, and otherwise why not.</summary>
 /// <param name="Refusal">The reason, or <see cref="TransactionRefusal.None"/>.</param>
 /// <param name="Operation">The operation refused, as the method that added it returned it; -1 when the reason is not one operation.</param>
 /// <param name="Rule">The name of the acceptance rule that refuses, or <see langword="null"/>.</param>
-public readonly record struct TransactionResult(TransactionRefusal Refusal, int Operation = -1, string? Rule = null)
+/// <param name="Request">On a client, the number of the request sent to the server, which <see cref="IInventoryReceiver.OnRequestSettled"/> gives back; 0 when nothing was sent.</param>
+public readonly record struct TransactionResult(TransactionRefusal Refusal, int Operation = -1, string? Rule = null, uint Request = 0)
 {
-    /// <summary>Gets whether the transaction is accepted.</summary>
+    /// <summary>Gets whether the transaction is accepted. On a client, a transaction with a <see cref="Request"/> is predicted, and the server may still refuse it.</summary>
     public bool IsAccepted => Refusal == TransactionRefusal.None;
 }

@@ -9,7 +9,14 @@ namespace Nobara.Storage;
 /// <summary>Why a transaction runs, for the rules and the modules notified.</summary>
 /// <param name="Name">A name that the game chooses, such as <c>example.arms.loot</c>, or <see langword="null"/> when it gives none.</param>
 /// <param name="Source">Who or what acts, such as a player of the game, or <see langword="null"/>.</param>
-public readonly record struct InventoryCause(string? Name, object? Source = null);
+public readonly record struct InventoryCause(string? Name, object? Source = null)
+{
+    /// <summary>The name of the cause, on a server, of a transaction that a client asked for. <see cref="Source"/> is its <see cref="Network.NetworkConnection"/>.</summary>
+    public const string Request = "nobara.storage.request";
+
+    /// <summary>The name of the cause, on a client, of what the server sent: the changes of others, and the return to its content after a refusal.</summary>
+    public const string Received = "nobara.storage.received";
+}
 
 /// <summary>One slot that a transaction changes. A slot that ends as it started is not listed.</summary>
 /// <param name="Section">The section.</param>
@@ -64,7 +71,7 @@ public delegate bool InventoryRule(in InventoryChanges changes);
 /// </remarks>
 public delegate void InventoryHandler(in InventoryChanges changes);
 
-/// <summary>An acceptance rule or a subscription; dispose it to remove it.</summary>
+/// <summary>An acceptance rule, a subscription, or a receiver; dispose it to remove it.</summary>
 public sealed class InventoryRegistration : IDisposable
 {
     private readonly ModuleContext? _module;
@@ -73,6 +80,8 @@ public sealed class InventoryRegistration : IDisposable
     internal InventoryRegistration(string name, InventoryRule rule, Action<InventoryRegistration> remove) => (Name, Rule, _remove) = (name, rule, remove);
 
     internal InventoryRegistration(ModuleContext module, InventoryHandler handler, Action<InventoryRegistration> remove) => (_module, Handler, _remove) = (module, handler, remove);
+
+    internal InventoryRegistration(ModuleContext module, IInventoryReceiver receiver, Action<InventoryRegistration> remove) => (_module, Receiver, _remove) = (module, receiver, remove);
 
     /// <summary>Gets whether the registration was removed.</summary>
     public bool IsRevoked => _remove is null;
@@ -86,6 +95,9 @@ public sealed class InventoryRegistration : IDisposable
     /// <summary>Gets the handler of a subscription.</summary>
     internal InventoryHandler? Handler { get; }
 
+    /// <summary>Gets the receiver of a client.</summary>
+    internal IInventoryReceiver? Receiver { get; }
+
     /// <summary>Removes the rule or the subscription: it is not called any more.</summary>
     public void Dispose()
     {
@@ -97,7 +109,7 @@ public sealed class InventoryRegistration : IDisposable
     /// <summary>Calls the handler; what it throws follows the error policy of its module.</summary>
     internal void Notify(in InventoryChanges changes)
     {
-        if (IsRevoked || !_module!.IsModuleActive(_module.Module.Id))
+        if (!IsCallable)
         {
             return;
         }
@@ -108,7 +120,38 @@ public sealed class InventoryRegistration : IDisposable
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            _module.ReportFault(exception);
+            _module!.ReportFault(exception);
         }
     }
+
+    /// <summary>Tells the receiver one thing; what it throws follows the error policy of its module.</summary>
+    internal void Notify(in ReceiverEvent told)
+    {
+        if (!IsCallable)
+        {
+            return;
+        }
+
+        try
+        {
+            switch (told.Kind)
+            {
+                case ReceiverEventKind.Opened:
+                    Receiver!.OnOpened(told.Inventory!);
+                    break;
+                case ReceiverEventKind.Closed:
+                    Receiver!.OnClosed(told.Inventory!);
+                    break;
+                default:
+                    Receiver!.OnRequestSettled(told.Request, told.Accepted);
+                    break;
+            }
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            _module!.ReportFault(exception);
+        }
+    }
+
+    private bool IsCallable => !IsRevoked && _module!.IsModuleActive(_module.Module.Id);
 }

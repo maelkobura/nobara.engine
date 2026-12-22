@@ -25,6 +25,14 @@ internal sealed class Inventories(ItemStacks stacks) : IInventories
     private ulong _nextId = 1;
     private bool _delivering;
 
+    /// <summary>Gets the replication of a server; <see langword="null"/> on a client.</summary>
+    public InventoryServer? Server { get; private set; }
+
+    /// <summary>Gets the inventories received by a client; <see langword="null"/> on a server.</summary>
+    public InventoryClient? Client { get; private set; }
+
+    public IReadOnlyCollection<Inventory> Received => Client?.Received ?? [];
+
     /// <summary>Gets the stacks of the context.</summary>
     public ItemStacks Stacks { get; } = stacks;
 
@@ -43,10 +51,56 @@ internal sealed class Inventories(ItemStacks stacks) : IInventories
     private SortedDictionary<string, InventoryLayout> Loaded =>
         _layouts ?? throw new InvalidOperationException("The layouts of the inventories are read once nobara.storage has started, after every module has initialized.");
 
-    public void Initialize(IItemRegistry items, INetwork network)
+    public void Initialize(ModuleContext context, IItemRegistry items, INetwork network)
     {
         _items = items;
         _network = network;
+        var wire = new InventoryWire(network);
+        if (context.Side == Side.Server)
+        {
+            Server = new InventoryServer(context, network, wire, this);
+        }
+        else
+        {
+            Client = new InventoryClient(context, network, wire, this);
+        }
+    }
+
+    /// <summary>Removes what the service subscribed.</summary>
+    public void Release()
+    {
+        Server?.Dispose();
+        Client?.Dispose();
+    }
+
+    public InventoryView Open(Inventory inventory, NetworkConnection connection, InventoryAccess access)
+    {
+        ArgumentNullException.ThrowIfNull(inventory);
+        ArgumentNullException.ThrowIfNull(connection);
+        if (Server is null)
+        {
+            throw new InvalidOperationException("Only a server opens an inventory to a connection; a client receives it.");
+        }
+
+        if (inventory.Owner != this)
+        {
+            throw new ArgumentException($"The inventory '{inventory}' belongs to another context.", nameof(inventory));
+        }
+
+        return Server.Open(inventory, connection, access);
+    }
+
+    public bool TryGetReceived(ulong id, [NotNullWhen(true)] out Inventory? inventory)
+    {
+        inventory = null;
+        return Client?.TryGet(id, out inventory) ?? false;
+    }
+
+    public InventoryRegistration Receive(ModuleContext module, IInventoryReceiver receiver)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(receiver);
+        return Client?.AddReceiver(module, receiver) ?? throw new InvalidOperationException("Only a client receives inventories; a server opens them.");
     }
 
     public InventoryLayout GetLayout(string objectId) =>

@@ -4,6 +4,7 @@
 
 using System.Diagnostics.CodeAnalysis;
 using Nobara.Core;
+using Nobara.Network;
 
 namespace Nobara.Storage;
 
@@ -15,7 +16,8 @@ namespace Nobara.Storage;
 /// <remarks>
 /// The layouts of the resources are ready once nStorage has started. The
 /// context keeps no list of the inventories: each lives as long as something
-/// refers to it. Use the service on the loop thread.
+/// refers to it, except those that a client receives, in
+/// <see cref="Received"/>. Use the service on the loop thread.
 /// </remarks>
 public interface IInventories
 {
@@ -68,4 +70,41 @@ public interface IInventories
     /// <param name="handler">The handler.</param>
     /// <returns>The registration; dispose it to unsubscribe.</returns>
     InventoryRegistration Subscribe(ModuleContext module, InventoryHandler handler);
+
+    /// <summary>
+    /// On a server, sends an inventory to a client: its content now, then
+    /// each change, until the view is disposed. The client may ask for
+    /// transactions on it meanwhile, which the rules of the inventory judge.
+    /// </summary>
+    /// <remarks>
+    /// The game opens the inventory of a player to that player as its owner,
+    /// and a container to those who open it, once it has checked that they
+    /// may: reach, lock, or team. A connection may hold several views of an
+    /// inventory, and receives it once, with the widest access among them.
+    /// The views end when the connection closes or the session of the world
+    /// ends.
+    /// </remarks>
+    /// <param name="inventory">The inventory.</param>
+    /// <param name="connection">A connected client.</param>
+    /// <param name="access">What the client receives of it.</param>
+    /// <returns>The view; dispose it to close the inventory.</returns>
+    /// <exception cref="InvalidOperationException">This context is not a server, the client is not connected, or a transaction is being evaluated.</exception>
+    /// <exception cref="ArgumentException">The inventory belongs to another context.</exception>
+    InventoryView Open(Inventory inventory, NetworkConnection connection, InventoryAccess access);
+
+    /// <summary>Gets the inventories that a client receives now; empty on a server.</summary>
+    IReadOnlyCollection<Inventory> Received { get; }
+
+    /// <summary>Finds an inventory that a client receives, by the identifier that the server gave it.</summary>
+    /// <param name="id">The identifier: <see cref="Inventory.Id"/>, the same on both sides.</param>
+    /// <param name="inventory">The inventory, or <see langword="null"/>.</param>
+    /// <returns><see langword="true"/> when the client receives it.</returns>
+    bool TryGetReceived(ulong id, [NotNullWhen(true)] out Inventory? inventory);
+
+    /// <summary>On a client, hears the inventories that the server opens and closes, and its answers to the requests.</summary>
+    /// <param name="module">The receiving module: an exception of the receiver follows its error policy, and the receiver is not called while the module is disabled.</param>
+    /// <param name="receiver">The receiver.</param>
+    /// <returns>The registration; dispose it to remove the receiver.</returns>
+    /// <exception cref="InvalidOperationException">This context is a server.</exception>
+    InventoryRegistration Receive(ModuleContext module, IInventoryReceiver receiver);
 }
