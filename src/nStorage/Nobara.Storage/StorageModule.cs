@@ -13,13 +13,17 @@ namespace Nobara.Storage;
 
 /// <summary>
 /// The storage module: stacks of items with interned components, their unique
-/// identities, and their forms in a save and on the network. It publishes
-/// <see cref="IItemStacks"/>.
+/// identities, their forms in a save and on the network, and the inventories
+/// that hold them. It defines the resource type <c>Inventory</c>, and
+/// publishes <see cref="IItemStacks"/> and <see cref="IInventories"/>.
 /// </summary>
 public sealed class StorageModule : IModule
 {
     /// <summary>The identifier of the module.</summary>
     public const string ModuleId = "nobara.storage";
+
+    /// <summary>The type prefix of the identifiers of inventory layouts: <c>inventory</c>.</summary>
+    public const string ResourceType = "inventory";
 
     /// <summary>The name of the session index table of the item component types.</summary>
     public const string ComponentsTable = "storage.components";
@@ -32,6 +36,7 @@ public sealed class StorageModule : IModule
 
     private FreeProperty? _unique;
     private ItemStacks? _stacks;
+    private Inventories? _inventories;
 
     /// <summary>Gets the stacks, for the tests.</summary>
     internal ItemStacks Stacks => _stacks ?? throw new InvalidOperationException("nStorage has not initialized.");
@@ -41,7 +46,11 @@ public sealed class StorageModule : IModule
     {
         _unique = context.Resources.DeclareProperty(UniqueIdentityProperty, PropertyType.Bool);
         _stacks = new ItemStacks();
+        _inventories = new Inventories(_stacks);
+        context.Resources.RegisterDecoder(ResourceType, InventoryDefinition.Decode);
+        context.Resources.RegisterReloadHandler(ResourceType, reload => _inventories.Reload(reload, context.Resources.GetAll<InventoryDefinition>(ResourceType)));
         context.Publish<IItemStacks>(_stacks);
+        context.Publish<IInventories>(_inventories);
     }
 
     /// <inheritdoc/>
@@ -53,6 +62,7 @@ public sealed class StorageModule : IModule
         ItemComponentType<UniqueItemId> identity = StorageComponents.RegisterIdentity(context, items);
         ItemStacks stacks = _stacks!;
         stacks.Initialize(items, network, context.Logger, size, identity, _unique!);
+        _inventories!.Initialize(items, network);
         SessionTableRegistration itemTable = network.SessionTables.Registrations.FirstOrDefault(r => r.Name == "items.types")
             ?? throw new InvalidOperationException("nItems registers no session table 'items.types'.");
         SessionTableRegistration componentTable = network.SessionTables.Register(context, ComponentsTable, stacks.ComponentNames);
@@ -64,7 +74,11 @@ public sealed class StorageModule : IModule
     }
 
     /// <inheritdoc/>
-    public void Start(ModuleContext context) => _stacks!.NumberComponents();
+    public void Start(ModuleContext context)
+    {
+        _stacks!.NumberComponents();
+        _inventories!.Load(context.Resources.GetAll<InventoryDefinition>(ResourceType));
+    }
 
     /// <inheritdoc/>
     public void Stop(ModuleContext context) => _stacks?.SummarizeUnknown();

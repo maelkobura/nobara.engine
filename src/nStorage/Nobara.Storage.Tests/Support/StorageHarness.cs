@@ -14,6 +14,7 @@ using Nobara.Network;
 using Nobara.Network.Entities.Tests.Support;
 using Nobara.ResourceCompiler;
 using Nobara.ResourceCompiler.Nof;
+using Nobara.Storage.Build;
 using Nobara.Storage.Tests.Schemas;
 using F = Nobara.Formats;
 
@@ -98,6 +99,12 @@ internal sealed class StorageHarness : IDisposable
     /// <summary>Gets or sets the content of the <c>.nof</c> file of the game module.</summary>
     public string Nof { get; set; } = ItemsNof;
 
+    /// <summary>Gets or sets what the game module does last while it initializes, such as registering a predicate.</summary>
+    public Action<StorageProbe>? OnInitialize { get; set; }
+
+    /// <summary>Gets or sets whether the engine runs in development mode, which reloads resources.</summary>
+    public bool DevelopmentMode { get; set; }
+
     /// <summary>Gets or sets whether the engine has the module <see cref="AcornsId"/>, of the client side.</summary>
     public bool Acorns { get; set; }
 
@@ -109,6 +116,8 @@ internal sealed class StorageHarness : IDisposable
     public StorageProbe Probe { get; private set; } = null!;
 
     public IItemStacks Stacks => Probe.Stacks;
+
+    public IInventories Inventories => Probe.Inventories;
 
     /// <summary>Gets the stacks as nStorage implements them, for the internal members.</summary>
     public ItemStacks Internal => (ItemStacks)Probe.Stacks;
@@ -151,6 +160,7 @@ internal sealed class StorageHarness : IDisposable
             Paths = EnginePaths.At(Root),
             TimeProvider = Clock,
             FramePacing = FramePacing.Free,
+            DevelopmentMode = DevelopmentMode,
             LogToConsole = false,
             LogToFile = false,
             LogSinks = [Log],
@@ -175,6 +185,16 @@ internal sealed class StorageHarness : IDisposable
 
         return this;
     }
+
+    /// <summary>Reloads the resources of the game module.</summary>
+    public void Reload(string nof)
+    {
+        Engine.ReloadResources(GameId, Bundle(GameId, "Example/Arms", nof));
+        Frame();
+    }
+
+    /// <summary>Compiles a <c>.nof</c> file of the game module.</summary>
+    public static CompilationResult Compile(string nof) => Compile(GameId, "Example/Arms", nof);
 
     /// <summary>Runs one frame that lasts one tick.</summary>
     public void Frame()
@@ -201,6 +221,13 @@ internal sealed class StorageHarness : IDisposable
 
     private static byte[] Bundle(string moduleId, string ns, string nof)
     {
+        CompilationResult result = Compile(moduleId, ns, nof);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        return result.Bundle!.ToByteArray();
+    }
+
+    private static CompilationResult Compile(string moduleId, string ns, string nof)
+    {
         string root = Path.Combine(Path.GetTempPath(), "nobara-storage-tests", "nof-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
@@ -210,12 +237,10 @@ internal sealed class StorageHarness : IDisposable
             {
                 ModuleId = moduleId,
                 ResourcesDirectory = root,
-                Dependencies = [CompiledModule.FromAssembly(typeof(ItemsModule).Assembly.Location)!],
-                Plugins = [new ItemPlugin()],
+                Dependencies = [CompiledModule.FromAssembly(typeof(ItemsModule).Assembly.Location)!, CompiledModule.FromAssembly(typeof(StorageModule).Assembly.Location)!],
+                Plugins = [new ItemPlugin(), new InventoryPlugin()],
             });
-            CompilationResult result = compiler.Compile(Directory.EnumerateFiles(root, "*.nof"));
-            Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
-            return result.Bundle!.ToByteArray();
+            return compiler.Compile(Directory.EnumerateFiles(root, "*.nof"));
         }
         finally
         {
@@ -276,7 +301,7 @@ internal sealed class StorageHarness : IDisposable
                 name => name == "nobara/resources.pb" && acorns is not null ? new MemoryStream(acorns, writable: false) : null),
             _ => new LoadedModule(
                 typeof(StorageProbe).Assembly,
-                () => harness.Probe = new StorageProbe(harness.Hub, harness.ExtraComponent),
+                () => harness.Probe = new StorageProbe(harness.Hub, harness.ExtraComponent, harness.OnInitialize),
                 name => name == "nobara/resources.pb" ? new MemoryStream(resources, writable: false) : null),
         };
     }
@@ -314,7 +339,7 @@ internal sealed class SwordConverter : IItemComponentConverter<Sword, SwordState
 /// serializable component type (the sword) and one without a message (the
 /// mark), and opens the world session of a server.
 /// </summary>
-internal sealed class StorageProbe(LinkHub hub, bool extraComponent) : IModule
+internal sealed class StorageProbe(LinkHub hub, bool extraComponent, Action<StorageProbe>? onInitialize) : IModule
 {
     public ModuleContext Context { get; private set; } = null!;
 
@@ -325,6 +350,8 @@ internal sealed class StorageProbe(LinkHub hub, bool extraComponent) : IModule
     public IWorldSessions Sessions { get; private set; } = null!;
 
     public IItemStacks Stacks { get; private set; } = null!;
+
+    public IInventories Inventories { get; private set; } = null!;
 
     public TestLink Link { get; private set; } = null!;
 
@@ -345,6 +372,7 @@ internal sealed class StorageProbe(LinkHub hub, bool extraComponent) : IModule
         Network = context.Resolve<INetwork>();
         Sessions = context.Resolve<IWorldSessions>();
         Stacks = context.Resolve<IItemStacks>();
+        Inventories = context.Resolve<IInventories>();
         Link = new TestLink(hub);
         context.Resolve<INetworkTransports>().Register(context, Link);
         context.Resolve<IStateStack>().Register(context, StorageHarness.IdleState, () => new IdleState());
@@ -361,6 +389,7 @@ internal sealed class StorageProbe(LinkHub hub, bool extraComponent) : IModule
             new SwordConverter());
         Mark = Registry.RegisterComponent(context, StorageHarness.MarkName, v => v.GetInt("Value"), EqualityComparer<int>.Default);
         Forge.Register(context, Registry);
+        onInitialize?.Invoke(this);
     }
 }
 

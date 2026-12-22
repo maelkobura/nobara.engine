@@ -110,6 +110,7 @@
   </Folder>
   <Folder Name="/src/nStorage/">
     <Project Path="src/nStorage/Nobara.Storage/Nobara.Storage.csproj" />
+    <Project Path="src/nStorage/Nobara.Storage.Build/Nobara.Storage.Build.csproj" />
     <Project Path="src/nStorage/Nobara.Storage.Tests/Nobara.Storage.Tests.csproj" />
   </Folder>
   <Folder Name="/src/nVoxel/">

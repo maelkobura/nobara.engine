@@ -11,6 +11,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Nobara.Storage.Build" />
     <InternalsVisibleTo Include="Nobara.Storage.Tests" />
   </ItemGroup>
 

@@ -1015,6 +1015,34 @@ it places them between two states received from the server, so that a late
 or lost snapshot does not make them jump. 100 ms by default. See [the
 nNetwork module sheet](../../src/nNetwork/README.md#entity-replication).
 
+### Inventory
+
+An object of nStorage that holds [item stacks](#item-stack) in named
+[sections](#inventory-section), outside the entity worlds. It changes by
+[transactions](#inventory-transaction) only. See [the nStorage module
+sheet](../../src/nStorage/README.md#inventories).
+
+### Inventory layout
+
+The description of an [inventory](#inventory): its sections, their shape, and
+their rules. An `Inventory` resource gives one, such as
+`inventory:example.chest`, which every inventory of that kind shares; code can
+create others. See [the `Inventory`
+reference](../reference/formats/inventory.md).
+
+### Inventory section
+
+A named part of an [inventory](#inventory): a list of slots with one stack in
+each, or a spatial grid where a stack covers the cells of its size. See [the
+nStorage module sheet](../../src/nStorage/README.md#inventories).
+
+### Inventory transaction
+
+A list of operations on one or several [inventories](#inventory), such as
+insertions and moves, simulated without effect, or applied as a whole or not
+at all. See [the nStorage module
+sheet](../../src/nStorage/README.md#transactions).
+
 ### Isolation class
 
 A class marked `[UsesOptionalDependency]` that holds all the code of a module

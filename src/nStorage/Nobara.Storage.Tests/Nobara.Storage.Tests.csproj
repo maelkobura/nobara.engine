@@ -31,14 +31,15 @@
   </ItemGroup>
 
   <!--
-    The tests compile .nof files with the resource compiler and the item
-    plugin, then load them with the real modules nGame, nContext, nNetwork,
+    The tests compile .nof files with the resource compiler and the plugins of
+    the items and of the inventories, then load them with the real modules nGame, nContext, nNetwork,
     nItems, and nStorage. A server and a client, each in its own engine, are
     linked in memory by the test link of the network tests. The tests of the
     saved identities start nSave with its harness and its memory backend.
   -->
   <ItemGroup>
     <ProjectReference Include="..\Nobara.Storage\Nobara.Storage.csproj" />
+    <ProjectReference Include="..\Nobara.Storage.Build\Nobara.Storage.Build.csproj" />
     <ProjectReference Include="..\..\nItems\Nobara.Items\Nobara.Items.csproj" />
     <ProjectReference Include="..\..\nItems\Nobara.Items.Build\Nobara.Items.Build.csproj" />
     <ProjectReference Include="..\..\nNetwork\Nobara.Network\Nobara.Network.csproj" />
@@ -47,6 +48,11 @@
     <ProjectReference Include="..\..\nSave\Nobara.Save.Tests\Nobara.Save.Tests.csproj" />
     <ProjectReference Include="..\..\Core\Nobara.Core\Nobara.Core.csproj" />
     <ProjectReference Include="..\..\..\tools\Nobara.ResourceCompiler\Nobara.ResourceCompiler.csproj" />
+  </ItemGroup>
+
+  <!-- The layouts of the guide "Build an inventory", which a test compiles. -->
+  <ItemGroup>
+    <None Update="Samples\inventories.nof" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
