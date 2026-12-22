@@ -1,0 +1,59 @@
+<!--
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+  </ItemGroup>
+
+  <!--
+    The tests write the resources of a test game (items, blocks, textures, a
+    mesh), compile them with the plugins of nItems, nBlocks, and nRenderer,
+    then run the real modules, on fake window and graphics backends, or on
+    OpenGL for the tests of the category GPU, which compare icons with the
+    images of References/.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\Nobara.Items.Renderer\Nobara.Items.Renderer.csproj" />
+    <ProjectReference Include="..\Nobara.Items\Nobara.Items.csproj" />
+    <ProjectReference Include="..\Nobara.Items.Build\Nobara.Items.Build.csproj" />
+    <ProjectReference Include="..\..\nBlocks\Nobara.Blocks\Nobara.Blocks.csproj" />
+    <ProjectReference Include="..\..\nBlocks\Nobara.Blocks.Build\Nobara.Blocks.Build.csproj" />
+    <ProjectReference Include="..\..\nVoxel\Nobara.Voxel\Nobara.Voxel.csproj" />
+    <ProjectReference Include="..\..\nVoxel\Nobara.Voxel.Renderer\Nobara.Voxel.Renderer.csproj" />
+    <ProjectReference Include="..\..\nDebug\Nobara.Debug\Nobara.Debug.csproj" />
+    <ProjectReference Include="..\..\nInput\Nobara.Input\Nobara.Input.csproj" />
+    <ProjectReference Include="..\..\UNGP\Nobara.Ungp\Nobara.Ungp.csproj" />
+    <ProjectReference Include="..\..\nRenderer\Nobara.Renderer\Nobara.Renderer.csproj" />
+    <ProjectReference Include="..\..\nRenderer\Nobara.Renderer.Build\Nobara.Renderer.Build.csproj" />
+    <ProjectReference Include="..\..\nGraphics\Nobara.Graphics\Nobara.Graphics.csproj" />
+    <ProjectReference Include="..\..\nGraphics\Nobara.Graphics.OpenGL\Nobara.Graphics.OpenGL.csproj" />
+    <ProjectReference Include="..\..\nFrames\Nobara.Frames\Nobara.Frames.csproj" />
+    <ProjectReference Include="..\..\nFrames\Nobara.Frames.SDL2\Nobara.Frames.SDL2.csproj" />
+    <ProjectReference Include="..\..\Core\Nobara.Core\Nobara.Core.csproj" />
+    <ProjectReference Include="..\..\..\tools\Nobara.ResourceCompiler\Nobara.ResourceCompiler.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="References\*.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>
