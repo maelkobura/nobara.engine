@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using System.Numerics;
+using Nobara.Debug;
 using Nobara.Graphics;
 using Nobara.Items;
 using Nobara.Items.Renderer.Tests.Support;
@@ -273,6 +274,22 @@ public sealed class ItemVisualsTests : IDisposable
         _harness.Frame(2);
         Assert.True(stone.Version > version);
         Assert.Equal(1, apple.Version);
+    }
+
+    [Fact]
+    public void TheDebugWindowAsksForTheIconsItShows()
+    {
+        _harness.WithDebug = true;
+        _harness.Start();
+        _harness.Context.Resolve<IDebugUi>().IsOpen = true;
+        _harness.Frame(2);
+        Assert.Equal(0, _harness.Visuals.Statistics.Pending);
+
+        _harness.Module.Debug!.SetOpen(true);
+        _harness.Frame(10);
+
+        Assert.True(_harness.Visuals.Statistics.Icons > 5);
+        Assert.DoesNotContain(_harness.Warnings, w => w.Contains("Debug", StringComparison.Ordinal));
     }
 
     private sealed class FailingPass : IRenderInsertion, IRenderPass

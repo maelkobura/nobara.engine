@@ -28,6 +28,10 @@ public sealed class ItemsRendererModule : IModule
     private IconCache? _icons;
     private RenderRegistration? _insertion;
     private RenderRegistration? _reload;
+    private ItemsDebug? _debug;
+
+    /// <summary>Gets the debug window, for tests.</summary>
+    internal ItemsDebug? Debug => _debug;
 
     /// <inheritdoc/>
     public void Register(ModuleContext context)
@@ -55,11 +59,17 @@ public sealed class ItemsRendererModule : IModule
         {
             _reload = renderer.AddExtractor(context, _visuals);
         }
+
+        if (context.IsModuleActive("nobara.debug"))
+        {
+            _debug = new ItemsDebug(context, _visuals);
+        }
     }
 
     /// <inheritdoc/>
     public void Stop(ModuleContext context)
     {
+        _debug?.Dispose();
         _reload?.Dispose();
         _insertion?.Dispose();
         _visuals?.Stop();
