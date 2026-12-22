@@ -102,6 +102,7 @@ public sealed class PlayerSaveTests : IDisposable
             // They leave and return between two points: their data comes from the cache, and the save does not hold it yet.
             link.Leave();
             Assert.False(game.World.IsAlive(entity));
+            Assert.Equal([(8, EntityRemovalReason.Unloaded)], game.Removals);
             using (var reader = new SavedWorldReader(game)) Assert.Null(reader.Player(id));
             game.Ledger.Values.Clear();
             player = link.Join("Ada");

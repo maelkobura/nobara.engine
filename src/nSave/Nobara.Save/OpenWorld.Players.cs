@@ -142,6 +142,7 @@ internal sealed partial class OpenWorld
             _refused.Add(id);
             _loadedPlayers.Remove(id);
             Ids.For(world).Forget(created[0]);
+            world.AnnounceUnloading(created[0]);
             world.Destroy(created[0]);
             throw new InvalidOperationException("a component of their entity cannot be read.");
         }

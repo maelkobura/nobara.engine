@@ -460,6 +460,7 @@ internal sealed partial class OpenWorld
 
         DetachKept(world, [grid.Entity]);
         Ids.For(world).Forget(grid.Entity);
+        world.AnnounceUnloading(grid.Entity);
         _services.Voxels.Destroy(OwnerContextOf(grid)!, grid);
         dimension.Live.Remove(grid);
         saved.Grid = null;

@@ -137,6 +137,22 @@ public abstract class LoadingSuite
     }
 
     [Fact]
+    public void AnEntityThatLeavesWithItsChunkIsToldAsUnloadedAndNotAsDestroyed()
+    {
+        using SaveGame game = Start(create: true);
+        game.Load(Origin);
+        EntityId pig = game.SpawnPig(WorldPosition.FromBlocks(1, 1, 1), 3);
+        EntityId piglet = game.SpawnPig(WorldPosition.FromBlocks(1, 1, 1), 4);
+        game.World.SetParent(piglet, pig, OrphanPolicy.Destroy);
+        game.World.Destroy(game.SpawnPig(WorldPosition.FromBlocks(1, 1, 1), 5));
+        Assert.Equal([(5, EntityRemovalReason.Destroyed)], game.Removals);
+
+        game.UnloadAll();
+
+        Assert.Equal([(3, EntityRemovalReason.Unloaded), (4, EntityRemovalReason.Unloaded)], game.Removals.Skip(1).Order());
+    }
+
+    [Fact]
     public void WhatLeavesMemoryBetweenTwoPointsIsReadAgainFromTheCacheAndIsLostInACrash()
     {
         using (SaveGame game = Start(create: true))

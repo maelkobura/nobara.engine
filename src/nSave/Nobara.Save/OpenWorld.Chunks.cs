@@ -195,6 +195,13 @@ internal sealed partial class OpenWorld
         if (leaving.Count == 0) return;
         PersistentIds.WorldIds ids = Ids.For(world);
         DetachKept(world, leaving);
+
+        // All of them first: an entity may be destroyed with its parent.
+        foreach (EntityId entity in leaving)
+        {
+            if (world.IsAlive(entity)) world.AnnounceUnloading(entity);
+        }
+
         foreach (EntityId entity in leaving)
         {
             ids.Forget(entity, isDestroyed: !world.IsAlive(entity));
