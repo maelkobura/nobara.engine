@@ -234,6 +234,8 @@ internal sealed class PlayerEntities : IPlayerEntities, ITickSystem, IDisposable
             RaiseRemoving(new PlayerEntityLink(player.Identity, link.Dimension, link.Entity, IsKept: false));
             if (world.IsAlive(link.Entity))
             {
+                // The entity goes with its player: nothing killed it.
+                world.AnnounceUnloading(link.Entity);
                 world.Destroy(link.Entity);
             }
         }

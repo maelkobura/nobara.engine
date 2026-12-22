@@ -865,16 +865,17 @@ When a linked player leaves, the extension emits `PlayerEntityReleasing`
 (identity, dimension, entity, reason) on the event bus. A handler that sets
 `KeepEntity` keeps the entity in the world, linked to no connection, such as a
 sleeping player who stays vulnerable; otherwise the entity is removed from
-its world. Without the event bus, the entity is removed. When the player
-connects again, they take the kept entity back: `TryGetEntity` gives it from
-their entry into the world, before the handlers of connections of the
-modules that depend on the extension run. A connection replaced by a new one
-of the same player hands its entity over without the event. Kept entities
-are forgotten when the world session of the server ends. `GetLinks` lists the
-entities that belong to players, linked and kept, for a module that treats
-them apart from the others, such as a save. `SubscribeRemoving` calls a
-handler just before the entity of a player who left is removed, while it can
-still be read; it needs no event bus.
+its world, with the reason `Unloaded`, since the player may come back. Without
+the event bus, the entity is removed. When the player connects again, they
+take the kept entity back: `TryGetEntity` gives it from their entry into the
+world, before the handlers of connections of the modules that depend on the
+extension run. A connection replaced by a new one of the same player hands its
+entity over without the event. Kept entities are forgotten when the world
+session of the server ends. `GetLinks` lists the entities that belong to
+players, linked and kept, for a module that treats them apart from the others,
+such as a save. `SubscribeRemoving` calls a handler just before the entity of
+a player who left is removed, while it can still be read; it needs no event
+bus.
 
 While a player is linked, the area of interest of their connection follows
 their entity: each tick, on the server, the tick system
