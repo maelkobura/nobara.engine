@@ -18,7 +18,8 @@ namespace Nobara.Storage;
 /// that hold them, which a server sends to the clients it opens them to, and
 /// attaches to players and keys. It defines the resource
 /// type <c>Inventory</c>, and publishes <see cref="IItemStacks"/> and
-/// <see cref="IInventories"/>, and on a server <see cref="IInventoryOwners"/>.
+/// <see cref="IInventories"/>, and on a server <see cref="IInventoryOwners"/>
+/// and <see cref="IItemTransfers"/>.
 /// </summary>
 public sealed class StorageModule : IModule
 {
@@ -60,6 +61,7 @@ public sealed class StorageModule : IModule
         {
             _owners = new InventoryOwners(_inventories);
             context.Publish<IInventoryOwners>(_owners);
+            context.Publish<IItemTransfers>(new ItemTransfers(_inventories));
         }
 
         if (context.Side == Side.Client)
