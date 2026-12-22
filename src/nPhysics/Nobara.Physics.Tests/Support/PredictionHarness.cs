@@ -111,13 +111,17 @@ internal sealed class PredictionPair : IDisposable
     /// <summary>Runs frames until the world session of the server is active, where a test may make grids.</summary>
     public void UntilServerSession() => RunUntil(() => Server.Game.Sessions.State == SessionState.Active, "the session of the server");
 
-    /// <summary>Runs frames until the client predicts its player, standing on the ground of the server.</summary>
+    /// <summary>
+    /// Runs frames until the client predicts its player, standing on the ground of the server, and neither
+    /// side freezes it. A client whose terrain still loads takes the state of the server, grounded, but does
+    /// not move the player: each state would then correct it.
+    /// </summary>
     public void UntilPredicting()
     {
         RunUntil(
-            () => Server.Game.Player is { } player && Server.Game.World.Read(player, Server.Game.CharacterStateComponent).IsGrounded
+            () => Server.Game.Player is { } player && Server.Game.World.Read(player, Server.Game.CharacterStateComponent) is { IsGrounded: true, IsFrozen: false }
                 && Client.Game.Player is { } local && Client.Game.Physics.IsCharacter(DimensionId.Default, local)
-                && Client.Game.World.Read(local, Client.Game.CharacterStateComponent).IsGrounded,
+                && Client.Game.World.Read(local, Client.Game.CharacterStateComponent) is { IsGrounded: true, IsFrozen: false },
             "the client predicting its player");
         Frames(30);   // the clock of the client settles
     }
