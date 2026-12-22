@@ -12,7 +12,11 @@ quantity, and the components of the stack, kept as
 [interned components](../../docs/explanation/glossary.md#interned-components).
 It gives [unique identities](../../docs/explanation/glossary.md#unique-identity)
 to items that ask for one, and writes stacks to a save and to the network. It
-defines no concrete container: a game builds its own.
+gives [inventories](../../docs/explanation/glossary.md#inventory) made of
+lists and spatial grids, whose layouts are resources and which change by
+atomic [transactions](../../docs/explanation/glossary.md#inventory-transaction).
+It defines no concrete container: a game [builds its
+own](../../docs/guides/build-an-inventory.md).
 
 ## Status
 
@@ -48,10 +52,17 @@ saves the counter of unique identities with the world.
 | `ItemSize`, `UniqueItemId` | The values of the components `nobara.storage.size` and `nobara.storage.identity`. |
 | `UnknownComponent` | A component of a module absent from the context, kept as a save holds it. |
 | `ItemStackFormatException` | Why a saved stack cannot be read. |
+| `IInventories` | Gives the layouts of the resources (`Layouts`, `GetLayout`, `TryGetLayout`), registers predicates (`RegisterPredicate`), creates inventories (`Create`) and transactions (`CreateTransaction`), and follows every inventory (`Subscribe`). |
+| `InventoryLayout`, `SectionLayout`, `SlotRules`, `SlotPredicate` | The description of an inventory: its sections, lists or grids, and their rules. |
+| `Inventory`, `InventorySection`, `InventorySlot`, `PlacedStack` | An inventory and what it holds: `Id`, `Version`, `Sections`, `Stacks`; `AddRule`, `Subscribe`. |
+| `InventoryTransaction` | The operations: `Insert`, `Extract`, `Move`, `Split`, `Merge`, `Swap`, `Rotate`, `RequireVersion`; `Simulate`, `Apply`; `GetTransferred`, `GetExtracted`. |
+| `TransactionResult`, `TransactionRefusal`, `TransferMode` | Whether a transaction is accepted, why not, and whether an operation may move fewer items. |
+| `InventoryChanges`, `SlotChange`, `InventoryCause` | What a transaction changes in one inventory, for the rules and the subscribers. |
+| `InventoryLoadException` | Why the layouts cannot be loaded. |
 | `Nobara.Storage.Records` | The messages of a save: `ItemStackRecord`, `StackComponentRecord`. |
 
-The service is resolved with `context.Resolve<IItemStacks>()`; there is one
-per context.
+The services are resolved with `context.Resolve<IItemStacks>()` and
+`context.Resolve<IInventories>()`; there is one of each per context.
 
 <!-- nobara:generated:begin states -->
 States provided: none.
@@ -106,7 +117,7 @@ and a stack may change it:
 </Component>
 ```
 
-`GetSize` reads it. Sections that use it are not part of this module yet.
+`GetSize` reads it, and the [grids of the inventories](#inventories) use it.
 
 ### Unique identities
 
@@ -175,9 +186,86 @@ read and marks the reader failed: only a server gives identities. The components
 travel, nor does what a placeholder stands for: a client receives the
 placeholder and its quantity.
 
+### Inventories
+
+An inventory is an object outside the entity worlds, made of named sections.
+It is created from a layout, which an [`Inventory`
+resource](../../docs/reference/formats/inventory.md) or code describes:
+
+- A **list** has a number of slots, and one stack in each.
+- A **grid** has columns and rows of cells. A stack covers the cells of its
+  size, and may be turned by 90°. A slot of a grid is a cell, counted row by
+  row; a stack is placed at its top-left cell and found from any cell that it
+  covers. Items that merge share the same cells.
+
+The rules of a section, and of single slots of a list, are filters by tags or
+by a predicate, a maximum number of items per stack, and directions: whether
+items go in and out. A maximum lowers the one of the item and never raises
+it.
+
+`Id` is given by the context, from 1, and lasts as long as the object.
+`Version` counts the transactions that changed the inventory. nStorage keeps
+no list of the inventories. A client connected to a server creates none.
+
+### Transactions
+
+An `InventoryTransaction` is a list of operations, on one or several
+inventories. `Simulate` evaluates it with every rule and has no effect;
+`Apply` applies it as a whole, or changes nothing when one operation is
+refused. Each operation sees the result of those before it.
+
+| Operation | Effect |
+| --- | --- |
+| `Insert` | Puts items in a slot, or anywhere in a section: into the stacks they merge with, then into free slots in order, turned in a grid when they fit only that way. |
+| `Extract` | Takes items out of a slot; `GetExtracted` gives them to the caller. |
+| `Move` | Moves a stack, or some of its items, to a slot or anywhere in a section. |
+| `Split` | Makes another stack of some items, in a free slot. |
+| `Merge` | Adds a stack to another one that it merges with. |
+| `Swap` | Exchanges two slots, each stack turned as it was. |
+| `Rotate` | Turns a stack by 90° in its grid, around its top-left cell. |
+
+An operation moves exactly what it asks for, or is refused. With
+`TransferMode.UpTo`, it moves as many items as it can, possibly none, and is
+never refused: a simulated `Insert` with this mode tells how many items a
+section takes.
+
+A stack is modified in place by an `Extract` and an `Insert` of the new
+stack in the same transaction.
+
+The result gives the reason of a refusal, and the operation:
+
+| Reason | Meaning |
+| --- | --- |
+| `Version` | An inventory does not have the version given to `RequireVersion`. |
+| `EmptySlot`, `NotEnough` | The slot holds no stack, or fewer items than asked. |
+| `Occupied`, `NoSpace` | Another stack is in the way; the section has no room, or the stack leaves the grid. |
+| `StackLimit` | The stack would go above the maximum of the slot or of the item. |
+| `Filter` | A tag or a predicate refuses the item. |
+| `InsertForbidden`, `ExtractForbidden` | The direction is closed. |
+| `DuplicateIdentity` | The inventory, or another one that the transaction changed, already holds the same unique identity. |
+| `Rule` | An acceptance rule refuses; `TransactionResult.Rule` names it. |
+
+`IgnoreDirections` lets the owner of an inventory, such as a machine, fill a
+slot that others only empty. It ignores no other rule.
+
+### Acceptance rules and subscribers
+
+`Inventory.AddRule` adds code that judges each transaction as a whole, such
+as a limit of weight. It runs once every operation passed, and reads the
+inventory as the transaction would leave it, with the list of changed slots.
+It sees a simulation too.
+
+`Inventory.Subscribe` and `IInventories.Subscribe` register handlers, called
+once the whole transaction is applied, one time per inventory changed. They
+receive the inventory, its version, the cause given to `Apply`, and the net
+change of each slot: a slot that ends as it started is not listed, and a
+transaction without any change calls nobody. A handler may apply another
+transaction; its changes are delivered after those under way.
+
 ## Events
 
-None.
+None on the event bus. The changes of inventories go to the [subscribers of
+nStorage](#acceptance-rules-and-subscribers), at once, on the loop thread.
 
 ## Configuration
 
@@ -186,6 +274,11 @@ None.
 <!-- nobara:generated:end -->
 
 ## Resources
+
+nStorage defines the resource type `Inventory`, with the prefix `inventory:`,
+described in [the `Inventory`
+reference](../../docs/reference/formats/inventory.md). The plugin
+`Nobara.Storage.Build` checks it when a module is built.
 
 nStorage reads the free property `UniqueIdentity` (boolean) of `Item`
 resources, and registers the item components `nobara.storage.size`
@@ -200,13 +293,30 @@ resources, and registers the item components `nobara.storage.size`
 - `Create`, `FromRecord`, and `TryRead` may run on any thread.
   `AssignIdentity`, and `Create` of an item with a unique identity, run on
   the loop thread.
+- Inventories and transactions are used on the loop thread.
+- An inventory has at most 4,096 slots, the cells of its grids included. A
+  slot of a list takes 16 bytes and a cell of a grid 20: 0.6 KiB for a list of
+  27 slots, 16 KiB for 1,000, 0.7 KiB for a grid of 6 × 4, and 80 KiB for one
+  of 64 × 64.
+- Reading an inventory allocates nothing, nor does a transaction used again
+  with `Clear`, once it has run a few times.
+- A predicate and an acceptance rule run no transaction and change nothing;
+  an exception they throw cancels the transaction and reaches its caller. A
+  predicate gives the same answer on the client and on the server.
 - A stack belongs to the context whose `IItemStacks` created it.
 - nStorage keeps no static state: each context has its own table.
 
 ## Known limitations
 
-- Inventories, sections, transactions, and their replication are not
-  provided yet.
+- Inventories are neither replicated nor saved, and nothing attaches one to a
+  block, an entity, or a player: the game keeps the reference.
+- A block or an entity has no field that names a layout.
+- `TransferMode.UpTo` adapts to the slots, not to the acceptance rules: a
+  rule accepts or refuses the whole transaction.
+- A unique identity is searched in the inventory that receives it and in those
+  that the transaction changed before, not in the others.
+- After a reload that changes the size of an item, the stacks already in a
+  grid keep the cells they cover until they are placed again.
 - A reload that changes the default components of an item recomputes the
   effective components of its stacks, but keeps a difference that has become
   equal to the new default.
