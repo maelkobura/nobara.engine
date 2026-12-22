@@ -16,6 +16,7 @@ using Nobara.Game;
 using Nobara.Items;
 using Nobara.Items.Build;
 using Nobara.ResourceCompiler;
+using Nobara.ResourceCompiler.Plugins;
 using Nobara.ResourceCompiler.Nof;
 using Nobara.Voxel;
 using F = Nobara.Formats;
@@ -49,6 +50,8 @@ public sealed class SaveHarness : IDisposable
 
     private readonly List<F.SettingValue> _settings = [];
 
+    private IEnumerable<(string Id, Type Module)> Loaded => Platform.Where(m => WithSave || m.Id != SaveModule.ModuleId);
+
     /// <summary>Initializes a new instance of the <see cref="SaveHarness"/> class.</summary>
     public SaveHarness()
     {
@@ -73,6 +76,12 @@ public sealed class SaveHarness : IDisposable
 
     /// <summary>Gets the context of the test module once the engine is loaded.</summary>
     public ModuleContext Context { get; private set; } = null!;
+
+    /// <summary>Gets or sets whether the distribution has nSave; the tests of the modules that do without it set it to <see langword="false"/>.</summary>
+    public bool WithSave { get; set; } = true;
+
+    /// <summary>Gets or sets whether the engine checks the data that each system declares.</summary>
+    public bool DevelopmentMode { get; set; }
 
     /// <summary>Gets or sets whether the server starts a world session, so that entity worlds exist.</summary>
     public bool WithSession { get; set; }
@@ -117,7 +126,7 @@ public sealed class SaveHarness : IDisposable
         };
         distribution.States = new F.InitialStates { Client = PlayStateId, Server = PlayStateId };
         distribution.Settings.AddRange(_settings);
-        foreach (string id in Platform.Select(m => m.Id).Concat(Modules.Select(m => m.Id)).Append(TestModuleId))
+        foreach (string id in Loaded.Select(m => m.Id).Concat(Modules.Select(m => m.Id)).Append(TestModuleId))
         {
             distribution.Modules.Add(new F.DistributionModule { Id = id, Version = "1.0.0", Hash = ByteString.CopyFrom(new byte[32]) });
         }
@@ -130,6 +139,7 @@ public sealed class SaveHarness : IDisposable
             Paths = EnginePaths.At(Root),
             FramePacing = FramePacing.Free,
             TimeProvider = Clock,
+            DevelopmentMode = DevelopmentMode,
             LogToConsole = false,
             LogToFile = false,
             LogSinks = [Log],
@@ -180,8 +190,9 @@ public sealed class SaveHarness : IDisposable
 
     /// <summary>Compiles resources of the test module, such as blocks and entities.</summary>
     /// <param name="body">The elements of one <c>.nof</c> file of the namespace <c>Example/Save</c>.</param>
+    /// <param name="extensions">The modules besides those of the harness that define resource types, with their compiler plugin.</param>
     /// <returns>The bundle, for <see cref="Resources"/>.</returns>
-    public static byte[] Compile(string body)
+    public static byte[] Compile(string body, params (Type Module, ResourcePlugin Plugin)[] extensions)
     {
         string root = Path.Combine(Path.GetTempPath(), "nobara-save-resources", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -197,8 +208,9 @@ public sealed class SaveHarness : IDisposable
                     CompiledModule.FromAssembly(typeof(ItemsModule).Assembly.Location)!,
                     CompiledModule.FromAssembly(typeof(BlocksModule).Assembly.Location)!,
                     CompiledModule.FromAssembly(typeof(EntityModule).Assembly.Location)!,
+                    .. extensions.Select(e => CompiledModule.FromAssembly(e.Module.Assembly.Location)!),
                 ],
-                Plugins = [new ItemPlugin(), new BlockPlugin(), new EntityPlugin()],
+                Plugins = [new ItemPlugin(), new BlockPlugin(), new EntityPlugin(), .. extensions.Select(e => e.Plugin)],
             });
             CompilationResult result = compiler.Compile(Directory.EnumerateFiles(root, "*.nof"));
             if (!result.Success) throw new InvalidOperationException(string.Join(Environment.NewLine, result.Diagnostics));
@@ -233,8 +245,9 @@ public sealed class SaveHarness : IDisposable
 
     private byte[] TestManifest()
     {
-        var manifest = new F.ModuleManifest { Format = 1, Id = TestModuleId, Version = "1.0.0", Level = ErrorPolicy == F.Policy.Stop ? F.Level.Platform : F.Level.Game, Side = Side == Side.Server ? F.Side.Server : F.Side.Both, BackendOf = SaveModule.ModuleId };
-        foreach ((string id, _) in Platform) manifest.Dependencies.Add(new F.Dependency { Id = id, Range = "^1.0", Optional = Side == Side.Client && id == SaveModule.ModuleId });
+        var manifest = new F.ModuleManifest { Format = 1, Id = TestModuleId, Version = "1.0.0", Level = ErrorPolicy == F.Policy.Stop ? F.Level.Platform : F.Level.Game, Side = Side == Side.Server ? F.Side.Server : F.Side.Both };
+        if (WithSave) manifest.BackendOf = SaveModule.ModuleId;
+        foreach ((string id, _) in Loaded) manifest.Dependencies.Add(new F.Dependency { Id = id, Range = "^1.0", Optional = Side == Side.Client && id == SaveModule.ModuleId });
         foreach ((string id, _) in Modules) manifest.Dependencies.Add(new F.Dependency { Id = id, Range = "^1.0", Optional = true });
         manifest.States.Add(new F.StateDeclaration { Id = PlayStateId });
         return manifest.ToByteArray();
