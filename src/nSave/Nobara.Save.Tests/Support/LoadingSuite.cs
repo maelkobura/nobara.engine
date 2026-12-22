@@ -524,6 +524,57 @@ public abstract class LoadingSuite
     }
 
     [Fact]
+    public void AComponentThatCannotBeReadStaysInTheSaveUntilTheGameChangesIt()
+    {
+        using (SaveGame game = Start(create: true))
+        {
+            game.Load(Origin);
+            game.SpawnPig(WorldPosition.FromBlocks(1, 1, 1), 3);
+            game.SpawnPig(WorldPosition.FromBlocks(2, 1, 1), 4);
+            game.SpawnPig(WorldPosition.FromBlocks(3, 1, 1), 5);
+            Assert.True(game.Save().Succeeded);
+        }
+
+        ComponentRecord[] before = Health();
+        using (SaveGame game = Start(create: false, configure: g => (g.FailHealth, g.Harness.ErrorPolicy) = (true, Formats.Policy.Log)))
+        {
+            game.Load(Origin);
+            game.Tick();
+
+            // Each pig has the health of its definition meanwhile.
+            Assert.Equal([(1UL, 10), (2UL, 10), (3UL, 10)], game.LivingPigs());
+
+            // All three are written again: one moved, one was hurt, one lost its health.
+            game.Move(game.Find(1), WorldPosition.FromBlocks(4, 1, 1));
+            game.World.Set(game.Find(2), game.Health, new Health { Value = 6, Maximum = 10 });
+            game.World.Remove(game.Find(3), game.Health);
+            Assert.True(game.Save().Succeeded);
+
+            // The same through the cache, and once more.
+            game.UnloadAll();
+            game.Load(Origin);
+            game.Tick();
+            game.Move(game.Find(1), WorldPosition.FromBlocks(5, 1, 1));
+            Assert.True(game.Save().Succeeded);
+        }
+
+        // The third pig held nothing else that made it persistent.
+        ComponentRecord[] after = Health();
+        Assert.Equal(2, after.Length);
+        Assert.Equal(before[0], after[0]);
+        using SaveGame last = Start(create: false);
+        last.Load(Origin);
+        last.Tick();
+        Assert.Equal([(1UL, 3), (2UL, 6)], last.LivingPigs());
+
+        ComponentRecord[] Health()
+        {
+            using var saved = new SavedWorldReader(Backend, WorldName);
+            return [.. saved.Chunk(Origin)!.Entities.SelectMany(e => e.Components).Where(c => c.Type == "example.save.health")];
+        }
+    }
+
+    [Fact]
     public void AChunkThatThisContextCannotReadFailsWithItsReasonAndStaysInTheSave()
     {
         const string Malformed = "example.save.anvil[wear=3]";

@@ -93,7 +93,8 @@ internal sealed class PersistentIds
     /// <summary>
     /// The identifiers of one entity world, and what a save remembers of its
     /// entities beside their components: the definition they were read with,
-    /// and the components of modules absent from the context.
+    /// the components of modules absent from the context, and those whose
+    /// value could not be read.
     /// </summary>
     internal sealed class WorldIds(PersistentIds owner)
     {
@@ -150,10 +151,10 @@ internal sealed class PersistentIds
             lock (_byEntity) return _byId.TryGetValue(id, out entity);
         }
 
-        /// <summary>Tells whether an entity holds components of absent modules, which keep it persistent.</summary>
+        /// <summary>Tells whether a save keeps components of an entity that the game does not see, of absent modules or unreadable, which keep it persistent.</summary>
         public bool HasOrphans(EntityId entity)
         {
-            lock (_byEntity) return _orphanHolders > 0 && _byEntity.TryGetValue(entity, out Entry? entry) && entry.Orphans.Length > 0;
+            lock (_byEntity) return _orphanHolders > 0 && _byEntity.TryGetValue(entity, out Entry? entry) && entry.KeepsPersistent;
         }
 
         /// <summary>Gives an entity read from a save its identifier.</summary>
@@ -183,7 +184,7 @@ internal sealed class PersistentIds
             {
                 if (!_byEntity.Remove(entity, out Entry? entry)) return;
                 _byId.Remove(entry.Id);
-                if (entry.Orphans.Length > 0) _orphanHolders--;
+                if (entry.KeepsPersistent) _orphanHolders--;
                 if (entry.Parent is not null) StopWaiting(entity, entry);
                 if (!isDestroyed) return;
                 _destroyed.Add(entry.Id);
@@ -305,10 +306,31 @@ internal sealed class PersistentIds
             lock (_byEntity)
             {
                 if (!_byEntity.TryGetValue(entity, out Entry? entry)) return;
-                _orphanHolders += (orphans.Length > 0 ? 1 : 0) - (entry.Orphans.Length > 0 ? 1 : 0);
+                bool kept = entry.KeepsPersistent;
                 entry.Orphans = orphans;
+                CountHolder(entry, kept);
             }
         }
+
+        /// <summary>Gets the components of an entity whose value could not be read, and that the game has not changed since, as far as the last write knows.</summary>
+        public IReadOnlyList<UnreadableComponent> GetUnreadable(EntityId entity)
+        {
+            lock (_byEntity) return _byEntity.TryGetValue(entity, out Entry? entry) ? entry.Unreadable : [];
+        }
+
+        /// <summary>Keeps the components of an entity whose value could not be read, to write them again.</summary>
+        public void SetUnreadable(EntityId entity, UnreadableComponent[] unreadable)
+        {
+            lock (_byEntity)
+            {
+                if (!_byEntity.TryGetValue(entity, out Entry? entry)) return;
+                bool kept = entry.KeepsPersistent;
+                entry.Unreadable = unreadable;
+                CountHolder(entry, kept);
+            }
+        }
+
+        private void CountHolder(Entry entry, bool kept) => _orphanHolders += (entry.KeepsPersistent ? 1 : 0) - (kept ? 1 : 0);
 
         private void StopWaiting(EntityId entity, Entry entry)
         {
@@ -325,8 +347,19 @@ internal sealed class PersistentIds
 
             public ComponentRecord[] Orphans { get; set; } = [];
 
+            public UnreadableComponent[] Unreadable { get; set; } = [];
+
+            /// <summary>Gets whether a component that the game does not see makes the entity persistent.</summary>
+            public bool KeepsPersistent => Orphans.Length > 0 || Array.Exists(Unreadable, static u => u.Component.MakesEntityPersistent);
+
             /// <summary>Gets or sets the parent to attach the entity to, once it is in memory.</summary>
             public ParentRecord? Parent { get; set; }
         }
     }
 }
+
+/// <summary>A component of an entity whose saved value could not be read.</summary>
+/// <param name="Component">The component.</param>
+/// <param name="Record">The value, as it was read.</param>
+/// <param name="Loaded">What the entity held in its place once it was read: the value of its definition, or <see langword="null"/> for no component. As long as it does, the save keeps <paramref name="Record"/>.</param>
+internal sealed record UnreadableComponent(PersistentComponent Component, ComponentRecord Record, byte[]? Loaded);
