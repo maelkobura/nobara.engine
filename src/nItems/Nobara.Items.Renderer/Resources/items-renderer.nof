@@ -1,0 +1,41 @@
+<!--
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+-->
+<Nobara version="1.0.0" namespace="Nobara/Items/Renderer">
+  <!--
+    The items in the world and in their icons: a texture times a color, shaded
+    by the direction of the faces as the faces of blocks are. Cutout discards
+    the texels under the cutoff; Transparent keeps the alpha.
+  -->
+  <Shader>
+    <Name>Item</Name>
+    <Content>
+      <Vertex>Shaders/item.vert</Vertex>
+      <Fragment>Shaders/item.frag</Fragment>
+      <Variant name="Cutout">
+        <Define>ITEM_CUTOUT</Define>
+      </Variant>
+      <Variant name="Transparent">
+        <Define>ITEM_TRANSPARENT</Define>
+      </Variant>
+      <Texture name="Albedo" binding="0" optional="true" fallback="white" />
+      <Parameters binding="1">
+        <Parameter name="Color" type="vec4" default="1 1 1 1" />
+        <Parameter name="AlphaCutoff" type="float" default="0.5" />
+        <Parameter name="Shading" type="float" default="1" />
+        <Parameter name="AlbedoLayer" type="layer" texture="Albedo" />
+      </Parameters>
+      <Uniform name="View" binding="0" />
+    </Content>
+  </Shader>
+
+  <!-- The look of an item that no module defines, or that has none. -->
+  <Texture>
+    <Name>Placeholder</Name>
+    <Content>
+      <File>Textures/placeholder.png</File>
+    </Content>
+  </Texture>
+</Nobara>
