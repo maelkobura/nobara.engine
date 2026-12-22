@@ -111,6 +111,9 @@ internal sealed class StorageHarness : IDisposable
     /// <summary>Gets or sets whether the game module registers a component type before the others, which moves their session indices.</summary>
     public bool ExtraComponent { get; set; }
 
+    /// <summary>Gets or sets the name that a client gives to its server, or <see langword="null"/> for the default one.</summary>
+    public string? PlayerName { get; set; }
+
     public Engine Engine { get; private set; } = null!;
 
     public StorageProbe Probe { get; private set; } = null!;
@@ -148,6 +151,11 @@ internal sealed class StorageHarness : IDisposable
         foreach (string id in Acorns ? [.. Modules, AcornsId] : Modules)
         {
             distribution.Modules.Add(new F.DistributionModule { Id = id, Version = "1.0.0", Hash = ByteString.CopyFrom(new byte[32]) });
+        }
+
+        if (PlayerName is not null)
+        {
+            distribution.Settings.Add(new F.SettingValue { Key = NetworkSettings.PlayerName, Operation = F.SettingValue.Types.Operation.Default, Value = PlayerName });
         }
 
         byte[] resources = Bundle(GameId, "Example/Arms", Nof);
@@ -418,6 +426,9 @@ internal sealed class StoragePair : IDisposable
 
     public StorageHarness Client { get; }
 
+    /// <summary>Gets the clients that joined after the first one.</summary>
+    public List<StorageHarness> Others { get; } = [];
+
     /// <summary>Gets the connection of the server to the client.</summary>
     public NetworkConnection ServerConnection => Server.Network.Connections[0];
 
@@ -426,13 +437,15 @@ internal sealed class StoragePair : IDisposable
 
     /// <summary>Starts a server that listens on the link, and a client that connects to it.</summary>
     /// <param name="configureClient">Changes the client before it starts, such as to give it other indices.</param>
-    public static StoragePair Start(Action<StorageHarness>? configureClient = null)
+    /// <param name="configureServer">Changes the server before it starts.</param>
+    public static StoragePair Start(Action<StorageHarness>? configureClient = null, Action<StorageHarness>? configureServer = null)
     {
         var hub = new LinkHub();
         var pair = new StoragePair(new StorageHarness(Side.Server, hub), new StorageHarness(Side.Client, hub));
         try
         {
             configureClient?.Invoke(pair.Client);
+            configureServer?.Invoke(pair.Server);
             pair.Server.Start();
             pair.Server.Probe.Sessions.Start();
             pair.Server.Network.Listen(TestLink.TransportName, Address);
@@ -450,12 +463,36 @@ internal sealed class StoragePair : IDisposable
         }
     }
 
+    /// <summary>Connects another client.</summary>
+    /// <returns>The client, and the connection of the server to it.</returns>
+    public (StorageHarness Client, NetworkConnection Connection) Join(Action<StorageHarness>? configure = null)
+    {
+        var client = new StorageHarness(Side.Client, Server.Hub) { PlayerName = $"Player{Others.Count + 2}" };
+        Others.Add(client);
+        configure?.Invoke(client);
+        client.Start();
+        int count = Server.Network.Connections.Count;
+        client.Network.Connect(Address, TestLink.TransportName);
+        PumpUntil(() => Server.Network.Connections.Count > count && client.Network.Connections[0].State == ConnectionState.Connected && Server.Network.Connections[count].State == ConnectionState.Connected);
+        return (client, Server.Network.Connections[count]);
+    }
+
+    /// <summary>Runs frames of every engine, enough for a request to be answered.</summary>
+    public void Pump(int frames = 3)
+    {
+        for (int i = 0; i < frames; i++)
+        {
+            Client.Frame();
+            Others.ForEach(static c => c.Frame());
+            Server.Frame();
+        }
+    }
+
     public void PumpUntil(Func<bool> condition, int maxFrames = 600)
     {
         for (int i = 0; i < maxFrames && !condition(); i++)
         {
-            Client.Frame();
-            Server.Frame();
+            Pump(1);
         }
 
         if (!condition())
@@ -468,6 +505,7 @@ internal sealed class StoragePair : IDisposable
     public void Dispose()
     {
         Client.Dispose();
+        Others.ForEach(static c => c.Dispose());
         Server.Dispose();
     }
 }

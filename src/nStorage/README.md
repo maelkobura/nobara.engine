@@ -15,7 +15,8 @@ to items that ask for one, and writes stacks to a save and to the network. It
 gives [inventories](../../docs/explanation/glossary.md#inventory) made of
 lists and spatial grids, whose layouts are resources and which change by
 atomic [transactions](../../docs/explanation/glossary.md#inventory-transaction).
-It defines no concrete container: a game [builds its
+A server sends an inventory to the clients it opens it to, and they predict
+their own transactions. It defines no concrete container: a game [builds its
 own](../../docs/guides/build-an-inventory.md).
 
 ## Status
@@ -39,7 +40,8 @@ Platform module, on the client and on the server.
 <!-- nobara:generated:end -->
 
 nItems gives the items and the types of item components. nNetwork gives the
-session index tables that stacks travel with. nSave, when present on a server,
+session index tables that stacks travel with, and the replicated objects that
+carry the inventories. nSave, when present on a server,
 saves the counter of unique identities with the world.
 
 ## Entry points
@@ -52,12 +54,15 @@ saves the counter of unique identities with the world.
 | `ItemSize`, `UniqueItemId` | The values of the components `nobara.storage.size` and `nobara.storage.identity`. |
 | `UnknownComponent` | A component of a module absent from the context, kept as a save holds it. |
 | `ItemStackFormatException` | Why a saved stack cannot be read. |
-| `IInventories` | Gives the layouts of the resources (`Layouts`, `GetLayout`, `TryGetLayout`), registers predicates (`RegisterPredicate`), creates inventories (`Create`) and transactions (`CreateTransaction`), and follows every inventory (`Subscribe`). |
+| `IInventories` | Gives the layouts of the resources (`Layouts`, `GetLayout`, `TryGetLayout`), registers predicates (`RegisterPredicate`), creates inventories (`Create`) and transactions (`CreateTransaction`), and follows every inventory (`Subscribe`). A server sends one to a client with `Open`; a client finds them with `Received` and `TryGetReceived`, and hears of them with `Receive`. |
 | `InventoryLayout`, `SectionLayout`, `SlotRules`, `SlotPredicate` | The description of an inventory: its sections, lists or grids, and their rules. |
 | `Inventory`, `InventorySection`, `InventorySlot`, `PlacedStack` | An inventory and what it holds: `Id`, `Version`, `Sections`, `Stacks`; `AddRule`, `Subscribe`. |
 | `InventoryTransaction` | The operations: `Insert`, `Extract`, `Move`, `Split`, `Merge`, `Swap`, `Rotate`, `RequireVersion`; `Simulate`, `Apply`; `GetTransferred`, `GetExtracted`. |
 | `TransactionResult`, `TransactionRefusal`, `TransferMode` | Whether a transaction is accepted, why not, and whether an operation may move fewer items. |
 | `InventoryChanges`, `SlotChange`, `InventoryCause` | What a transaction changes in one inventory, for the rules and the subscribers. |
+| `InventoryView`, `InventoryAccess` | An inventory open to a client, as `Owner` or `Viewer`; dispose the view to close it. |
+| `IInventoryReceiver` | What a client hears: `OnOpened`, `OnClosed`, `OnRequestSettled`. |
+| `InventoryRegistration` | A rule, a subscription, or a receiver; dispose it to remove it. |
 | `InventoryLoadException` | Why the layouts cannot be loaded. |
 | `Nobara.Storage.Records` | The messages of a save: `ItemStackRecord`, `StackComponentRecord`. |
 
@@ -205,7 +210,8 @@ it.
 
 `Id` is given by the context, from 1, and lasts as long as the object.
 `Version` counts the transactions that changed the inventory. nStorage keeps
-no list of the inventories. A client connected to a server creates none.
+no list of the inventories. A client connected to a server creates none: it
+[receives them](#inventories-sent-to-clients).
 
 ### Transactions
 
@@ -244,6 +250,8 @@ The result gives the reason of a refusal, and the operation:
 | `InsertForbidden`, `ExtractForbidden` | The direction is closed. |
 | `DuplicateIdentity` | The inventory, or another one that the transaction changed, already holds the same unique identity. |
 | `Rule` | An acceptance rule refuses; `TransactionResult.Rule` names it. |
+| `Hidden` | On a client, the section is hidden from it. |
+| `Unavailable` | On a client, an inventory is closed, or the client sent too many requests. |
 
 `IgnoreDirections` lets the owner of an inventory, such as a machine, fill a
 slot that others only empty. It ignores no other rule.
@@ -261,6 +269,88 @@ receive the inventory, its version, the cause given to `Apply`, and the net
 change of each slot: a slot that ends as it started is not listed, and a
 transaction without any change calls nobody. A handler may apply another
 transaction; its changes are delivered after those under way.
+
+### Inventories sent to clients
+
+A server sends an inventory to a client with `IInventories.Open`: its content
+first, then the slots that each transaction changes, through a [byte
+object](../nNetwork/README.md#byte-objects) of nNetwork. The guide [Open a
+shared container](../../docs/guides/open-a-shared-container.md) shows it.
+
+- `Open` returns a [view](../../docs/explanation/glossary.md#inventory-view).
+  The client receives the inventory until its last view is disposed, its
+  connection closes, or the world session ends. nStorage does not check that
+  the player may open it: the game does, before the call.
+- `InventoryAccess.Owner` sends every section. `Viewer` leaves out the content
+  of those marked `ownerOnly` in the layout, which never reaches the client:
+  the section reads as empty, and `InventorySection.IsHidden` is `true`. A
+  client with several views has the widest access among them.
+- On the client, `TryGetReceived` finds the inventory by the `Id` of the
+  server. `Received` lists them all.
+- The client uses the layout of its own resources, with its rules, when it
+  has the same sections as that of the server. Otherwise, such as for a
+  layout made in code, it receives the sections without their rules: it may
+  then show a transaction that the server refuses.
+- `AddRule` works on a received inventory too, from `OnOpened`. Without the
+  rule on the client, the server alone refuses.
+
+The version travels with the changes. A viewer sees it grow when a hidden
+section changes, but not what changed.
+
+### Requests of a client
+
+`Apply` on a client, with inventories that it received, is a
+[request](../../docs/explanation/glossary.md#inventory-request). The same
+code runs on both sides:
+
+1. The client evaluates the transaction with its rules. When it is refused,
+   nothing is sent.
+2. The result shows at once, and the subscribers hear it with the cause given
+   to `Apply`. `TransactionResult.Request` numbers the request.
+3. The server evaluates the operations on its own content, in the order they
+   arrive, with the cause `InventoryCause.Request`, whose source is the
+   connection.
+4. The answer comes with the changes. `OnRequestSettled` gives it.
+
+What a client shows is the content of the server with the requests that wait
+on top, the [provisional
+layer](../../docs/explanation/glossary.md#provisional-layer). When the server
+sends something, the client applies one whole frame of the server at once: it
+takes the layer off, applies the changes, and runs the requests that still
+wait again. One that no longer passes is not shown, but stays until its
+answer. The subscribers hear only the difference between what was shown and
+what is, with the cause `InventoryCause.Received`: nothing at all when the
+server did what the client predicted.
+
+When two clients take the same stack, the server applies the first request it
+receives. The second finds the slot empty and is refused: that client goes
+back to the content of the server.
+
+A request only moves what the inventories hold. `Apply` throws
+`InvalidOperationException` when it:
+
+- inserts or extracts, which would create or destroy items;
+- sets `IgnoreDirections`;
+- mixes received inventories with others;
+- has more than 32 operations, or names more than 16 inventories.
+
+`Simulate` has none of these limits. For anything else, such as crafting, the
+client sends a message of the game, and the server applies the transaction.
+
+A request without an answer after five seconds is dropped, and reported as
+refused; if the server applies it later, its changes show all the same. A
+client has at most 64 requests waiting, and sends 30 per second after a burst
+of 64: past that, `Apply` returns `Unavailable`. The server accepts more, so a
+slow network never gets a player rejected. When the connection closes, the
+inventories close, with the last content of the server, and the requests are
+dropped without a call.
+
+The server checks everything again: the client receives each inventory that
+it names, no section is hidden from it, and the rules and the versions hold.
+Bytes that are no transaction count as a [rejected
+message](../nNetwork/README.md#validation). The version given to `RequireVersion` counts the
+requests under way: the server refuses when one of them was refused, or when
+anyone else changed the inventory since.
 
 ## Events
 
@@ -300,6 +390,12 @@ resources, and registers the item components `nobara.storage.size`
   of 64 × 64.
 - Reading an inventory allocates nothing, nor does a transaction used again
   with `Clear`, once it has run a few times.
+- Sending and receiving a change of slots allocates nothing, once run a few
+  times, when the stack does not differ from its item.
+- A stack whose components take more than 60,000 bytes, or that holds a
+  component without a protobuf message or whose conversion fails, reaches the clients with the default
+  components of its item. The log of the server warns once per item.
+- A view is neither opened nor closed by a rule.
 - A predicate and an acceptance rule run no transaction and change nothing;
   an exception they throw cancels the transaction and reaches its caller. A
   predicate gives the same answer on the client and on the server.
@@ -308,8 +404,11 @@ resources, and registers the item components `nobara.storage.size`
 
 ## Known limitations
 
-- Inventories are neither replicated nor saved, and nothing attaches one to a
-  block, an entity, or a player: the game keeps the reference.
+- Inventories are not saved, and nothing attaches one to a block, an entity,
+  or a player: the game keeps the reference, and opens and closes the views.
+- A client that changes its access to an inventory has the requests under way
+  on it refused.
+- The rate of the requests of a client cannot be changed.
 - A block or an entity has no field that names a layout.
 - `TransferMode.UpTo` adapts to the slots, not to the acceptance rules: a
   rule accepts or refuses the whole transaction.

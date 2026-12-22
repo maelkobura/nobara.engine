@@ -37,13 +37,33 @@ public sealed class Inventory
     public ulong Id { get; }
 
     /// <summary>Gets the number of transactions that changed the inventory.</summary>
-    public ulong Version { get; private set; }
+    /// <remarks>
+    /// On a client, an inventory that it received counts the transactions of
+    /// the server, then those that the client predicts on top of them.
+    /// </remarks>
+    public ulong Version { get; internal set; }
 
     /// <summary>Gets the layout the inventory was created from.</summary>
     public InventoryLayout Layout { get; }
 
     /// <summary>Gets the sections, in the order of the layout.</summary>
     public IReadOnlyList<InventorySection> Sections => _sections;
+
+    /// <summary>Gets whether a client received the inventory from its server: a transaction on it is a request, which the client predicts.</summary>
+    public bool IsReceived { get; internal init; }
+
+    /// <summary>
+    /// Gets whether a client no longer receives the inventory: the server
+    /// closed it, or the connection did. It keeps the content it had, and
+    /// takes no more transactions.
+    /// </summary>
+    public bool IsClosed { get; internal set; }
+
+    /// <summary>Gets or sets, on a server, the connections that receive the inventory; <see langword="null"/> before the first one.</summary>
+    internal InventoryViews? Views { get; set; }
+
+    /// <summary>Gets or sets, on a client, the version that the server last sent.</summary>
+    internal ulong ReceivedVersion { get; set; }
 
     /// <summary>Gets the service that created the inventory.</summary>
     internal Inventories Owner { get; }
@@ -152,6 +172,14 @@ public sealed class InventorySection
 
     /// <summary>Gets the shape and the rules.</summary>
     public SectionLayout Layout { get; }
+
+    /// <summary>
+    /// Gets whether the server keeps the content of the section from this
+    /// client, which does not own the inventory
+    /// (<see cref="SectionLayout.OwnerOnly"/>): it reads as empty, and takes
+    /// part in no transaction.
+    /// </summary>
+    public bool IsHidden { get; internal set; }
 
     /// <summary>Gets the position of the section in <see cref="Inventory.Sections"/>.</summary>
     public int Index { get; }

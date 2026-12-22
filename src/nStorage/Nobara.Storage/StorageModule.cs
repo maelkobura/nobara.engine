@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using Nobara.Core;
+using Nobara.Core.Loop;
 using Nobara.Core.Resources;
 using Nobara.Items;
 using Nobara.Network;
@@ -14,7 +15,7 @@ namespace Nobara.Storage;
 /// <summary>
 /// The storage module: stacks of items with interned components, their unique
 /// identities, their forms in a save and on the network, and the inventories
-/// that hold them. It defines the resource type <c>Inventory</c>, and
+/// that hold them, which a server sends to the clients it opens them to. It defines the resource type <c>Inventory</c>, and
 /// publishes <see cref="IItemStacks"/> and <see cref="IInventories"/>.
 /// </summary>
 public sealed class StorageModule : IModule
@@ -37,6 +38,7 @@ public sealed class StorageModule : IModule
     private FreeProperty? _unique;
     private ItemStacks? _stacks;
     private Inventories? _inventories;
+    private LoopSubscription? _update;
 
     /// <summary>Gets the stacks, for the tests.</summary>
     internal ItemStacks Stacks => _stacks ?? throw new InvalidOperationException("nStorage has not initialized.");
@@ -51,6 +53,14 @@ public sealed class StorageModule : IModule
         context.Resources.RegisterReloadHandler(ResourceType, reload => _inventories.Reload(reload, context.Resources.GetAll<InventoryDefinition>(ResourceType)));
         context.Publish<IItemStacks>(_stacks);
         context.Publish<IInventories>(_inventories);
+        if (context.Side == Side.Client)
+        {
+            // After the receipt of the messages of the frame, which nNetwork subscribed before.
+            var update = new ClientUpdate(_inventories);
+            _update = context.Loop.FindPhase(NetworkModule.ReceivePhase) is not null
+                ? context.Loop.Subscribe(NetworkModule.ReceivePhase, update)
+                : context.Loop.SubscribeFrameStart(update);
+        }
     }
 
     /// <inheritdoc/>
@@ -62,7 +72,7 @@ public sealed class StorageModule : IModule
         ItemComponentType<UniqueItemId> identity = StorageComponents.RegisterIdentity(context, items);
         ItemStacks stacks = _stacks!;
         stacks.Initialize(items, network, context.Logger, size, identity, _unique!);
-        _inventories!.Initialize(items, network);
+        _inventories!.Initialize(context, items, network);
         SessionTableRegistration itemTable = network.SessionTables.Registrations.FirstOrDefault(r => r.Name == "items.types")
             ?? throw new InvalidOperationException("nItems registers no session table 'items.types'.");
         SessionTableRegistration componentTable = network.SessionTables.Register(context, ComponentsTable, stacks.ComponentNames);
@@ -82,4 +92,18 @@ public sealed class StorageModule : IModule
 
     /// <inheritdoc/>
     public void Stop(ModuleContext context) => _stacks?.SummarizeUnknown();
+
+    /// <inheritdoc/>
+    public void Release(ModuleContext context)
+    {
+        _update?.Dispose();
+        _update = null;
+        _inventories?.Release();
+    }
+
+    /// <summary>Runs the predictions of a client once a frame.</summary>
+    private sealed class ClientUpdate(Inventories inventories) : IPhaseHandler
+    {
+        public void Run(in PhaseTime time) => inventories.Client?.Update(time.Delta);
+    }
 }

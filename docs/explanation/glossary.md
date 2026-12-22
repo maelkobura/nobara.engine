@@ -1037,6 +1037,14 @@ their rules. An `Inventory` resource gives one, such as
 create others. See [the `Inventory`
 reference](../reference/formats/inventory.md).
 
+### Inventory request
+
+An [inventory transaction](#inventory-transaction) that a client asks its
+server to apply. The client shows it at once in a [provisional
+layer](#provisional-layer), and the server judges it with its own rules. See
+[the nStorage module
+sheet](../../src/nStorage/README.md#requests-of-a-client).
+
 ### Inventory section
 
 A named part of an [inventory](#inventory): a list of slots with one stack in
@@ -1049,6 +1057,13 @@ A list of operations on one or several [inventories](#inventory), such as
 insertions and moves, simulated without effect, or applied as a whole or not
 at all. See [the nStorage module
 sheet](../../src/nStorage/README.md#transactions).
+
+### Inventory view
+
+What a server holds while it sends an [inventory](#inventory) to a client, as
+its owner or as a viewer. The client receives the inventory until its last
+view is disposed. See [the nStorage module
+sheet](../../src/nStorage/README.md#inventories-sent-to-clients).
 
 ### Isolation class
 
@@ -1655,6 +1670,13 @@ that reads, meshes, and collisions see it, while nVoxel keeps the state the
 server sent under it. Once the request is settled, the cell shows the state
 of the server, which is the same when the server accepted it. See [the nVoxel
 module sheet](../../src/nVoxel/README.md#provisional-changes).
+
+### Provisional layer
+
+What the [inventory requests](#inventory-request) without an answer change on
+top of the content that the server sent. A client takes it off when the
+server sends something, and runs those that still wait again. See [the
+nStorage module sheet](../../src/nStorage/README.md#requests-of-a-client).
 
 ### Qualified property
 

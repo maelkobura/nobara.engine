@@ -48,6 +48,9 @@ internal sealed class TestLink(LinkHub hub) : NetworkTransport
     /// <summary>Gets or sets how many polls of the other side a packet of an unreliable channel waits before it arrives.</summary>
     public Func<NetworkChannel, int, int>? Delay { get; set; }
 
+    /// <summary>Gets or sets the most events that this transport hands over in one poll; the others wait, in order, as on a slow link. No limit when <see langword="null"/>.</summary>
+    public int? MaxPerPoll { get; set; }
+
     /// <summary>Gets the packets this transport sent, by channel.</summary>
     public int[] Sent { get; } = new int[NetworkChannels.Count];
 
@@ -101,10 +104,17 @@ internal sealed class TestLink(LinkHub hub) : NetworkTransport
     public override void Poll(ITransportEvents events)
     {
         _polls++;
+        int handed = 0;
         for (int i = 0; i < _events.Count;)
         {
+            if (handed == MaxPerPoll)
+            {
+                return;
+            }
+
             if (_events[i].Due <= _polls)
             {
+                handed++;
                 Action<ITransportEvents> next = _events[i].Event;
                 _events.RemoveAt(i);
                 next(events);

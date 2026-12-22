@@ -23,6 +23,13 @@ namespace Nobara.Storage;
 /// A slot of a grid names the stack that covers the cell when there is one, and
 /// otherwise the top-left cell where a stack goes.
 /// </para>
+/// <para>
+/// On a client connected to a server, a transaction on inventories that it
+/// received is a request: <see cref="Apply"/> shows the result at once and
+/// sends the operations, and the client goes back to the content of the server
+/// when it refuses. Such a transaction only moves items that the inventories
+/// hold: it neither inserts nor extracts.
+/// </para>
 /// <para>Use it on the loop thread of the context.</para>
 /// </remarks>
 /// <example>
@@ -35,7 +42,7 @@ namespace Nobara.Storage;
 /// }
 /// </code>
 /// </example>
-public sealed class InventoryTransaction
+public sealed partial class InventoryTransaction
 {
     // A count that stands for the whole stack.
     private const int Whole = 0;
@@ -49,7 +56,7 @@ public sealed class InventoryTransaction
     private readonly List<(Inventory Inventory, ulong Version)> _versions = [];
 
     // What each write replaced, in order, to go back.
-    private readonly List<Write> _writes = [];
+    private readonly List<SlotWrite> _writes = [];
     private readonly List<Inventory> _touched = [];
     private readonly HashSet<(InventorySection Section, int Slot)> _seen = [];
     private readonly List<SlotChange> _changes = [];
@@ -98,6 +105,11 @@ public sealed class InventoryTransaction
     }
 
     /// <summary>Requires an inventory to have a version: the transaction is refused when it changed since.</summary>
+    /// <remarks>
+    /// On a client, the version counts the requests under way: the server
+    /// refuses when one of them was refused, or when anyone else changed the
+    /// inventory since what the client received.
+    /// </remarks>
     /// <param name="inventory">The inventory.</param>
     /// <param name="version">The version, as <see cref="Inventory.Version"/> gave it.</param>
     public void RequireVersion(Inventory inventory, ulong version)
@@ -239,7 +251,13 @@ public sealed class InventoryTransaction
     /// </summary>
     /// <param name="cause">Why it runs, for the acceptance rules and the subscribers.</param>
     /// <returns>Whether it is applied, and otherwise why not.</returns>
-    /// <exception cref="InvalidOperationException">Another transaction is being evaluated: a predicate or an acceptance rule runs no transaction.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// Another transaction is being evaluated: a predicate or an acceptance
+    /// rule runs no transaction. Or, on a client, the transaction is a request
+    /// that the server never accepts: it inserts, extracts, ignores the
+    /// directions, mixes the inventories received with others, or has more
+    /// than <see cref="MaxRequestOperations"/> operations.
+    /// </exception>
     public TransactionResult Apply(InventoryCause cause = default) => Run(cause, apply: true);
 
     /// <summary>Gets how many items an operation moved when the transaction last ran.</summary>
@@ -352,6 +370,7 @@ public sealed class InventoryTransaction
             throw new InvalidOperationException("Another transaction is being evaluated; a predicate or an acceptance rule runs no transaction.");
         }
 
+        bool requests = apply && IsRequest();
         _inventories.Evaluating = true;
         _running = true;
         bool commit = false;
@@ -360,7 +379,16 @@ public sealed class InventoryTransaction
         try
         {
             result = Evaluate(cause);
-            commit = apply && result.IsAccepted;
+            bool accepted = apply && result.IsAccepted;
+            if (accepted && requests && _changed.Count > 0)
+            {
+                uint request = _inventories.Client!.Predict(this, _writes, cause);
+                accepted = request != 0;
+                result = accepted ? result with { Request = request } : new TransactionResult(TransactionRefusal.Unavailable);
+            }
+
+            // Last: an exception above takes the writes back.
+            commit = accepted;
         }
         finally
         {
@@ -388,7 +416,9 @@ public sealed class InventoryTransaction
             foreach ((Inventory inventory, int start, int count) in _changed)
             {
                 inventory.Advance();
-                _inventories.Enqueue(new InventoryChanges(inventory, inventory.Version, cause, CollectionsMarshal.AsSpan(_changes).Slice(start, count)));
+                var changes = new InventoryChanges(inventory, inventory.Version, cause, CollectionsMarshal.AsSpan(_changes).Slice(start, count));
+                _inventories.Server?.Publish(changes, this);
+                _inventories.Enqueue(changes);
             }
         }
 
@@ -406,6 +436,11 @@ public sealed class InventoryTransaction
     {
         _changes.Clear();
         _changed.Clear();
+        if (CheckReceived() is { IsAccepted: false } unavailable)
+        {
+            return unavailable;
+        }
+
         foreach ((Inventory inventory, ulong version) in _versions)
         {
             if (inventory.Version != version)
@@ -804,7 +839,7 @@ public sealed class InventoryTransaction
 
     private void Put(InventorySection section, int origin, in ItemStack stack, int width, int height, bool rotated)
     {
-        Remember(new Write(section, origin, ItemStack.Empty, 1, 1, false));
+        Remember(new SlotWrite(section, origin, ItemStack.Empty, 1, 1, false));
         section.Put(origin, stack, width, height, rotated);
     }
 
@@ -824,10 +859,10 @@ public sealed class InventoryTransaction
     {
         section.OriginOf(origin, out bool rotated);
         (int width, int height) = section.Footprint(origin);
-        Remember(new Write(section, origin, section.At(origin), width, height, rotated));
+        Remember(new SlotWrite(section, origin, section.At(origin), width, height, rotated));
     }
 
-    private void Remember(in Write write)
+    private void Remember(in SlotWrite write)
     {
         _writes.Add(write);
         if (!_touched.Contains(write.Section.Inventory))
@@ -841,16 +876,7 @@ public sealed class InventoryTransaction
     {
         for (int i = _writes.Count - 1; i >= mark; i--)
         {
-            Write write = _writes[i];
-            if (!write.Section.At(write.Slot).IsEmpty)
-            {
-                write.Section.Take(write.Slot);
-            }
-
-            if (!write.Stack.IsEmpty)
-            {
-                write.Section.Put(write.Slot, write.Stack, write.Width, write.Height, write.IsRotated);
-            }
+            _writes[i].Undo();
         }
 
         _writes.RemoveRange(mark, _writes.Count - mark);
@@ -862,7 +888,7 @@ public sealed class InventoryTransaction
         foreach (Inventory inventory in _touched)
         {
             int start = _changes.Count;
-            foreach (Write write in _writes)
+            foreach (SlotWrite write in _writes)
             {
                 if (write.Section.Inventory != inventory || !_seen.Add((write.Section, write.Slot)))
                 {
@@ -895,7 +921,4 @@ public sealed class InventoryTransaction
     private readonly record struct Operation(Kind Kind, InventorySlot From, InventorySlot To, ItemStack Stack, int Count, TransferMode Mode, bool? Rotated);
 
     private readonly record struct Outcome(int Transferred, ItemStack Extracted);
-
-    /// <summary>What a slot held before a write.</summary>
-    private readonly record struct Write(InventorySection Section, int Slot, ItemStack Stack, int Width, int Height, bool IsRotated);
 }

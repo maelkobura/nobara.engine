@@ -163,6 +163,8 @@ such as quests.
 
 ## See also
 
+- [Open a shared container](open-a-shared-container.md), to show these
+  inventories to the players of a server.
 - [nStorage](../../src/nStorage/README.md#inventories), the operations and
   the reasons of a refusal.
 - [The `Inventory` resource](../reference/formats/inventory.md).
