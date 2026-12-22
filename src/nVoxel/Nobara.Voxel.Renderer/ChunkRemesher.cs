@@ -121,6 +121,7 @@ internal sealed class ChunkRemesher : IRenderExtractor, IVoxelMeshing
     private IChunkLoading _loading = null!;
     private IShapeRegistry _shapes = null!;
     private Nobara.Blocks.IBlockRegistry _blocks = null!;
+    private IMultiBlockRegistry _multiBlocks = null!;
     private BlockVisuals? _visuals;
     private LoadingTask? _task;
     private LoadingTask? _voxelTask;
@@ -185,14 +186,32 @@ internal sealed class ChunkRemesher : IRenderExtractor, IVoxelMeshing
 
     public BlockVisual GetVisual(uint state) => Visuals.Get(state);
 
+    public int VisualVersion { get; private set; }
+
+    public IReadOnlyList<BlockGeometryPart> MeshBlock(uint state)
+    {
+        BlockVisuals visuals = Visuals;
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(state, (uint)visuals.StateCount);
+        MeshWork work = _pool.Count > 0 ? _pool.Pop() : new MeshWork();
+        try
+        {
+            return SingleBlockMesher.Mesh(work, visuals, _blocks, _multiBlocks, state);
+        }
+        finally
+        {
+            Recycle(work);
+        }
+    }
+
     public bool IsMeshed(Grid grid, ChunkCoordinate chunk) =>
         _grids.TryGetValue(grid, out GridEntry? entry) && entry.Chunks.TryGetValue(chunk, out ChunkEntry? chunkEntry) && chunkEntry.IsMeshed;
 
-    public void Initialize(Nobara.Blocks.IBlockRegistry blocks, IVoxelWorlds worlds, IChunkLoading loading, IVoxelBatches batches, IWorldSessions sessions, IShapeRegistry shapes)
+    public void Initialize(Nobara.Blocks.IBlockRegistry blocks, IVoxelWorlds worlds, IChunkLoading loading, IVoxelBatches batches, IWorldSessions sessions, IShapeRegistry shapes, IMultiBlockRegistry multiBlocks)
     {
         _blocks = blocks;
         _loading = loading;
         _shapes = shapes;
+        _multiBlocks = multiBlocks;
         loading.SubscribeResidency(_context, OnResidency);
         batches.Subscribe(_context, OnBatch);
         sessions.SubscribeStarting(_context, OnSessionStarting);
@@ -204,6 +223,20 @@ internal sealed class ChunkRemesher : IRenderExtractor, IVoxelMeshing
     {
         _visuals = visuals;
         _started = true;
+    }
+
+    /// <summary>Replaces the visual of blocks after a hot reload, and marks every chunk to remesh.</summary>
+    internal void Replace(BlockVisuals visuals)
+    {
+        _visuals = visuals;
+        VisualVersion++;
+        foreach (GridEntry grid in _grids.Values)
+        {
+            foreach (ChunkEntry entry in grid.Chunks.Values)
+            {
+                Mark(entry, urgent: false);
+            }
+        }
     }
 
     /// <summary>Gets or sets the light of nLighting, when it is active; without it, chunks are meshed at full light.</summary>

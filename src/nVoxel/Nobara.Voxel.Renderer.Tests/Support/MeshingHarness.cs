@@ -119,6 +119,9 @@ internal sealed class MeshingHarness : IDisposable
         }
     }
 
+    /// <summary>Gets or sets the width of the mesh of the sign.</summary>
+    public int SignWidth { get; set; } = 1;
+
     public Engine Start()
     {
         (byte[] bundle, Dictionary<string, byte[]> files) = Compile(Blocks);
@@ -169,6 +172,14 @@ internal sealed class MeshingHarness : IDisposable
         }
 
         return Engine;
+    }
+
+    /// <summary>Compiles the test game again with other blocks, and hands it to the engine, as the watcher of a development build does.</summary>
+    public void Reload(string blocks)
+    {
+        (byte[] bundle, Dictionary<string, byte[]> files) = Compile(blocks);
+        Engine.ReloadResources(Game, bundle, files.ToDictionary(f => f.Key, f => new ReadOnlyMemory<byte>(f.Value), StringComparer.Ordinal));
+        Frame();
     }
 
     /// <summary>Runs frames, one tick each.</summary>
@@ -263,7 +274,7 @@ internal sealed class MeshingHarness : IDisposable
         string resources = Folder("resources");
         Directory.CreateDirectory(Path.Combine(resources, "Textures"));
         Directory.CreateDirectory(Path.Combine(resources, "Meshes"));
-        File.WriteAllBytes(Path.Combine(resources, "Meshes", "quad.glb"), Glb.Quad());
+        File.WriteAllBytes(Path.Combine(resources, "Meshes", "quad.glb"), Glb.Quad(width: SignWidth));
         File.WriteAllBytes(Path.Combine(resources, "Meshes", "wide.glb"), Glb.Quad(width: 2));
         File.WriteAllBytes(Path.Combine(resources, "Textures", "stone.png"), Png.Solid(16, 16, 128, 128, 128, 255));
         File.WriteAllBytes(Path.Combine(resources, "Textures", "dirt.png"), Png.Solid(16, 16, 120, 80, 40, 255));

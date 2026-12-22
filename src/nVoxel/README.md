@@ -130,7 +130,8 @@ nVoxel.Renderer:
 
 | Member | Use |
 | --- | --- |
-| `IVoxelMeshing` | The meshing of chunks: the registration of meshers, the visual of each state, whether a chunk is meshed, and statistics. |
+| `IVoxelMeshing` | The meshing of chunks: the registration of meshers, the visual of each state, the geometry of one block alone, whether a chunk is meshed, and statistics. |
+| `BlockGeometryPart` | The triangles of a block that share a texture, a category, and a tint, from `IVoxelMeshing.MeshBlock`. |
 | `IBlockMesher`, `BlockMeshContext`, `BlockMeshWriter` | The mesher of a shape added by a module: it receives a block of the frozen copy of its chunk, with its neighbors and its block data, and writes vertices and triangles. |
 | `BlockVisual` | The visual of a state: the texture of each face after its orientation, its tint, its category, and its orientation. |
 | `VoxelMeshingStatistics` | The chunks followed, waiting, and running, the sections, and the remeshes started, applied, and discarded. |
@@ -433,6 +434,13 @@ and, when its version changed, gives it to the group of the grid
 (`ChunkGeometry.SetGroupLight`): a ship that enters a cave grows darker, at
 the next frame, without a remesh.
 
+In development mode, nVoxel.Renderer compares at each extraction the blocks,
+meshes, and materials of the engine with those that the look of blocks was
+built from. Once a hot reload changed one, it builds the look of every block
+again, increments `IVoxelMeshing.VisualVersion`, and remeshes every chunk. A
+look that cannot be built is refused with a warning, and the blocks keep the
+previous one.
+
 During `SessionStarting`, nVoxel.Renderer adds the loading task "meshed
 chunks of the simulation area": it completes once the loading task of nVoxel
 completed and every chunk held by an active ticket is meshed. At
@@ -729,7 +737,8 @@ nVoxel.Renderer:
 - A cell of a neighboring chunk that is not loaded reads as full sky without light of blocks, as nLighting copies it.
 - Dynamic lights are not drawn.
 - The light of the terrain around a grid applies at once when it changes, without interpolation.
-- Models do not hide the faces of their neighbors and cast no ambient occlusion. A model is read when the module starts: a mesh changed by a hot reload is meshed again only after a restart.
+- Models do not hide the faces of their neighbors and cast no ambient occlusion.
+- After a hot reload that adds or removes a tint, chunks may show the tint of another block until they are remeshed.
 - A multi-block whose origin is in a chunk that is not loaded is not drawn.
 - When a chunk loads, its loaded neighbors are remeshed, so the chunks of an area that loads are remeshed several times.
 - Ambient occlusion is cast by blocks that hide all their faces; quads whose corners differ in occlusion or in light are not merged.

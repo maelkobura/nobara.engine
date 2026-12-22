@@ -236,6 +236,29 @@ public interface IVoxelMeshing
     /// <exception cref="InvalidOperationException">nVoxel.Renderer did not start.</exception>
     BlockVisual GetVisual(uint state);
 
+    /// <summary>
+    /// Gets a number that grows each time a hot reload changes how blocks look:
+    /// their free properties, or the models they show. A module that keeps
+    /// what it made of <see cref="MeshBlock"/> makes it again then.
+    /// </summary>
+    int VisualVersion { get; }
+
+    /// <summary>
+    /// Meshes one block alone, with every face showing, at full light, for a
+    /// module that shows it out of the world, such as an item or a preview.
+    /// </summary>
+    /// <param name="state">The state. For the origin of a multi-block, every cell of the block is meshed; for another of its cells, that cell alone.</param>
+    /// <returns>
+    /// The geometry, one part per texture, category, and tint, in the
+    /// coordinates of the cell, from (0, 0, 0) to (1, 1, 1); no part for a
+    /// block that is not drawn. A shape that depends on block data is meshed
+    /// without data.
+    /// </returns>
+    /// <remarks>It meshes the block at each call, and allocates: keep the result.</remarks>
+    /// <exception cref="InvalidOperationException">nVoxel.Renderer did not start.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">No block has the state.</exception>
+    IReadOnlyList<BlockGeometryPart> MeshBlock(uint state);
+
     /// <summary>Gets whether a chunk has the geometry of its current blocks: loaded, not waiting for a remesh, and its last remesh applied.</summary>
     /// <param name="grid">The grid.</param>
     /// <param name="chunk">The chunk.</param>
