@@ -128,9 +128,9 @@ internal sealed partial class OpenWorld
         {
             ref GridChunk known = ref CollectionsMarshal.GetValueRefOrAddDefault(saved.Chunks, chunk.Coordinate, out bool exists);
             uint scheduled = _services.Ticks.GetScheduledVersion(grid, chunk.Coordinate);
-            if (!exists || known.Version != chunk.Version || known.Scheduled != scheduled)
+            if (!exists || known.Version != chunk.Version || known.BlockData != chunk.BlockDataVersion || known.Scheduled != scheduled)
             {
-                known = new GridChunk(chunk.Version, scheduled, chunk.HasBlocks(), chunk.IsEmpty() && _services.Ticks.CountScheduled(grid, chunk.Coordinate) == 0);
+                known = new GridChunk(chunk.Version, chunk.BlockDataVersion, scheduled, chunk.HasBlocks(), chunk.IsEmpty() && _services.Ticks.CountScheduled(grid, chunk.Coordinate) == 0);
                 changed.Add(chunk.Coordinate);
             }
 
@@ -290,7 +290,7 @@ internal sealed partial class OpenWorld
         foreach (Chunk chunk in ResidentsOf(grid))
         {
             // What was just read is what the save holds: it did not change.
-            saved.Chunks[chunk.Coordinate] = new GridChunk(chunk.Version, _services.Ticks.GetScheduledVersion(grid, chunk.Coordinate), chunk.HasBlocks(), IsEmpty: false);
+            saved.Chunks[chunk.Coordinate] = new GridChunk(chunk.Version, chunk.BlockDataVersion, _services.Ticks.GetScheduledVersion(grid, chunk.Coordinate), chunk.HasBlocks(), IsEmpty: false);
         }
 
         LoadSections(saved, grid, record);

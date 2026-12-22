@@ -20,6 +20,9 @@ internal sealed class TrackedChunk
     /// <summary>Gets or sets the version of the chunk that the save holds.</summary>
     public uint Version { get; set; }
 
+    /// <summary>Gets or sets the version of the block data changed in place that the save holds.</summary>
+    public uint BlockData { get; set; }
+
     /// <summary>Gets or sets the version of its scheduled ticks that the save holds.</summary>
     public uint Scheduled { get; set; }
 
@@ -119,12 +122,13 @@ internal sealed class ChunkTracker(IBlockTicks ticks)
         _grids.TryGetValue(terrain, out Dictionary<ChunkCoordinate, TrackedChunk>? chunks) && GridRecords.Meets(box, chunks.Keys, chunks.Count, chunks.ContainsKey);
 
     private bool HasChanged(TrackedChunk tracked, Grid terrain, ChunkCoordinate coordinate) =>
-        tracked.Version != tracked.Chunk!.Version || tracked.Scheduled != ticks.GetScheduledVersion(terrain, coordinate);
+        tracked.Version != tracked.Chunk!.Version || tracked.BlockData != tracked.Chunk.BlockDataVersion || tracked.Scheduled != ticks.GetScheduledVersion(terrain, coordinate);
 
     private TrackedChunk Take(TrackedChunk tracked, Grid terrain, Chunk chunk)
     {
         tracked.Chunk = chunk;
         tracked.Version = chunk.Version;
+        tracked.BlockData = chunk.BlockDataVersion;
         tracked.Scheduled = ticks.GetScheduledVersion(terrain, chunk.Coordinate);
         return tracked;
     }

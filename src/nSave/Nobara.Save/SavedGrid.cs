@@ -71,7 +71,7 @@ internal sealed class SavedGrid(ulong id, DimensionId dimension, string owner)
 }
 
 /// <summary>What the last capture saw of a chunk of a grid.</summary>
-internal readonly record struct GridChunk(uint Version, uint Scheduled, bool HasBlocks, bool IsEmpty);
+internal readonly record struct GridChunk(uint Version, uint BlockData, uint Scheduled, bool HasBlocks, bool IsEmpty);
 
 /// <summary>What the record of a grid tells of its chunks and of its place.</summary>
 internal static class GridRecords

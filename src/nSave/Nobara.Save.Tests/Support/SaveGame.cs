@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+using System.Buffers.Binary;
 using System.Numerics;
 using Google.Protobuf;
 using Nobara.Blocks;
@@ -87,6 +88,16 @@ internal sealed class SaveGame : IDisposable
           <Component ref="example.save.health"><Value>10</Value><Maximum>10</Maximum></Component>
         </Content></Entity>
         """;
+
+    /// <summary>Block data that the game changes in place: a number in a box.</summary>
+    public static readonly BlockDataType<int[]> Box = new(
+        "example.save.box",
+        static (value, writer) =>
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(writer.GetSpan(sizeof(int)), value[0]);
+            writer.Advance(sizeof(int));
+        },
+        static source => [BinaryPrimitives.ReadInt32LittleEndian(source)]);
 
     private readonly List<ChunkTicket> _tickets = [];
     private Engine? _engine;
@@ -296,6 +307,7 @@ internal sealed class SaveGame : IDisposable
         IEntityWorlds worlds = context.Resolve<IEntityWorlds>();
         Health = worlds.RegisterComponent<Health>(context, "example.save.health");
         context.Resolve<IPersistentComponents>().Mark(context, Health, new HealthConverter(this), new PersistentComponentOptions { Version = 2 });
+        context.Resolve<IChunkSerialization>().Declare(context, Box);
         foreach (SaveDomainKind kind in Enum.GetValues<SaveDomainKind>())
         {
             Participants.Add(kind, context.Resolve<ISaveParticipants>().Add(context, kind, "ledger", Ledger, new SaveParticipantOptions { Version = 3 }));
