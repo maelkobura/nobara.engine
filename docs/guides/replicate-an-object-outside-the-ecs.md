@@ -197,3 +197,16 @@ refused too: the client hears an answer to each intent it sends.
 The client then hears the settlement, accepted or refused, through
 `OnIntentSettled`, after the changes the intent made. Nothing changes on the
 client before: the object shows what the server publishes.
+
+The messages of one frame of the server may arrive over several frames of
+the client. A receiver that shows several objects together implements
+`OnFrameReceived`, called once all of them were heard, and applies them
+there.
+
+## Content of a variable size
+
+The state, the changes, and the intents are structs whose size is known in
+advance. When an object holds text or lists, declare it with `DeclareBytes`
+and its intents with `DeclareByteIntent`: the module writes and reads blocks
+of bytes itself, and the rest of this guide applies. See [byte
+objects](../../src/nNetwork/README.md#byte-objects).
