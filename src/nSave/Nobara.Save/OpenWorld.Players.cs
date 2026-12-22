@@ -187,5 +187,9 @@ internal sealed partial class OpenWorld
 
         _captured.Remove(SaveKeys.PlayerRecord(id));
         _sections.RemoveWhere(section => section.Domain == SaveDomain.Of(id));
+        foreach (SaveParticipant participant in _services.Participants.Participants)
+        {
+            if (participant.Kind == SaveDomainKind.Player && _services.Context.IsModuleActive(participant.ModuleId)) participant.Unload(SaveDomain.Of(id));
+        }
     }
 }

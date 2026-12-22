@@ -103,6 +103,7 @@ public sealed class PlayerSaveTests : IDisposable
             link.Leave();
             Assert.False(game.World.IsAlive(entity));
             Assert.Equal([(8, EntityRemovalReason.Unloaded)], game.Removals);
+            Assert.Equal([SaveDomain.Of(id)], game.Ledger.Unloaded);
             using (var reader = new SavedWorldReader(game)) Assert.Null(reader.Player(id));
             game.Ledger.Values.Clear();
             player = link.Join("Ada");
@@ -154,6 +155,7 @@ public sealed class PlayerSaveTests : IDisposable
         Assert.True(entities.TryGetEntity(again, out _, out EntityId same));
         Assert.Equal((entity, 9, 42), (same, game.World.Read(same, game.Health).Value, game.Ledger.Values[id]));
         Assert.DoesNotContain(game.Ledger.Loaded, l => l.Domain == id);
+        Assert.Empty(game.Ledger.Unloaded);
         Assert.Equal(1, game.Save().Players);
     }
 

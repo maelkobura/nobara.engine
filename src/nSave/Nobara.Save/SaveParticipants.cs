@@ -91,7 +91,7 @@ public interface ISaveParticipant<TState, TMessage>
     /// <remarks>
     /// It runs on the loop thread, between two ticks. The domain of a player
     /// is also captured when they leave, before the modules that depend on
-    /// nSave hear of it: they may then forget the player.
+    /// nSave hear of it; <see cref="Unload"/> then tells to forget them.
     /// </remarks>
     TState Capture(SaveDomain domain);
 
@@ -113,6 +113,19 @@ public interface ISaveParticipant<TState, TMessage>
     /// <param name="version">The version of the participant that wrote the message (<see cref="SaveParticipantOptions.Version"/>), which may differ from the current one.</param>
     /// <remarks>It runs on the loop thread. An exception keeps the domain from loading: for the world or a dimension, the session is canceled; a player is disconnected. The save stays as it is.</remarks>
     void Load(SaveDomain domain, TMessage message, uint version);
+
+    /// <summary>
+    /// Tells that a player leaves memory: what the module holds of them was
+    /// captured, and <see cref="Load"/> gives it back when they return. The
+    /// module forgets it there rather than when the player disconnects: a
+    /// module may keep their entity, and their data with it, for longer.
+    /// Does nothing by default.
+    /// </summary>
+    /// <param name="domain">The domain of the player. The world and its dimensions leave memory with the session, which nSave does not repeat here.</param>
+    /// <remarks>It runs on the loop thread, before the modules that depend on nSave hear that the player left when nothing keeps their entity.</remarks>
+    void Unload(SaveDomain domain)
+    {
+    }
 }
 
 /// <summary>How the data of a participant is saved.</summary>
@@ -194,6 +207,9 @@ public abstract class SaveParticipant
     /// <summary>Reads the message of a section, on any thread.</summary>
     /// <returns>What gives the message to the participant, on the loop thread.</returns>
     internal abstract Action<SaveDomain, uint> Parse(ByteString data);
+
+    /// <summary>Tells the module that a player leaves memory; what it throws follows its error policy.</summary>
+    internal abstract void Unload(SaveDomain domain);
 }
 
 /// <summary>
@@ -264,6 +280,18 @@ internal sealed class SaveParticipant<TState, TMessage>(ModuleContext module, Sa
     {
         TMessage message = Parser.ParseFrom(data);
         return (domain, version) => participant.Load(domain, message, version);
+    }
+
+    internal override void Unload(SaveDomain domain)
+    {
+        try
+        {
+            participant.Unload(domain);
+        }
+        catch (Exception exception) when (exception is not (OutOfMemoryException or EngineStopException))
+        {
+            Module.ReportFault(exception);
+        }
     }
 }
 

@@ -40,6 +40,11 @@ internal sealed class Ledger : ISaveParticipant<int, HealthRecord>
 
     public bool FailLoad { get; set; }
 
+    /// <summary>Gets the domains that left memory.</summary>
+    public List<SaveDomain> Unloaded { get; } = [];
+
+    public void Unload(SaveDomain domain) => Unloaded.Add(domain);
+
     public int Capture(SaveDomain domain)
     {
         if (FailCapture) throw new InvalidOperationException("The ledger cannot be captured.");

@@ -486,7 +486,8 @@ it receives when the data of a domain changes. `Capture` copies the data on
 the loop thread during the freeze; `Serialize` turns the copy into a message in
 a background job; `Load` receives the message when the domain loads, with the
 version that wrote it. A player loads when they connect, and is captured when
-they leave.
+they leave; `Unload` then tells the module to forget them, which happens later
+when a module keeps their entity in the world.
 
 Data that did not change keeps its section in the save, and nothing is written
 for it; a domain without a section yet is captured at the first point. A
