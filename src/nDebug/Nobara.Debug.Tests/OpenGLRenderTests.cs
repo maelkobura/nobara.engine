@@ -83,6 +83,62 @@ public sealed class OpenGLRenderTests : IDisposable
         Assert.Empty(_harness.Errors);
     }
 
+    /// <summary>
+    /// A flat texture, then a layer of an array, in sRGB formats: the target
+    /// shows the same bytes. The last one has half its alpha, over the
+    /// background of the window, whether its colors are multiplied or not.
+    /// </summary>
+    [Fact]
+    public void A_window_shows_the_images_it_asks_for()
+    {
+        Start();
+        GraphicsDevice device = _harness.GameModule.Context.Resolve<IGraphicsSystem>().Device;
+        using Texture flat = Solid(device, TextureDescription.Texture2D(PixelFormat.Rgba8UnormSrgb, 4, 4, TextureUsage.Sampled), 0, 20, 200, 90, 255);
+        TextureDescription array = TextureDescription.Texture2D(PixelFormat.Rgba8UnormSrgb, 4, 4, TextureUsage.Sampled) with { Dimension = TextureDimension.Texture2DArray, DepthOrLayers = 3 };
+        using Texture layers = Solid(device, array, 2, 200, 100, 50, 255);
+        using Texture straight = Solid(device, TextureDescription.Texture2D(PixelFormat.Rgba8Unorm, 4, 4, TextureUsage.Sampled), 0, 255, 255, 255, 128);
+        using Texture multiplied = Solid(device, TextureDescription.Texture2D(PixelFormat.Rgba8Unorm, 4, 4, TextureUsage.Sampled), 0, 128, 128, 128, 128);
+        _harness.Debug.AddWindow(
+            _harness.GameModule.Context,
+            new DebugWindowOptions { Title = "Images", Kind = DebugWindowKind.Screen, Placement = DebugWindowPlacement.Fullscreen },
+            new DelegateWindow(_ =>
+            {
+                Show(_harness.Debug.GetImage(flat), 0, 0);
+                Show(_harness.Debug.GetImage(layers, 2), 64, 0);
+                Show(_harness.Debug.GetImage(straight), 0, 64);
+                Show(_harness.Debug.GetImage(multiplied, premultiplied: true), 64, 64);
+            }));
+
+        byte[] pixels = Draw(3);
+
+        AssertNear((20, 200, 90), Pixel(pixels, 32, 96));
+        AssertNear((200, 100, 50), Pixel(pixels, 96, 96));
+        Assert.True(Pixel(pixels, 32, 32).G > 100);
+        AssertNear(Pixel(pixels, 32, 32), Pixel(pixels, 96, 32));
+        Assert.Empty(_harness.Errors);
+
+        static void Show(nint image, float x, float y)
+        {
+            ImGui.SetCursorPos(new Vector2(x, y));
+            ImGui.Image(image, new Vector2(64, 64));
+        }
+
+        static void AssertNear((byte R, byte G, byte B) expected, (byte R, byte G, byte B) actual)
+        {
+            Assert.InRange(actual.R, expected.R - 2, expected.R + 2);
+            Assert.InRange(actual.G, expected.G - 2, expected.G + 2);
+            Assert.InRange(actual.B, expected.B - 2, expected.B + 2);
+        }
+    }
+
+    private static Texture Solid(GraphicsDevice device, TextureDescription description, int layer, byte r, byte g, byte b, byte a)
+    {
+        Texture texture = device.CreateTexture(description);
+        byte[] texels = [.. Enumerable.Repeat(new[] { r, g, b, a }, 16).SelectMany(t => t)];
+        device.UpdateTexture(texture, TextureRegion.Whole(texture, layer: layer), texels);
+        return texture;
+    }
+
     private void Start()
     {
         _engine = _harness.Start();

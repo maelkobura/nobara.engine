@@ -4,6 +4,7 @@
 
 using System.Numerics;
 using Nobara.Core;
+using Nobara.Graphics;
 
 namespace Nobara.Debug;
 
@@ -50,6 +51,19 @@ public interface IDebugUi
     /// <param name="window">The code that draws the content of the window.</param>
     /// <returns>The handle of the window; disposing it removes the window.</returns>
     DebugWindow AddWindow(ModuleContext module, DebugWindowOptions options, IDebugWindow window);
+
+    /// <summary>
+    /// Gets the identifier of a texture for the functions of Dear ImGui that
+    /// draw an image, such as <c>ImGui.Image(ui.GetImage(texture), size)</c>.
+    /// </summary>
+    /// <param name="texture">A 2D texture or an array of 2D textures, with the usage <see cref="TextureUsage.Sampled"/>, ready to be sampled when the user interface is drawn.</param>
+    /// <param name="layer">The layer of an array.</param>
+    /// <param name="premultiplied">Whether the colors of the texture are multiplied by its alpha, as in an image rendered over a transparent background.</param>
+    /// <returns>The identifier, for the frame that is drawn only: ask for it at each call of <see cref="IDebugWindow.Draw"/>.</returns>
+    /// <exception cref="InvalidOperationException">No debug window is being drawn.</exception>
+    /// <exception cref="ArgumentException">The texture is destroyed, is not a 2D texture or an array of them, or cannot be sampled.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The texture has no such layer.</exception>
+    nint GetImage(Texture texture, int layer = 0, bool premultiplied = false);
 }
 
 /// <summary>

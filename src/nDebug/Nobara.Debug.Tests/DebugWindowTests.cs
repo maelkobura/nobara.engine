@@ -47,6 +47,35 @@ public sealed class DebugWindowTests : IDisposable
     }
 
     [Fact]
+    public void An_image_is_asked_for_while_a_window_draws_and_checked()
+    {
+        using Engine engine = _harness.Start();
+        using Texture texture = _harness.Device.CreateTexture(TextureDescription.Texture2D(PixelFormat.Rgba8Unorm, 4, 4, TextureUsage.Sampled));
+        using Texture target = _harness.Device.CreateTexture(TextureDescription.Texture2D(PixelFormat.Rgba8Unorm, 4, 4, TextureUsage.RenderTarget));
+        _harness.Device.UpdateTexture(texture, TextureRegion.Whole(texture), new byte[64]);
+        Assert.Throws<InvalidOperationException>(() => _harness.Debug.GetImage(texture));
+
+        _harness.Debug.IsOpen = true;
+        DebugWindow window = _harness.Debug.AddWindow(_harness.GameModule.Context, new DebugWindowOptions { Title = "Images" }, new DelegateWindow(_ =>
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(() => _harness.Debug.GetImage(texture, 1));
+            Assert.Throws<ArgumentException>(() => _harness.Debug.GetImage(target));
+            ImGui.Image(_harness.Debug.GetImage(texture), new Vector2(32, 32));
+        }));
+        _harness.Frame(engine, 4);
+        Assert.Empty(_harness.Errors);
+
+        // The texture may be destroyed once the window shows it no more.
+        int objects = _harness.Device.NativeObjects;
+        window.IsOpen = false;
+        _harness.Frame(engine, 4);
+        Assert.True(_harness.Device.NativeObjects <= objects);
+        texture.Dispose();
+        _harness.Frame(engine, 4);
+        Assert.Empty(_harness.Errors);
+    }
+
+    [Fact]
     public void A_closed_tool_window_does_not_show_until_it_opens_again()
     {
         using Engine engine = _harness.Start();
