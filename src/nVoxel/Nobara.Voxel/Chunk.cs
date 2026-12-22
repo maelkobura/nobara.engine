@@ -55,6 +55,16 @@ public sealed class Chunk : IDisposable
     /// <summary>Gets the version, incremented when a block or metadata value changes.</summary>
     public uint Version { get; private set; }
 
+    /// <summary>
+    /// Gets a number that changes each time a module attaches block data in
+    /// place (<see cref="AttachBlockData"/>) or tells that a value it attached
+    /// changed (<see cref="MarkBlockDataChanged"/>). <see cref="Version"/>
+    /// does not count them, since nothing that a client or a mesh reads
+    /// changed: a reader that keeps a copy of the chunk with its block data,
+    /// such as a save, compares both.
+    /// </summary>
+    public uint BlockDataVersion { get; private set; }
+
     /// <summary>Gets the compact block-state palette.</summary>
     public Palette Palette
     {
@@ -300,6 +310,53 @@ public sealed class Chunk : IDisposable
         }
 
         return entries is null ? BlockDataView.Empty : new BlockDataView([.. entries]);
+    }
+
+    /// <summary>
+    /// Attaches block data to a cell at once, on the loop thread, when the
+    /// cell has none of that type: for a value that a module makes at its
+    /// first use and then changes in place, such as an inventory.
+    /// </summary>
+    /// <param name="type">The type of the data, declared to <see cref="IChunkSerialization"/>, whose <see cref="IBlockDataType.IsReplicated"/> is <see langword="false"/>.</param>
+    /// <param name="localIndex">The local index of the cell.</param>
+    /// <param name="value">The value, of <see cref="IBlockDataType.DataType"/>.</param>
+    /// <returns><see langword="false"/> when the cell already has data of that type, which stays.</returns>
+    /// <remarks>
+    /// Nobody is notified: only the module knows the value.
+    /// <see cref="IVoxelBatches.WriteMetadata"/> writes data that others
+    /// follow or that clients receive. A tick system that calls it declares
+    /// <see cref="IVoxelWorlds.ChunkAccess"/> among its writes.
+    /// </remarks>
+    /// <exception cref="ArgumentException">The type is replicated, or the value is of another type.</exception>
+    public bool AttachBlockData(IBlockDataType type, int localIndex, object value)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        ArgumentNullException.ThrowIfNull(value);
+        RequireAlive();
+        if ((uint)localIndex >= Volume) throw new ArgumentOutOfRangeException(nameof(localIndex));
+        if (type.IsReplicated) throw new ArgumentException($"The block data '{type.Name}' is replicated: write it with a batch, which clients receive.", nameof(type));
+        if (!type.DataType.IsInstanceOfType(value)) throw new ArgumentException($"The block data '{type.Name}' holds {type.DataType}, not {value.GetType()}.", nameof(value));
+        _access?.CheckWrite();
+        if (!_blockData.TryAdd(new BlockDataKey(localIndex, type), value)) return false;
+        BlockDataVersion++;
+        return true;
+    }
+
+    /// <summary>
+    /// Tells that a module changed, in place, a block data value that the
+    /// chunk holds, so that a save writes the chunk again. Call it on the
+    /// loop thread right after the change.
+    /// </summary>
+    /// <remarks>
+    /// It checks no declared access, so that the module may call it wherever
+    /// its value changes. The module changes no value while a job reads the
+    /// chunk, such as in a serializer.
+    /// </remarks>
+    [HotPath]
+    public void MarkBlockDataChanged()
+    {
+        RequireAlive();
+        BlockDataVersion++;
     }
 
     /// <summary>Attaches or replaces block data on a cell.</summary>
