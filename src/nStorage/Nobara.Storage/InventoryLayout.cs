@@ -123,7 +123,7 @@ public sealed class SectionLayout
 {
     private readonly SlotRules?[]? _slotRules;
 
-    private SectionLayout(string name, SectionKind kind, int width, int height, SlotRules? rules, SlotRules?[]? slotRules)
+    private SectionLayout(string name, SectionKind kind, int width, int height, SlotRules? rules, SlotRules?[]? slotRules, bool ownerOnly)
     {
         ArgumentNullException.ThrowIfNull(name);
         if (!LayoutCheck.IsSectionName(name))
@@ -143,6 +143,7 @@ public sealed class SectionLayout
         Width = width;
         Height = height;
         Rules = rules ?? SlotRules.None;
+        OwnerOnly = ownerOnly;
         _slotRules = slotRules;
     }
 
@@ -164,15 +165,23 @@ public sealed class SectionLayout
     /// <summary>Gets the rules of every slot.</summary>
     public SlotRules Rules { get; }
 
+    /// <summary>
+    /// Gets whether the server sends the content of the section only to the
+    /// clients that own the inventory, not to those who view it, such as the
+    /// hidden pocket of a bag that another player searches.
+    /// </summary>
+    public bool OwnerOnly { get; }
+
     /// <summary>Creates a list.</summary>
     /// <param name="name">The name: lowercase letters, digits, and underscores.</param>
     /// <param name="size">The number of slots, from 1 to <see cref="InventoryLayout.MaxSlots"/>.</param>
     /// <param name="rules">The rules of every slot, or <see langword="null"/> for none.</param>
     /// <param name="slotRules">The rules of single slots, by index, on top of <paramref name="rules"/>; or <see langword="null"/>.</param>
+    /// <param name="ownerOnly">Whether only the clients that own the inventory receive its content.</param>
     /// <returns>The section.</returns>
     /// <exception cref="ArgumentException">The name is not valid.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The size, or the index of a slot, is out of range.</exception>
-    public static SectionLayout List(string name, int size, SlotRules? rules = null, IReadOnlyDictionary<int, SlotRules>? slotRules = null)
+    public static SectionLayout List(string name, int size, SlotRules? rules = null, IReadOnlyDictionary<int, SlotRules>? slotRules = null, bool ownerOnly = false)
     {
         SlotRules?[]? slots = null;
         if (slotRules is { Count: > 0 })
@@ -190,7 +199,7 @@ public sealed class SectionLayout
             }
         }
 
-        return new SectionLayout(name, SectionKind.List, size, 1, rules, slots);
+        return new SectionLayout(name, SectionKind.List, size, 1, rules, slots, ownerOnly);
     }
 
     /// <summary>Creates a spatial grid.</summary>
@@ -198,11 +207,12 @@ public sealed class SectionLayout
     /// <param name="width">The number of columns, at least 1.</param>
     /// <param name="height">The number of rows, at least 1.</param>
     /// <param name="rules">The rules of the section, or <see langword="null"/> for none.</param>
+    /// <param name="ownerOnly">Whether only the clients that own the inventory receive its content.</param>
     /// <returns>The section.</returns>
     /// <exception cref="ArgumentException">The name is not valid.</exception>
     /// <exception cref="ArgumentOutOfRangeException">A side is below 1, or the grid has more than <see cref="InventoryLayout.MaxSlots"/> cells.</exception>
-    public static SectionLayout Grid(string name, int width, int height, SlotRules? rules = null) =>
-        new(name, SectionKind.Grid, width, height, rules, slotRules: null);
+    public static SectionLayout Grid(string name, int width, int height, SlotRules? rules = null, bool ownerOnly = false) =>
+        new(name, SectionKind.Grid, width, height, rules, slotRules: null, ownerOnly);
 
     /// <summary>Gets the rules that one slot adds to those of the section.</summary>
     /// <param name="slot">The slot, from 0 to <see cref="Size"/> minus 1.</param>

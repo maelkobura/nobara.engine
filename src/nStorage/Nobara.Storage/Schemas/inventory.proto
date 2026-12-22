@@ -46,6 +46,10 @@ message Section {
 
   // The slots of a list with rules of their own.
   repeated Slot slot = 12;
+
+  // Whether the server sends the content of the section only to the players
+  // who own the inventory, not to those who open it.
+  bool owner_only = 13;
 }
 
 // <Slot index="0"><Accept tag="#example.helmets"/></Slot>

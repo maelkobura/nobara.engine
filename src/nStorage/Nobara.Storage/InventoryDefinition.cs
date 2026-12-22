@@ -80,10 +80,10 @@ internal sealed class InventoryDefinition(ResourceData data, Schemas.Inventory c
         {
             SlotRules rules = Rules(section.HasMaxStack ? section.MaxStack : null, section.HasInsert ? section.Insert : null, section.HasExtract ? section.Extract : null, section.Predicate, section.Accept, section.Refuse);
             sections.Add(section.Layout == "grid"
-                ? SectionLayout.Grid(section.Name, section.Width, section.Height, rules)
+                ? SectionLayout.Grid(section.Name, section.Width, section.Height, rules, section.OwnerOnly)
                 : SectionLayout.List(section.Name, section.Size, rules, section.Slot.ToDictionary(
                     s => s.Index,
-                    s => Rules(s.HasMaxStack ? s.MaxStack : null, s.HasInsert ? s.Insert : null, s.HasExtract ? s.Extract : null, s.Predicate, s.Accept, s.Refuse))));
+                    s => Rules(s.HasMaxStack ? s.MaxStack : null, s.HasInsert ? s.Insert : null, s.HasExtract ? s.Extract : null, s.Predicate, s.Accept, s.Refuse)), section.OwnerOnly));
 
             SlotRules Rules(int? maxStack, bool? insert, bool? extract, string predicate, IEnumerable<TagFilter> accept, IEnumerable<TagFilter> refuse) => new()
             {
