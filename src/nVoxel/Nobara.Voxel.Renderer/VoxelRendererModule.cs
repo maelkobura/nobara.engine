@@ -24,6 +24,7 @@ public sealed class VoxelRendererModule : IModule
     private ChunkRemesher? _remesher;
     private VisualProperties? _properties;
     private RenderRegistration? _extractor;
+    private RenderRegistration? _reload;
 
     /// <inheritdoc/>
     public void Register(ModuleContext context)
@@ -54,22 +55,29 @@ public sealed class VoxelRendererModule : IModule
     public void Start(ModuleContext context)
     {
         IRenderer renderer = context.Resolve<IRenderer>();
-        BlockVisuals visuals = BlockVisualBuilder.Build(
-            context,
-            context.Resolve<IBlockRegistry>(),
-            context.Resolve<IShapeRegistry>(),
-            context.Resolve<IMultiBlockRegistry>(),
-            context.Resolve<IRenderResources>(),
-            _properties!,
-            _remesher!.Meshers);
+        IBlockRegistry blocks = context.Resolve<IBlockRegistry>();
+        IShapeRegistry shapes = context.Resolve<IShapeRegistry>();
+        IMultiBlockRegistry multiBlocks = context.Resolve<IMultiBlockRegistry>();
+        IRenderResources resources = context.Resolve<IRenderResources>();
+        BlockVisuals Build() => BlockVisualBuilder.Build(context, blocks, shapes, multiBlocks, resources, _properties!, _remesher!.Meshers);
+
+        BlockVisuals visuals = Build();
         renderer.Chunks.SetTints(visuals.Tints);
-        _remesher.Start(visuals);
+        _remesher!.Start(visuals);
+        if (context.DevelopmentMode)
+        {
+            // Before the remesher, so that a reload is remeshed in its frame.
+            _reload = renderer.AddExtractor(context, new VisualReload(context, blocks, resources, _remesher, Build));
+        }
+
         _extractor = renderer.AddExtractor(context, _remesher);
     }
 
     /// <inheritdoc/>
     public void Stop(ModuleContext context)
     {
+        _reload?.Dispose();
+        _reload = null;
         _extractor?.Dispose();
         _extractor = null;
         _remesher?.Lighting?.Dispose();

@@ -237,6 +237,13 @@ public interface IVoxelMeshing
     BlockVisual GetVisual(uint state);
 
     /// <summary>
+    /// Gets a number that grows each time a hot reload changes how blocks look:
+    /// their free properties, or the models they show. A module that keeps
+    /// what it made of <see cref="MeshBlock"/> makes it again then.
+    /// </summary>
+    int VisualVersion { get; }
+
+    /// <summary>
     /// Meshes one block alone, with every face showing, at full light, for a
     /// module that shows it out of the world, such as an item or a preview.
     /// </summary>

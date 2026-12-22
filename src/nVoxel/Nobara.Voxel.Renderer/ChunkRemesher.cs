@@ -186,6 +186,8 @@ internal sealed class ChunkRemesher : IRenderExtractor, IVoxelMeshing
 
     public BlockVisual GetVisual(uint state) => Visuals.Get(state);
 
+    public int VisualVersion { get; private set; }
+
     public IReadOnlyList<BlockGeometryPart> MeshBlock(uint state)
     {
         BlockVisuals visuals = Visuals;
@@ -221,6 +223,20 @@ internal sealed class ChunkRemesher : IRenderExtractor, IVoxelMeshing
     {
         _visuals = visuals;
         _started = true;
+    }
+
+    /// <summary>Replaces the visual of blocks after a hot reload, and marks every chunk to remesh.</summary>
+    internal void Replace(BlockVisuals visuals)
+    {
+        _visuals = visuals;
+        VisualVersion++;
+        foreach (GridEntry grid in _grids.Values)
+        {
+            foreach (ChunkEntry entry in grid.Chunks.Values)
+            {
+                Mark(entry, urgent: false);
+            }
+        }
     }
 
     /// <summary>Gets or sets the light of nLighting, when it is active; without it, chunks are meshed at full light.</summary>

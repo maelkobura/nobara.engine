@@ -47,7 +47,7 @@ internal sealed class VisualProperties
     public Core.Resources.FreeProperty Tint { get; }
 }
 
-/// <summary>A problem of the visual of blocks, found when nVoxel.Renderer starts.</summary>
+/// <summary>A problem of the visual of blocks, found when nVoxel.Renderer starts; a hot reload that has one is refused with a warning.</summary>
 public sealed class BlockVisualException : Exception
 {
     /// <summary>Initializes the exception.</summary>
@@ -63,8 +63,8 @@ public sealed class BlockVisualException : Exception
 }
 
 /// <summary>
-/// The tables of the meshing, by block state, built once when nVoxel.Renderer
-/// starts: what meshes a state, which faces of its neighbors it hides, its
+/// The tables of the meshing, by block state, built when nVoxel.Renderer
+/// starts, and again as a whole after a hot reload: what meshes a state, which faces of its neighbors it hides, its
 /// category, its textures after its orientation, its tint, and its model.
 /// Background jobs read them; nothing changes them.
 /// </summary>
