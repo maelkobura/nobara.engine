@@ -45,6 +45,13 @@ public sealed class RenderTexture
     /// <summary>Gets the texture array that holds the texture.</summary>
     public TextureArray Array { get; }
 
+    /// <summary>
+    /// Gets the texels of the largest mip level on the CPU, 4 bytes each (red,
+    /// green, blue, alpha) as the image stores them, first row first, for
+    /// modules that build geometry from an image. Shared: they must not be changed.
+    /// </summary>
+    public ReadOnlyMemory<byte> Texels { get; internal set; }
+
     /// <summary>Gets the number of times the texels were written again by a hot reload; 0 at start.</summary>
     public int Version { get; internal set; }
 
@@ -218,7 +225,7 @@ public sealed class RenderMaterial
         ObjectId = objectId;
     }
 
-    /// <summary>Gets the object identifier: <c>material:example.materials.dirt</c>.</summary>
+    /// <summary>Gets the object identifier: <c>material:example.materials.dirt</c>, or the name that the code that made the material gave.</summary>
     public string ObjectId { get; }
 
     /// <summary>Gets the shader.</summary>
@@ -241,6 +248,9 @@ public sealed class RenderMaterial
 
     /// <summary>Gets the resource set to bind with <see cref="RenderShader.MaterialLayout"/>, or <see langword="null"/> when the shader has no such layout.</summary>
     public ResourceSet? ResourceSet { get; internal set; }
+
+    /// <summary>Gets whether a module made the material with <see cref="IRenderResources.CreateMaterial"/>, rather than a resource.</summary>
+    public bool IsCreatedByCode { get; internal init; }
 
     /// <summary>Gets the number of times a hot reload built the material again; 0 at start.</summary>
     public int Version { get; internal set; }
@@ -281,7 +291,7 @@ public sealed class RenderMesh
         new VertexAttribute(3, VertexFormat.Float4, 32),
     ]);
 
-    /// <summary>Gets the object identifier: <c>mesh:example.meshes.duck</c>.</summary>
+    /// <summary>Gets the object identifier: <c>mesh:example.meshes.duck</c>, or the name that the code that made the mesh gave.</summary>
     public string ObjectId { get; }
 
     /// <summary>Gets the vertex buffer, in <see cref="VertexLayout"/>.</summary>
@@ -311,7 +321,10 @@ public sealed class RenderMesh
     /// <summary>Gets the largest corner of the box around the vertices.</summary>
     public Vector3 BoundsMax { get; internal set; }
 
-    /// <summary>Gets the number of times a hot reload uploaded the mesh again; 0 at start.</summary>
+    /// <summary>Gets whether a module made the mesh with <see cref="IRenderResources.CreateMesh"/>, rather than a resource.</summary>
+    public bool IsCreatedByCode { get; internal init; }
+
+    /// <summary>Gets the number of times a hot reload or <see cref="IRenderResources.UpdateMesh"/> uploaded the mesh again; 0 at start.</summary>
     public int Version { get; internal set; }
 
     /// <inheritdoc/>

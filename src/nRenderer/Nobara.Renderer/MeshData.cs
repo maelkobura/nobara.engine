@@ -138,6 +138,61 @@ internal sealed class MeshData
             throw new InvalidDataException("the scene of the file has no triangles");
         }
 
+        return Create([.. vertices], [.. indices], parts);
+    }
+
+    /// <summary>Makes a mesh from the triangles that a module computed.</summary>
+    /// <param name="description">The triangles, checked here.</param>
+    /// <returns>The mesh, with its own copy of the triangles.</returns>
+    /// <exception cref="ArgumentException">The arrays do not form triangles, or the parts do not cover whole triangles.</exception>
+    public static MeshData From(MeshDescription description)
+    {
+        ReadOnlySpan<Vector3> positions = description.Positions.Span;
+        ReadOnlySpan<Vector3> normals = description.Normals.Span;
+        ReadOnlySpan<Vector2> texCoords = description.TextureCoordinates.Span;
+        uint[] indices = description.Indices.ToArray();
+        if (positions.Length == 0 || indices.Length == 0)
+        {
+            throw new ArgumentException($"Mesh '{description.Name}' has no triangles.", nameof(description));
+        }
+
+        if ((normals.Length != 0 && normals.Length != positions.Length) || (texCoords.Length != 0 && texCoords.Length != positions.Length))
+        {
+            throw new ArgumentException($"Mesh '{description.Name}' has {positions.Length} positions, {normals.Length} normals, and {texCoords.Length} texture coordinates: give one of each per vertex, or none.", nameof(description));
+        }
+
+        if (indices.Length % 3 != 0 || indices.AsSpan().IndexOfAnyExceptInRange(0u, (uint)positions.Length - 1) >= 0)
+        {
+            throw new ArgumentException($"Mesh '{description.Name}' has indices that do not form triangles of its {positions.Length} vertices.", nameof(description));
+        }
+
+        foreach (MeshPartDescription part in description.Parts)
+        {
+            if (part.FirstIndex < 0 || part.IndexCount <= 0 || part.FirstIndex % 3 != 0 || part.IndexCount % 3 != 0 || part.IndexCount > indices.Length - part.FirstIndex)
+            {
+                throw new ArgumentException($"Mesh '{description.Name}': the part '{part.Slot}' names the indices from {part.FirstIndex}, {part.IndexCount} of them, which are not whole triangles of its {indices.Length} indices.", nameof(description));
+            }
+        }
+
+        var vertices = new MeshVertex[positions.Length];
+        for (int i = 0; i < vertices.Length; i++)
+        {
+            vertices[i].Position = positions[i];
+            vertices[i].Normal = normals.Length > 0 ? SafeNormalize(normals[i]) : Vector3.Zero;
+            vertices[i].TexCoord = texCoords.Length > 0 ? texCoords[i] : Vector2.Zero;
+        }
+
+        if (normals.Length == 0)
+        {
+            ComputeNormals(vertices, indices);
+        }
+
+        ComputeTangents(vertices, indices, texCoords.Length > 0);
+        return Create(vertices, indices, [.. description.Parts.Select(p => new MeshPart(p.Slot, p.FirstIndex, p.IndexCount))]);
+    }
+
+    private static MeshData Create(MeshVertex[] vertices, uint[] indices, IReadOnlyList<MeshPart> parts)
+    {
         var min = new Vector3(float.MaxValue);
         var max = new Vector3(float.MinValue);
         foreach (MeshVertex vertex in vertices)
@@ -146,7 +201,7 @@ internal sealed class MeshData
             max = Vector3.Max(max, vertex.Position);
         }
 
-        return new MeshData([.. vertices], [.. indices], parts, min, max);
+        return new MeshData(vertices, indices, parts, min, max);
     }
 
     /// <summary>Gets the bytes of the vertices.</summary>

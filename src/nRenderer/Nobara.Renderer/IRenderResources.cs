@@ -85,6 +85,45 @@ public interface IRenderResources
     /// <returns>The mesh.</returns>
     /// <exception cref="KeyNotFoundException">No loaded module defines it.</exception>
     RenderMesh GetMesh(string id);
+
+    /// <summary>
+    /// Makes a mesh from triangles that a module computed, drawn like the mesh
+    /// of a resource. It is in no list and found by no identifier: the module
+    /// keeps it, and destroys it with <see cref="DestroyMesh"/>, or leaves it
+    /// to nRenderer, which destroys it when it is released.
+    /// </summary>
+    /// <param name="description">The triangles, copied.</param>
+    /// <returns>The mesh.</returns>
+    /// <exception cref="ArgumentException">The arrays do not form triangles, or the parts do not cover whole triangles.</exception>
+    /// <exception cref="InvalidOperationException">nRenderer has not started.</exception>
+    RenderMesh CreateMesh(MeshDescription description);
+
+    /// <summary>Replaces the triangles of a mesh of <see cref="CreateMesh"/>: the mesh keeps its identity and increments its version, and the objects made of it show the new triangles.</summary>
+    /// <param name="mesh">The mesh.</param>
+    /// <param name="description">The triangles, copied; the name of the mesh does not change.</param>
+    /// <exception cref="ArgumentException">The mesh is not one that <see cref="CreateMesh"/> made, or is destroyed, or the description is wrong.</exception>
+    void UpdateMesh(RenderMesh mesh, MeshDescription description);
+
+    /// <summary>Destroys a mesh of <see cref="CreateMesh"/>, once no object of the render world is made of it.</summary>
+    /// <param name="mesh">The mesh.</param>
+    /// <exception cref="ArgumentException">The mesh is not one that <see cref="CreateMesh"/> made, or is destroyed.</exception>
+    void DestroyMesh(RenderMesh mesh);
+
+    /// <summary>
+    /// Makes a material from code, drawn like the material of a resource. It
+    /// is in no list and found by no identifier. A hot reload of its shader
+    /// builds it again.
+    /// </summary>
+    /// <param name="description">The shader, its textures, and its parameters.</param>
+    /// <returns>The material.</returns>
+    /// <exception cref="RenderResourceException">The description does not fit the shader.</exception>
+    /// <exception cref="InvalidOperationException">nRenderer has not started.</exception>
+    RenderMaterial CreateMaterial(MaterialDescription description);
+
+    /// <summary>Destroys a material of <see cref="CreateMaterial"/>, once nothing is drawn with it.</summary>
+    /// <param name="material">The material.</param>
+    /// <exception cref="ArgumentException">The material is not one that <see cref="CreateMaterial"/> made, or is destroyed.</exception>
+    void DestroyMaterial(RenderMaterial material);
 }
 
 /// <summary>Thrown when nRenderer cannot make GPU objects from resources, such as a material that names a texture its shader does not declare.</summary>

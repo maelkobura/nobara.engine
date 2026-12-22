@@ -112,6 +112,18 @@ public sealed class ReloadTests : IDisposable
     }
 
     [Fact]
+    public void TheTexelsOfATextureAreReadOnTheCpuAndFollowAReload()
+    {
+        RenderTexture dirt = Resources.GetTexture("texture:example.render.dirt");
+        Assert.Equal(16 * 16 * 4, dirt.Texels.Length);
+
+        File.WriteAllBytes(Path.Combine(_resources, "Textures", "dirt.png"), Png.Solid(16, 16, 10, 20, 30, 255));
+        Assert.True(Reload());
+
+        Assert.Equal([10, 20, 30, 255], dirt.Texels[..4].ToArray());
+    }
+
+    [Fact]
     public void ATextureThatChangesSizeIsRefusedAndKeepsItsLayer()
     {
         RenderTexture dirt = Resources.GetTexture("texture:example.render.dirt");
