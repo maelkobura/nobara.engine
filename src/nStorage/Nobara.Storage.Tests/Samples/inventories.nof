@@ -1,0 +1,37 @@
+<!--
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+-->
+<Nobara version="1.0.0" namespace="Example/Arms">
+  <Item>
+    <Name>Helmet</Name>
+    <Content><MaxStack>1</MaxStack></Content>
+    <Tags><Tag>#example.arms.helmets</Tag></Tags>
+  </Item>
+  <Item>
+    <Name>Arrow</Name>
+    <Content/>
+  </Item>
+
+  <Inventory>
+    <Name>Chest</Name>
+    <Content>
+      <Section name="main" layout="list" size="27"/>
+    </Content>
+  </Inventory>
+
+  <Inventory>
+    <Name>Player</Name>
+    <Content>
+      <Section name="hotbar" layout="list" size="9"/>
+      <Section name="bag" layout="grid" width="6" height="4"/>
+      <Section name="equipment" layout="list" size="2" maxStack="1">
+        <Slot index="0">
+          <Accept tag="#example.arms.helmets"/>
+        </Slot>
+        <Slot index="1" predicate="example.arms.engraved"/>
+      </Section>
+    </Content>
+  </Inventory>
+</Nobara>
