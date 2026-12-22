@@ -215,12 +215,10 @@ public sealed class LayoutTests
     [Fact]
     public void TheCampOfTheGuideWorks()
     {
-        string text = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Samples", "inventories.nof"));
-        int start = text.IndexOf('>', text.IndexOf("<Nobara ", StringComparison.Ordinal)) + 1;
         var camp = new Camp();
         using StorageHarness harness = new StorageHarness
         {
-            Nof = text[start..text.LastIndexOf("</Nobara>", StringComparison.Ordinal)],
+            Nof = CampNof(),
             OnInitialize = probe => camp.Register(probe.Context, probe.Forge.Engraving),
         }.Start();
         Inventory chest = camp.CreateChest();
@@ -243,5 +241,46 @@ public sealed class LayoutTests
         fill.Insert(player["equipment"].Slot(1), helmet.With(harness.Probe.Forge.Engraving, new Engraving("Dawn")));
         Assert.True(fill.Apply().IsAccepted);
         Assert.Equal(2, camp.EquipmentChanges);
+    }
+
+    [Fact]
+    public void TheSharedChestOfTheGuideWorks()
+    {
+        var camp = new Camp();
+        using StoragePair pair = StoragePair.Start(
+            client => (client.Nof, client.OnInitialize) = (CampNof(), probe => new Camp().Register(probe.Context, probe.Forge.Engraving)),
+            server => (server.Nof, server.OnInitialize) = (CampNof(), probe => camp.Register(probe.Context, probe.Forge.Engraving)));
+        var screen = new ChestScreen(pair.Client.Probe.Context, pair.Client.Inventories);
+        var doors = new ChestServer(pair.Server.Inventories);
+        Inventory chest = camp.CreateChest();
+        Inventory player = camp.CreatePlayer(pair.Server.Probe.Context);
+        InventoryTransaction fill = pair.Server.Inventories.CreateTransaction();
+        fill.Insert(chest["main"], pair.Server.Stacks.Create(pair.Server.Item("item:example.arms.arrow"), 64), 256);
+        Assert.True(fill.Apply().IsAccepted);
+
+        doors.OnPlayerEntered(pair.ServerConnection, player);
+        doors.OnChestUsed(pair.ServerConnection, chest);
+        pair.Pump();
+        Assert.NotNull(screen.Chest);
+
+        // The fourth stack goes above the weight that only the server checks.
+        Assert.All(Enumerable.Range(0, 4), slot => Assert.True(screen.Take(slot)));
+        Assert.Equal(8, screen.Redrawn);
+        pair.Pump();
+        Assert.Equal((1, 64), (screen.Refused, screen.Chest["main"][3].Count));
+        Assert.Equal(10, screen.Redrawn);
+
+        doors.OnChestLeft(pair.ServerConnection);
+        pair.Pump();
+        Assert.Null(screen.Chest);
+        Assert.NotNull(screen.Player);
+        Assert.False(screen.Take(3));
+    }
+
+    private static string CampNof()
+    {
+        string text = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Samples", "inventories.nof"));
+        int start = text.IndexOf('>', text.IndexOf("<Nobara ", StringComparison.Ordinal)) + 1;
+        return text[start..text.LastIndexOf("</Nobara>", StringComparison.Ordinal)];
     }
 }

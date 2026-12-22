@@ -41,9 +41,14 @@ have at most 4,096 slots together, the cells of its grids included.
 | `layout` | Yes | `list` or `grid`. | |
 | `size` | For a list | The number of slots, at least 1. Not written for a grid. | |
 | `width`, `height` | For a grid | The columns and the rows, at least 1. Not written for a list. | |
+| `ownerOnly` | No | `true` when a server sends the content of the section only to the clients that own the inventory, not to those who open it. | `false` |
 
 A list holds one stack per slot. In a grid, a stack covers the cells of its
 size, the item component `nobara.storage.size`, and may be turned by 90°.
+
+`ownerOnly` hides what the section holds, not the section: a client that only
+views the inventory reads its slots as empty. See [inventories sent to
+clients](../../../src/nStorage/README.md#inventories-sent-to-clients).
 
 ### Rules
 
