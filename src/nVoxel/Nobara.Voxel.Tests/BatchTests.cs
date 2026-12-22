@@ -274,6 +274,28 @@ public sealed class BatchTests : IDisposable
     }
 
     [Fact]
+    public void ARefusedMergeLeavesNoDataInTheTarget()
+    {
+        var data = new BlockDataType<object>("example.batches.box", static (_, _) => { }, static _ => new object());
+        _harness.OwnerResources = Bundle("<Block><Name>Cube</Name><Content><Shape>shape:nobara.cube</Shape></Content></Block>");
+        using Engine engine = _harness.Start();
+        _harness.Tick(engine, 2);
+        ModuleContext context = _harness.Owner.Context;
+        Grid target = _harness.Owner.Worlds.CreateGrid(context, DimensionId.Default);
+        Grid absorbed = _harness.Owner.Worlds.CreateGrid(context, DimensionId.Default);
+        uint cube = _harness.Owner.Blocks.Get("block:example.batches.cube").DefaultState;
+        (BlockCoordinate free, BlockCoordinate taken) = (new(0, 0, 0), new(1, 0, 0));
+        _harness.Owner.Batches.Place(target, BlockActor.OfCommand("test"), BlockCause.Hand, [new BlockPlacement(taken, cube)]);
+        _harness.Owner.Batches.Place(absorbed, BlockActor.OfCommand("test"), BlockCause.Hand, [new BlockPlacement(free, cube), new BlockPlacement(taken, cube)]);
+        _harness.Tick(engine);
+        absorbed.Storage.GetOrCreateChunk(default).SetBlockData(data, VoxelCoordinates.ToIndex(free), new object());
+
+        Assert.Throws<InvalidOperationException>(() => _harness.Owner.Worlds.Merge(context, target, absorbed, 0, default));
+
+        Assert.False(target.Storage.GetOrCreateChunk(default).TryGetBlockDataValue(data, VoxelCoordinates.ToIndex(free), out _));
+    }
+
+    [Fact]
     public void SplitPreservesTheNaturalChannel()
     {
         _harness.OwnerResources = Bundle("<Block><Name>Cube</Name><Content><Shape>shape:nobara.cube</Shape></Content></Block>");
