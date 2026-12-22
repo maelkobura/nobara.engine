@@ -265,10 +265,43 @@ internal sealed class ItemStacks : IItemStacks
             return;
         }
 
-        SessionTable items = Table(_itemTable, connection);
-        SessionTable components = Table(_componentTable, connection);
+        Write(ref writer, stack, Table(_itemTable, connection), Table(_componentTable, connection));
+    }
+
+    /// <summary>Writes a stack for every client of this server, whose indices are those of the session.</summary>
+    internal void WriteToClients(ref BitWriter writer, in ItemStack stack)
+    {
+        if (stack.IsEmpty)
+        {
+            writer.WriteVarUInt32(0);
+            return;
+        }
+
+        Write(ref writer, stack, items: null, components: null);
+    }
+
+    /// <summary>Tells whether every difference of a stack has a protobuf message.</summary>
+    internal static bool IsSerializable(in ItemStack stack)
+    {
+        foreach (ItemComponentType type in stack.Differences.Changed.Types)
+        {
+            if (!type.IsSerializable)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Gets the stack with the default components of its item.</summary>
+    internal ItemStack WithoutDifferences(in ItemStack stack) => new(_interner.Default(stack.Item), stack.Count);
+
+    // Without tables, the indices are those of this context, a server.
+    private void Write(ref BitWriter writer, in ItemStack stack, SessionTable? items, SessionTable? components)
+    {
         StackComponents set = stack.Differences;
-        int item = items.ToServer(set.Item.Index);
+        int item = items?.ToServer(set.Item.Index) ?? set.Item.Index;
         if (item < 0)
         {
             throw new InvalidOperationException($"The server has no item '{set.Item.ObjectId}'.");
@@ -292,7 +325,11 @@ internal sealed class ItemStacks : IItemStacks
         }
     }
 
-    public bool TryRead(ref BitReader reader, NetworkConnection connection, out ItemStack stack)
+    public bool TryRead(ref BitReader reader, NetworkConnection connection, out ItemStack stack) =>
+        TryRead(ref reader, connection, anyCount: false, out stack);
+
+    /// <summary>Reads a stack; <paramref name="anyCount"/> accepts more items than the maximum, which a server keeps when it read them from a save.</summary>
+    internal bool TryRead(ref BitReader reader, NetworkConnection connection, bool anyCount, out ItemStack stack)
     {
         ArgumentNullException.ThrowIfNull(connection);
         stack = ItemStack.Empty;
@@ -318,7 +355,7 @@ internal sealed class ItemStacks : IItemStacks
         }
 
         ItemType item = _items.GetByIndex(index);
-        if (count > (uint)new ItemStack(_interner.Default(item), 1).MaxCount)
+        if (!anyCount && count > (uint)new ItemStack(_interner.Default(item), 1).MaxCount)
         {
             return Fail(ref reader);
         }
@@ -364,6 +401,13 @@ internal sealed class ItemStacks : IItemStacks
             return Fail(ref reader);
         }
 
+        // The common case allocates nothing.
+        if (changedCount == 0 && removedCount == 0)
+        {
+            stack = new ItemStack(_interner.Default(item), (int)count);
+            return true;
+        }
+
         var removed = new ItemComponentType[removedCount];
         for (uint i = 0; i < removedCount; i++)
         {
@@ -392,9 +436,9 @@ internal sealed class ItemStacks : IItemStacks
     private static SessionTable Table(SessionTableRegistration? registration, NetworkConnection connection) =>
         registration?.GetTable(connection) ?? throw new InvalidOperationException($"The session tables of {connection} have not arrived.");
 
-    private int ServerIndex(SessionTable components, ItemComponentType type)
+    private int ServerIndex(SessionTable? components, ItemComponentType type)
     {
-        int index = _componentIndices.TryGetValue(type, out int local) ? components.ToServer(local) : -1;
+        int index = _componentIndices.TryGetValue(type, out int local) ? components?.ToServer(local) ?? local : -1;
         return index >= 0 ? index : throw new InvalidOperationException($"The server has no item component '{type.Name}'.");
     }
 
