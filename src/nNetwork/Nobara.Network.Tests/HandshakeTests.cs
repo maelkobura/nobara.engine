@@ -394,6 +394,9 @@ public sealed class HandshakeTests
     {
         var pending = new TaskCompletionSource<AuthenticationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         using Pair pair = Start(server: p => p.Network.Players.SetAuthenticator(p.Context, new Authenticator(pending.Task)));
+
+        // The transport connects on a thread of its own: the state is waited for, then must not change.
+        pair.PumpUntil(() => pair.Client.Network.Connections[0].State == ConnectionState.Handshaking);
         for (int i = 0; i < 10; i++)
         {
             pair.Frame();
