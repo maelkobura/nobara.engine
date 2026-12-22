@@ -28,6 +28,8 @@ public sealed class ChunkContent
     private readonly int[] _heights = new int[VoxelCoordinates.ChunkSize * VoxelCoordinates.ChunkSize];
     private ulong[]? _natural;
     private bool _hasNatural;
+    private ulong[]? _originals;
+    private bool _hasOriginals;
 
     /// <summary>Gets the 32,768 block states, by local index (<see cref="VoxelCoordinates.ToIndex(LocalBlockCoordinate)"/>); all air after <see cref="Clear"/>.</summary>
     public Span<uint> States
@@ -70,6 +72,12 @@ public sealed class ChunkContent
 
     /// <summary>Gets the number of scheduled ticks.</summary>
     public int ScheduledTickCount => _ticks.Count;
+
+    /// <summary>Gets whether some cells hold another state than the one they were saved with (<see cref="GetOriginalState"/>).</summary>
+    public bool HasOriginalStates => _hasOriginals;
+
+    /// <summary>Gets the numbers of the original states, four per word, or <see langword="null"/>.</summary>
+    internal ulong[]? Originals => _hasOriginals ? _originals : null;
 
     /// <summary>Gets whether the heights only serve a column that no chunk gave heights yet.</summary>
     internal bool KeepsNewerHeights { get; private set; }
@@ -149,6 +157,7 @@ public sealed class ChunkContent
         Array.Clear(_states);
         Version = null;
         _hasNatural = false;
+        _hasOriginals = false;
         foreach (ChannelValues channel in _channels) _spareChannels.Add(channel);
         _channels.Clear();
         _blockData.Clear();
@@ -172,6 +181,15 @@ public sealed class ChunkContent
         ulong bit = 1UL << (localIndex & 63);
         if (natural) _natural![localIndex >> 6] |= bit;
         else _natural![localIndex >> 6] &= ~bit;
+    }
+
+    /// <summary>Gets the number of the state that a cell was saved with, when this context lacks it (<see cref="IOriginalStates"/>).</summary>
+    /// <param name="localIndex">The local index of the cell.</param>
+    /// <returns>The number, or 0 when the cell holds its own state.</returns>
+    public uint GetOriginalState(int localIndex)
+    {
+        RequireCell(localIndex);
+        return _hasOriginals ? (ushort)(_originals![localIndex >> 2] >> ((localIndex & 3) * 16)) : 0u;
     }
 
     /// <summary>Sets a value of a dense channel; the other cells keep the default of the channel.</summary>
@@ -275,6 +293,19 @@ public sealed class ChunkContent
         }
 
         return _natural;
+    }
+
+    /// <summary>Gets the numbers of the original states to fill, all 0, four per word, creating them if needed.</summary>
+    internal ulong[] GetOriginalWords()
+    {
+        _originals ??= new ulong[Chunk.Volume / 4];
+        if (!_hasOriginals)
+        {
+            Array.Clear(_originals);
+            _hasOriginals = true;
+        }
+
+        return _originals;
     }
 
     private static void RequireCell(int localIndex)

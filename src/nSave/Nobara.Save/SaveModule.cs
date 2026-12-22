@@ -81,6 +81,7 @@ public sealed class SaveModule : IModule
         var chunks = new ChunkTracker(ticks);
         IChunkSerialization serialization = context.Resolve<IChunkSerialization>();
         IBlockRegistry blocks = context.Resolve<IBlockRegistry>();
+        IOriginalStates originals = context.Resolve<IOriginalStates>();
         ISavedPlayers? linked = context.IsModuleActive(NetworkEntitiesModuleId) ? LinkedSavedPlayers.Create(context) : null;
         var services = new CaptureServices(
             context,
@@ -96,7 +97,7 @@ public sealed class SaveModule : IModule
             ticks,
             context.IsModuleActive(NetworkModuleId) ? NetworkSavedPlayers.Create(context, linked) : null,
             new ContextModules(context),
-            new CaptureTools(_entities, new ThreadLocal<ChunkRecords>(() => new ChunkRecords(serialization, blocks)), _records!, new ChunkContributions(_participants.Contributors)));
+            new CaptureTools(_entities, new ThreadLocal<ChunkRecords>(() => new ChunkRecords(serialization, blocks, originals)), _records!, new ChunkContributions(_participants.Contributors), blocks, originals));
 
         // The game that hosts an integrated server asks for the last point itself.
         bool saveOnStop = context.Settings.GetBool(SaveSettings.SaveOnStop) && !context.Resolve<IIntegratedServer>().IsIntegratedServer;

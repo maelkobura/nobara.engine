@@ -99,7 +99,7 @@ public sealed class RegistryTests : IDisposable
         using (engine)
         {
             Assert.Equal(
-                ["block:nobara.air", "block:example.blocks.door", "block:example.blocks.fence", "block:example.blocks.lamp", "block:example.blocks.log", "block:example.blocks.stairs", "block:example.blocks.statue"],
+                ["block:nobara.air", "block:example.blocks.door", "block:example.blocks.fence", "block:example.blocks.lamp", "block:example.blocks.log", "block:example.blocks.stairs", "block:example.blocks.statue", "block:nobara.placeholder"],
                 probe.Blocks.Types.Select(t => t.ObjectId));
             uint next = 0;
             foreach (BlockType type in probe.Blocks.Types)
@@ -109,9 +109,66 @@ public sealed class RegistryTests : IDisposable
             }
 
             Assert.Equal((int)next, probe.Blocks.StateCount);
-            Assert.Equal([1, 16, 32, 2, 6, 16, 24], probe.Blocks.Types.Select(t => t.StateCount));
+            Assert.Equal([1, 16, 32, 2, 6, 16, 24, 1], probe.Blocks.Types.Select(t => t.StateCount));
         }
     }
+
+    [Fact]
+    public void ThePlaceholderIsAPlainCubeWithOneStateAndNoItem()
+    {
+        (Engine engine, Probe probe) = Start(Blocks);
+        using (engine)
+        {
+            BlockType placeholder = probe.Blocks.Placeholder;
+            Assert.Equal("block:nobara.placeholder", placeholder.ObjectId);
+            Assert.Equal(1, placeholder.StateCount);
+            Assert.Equal("shape:nobara.cube", placeholder.Shape);
+            Assert.Equal(BlockOpacity.Opaque, placeholder.Opacity);
+            Assert.Equal(BlockCollision.Shape, placeholder.Collision);
+            Assert.Equal(1f, placeholder.Hardness);
+            Assert.Equal(string.Empty, placeholder.ItemId);
+        }
+    }
+
+    [Theory]
+    [InlineData("block:example.blocks.stairs[orientation=west,waterlogged=true,half=top]", "block:example.blocks.stairs[orientation=west,waterlogged=true,half=top]")]
+    [InlineData("block:example.blocks.stairs[orientation=west,mossy=true,half=top]", "block:example.blocks.stairs[orientation=west,waterlogged=false,half=top]")]
+    [InlineData("block:example.blocks.stairs[orientation=inside,half=top]", "block:example.blocks.stairs[orientation=north,waterlogged=false,half=top]")]
+    [InlineData("block:example.blocks.stairs", "block:example.blocks.stairs[orientation=north,waterlogged=false,half=bottom]")]
+    [InlineData("block:nobara.placeholder[lit=true]", "block:nobara.placeholder")]
+    [InlineData("block:example.blocks.door[orientation=east,part=1,locked=true]", "block:example.blocks.door[orientation=east,part=1,open=false]")]
+    [InlineData("block:example.blocks.door[orientation=east,part=2,open=true]", null)]
+    [InlineData("block:example.blocks.door[orientation=up,part=1,open=true]", null)]
+    [InlineData("block:example.blocks.gone[lit=true]", null)]
+    [InlineData("block:example.blocks.stairs[half=top", null)]
+    public void TheClosestStateKeepsThePropertiesThatStillExist(string id, string? expected)
+    {
+        (Engine engine, Probe probe) = Start(Blocks);
+        using (engine)
+        {
+            Assert.Equal(expected is not null, probe.Blocks.TryParseClosestState(id, out uint state));
+            Assert.Equal(expected ?? "block:nobara.air", probe.Blocks.Describe(state));
+        }
+    }
+
+    [Fact]
+    public void AnOverrideGivesThePlaceholderNoOtherState()
+    {
+        _harness.Module(Module, OverrideOfThePlaceholder("<Orientations>horizontal</Orientations>"));
+        EngineStopException stop = Assert.Throws<EngineStopException>(() => _harness.Start());
+        BlockLoadException error = Assert.IsType<BlockLoadException>(stop.InnerException);
+        Assert.Contains("no state property and no item", Assert.Single(error.Problems).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnOverrideMayChangeTheHardnessOfThePlaceholder()
+    {
+        (Engine engine, Probe probe) = Start(OverrideOfThePlaceholder("<Hardness>9</Hardness>"));
+        using (engine) Assert.Equal(9f, probe.Blocks.Placeholder.Hardness);
+    }
+
+    private static string OverrideOfThePlaceholder(string content) =>
+        $"<Nobara version=\"1.0.0\" namespace=\"Nobara\"><Block override=\"true\"><Name>Placeholder</Name><Content>{content}</Content></Block></Nobara>";
 
     [Fact]
     public void IndicesAreTheSameInTwoLoads()

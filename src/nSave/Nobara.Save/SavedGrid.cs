@@ -219,7 +219,7 @@ internal sealed class GridChunkItem(StorageKey key, SavedGrid saved, Grid grid, 
 }
 
 /// <summary>The blocks of a grid, read in a job before the grid exists.</summary>
-internal sealed class GridReading(SavedGrid saved, SaveCache cache, CaptureTools tools)
+internal sealed class GridReading(SavedGrid saved, SaveCache cache, CaptureTools tools, UnknownBlocks unknown)
 {
     private volatile bool _isCanceled;
 
@@ -263,6 +263,7 @@ internal sealed class GridReading(SavedGrid saved, SaveCache cache, CaptureTools
                 content.Clear();
                 if (record is null) throw new InvalidOperationException($"the save lacks its {chunk}.");
                 if (!tools.Chunks.Value!.TryRead(record, content, out string? error)) throw new InvalidOperationException($"its {chunk} cannot be read: {error}");
+                unknown.Count(content);
                 Content.Add(chunk, content);
             }
 

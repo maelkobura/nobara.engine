@@ -19,7 +19,11 @@ public sealed class Chunk : IDisposable
     /// <summary>The built-in channel that identifies blocks untouched since generation.</summary>
     public static DenseChannelDefinition NaturalChannel { get; } = new(NaturalChannelName, DenseChannelBits.One, 1);
 
+    // The number of the original state of each cell that holds another one in its place (IOriginalStates), 0 for the others.
+    private static readonly DenseChannelDefinition s_originalChannel = new("nobara.voxel.original", DenseChannelBits.Sixteen);
+
     private JobData? _access;
+    private readonly DenseChannel _originals = new(s_originalChannel);
     private readonly Dictionary<DenseChannelDefinition, DenseChannel> _channels = [];
     private readonly Dictionary<DenseChannelDefinition, DenseChannel>.ValueCollection _channelValues;
     private readonly Dictionary<BlockDataKey, object> _blockData = [];
@@ -89,6 +93,9 @@ public sealed class Chunk : IDisposable
         _access?.CheckWrite();
         uint oldState = _palette.Get(localIndex);
         bool changed = _palette.Set(localIndex, state);
+
+        // The original state goes with the block it was saved with. A split or a merge gives it to an empty cell just before the block.
+        if (changed && oldState != 0) _originals.Set(localIndex, 0);
         bool naturalChanged = natural is { } value && _natural.Set(localIndex, value ? 1u : 0u);
         if (changed || naturalChanged)
         {
@@ -140,7 +147,7 @@ public sealed class Chunk : IDisposable
         RequireAlive();
         _access?.CheckWrite();
         RemovedBlockData? removed = DetachBlockData(localIndex);
-        bool changed = removed is not null;
+        bool changed = removed is not null | _originals.Set(localIndex, 0);
         foreach (DenseChannel channel in _channels.Values)
         {
             if (channel.Get(localIndex) != channel.Definition.DefaultValue)
@@ -174,6 +181,33 @@ public sealed class Chunk : IDisposable
         return changed;
     }
 
+    /// <summary>
+    /// Reads the number of the state that a cell was saved with, when this
+    /// context lacks it and the cell holds another one in its place. Breaking
+    /// or replacing the block forgets it.
+    /// </summary>
+    /// <param name="localIndex">The local index of the cell.</param>
+    /// <returns>The number, whose identifier <see cref="IOriginalStates"/> gives, or 0 when the cell holds its own state.</returns>
+    [HotPath]
+    public uint GetOriginalState(int localIndex)
+    {
+        RequireAlive();
+        _access?.CheckRead();
+        return _originals.Get(localIndex);
+    }
+
+    /// <summary>Gets whether a cell holds another state than the one it was saved with (<see cref="GetOriginalState"/>).</summary>
+    public bool HasOriginalStates
+    {
+        [HotPath]
+        get
+        {
+            RequireAlive();
+            _access?.CheckRead();
+            return _originals.Words.IndexOfAnyExcept(0UL) >= 0;
+        }
+    }
+
     /// <summary>Reads a declared dense channel, returning its default when it has not been allocated.</summary>
     [HotPath]
     public uint GetChannel(DenseChannelDefinition definition, int localIndex)
@@ -203,6 +237,7 @@ public sealed class Chunk : IDisposable
     {
         RequireAlive();
         if (_natural.Compact()) Version++;
+        _originals.Compact();
         foreach (DenseChannel channel in _channels.Values) if (channel.Compact()) Version++;
     }
 
@@ -318,7 +353,7 @@ public sealed class Chunk : IDisposable
         Version++;
     }
 
-    internal void CopyCellMetadataTo(Chunk destination, int sourceIndex, int destinationIndex, int quarterTurns = 0)
+    internal void CopyCellMetadataTo(Chunk destination, int sourceIndex, int destinationIndex, int quarterTurns = 0, bool keepsOriginal = true)
     {
         ArgumentNullException.ThrowIfNull(destination);
         RequireAlive();
@@ -331,6 +366,9 @@ public sealed class Chunk : IDisposable
             destination._natural.Set(destinationIndex, _natural.Get(sourceIndex));
             destination.Version++;
         }
+
+        // Copied over whatever the destination had: a block is about to take the cell.
+        if (destination._originals.Set(destinationIndex, keepsOriginal ? _originals.Get(sourceIndex) : 0)) destination.Version++;
 
         foreach (DenseChannel channel in _channels.Values)
         {
@@ -423,11 +461,18 @@ public sealed class Chunk : IDisposable
     {
         RequireAlive();
         _access?.CheckWrite();
-        bool changed = _blockData.Count > 0 || _channels.Count > 0 || _natural.IsAllocated;
+        bool changed = _blockData.Count > 0 || _channels.Count > 0 || _natural.IsAllocated || _originals.IsAllocated;
         _blockData.Clear();
         foreach (DenseChannel channel in _channels.Values) channel.Dispose();
         _channels.Clear();
         _natural.Dispose();
+        _originals.Dispose();
+        if (content.Originals is { } originals)
+        {
+            _originals.Load(originals);
+            changed = true;
+        }
+
         if (content.Natural is { } natural)
         {
             _natural.Load(natural);
@@ -523,6 +568,7 @@ public sealed class Chunk : IDisposable
         _disposed = true;
         _palette.Dispose();
         _natural.Dispose();
+        _originals.Dispose();
         foreach (DenseChannel channel in _channels.Values) channel.Dispose();
         _channels.Clear();
         _blockData.Clear();

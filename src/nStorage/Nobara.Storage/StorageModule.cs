@@ -52,7 +52,7 @@ public sealed class StorageModule : IModule
         ItemComponentType<ItemSize> size = StorageComponents.RegisterSize(context, items);
         ItemComponentType<UniqueItemId> identity = StorageComponents.RegisterIdentity(context, items);
         ItemStacks stacks = _stacks!;
-        stacks.Initialize(items, network, size, identity, _unique!);
+        stacks.Initialize(items, network, context.Logger, size, identity, _unique!);
         SessionTableRegistration itemTable = network.SessionTables.Registrations.FirstOrDefault(r => r.Name == "items.types")
             ?? throw new InvalidOperationException("nItems registers no session table 'items.types'.");
         SessionTableRegistration componentTable = network.SessionTables.Register(context, ComponentsTable, stacks.ComponentNames);
@@ -65,4 +65,7 @@ public sealed class StorageModule : IModule
 
     /// <inheritdoc/>
     public void Start(ModuleContext context) => _stacks!.NumberComponents();
+
+    /// <inheritdoc/>
+    public void Stop(ModuleContext context) => _stacks?.SummarizeUnknown();
 }

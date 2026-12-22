@@ -4,13 +4,16 @@
 
 using Google.Protobuf;
 using Nobara.Items;
+using Nobara.Storage.Records;
 
 namespace Nobara.Storage;
 
 /// <summary>
 /// The item of a stack and how its components differ from the default
 /// components of the item: values changed or added, components removed, and
-/// the components of absent modules that a save holds. A set is interned:
+/// the components of absent modules that a save holds. When the item itself
+/// is unknown to the context, the set has the placeholder for item, and the
+/// identifier of the item that a save holds. A set is interned:
 /// every stack of the same item with the same differences holds the same
 /// object, so that comparing two stacks compares two references.
 /// </summary>
@@ -32,13 +35,15 @@ public sealed class StackComponents
     private readonly int _hash;
     private Effective? _effective;
 
-    internal StackComponents(StackInterner owner, ItemType item, ItemComponents changed, ItemComponentType[] removed, UnknownComponent[] unknown)
+    internal StackComponents(StackInterner owner, ItemType item, ItemComponents changed, ItemComponentType[] removed, UnknownComponent[] unknown, ItemStackRecord? original = null)
     {
         Owner = owner;
         Item = item;
         Changed = changed;
         _removed = removed;
         _unknown = unknown;
+        Original = original;
+        IsPlaceholder = ReferenceEquals(item, owner.Placeholder);
         Removed = Array.AsReadOnly(removed);
         Unknown = Array.AsReadOnly(unknown);
         Identity = changed.TryGet(owner.Identity, out UniqueItemId identity) ? identity : null;
@@ -61,11 +66,21 @@ public sealed class StackComponents
     /// </summary>
     public IReadOnlyList<UnknownComponent> Unknown { get; }
 
+    /// <summary>
+    /// Gets the identifier of the item that a save holds and that no module
+    /// of this context defines, when <see cref="Item"/> is the placeholder
+    /// that stands for it (<see cref="IItemRegistry.Placeholder"/>);
+    /// otherwise <see langword="null"/>, as on a client, which does not
+    /// receive it. A save writes that item and its components again as they
+    /// were, whatever was done to the components of the placeholder.
+    /// </summary>
+    public string? OriginalItem => Original?.Item;
+
     /// <summary>Gets the unique identity of the stack, or <see langword="null"/> when it has none.</summary>
     public UniqueItemId? Identity { get; }
 
     /// <summary>Gets whether the stack has the default components of its item, and nothing else.</summary>
-    public bool IsDefault => Changed.Count == 0 && _removed.Length == 0 && _unknown.Length == 0;
+    public bool IsDefault => Changed.Count == 0 && _removed.Length == 0 && _unknown.Length == 0 && Original is null;
 
     /// <summary>
     /// Gets the effective components: the default components of the item,
@@ -84,6 +99,12 @@ public sealed class StackComponents
 
     internal StackInterner Owner { get; }
 
+    /// <summary>Gets what a save holds of the stack when its item is unknown, without its count. Never change it: it is shared.</summary>
+    internal ItemStackRecord? Original { get; }
+
+    /// <summary>Gets whether the item is the placeholder, on this side or for a stack received.</summary>
+    internal bool IsPlaceholder { get; }
+
     internal ReadOnlySpan<ItemComponentType> RemovedSpan => _removed;
 
     internal ReadOnlySpan<UnknownComponent> UnknownSpan => _unknown;
@@ -97,10 +118,16 @@ public sealed class StackComponents
             return Item.ObjectId;
         }
 
+        string item = Original is null ? Item.ObjectId : $"{Item.ObjectId} ({Original.Item})";
+        if (Changed.Count == 0 && _removed.Length == 0 && _unknown.Length == 0)
+        {
+            return item;
+        }
+
         IEnumerable<string> names = Changed.Types.Select(t => "+" + t.Name)
             .Concat(_removed.Select(t => "-" + t.Name))
             .Concat(_unknown.Select(u => (u.Removed ? "-" : "+") + u.Name + "?"));
-        return Item.ObjectId + " {" + string.Join(", ", names) + "}";
+        return item + " {" + string.Join(", ", names) + "}";
     }
 
     /// <summary>Tells whether two sets hold the same differences, before interning.</summary>
@@ -127,7 +154,7 @@ public sealed class StackComponents
             }
         }
 
-        return Changed.Equals(other.Changed);
+        return Changed.Equals(other.Changed) && Equals(Original, other.Original);
     }
 
     /// <summary>Gets the hash of the differences, computed once.</summary>
@@ -166,6 +193,7 @@ public sealed class StackComponents
             hash.Add(unknown.GetHashCode());
         }
 
+        hash.Add(Original);
         return hash.ToHashCode();
     }
 

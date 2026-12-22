@@ -46,6 +46,14 @@ public interface IBlockRegistry
     /// <exception cref="InvalidOperationException">The registry is not built yet.</exception>
     BlockType Air { get; }
 
+    /// <summary>
+    /// Gets <c>block:nobara.placeholder</c>, which stands for a block that no
+    /// module of the context defines, such as one that a saved world holds:
+    /// an opaque cube without a behavior, with a single state.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The registry is not built yet.</exception>
+    BlockType Placeholder { get; }
+
     /// <summary>Gets the number of states of every type.</summary>
     int StateCount { get; }
 
@@ -159,6 +167,18 @@ public interface IBlockRegistry
     /// <param name="state">The state.</param>
     /// <returns><see langword="true"/> when the identifier names a state.</returns>
     bool TryParseState(string id, out uint state);
+
+    /// <summary>
+    /// Finds the state closest to a stable identifier that may date from
+    /// another version of its module: the properties that the type no longer
+    /// has are left out, and those that it does not give, or whose value no
+    /// longer exists, take their default value. A cell of a multi-block whose
+    /// part or orientation is lost has no closest state.
+    /// </summary>
+    /// <param name="id">The identifier: <c>block:example.blocks.lamp[lit=true]</c>.</param>
+    /// <param name="state">The state, or 0.</param>
+    /// <returns><see langword="false"/> when no type has the identifier, when it is malformed, or when the place of the cell in its multi-block is lost.</returns>
+    bool TryParseClosestState(string id, out uint state);
 
     /// <summary>
     /// Gets the value of a free property for every state, variants applied:

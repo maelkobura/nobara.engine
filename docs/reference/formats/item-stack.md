@@ -21,7 +21,9 @@ records](save-records.md) give the rules those records follow.
   ([nItems](../../../src/nItems/README.md#persistent-item-components)), in a
   save and on the network.
 - **Absent modules.** A reader that lacks the type of a component keeps its
-  entry, and writes it again unchanged.
+  entry, and writes it again unchanged. A reader that lacks the item keeps the
+  whole record, and shows a [placeholder
+  item](../../explanation/glossary.md#placeholder-item).
 
 ## `ItemStackRecord`
 
@@ -42,8 +44,11 @@ records](save-records.md) give the rules those records follow.
 
 A reader:
 
-- refuses a record without an item, with a count of 0, or that names an item
-  no module defines;
+- refuses a record without an item, or with a count of 0;
+- keeps a record that names an item no module defines, with its components in the
+  order and with the bytes they had, and writes it again with the current count.
+  Splitting the stack writes one such record per part. It reads only
+  `nobara.storage.identity`, so that the identity is never given again;
 - drops an entry equal to the default of the item, and a removal of a
   component that the item does not have;
 - keeps the entry of a type that no active module registers, or that has no
@@ -74,5 +79,7 @@ of nNetwork, indices in the numbering of the server:
 
 Values are written with the version of their type, which both sides share:
 the handshake checks that they run the same modules. A message is at most
-64 KiB long. The components of absent modules are not written. A server
+64 KiB long. The components of absent modules are not written. A stack whose
+item no module defines is written as the item `item:nobara.placeholder`, with
+its count and no component. A server
 refuses a stack from a client that holds `nobara.storage.identity`.

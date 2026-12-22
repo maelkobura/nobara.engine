@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
 using Google.Protobuf;
 using Nobara.Core;
 using Nobara.Entity;
@@ -92,6 +93,12 @@ public abstract class PersistentComponent
     /// <summary>Writes the value an entity holds into the message of the component.</summary>
     internal abstract ByteString Write(EntityWorld world, EntityId entity, PersistentReferences references);
 
+    /// <summary>Copies the value an entity holds, to compare it later; <see langword="null"/> when it lacks the component.</summary>
+    internal abstract byte[]? Copy(EntityWorld world, EntityId entity);
+
+    /// <summary>Tells whether an entity holds the value of <see cref="Copy"/> still, or still lacks the component.</summary>
+    internal abstract bool IsSame(EntityWorld world, EntityId entity, byte[]? copy);
+
     /// <summary>Gives an entity the value of a message, adding the component when the entity lacks it.</summary>
     internal abstract void Read(EntityWorld world, EntityId entity, ByteString data, uint version, PersistentReferences references);
 
@@ -164,6 +171,22 @@ internal sealed class PersistentComponent<T, TMessage>(
     {
         TMessage message = converter.Write(world.Read(entity, component), references);
         return message.ToByteString();
+    }
+
+    internal override byte[]? Copy(EntityWorld world, EntityId entity)
+    {
+        if (!world.Has(entity, component)) return null;
+        T value = world.Read(entity, component);
+        return MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value)).ToArray();
+    }
+
+    // Bytes, padding included: at worst, a component written with the value it had passes for a change. The default
+    // equality of a struct could miss one instead, since it reads the first element only of a fixed buffer.
+    internal override bool IsSame(EntityWorld world, EntityId entity, byte[]? copy)
+    {
+        if (copy is null || !world.Has(entity, component)) return copy is null && !world.Has(entity, component);
+        T value = world.Read(entity, component);
+        return MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value)).SequenceEqual(copy);
     }
 
     internal override void Read(EntityWorld world, EntityId entity, ByteString data, uint version, PersistentReferences references)

@@ -13,8 +13,8 @@ namespace Nobara.Save;
 /// Writes chunks into records and reads them back: the cells, metadata, and
 /// scheduled ticks through the serialization of nVoxel, with stable
 /// identifiers for the block states. A read
-/// keeps the dense channels and block data of modules absent from the
-/// context, which the next write gives back as they were read.
+/// keeps the block states, dense channels, and block data of modules absent
+/// from the context, which the next write gives back as they were read.
 /// </summary>
 /// <remarks>One instance belongs to one thread at a time: it reuses its buffer and its table of states.</remarks>
 internal sealed class ChunkRecords
@@ -26,10 +26,10 @@ internal sealed class ChunkRecords
     private readonly StableStateMap _states;
     private readonly ChunkBuffer _buffer = new();
 
-    public ChunkRecords(IChunkSerialization serialization, IBlockRegistry blocks)
+    public ChunkRecords(IChunkSerialization serialization, IBlockRegistry blocks, IOriginalStates originals)
     {
         _serialization = serialization;
-        _states = new StableStateMap(blocks);
+        _states = new StableStateMap(blocks, originals);
     }
 
     /// <summary>Writes a chunk into a new record, without its sections and entities.</summary>
@@ -55,7 +55,7 @@ internal sealed class ChunkRecords
     /// <param name="record">The record.</param>
     /// <param name="content">The content, emptied by the caller.</param>
     /// <param name="error">Why the record is refused, or <see langword="null"/>.</param>
-    /// <returns><see langword="false"/> when the record is malformed, newer than this format, or names a block state this context does not know.</returns>
+    /// <returns><see langword="false"/> when the record is malformed, newer than this format, or names a block state with a malformed identifier.</returns>
     public bool TryRead(ChunkRecord record, ChunkContent content, out string? error)
     {
         ArgumentNullException.ThrowIfNull(record);

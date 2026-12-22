@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using Google.Protobuf;
+using Nobara.Core.Logging;
 using Nobara.Items;
 using Nobara.Storage.Records;
 using Nobara.Storage.Tests.Support;
@@ -98,9 +99,103 @@ public sealed class RecordTests : IDisposable
     }
 
     [Fact]
-    public void AStackOfAnUnknownItemOrOfNothingCannotBeRead()
+    public void AStackOfAnUnknownItemIsAPlaceholderAndIsWrittenAgainByteForByte()
     {
-        Assert.Throws<ItemStackFormatException>(() => Stacks.FromRecord(new ItemStackRecord { Item = "item:example.gone.wand", Count = 1 }));
+        ItemStackRecord record = Unknown("item:example.gone.wand", 12);
+
+        ItemStack read = Stacks.FromRecord(record);
+
+        Assert.Same(_harness.Registry.Placeholder, read.Item);
+        Assert.Equal((12, "item:example.gone.wand"), (read.Count, read.Differences.OriginalItem));
+        Assert.Equal(0, read.Components.Count);
+        Assert.False(read.Differences.IsDefault);
+        Assert.Equal(record.ToByteArray(), Stacks.ToRecord(read).ToByteArray());
+
+        // The record that was read may change after, and the game may try to change the placeholder.
+        byte[] written = record.ToByteArray();
+        record.Components.Clear();
+        ItemStack changed = read.With(_harness.Probe.Sword, Fancy).Without(_harness.Probe.Mark).Reset(_harness.Probe.Sword).With(_harness.Probe.Mark, 4);
+        Assert.Equal(written, Stacks.ToRecord(changed).ToByteArray());
+        Assert.Contains("item:example.gone.wand", read.ToString());
+    }
+
+    [Fact]
+    public void AStackOfAnUnknownItemSplitsAndMergesWithNone()
+    {
+        ItemStack read = Stacks.FromRecord(Unknown("item:example.gone.wand", 12));
+
+        (ItemStack taken, ItemStack left) = read.Split(5);
+
+        Assert.Equal((5u, 7u), (Stacks.ToRecord(taken).Count, Stacks.ToRecord(left).Count));
+        Assert.Equal("item:example.gone.wand", Stacks.ToRecord(taken).Item);
+        Assert.False(taken.CanStackWith(left));
+        Assert.False(read.CanStackWith(Stacks.FromRecord(Unknown("item:example.gone.wand", 12))));
+        Assert.False(read.CanStackWith(Stacks.Create(_harness.Registry.Placeholder, 3)));
+        ItemStack placeholder = Stacks.Create(_harness.Registry.Placeholder, 3);
+        Assert.False(placeholder.CanStackWith(placeholder));
+        Assert.Null(placeholder.Differences.OriginalItem);
+    }
+
+    [Fact]
+    public void AnUnknownItemIsReportedOnceWithTheNumberOfItsStacksAtTheEnd()
+    {
+        for (int i = 1; i <= 3; i++) Stacks.FromRecord(Unknown("item:example.gone.wand", (uint)i));
+        Stacks.FromRecord(Unknown("item:example.gone.robe", 1));
+
+        Assert.Single(_harness.Log.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("item:example.gone.wand", StringComparison.Ordinal));
+        Assert.Single(_harness.Log.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("item:example.gone.robe", StringComparison.Ordinal));
+        _harness.Engine.Dispose();
+        Assert.Contains(_harness.Log.Entries, e => e.Message.Contains("'item:example.gone.robe' in 1 stacks, 'item:example.gone.wand' in 3 stacks", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AnUnknownItemComesBackWithItsModule()
+    {
+        ItemStackRecord record;
+        using (StorageHarness first = new StorageHarness { Nof = ExtraItem + ItemsNof }.Start())
+        {
+            record = first.Stacks.ToRecord(first.Stacks.Create(first.Item("item:example.arms.acorn"), 9).With(first.Probe.Sword, Fancy));
+        }
+
+        ItemStackRecord kept = Stacks.ToRecord(Stacks.FromRecord(record));
+
+        using StorageHarness last = new StorageHarness { Nof = ExtraItem + ItemsNof }.Start();
+        ItemStack back = last.Stacks.FromRecord(kept);
+        Assert.Equal(last.Stacks.Create(last.Item("item:example.arms.acorn"), 9).With(last.Probe.Sword, Fancy).Count, back.Count);
+        Assert.Same(last.Item("item:example.arms.acorn"), back.Item);
+        Assert.Equal(Fancy, back.Components.Get(last.Probe.Sword), Sword.Equality);
+        Assert.Equal(record.ToByteArray(), kept.ToByteArray());
+    }
+
+    [Fact]
+    public void TheIdentityOfAnUnknownItemIsNotGivenAgain()
+    {
+        ItemStackRecord record = Unknown("item:example.gone.wand", 1);
+        record.Components.Add(new StackComponentRecord { Name = StorageComponents.IdentityName, Version = 1, Value = new UniqueItemIdRecord { Value = 41 }.ToByteString() });
+
+        ItemStack read = Stacks.FromRecord(record);
+
+        Assert.Null(read.Identity);
+        Assert.Equal(42ul, Stacks.NextIdentity);
+        Assert.Equal(record, Stacks.ToRecord(read));
+    }
+
+    // Its components are neither sorted nor known, except one whose bytes are not its message.
+    private static ItemStackRecord Unknown(string item, uint count) => new()
+    {
+        Item = item,
+        Count = count,
+        Components =
+        {
+            new StackComponentRecord { Name = "example.gone.charm", Version = 3, Value = ByteString.CopyFrom(1, 2, 3) },
+            new StackComponentRecord { Name = SwordName, Version = 9, Value = ByteString.CopyFrom(0xFF, 0xFF) },
+            new StackComponentRecord { Name = "example.gone.aura", Removed = true },
+        },
+    };
+
+    [Fact]
+    public void AStackOfNothingCannotBeRead()
+    {
         Assert.Throws<ItemStackFormatException>(() => Stacks.FromRecord(new ItemStackRecord { Item = Blade, Count = 0 }));
         Assert.Throws<ItemStackFormatException>(() => Stacks.FromRecord(new ItemStackRecord { Count = 1 }));
     }

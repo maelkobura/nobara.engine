@@ -54,6 +54,18 @@ public sealed class MeshingTests : IDisposable
     }
 
     [Fact]
+    public void ThePlaceholderIsDrawnWithATextureOfItsOwn()
+    {
+        _harness.Start();
+
+        uint state = _harness.Probe.Blocks.Placeholder.DefaultState;
+        IRenderResources resources = _harness.Probe.Context.Resolve<IRenderResources>();
+        uint expected = BlockVisuals.Pack(resources.GetTexture(BlockVisualBuilder.PlaceholderTexture).Location);
+        Assert.All(Enumerable.Range(0, 6), face => Assert.Equal(expected, _harness.Remesher.Visuals!.FaceTexture(state, face)));
+        Assert.DoesNotContain(_harness.Log.Entries, e => e.Message.Contains("block:nobara.placeholder", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void PlacingABlockRemeshesTheTouchedChunkAtTheNextFrameAndItsNeighborsWhenOnABorder()
     {
         var applied = new List<ChunkCoordinate>();

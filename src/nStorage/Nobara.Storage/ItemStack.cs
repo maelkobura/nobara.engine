@@ -104,13 +104,15 @@ public readonly struct ItemStack : IEquatable<ItemStack>
     /// <summary>
     /// Tells whether this stack and another can merge into one: neither is
     /// empty, they have the same item and the same components, and neither has
-    /// a unique identity. The count is not compared.
+    /// a unique identity. The count is not compared. A stack of the
+    /// placeholder (<see cref="IItemRegistry.Placeholder"/>) merges with none:
+    /// it stands for an item that the context does not know.
     /// </summary>
     /// <param name="other">The other stack.</param>
     /// <returns><see langword="true"/> when they merge.</returns>
     [HotPath]
     public bool CanStackWith(in ItemStack other) =>
-        _components is not null && ReferenceEquals(_components, other._components) && _components.Identity is null;
+        _components is not null && ReferenceEquals(_components, other._components) && _components.Identity is null && !_components.IsPlaceholder;
 
     /// <summary>Returns the stack with another number of items.</summary>
     /// <param name="count">The number, from 1 to <see cref="MaxCount"/>.</param>

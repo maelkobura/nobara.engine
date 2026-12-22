@@ -80,6 +80,9 @@ An item derived from the resource of another type, such as the item of a
 block, gives the identifier of its source in `ItemType.DerivedFrom`. nItems
 does not know the source type.
 
+The [placeholder item](../../docs/explanation/glossary.md#placeholder-item),
+`IItemRegistry.Placeholder`, stands for the items that the context lacks.
+
 ### Item components
 
 A component holds data that a stack may change for itself, such as the
@@ -279,8 +282,9 @@ None.
 ## Resources
 
 The resource type `Item`, described in [its
-reference](../../docs/reference/formats/item.md). Its plugin,
-`Nobara.Items.Build`, checks what the schema cannot: a `<Visual>` without
+reference](../../docs/reference/formats/item.md), and the placeholder,
+`item:nobara.placeholder`, which has no component and no limit to its stacks: an
+override cannot change that. The plugin of the type, `Nobara.Items.Build`, checks what the schema cannot: a `<Visual>` without
 model or sprite (`NITM001`), and a component declared twice (`NITM002`). The
 registry of the type accepts tags.
 
@@ -305,7 +309,8 @@ refused with a warning and needs a restart of the context.
 
 - Item stacks, their storage, and their transactions are not part of nItems:
   see [nStorage](../nStorage/README.md).
-- Icons and the rendering of items are not provided.
+- Icons and the rendering of items are not provided; the placeholder has no
+  look of its own.
 - A predicted use is not undone when the server refuses it: the handler
   shows it, and the replication corrects what the server owns. The service
   sends no event on the event bus.

@@ -92,18 +92,22 @@ public interface IItemStacks
     /// <summary>
     /// Reads a stack that <see cref="ToRecord"/> wrote, possibly in a context
     /// with other indices. A component of a module absent from this context
-    /// is kept as it is, and written again unchanged.
+    /// is kept as it is, and written again unchanged. So is a stack whose
+    /// item no module of this context defines: it is read as a stack of the
+    /// placeholder (<see cref="IItemRegistry.Placeholder"/>), with the same
+    /// number of items, which <see cref="ToRecord"/> writes as the stack it
+    /// stands for.
     /// </summary>
     /// <param name="record">The record.</param>
     /// <returns>The stack.</returns>
-    /// <exception cref="ItemStackFormatException">The record names an unknown item, holds no item, or holds a value that is not a valid message of its type.</exception>
+    /// <exception cref="ItemStackFormatException">The record holds no item, or holds a value that is not a valid message of its type.</exception>
     ItemStack FromRecord(ItemStackRecord record);
 
     /// <summary>
     /// Writes a stack to the network: the item by its session index, and each
     /// difference by the session index of its type and the message of its
-    /// value. The components of absent modules are left out. The empty stack
-    /// takes one byte.
+    /// value. The components of absent modules, and what a placeholder stands
+    /// for, are left out. The empty stack takes one byte.
     /// </summary>
     /// <param name="writer">The writer.</param>
     /// <param name="stack">The stack.</param>

@@ -134,14 +134,45 @@ public sealed class ChunkRecordTests : IDisposable
         Assert.Equal(written.ToByteArray(), again.ToByteArray());
 
         // The network reads strictly: it refuses what it does not know.
-        var states = new StableStateMap(Context.Resolve<IBlockRegistry>());
+        var states = new StableStateMap(Context.Resolve<IBlockRegistry>(), Context.Resolve<IOriginalStates>());
         Assert.True(states.TryLoad(written.BlockStates, out _));
         Assert.False(Context.Resolve<IChunkSerialization>().TryRead(written.Voxel.Span, new ChunkContent(), new ChunkReadOptions(States: states), out string? strict));
         Assert.Contains("example.save.wetness", strict);
     }
 
     [Fact]
-    public void ARecordIsRefusedWhenItNamesAnUnknownBlockOrANewerFormat()
+    public void TheBlocksOfAnAbsentModuleAreWrittenAgainByteForByte()
+    {
+        ChunkRecord written;
+        using (Engine first = Start(Anvil + Lamp, withModule: true))
+        {
+            IBlockRegistry blocks = Context.Resolve<IBlockRegistry>();
+            uint anvil = blocks.Get("block:example.save.anvil").FirstState;
+            uint lamp = blocks.Get("block:example.save.lamp").FirstState;
+            using var chunk = new Chunk(new ChunkCoordinate(0, 0, 0));
+            for (int i = 0; i < 100; i++) chunk.SetState(i, i % 3 == 0 ? anvil + (uint)(i % 7) : lamp + (uint)(i % 3));
+            chunk.SetBlockData(Label, 3, 77);
+            chunk.SetBlockData(Label, 4, 78);
+            written = Records(Context).Write(Terrain, chunk, ChunkSections.Natural | ChunkSections.Channels | ChunkSections.BlockData);
+        }
+
+        using Engine second = Start(Lamp, withModule: false);
+        var content = new ChunkContent();
+        Assert.True(Records(Context).TryRead(written, content, out string? error), error);
+        Assert.Equal(Context.Resolve<IBlockRegistry>().Placeholder.DefaultState, content.States[3]);
+        Assert.Equal("block:example.save.anvil[wear=3]", Context.Resolve<IOriginalStates>().GetIdentifier(content.GetOriginalState(3)));
+        Assert.Equal(0u, content.GetOriginalState(4));
+
+        using var kept = new Chunk(new ChunkCoordinate(0, 0, 0));
+        kept.Fill(content.States, null);
+        kept.ReplaceMetadata(content);
+        kept.SetVersion(content.Version!.Value);
+
+        Assert.Equal(written.ToByteArray(), Records(Context).Write(Terrain, kept, ChunkSections.Natural | ChunkSections.Channels | ChunkSections.BlockData).ToByteArray());
+    }
+
+    [Fact]
+    public void ARecordIsRefusedWhenItNamesNoBlockOrHasANewerFormat()
     {
         ChunkRecord record;
         using (Engine first = Start(Anvil + Lamp, withModule: false))
@@ -154,8 +185,14 @@ public sealed class ChunkRecordTests : IDisposable
         using Engine second = Start(Lamp, withModule: false);
         ChunkRecords records = Records(Context);
 
-        Assert.False(records.TryRead(record, new ChunkContent(), out string? unknown));
-        Assert.Contains("block:example.save.anvil[wear=3]", unknown);
+        foreach (string malformed in new[] { "block:", "anvil", "item:example.save.anvil", "block:example.save.anvil[wear=3", "block:[wear=3]" })
+        {
+            var broken = new ChunkRecord(record);
+            broken.BlockStates[1] = malformed;
+            Assert.False(records.TryRead(broken, new ChunkContent(), out string? unknown));
+            Assert.Contains($"'{malformed}'", unknown);
+        }
+
         Assert.False(records.TryRead(new ChunkRecord(record) { FormatVersion = SaveFormat.Version + 1 }, new ChunkContent(), out string? newer));
         Assert.Contains("format version", newer);
         Assert.False(records.TryRead(new ChunkRecord { FormatVersion = SaveFormat.Version, Voxel = ByteString.CopyFrom(2) }, new ChunkContent(), out string? truncated));
@@ -192,7 +229,7 @@ public sealed class ChunkRecordTests : IDisposable
     }
 
     private static ChunkRecords Records(ModuleContext context) =>
-        new(context.Resolve<IChunkSerialization>(), context.Resolve<IBlockRegistry>());
+        new(context.Resolve<IChunkSerialization>(), context.Resolve<IBlockRegistry>(), context.Resolve<IOriginalStates>());
 
     private (Grid Terrain, Chunk Chunk, ChunkTicket Ticket) LoadChunk(Engine engine)
     {

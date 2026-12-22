@@ -47,7 +47,8 @@ item it generates. Its schema is `Schemas/block.proto` of the module
 The object identifier of a block is `block:` followed by the namespace and
 the name, in lowercase and separated by dots: `block:example.blocks.lamp`.
 Disk and network name a type by this identifier only. nBlocks defines the
-air, `block:nobara.air`, which an override cannot change.
+air, `block:nobara.air`, which an override cannot change. The placeholder,
+`block:nobara.placeholder`, takes no state property and no item from an override.
 
 A state is written as the identifier of its type followed by the values that
 differ from the defaults, or all its values, in brackets:

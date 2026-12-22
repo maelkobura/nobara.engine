@@ -412,8 +412,172 @@ public abstract class LoadingSuite
     }
 
     [Fact]
+    public void TheBlocksOfAModuleThatIsRemovedComeBackWithIt()
+    {
+        const int AnvilCount = 40;
+        ulong target;
+        using (SaveGame game = Start(create: true, blocks: SaveGame.Anvil + SaveGame.Lamp))
+        {
+            Chunk chunk = game.Load(Origin);
+            uint anvil = game.Blocks.Get("block:example.save.anvil").FirstState;
+            for (int i = 0; i < AnvilCount; i++) chunk.SetState(i, anvil + (uint)(i % 10));
+            game.SetLamp(chunk, 100, 7);
+            chunk.SetBlockData(Label, 13, 1234);
+            chunk.SetBlockData(Label, 14, 5678);
+            IBlockTicks ticks = game.Context.Resolve<IBlockTicks>();
+            Assert.True(ticks.Schedule(game.Terrain, new BlockCoordinate(15, 0, 0), 3));
+            Assert.True(ticks.Schedule(game.Terrain, new BlockCoordinate(14, 0, 0), 4));
+            Assert.True(ticks.Schedule(game.Terrain, new BlockCoordinate(4, 0, 3), 1000));
+            target = game.Time.GetClock(DimensionId.Default) + 3;
+            Assert.True(game.Save().Succeeded);
+        }
+
+        using (SaveGame game = Start(create: false))
+        {
+            using ChunkTicket ticket = game.Context.Resolve<IChunkLoading>().AddTicket(game.Context, game.Terrain, Origin, TicketLevel.Active);
+            Chunk chunk = game.Load(Origin);
+            game.Tick(20);
+            uint placeholder = game.Blocks.Placeholder.DefaultState;
+            for (int i = 0; i < AnvilCount; i++) Assert.Equal(placeholder, chunk.GetState(i));
+            Assert.Equal(game.LampState(7), chunk.GetState(100));
+            Core.Logging.LogEntry warning = Assert.Single(game.Harness.Log.Entries, e => e.Level == Core.Logging.LogLevel.Warning && e.Message.Contains("block:example.save.anvil", StringComparison.Ordinal));
+            Assert.Contains($"{AnvilCount} cells", warning.Message);
+
+            // The game waits for no tick of a block that is not there.
+            Assert.Equal(1, game.Context.Resolve<IBlockTicks>().CountScheduled(game.Terrain, Origin));
+
+            // One is broken, and another replaced: those are gone for good, whatever they held.
+            game.Break(new BlockCoordinate(14, 0, 0), new BlockCoordinate(16, 0, 0));
+            game.Place(new BlockCoordinate(16, 0, 0), 2);
+            Assert.True(game.Save().Succeeded);
+            game.EndSession();
+            Assert.Contains(game.Harness.Log.Entries, e => e.Message.Contains($"'block:example.save.anvil' in {AnvilCount} cells", StringComparison.Ordinal));
+        }
+
+        using (var saved = new SavedWorldReader(Backend, WorldName))
+        {
+            Assert.DoesNotContain("block:nobara.placeholder", saved.Chunk(Origin)!.BlockStates);
+        }
+
+        using SaveGame last = Start(create: false, blocks: SaveGame.Anvil + SaveGame.Lamp);
+        Chunk back = last.Load(Origin);
+        for (int i = 0; i < AnvilCount; i++)
+        {
+            string expected = i switch
+            {
+                14 => "block:nobara.air",
+                16 => "block:example.save.lamp[level=2]",
+                _ => $"block:example.save.anvil[wear={i % 10}]",
+            };
+            Assert.Equal(expected, last.Blocks.Describe(back.GetState(i)));
+        }
+
+        Assert.False(back.HasOriginalStates);
+        Assert.Equal(1234, back.GetBlockData(Label, 13));
+        Assert.False(back.TryGetBlockDataValue(Label, 14, out _));
+        Assert.DoesNotContain(last.Harness.Log.Entries, e => e.Message.Contains("block:example.save.anvil", StringComparison.Ordinal));
+
+        // The tick due while the module was away is still due; that of the broken block is not.
+        Assert.Equal(2, last.Context.Resolve<IBlockTicks>().CountScheduled(last.Terrain, Origin));
+        using var final = new SavedWorldReader(last);
+        Assert.Contains(new ChunkContent.ScheduledTickValue(15, target), last.Read(final.Chunk(Origin)!).TickList);
+    }
+
+    [Fact]
+    public void AStateThatABlockLostIsShownAsTheClosestOneAndComesBack()
+    {
+        const string Old = """
+            <Block><Name>Lamp</Name><Content><Shape>shape:nobara.cube</Shape><States><Int name="level" min="0" max="15"/><Bool name="dusty"/></States></Content></Block>
+            """;
+        using (SaveGame game = Start(create: true, blocks: Old))
+        {
+            Chunk chunk = game.Load(Origin);
+            for (int i = 0; i < 32; i++)
+            {
+                Assert.True(game.Blocks.TryParseState($"block:example.save.lamp[level={i / 2},dusty={(i % 2 == 0 ? "true" : "false")}]", out uint state));
+                chunk.SetState(i, state);
+            }
+
+            Assert.True(game.Save().Succeeded);
+        }
+
+        using (SaveGame game = Start(create: false))
+        {
+            Chunk chunk = game.Load(Origin);
+            for (int i = 0; i < 32; i++) Assert.Equal(game.LampState(i / 2), chunk.GetState(i));
+            Assert.Single(game.Harness.Log.Entries, e => e.Level == Core.Logging.LogLevel.Warning && e.Message.Contains("'block:example.save.lamp' no longer has", StringComparison.Ordinal));
+
+            // A cell whose state the game changes takes the new one, whole.
+            game.Break(new BlockCoordinate(4, 0, 0));
+            game.Place(new BlockCoordinate(4, 0, 0), 9);
+            Assert.True(game.Save().Succeeded);
+        }
+
+        using SaveGame last = Start(create: false, blocks: Old);
+        Chunk back = last.Load(Origin);
+        for (int i = 0; i < 32; i++)
+        {
+            string expected = i == 4 ? "level=9,dusty=false" : $"level={i / 2},dusty={(i % 2 == 0 ? "true" : "false")}";
+            Assert.True(last.Blocks.TryParseState($"block:example.save.lamp[{expected}]", out uint state));
+            Assert.Equal(state, back.GetState(i));
+        }
+    }
+
+    [Fact]
+    public void AComponentThatCannotBeReadStaysInTheSaveUntilTheGameChangesIt()
+    {
+        using (SaveGame game = Start(create: true))
+        {
+            game.Load(Origin);
+            game.SpawnPig(WorldPosition.FromBlocks(1, 1, 1), 3);
+            game.SpawnPig(WorldPosition.FromBlocks(2, 1, 1), 4);
+            game.SpawnPig(WorldPosition.FromBlocks(3, 1, 1), 5);
+            Assert.True(game.Save().Succeeded);
+        }
+
+        ComponentRecord[] before = Health();
+        using (SaveGame game = Start(create: false, configure: g => (g.FailHealth, g.Harness.ErrorPolicy) = (true, Formats.Policy.Log)))
+        {
+            game.Load(Origin);
+            game.Tick();
+
+            // Each pig has the health of its definition meanwhile.
+            Assert.Equal([(1UL, 10), (2UL, 10), (3UL, 10)], game.LivingPigs());
+
+            // All three are written again: one moved, one was hurt, one lost its health.
+            game.Move(game.Find(1), WorldPosition.FromBlocks(4, 1, 1));
+            game.World.Set(game.Find(2), game.Health, new Health { Value = 6, Maximum = 10 });
+            game.World.Remove(game.Find(3), game.Health);
+            Assert.True(game.Save().Succeeded);
+
+            // The same through the cache, and once more.
+            game.UnloadAll();
+            game.Load(Origin);
+            game.Tick();
+            game.Move(game.Find(1), WorldPosition.FromBlocks(5, 1, 1));
+            Assert.True(game.Save().Succeeded);
+        }
+
+        // The third pig held nothing else that made it persistent.
+        ComponentRecord[] after = Health();
+        Assert.Equal(2, after.Length);
+        Assert.Equal(before[0], after[0]);
+        using SaveGame last = Start(create: false);
+        last.Load(Origin);
+        last.Tick();
+        Assert.Equal([(1UL, 3), (2UL, 6)], last.LivingPigs());
+
+        ComponentRecord[] Health()
+        {
+            using var saved = new SavedWorldReader(Backend, WorldName);
+            return [.. saved.Chunk(Origin)!.Entities.SelectMany(e => e.Components).Where(c => c.Type == "example.save.health")];
+        }
+    }
+
+    [Fact]
     public void AChunkThatThisContextCannotReadFailsWithItsReasonAndStaysInTheSave()
     {
+        const string Malformed = "example.save.anvil[wear=3]";
         using (SaveGame game = Start(create: true, blocks: SaveGame.Anvil + SaveGame.Lamp))
         {
             game.Load(Origin).SetState(0, game.Blocks.Get("block:example.save.anvil").FirstState + 3);
@@ -422,16 +586,23 @@ public abstract class LoadingSuite
             Assert.True(game.Save().Succeeded);
         }
 
+        using (var world = new SavedWorldReader(Backend, WorldName))
+        {
+            ChunkRecord chunk = world.Chunk(Origin)!;
+            chunk.BlockStates[chunk.BlockStates.IndexOf("block:example.save.anvil[wear=3]")] = Malformed;
+            world.Overwrite(SaveKeys.TerrainChunk(DimensionId.Default, Origin), chunk);
+        }
+
         using (SaveGame game = Start(create: false))
         {
             using ChunkTicket ticket = game.Context.Resolve<IChunkLoading>().AddTicket(game.Context, game.Terrain, Origin, TicketLevel.Loaded);
             game.Harness.TickUntil(game.Engine, () => game.Context.Resolve<IChunkLoading>().GetStatus(game.Terrain, Origin).State == ChunkLoadState.Failed);
-            Assert.Contains(game.Harness.Log.Entries, e => e.ToString().Contains("block:example.save.anvil[wear=3]", StringComparison.Ordinal));
+            Assert.Contains(game.Harness.Log.Entries, e => e.ToString().Contains($"'{Malformed}'", StringComparison.Ordinal));
             Assert.True(game.Save().Succeeded);
         }
 
         using var saved = new SavedWorldReader(Backend, WorldName);
-        Assert.Contains("block:example.save.anvil[wear=3]", saved.Chunk(Origin)!.BlockStates);
+        Assert.Contains(Malformed, saved.Chunk(Origin)!.BlockStates);
         Assert.Equal([(1UL, 3)], saved.Pigs(Origin));
     }
 

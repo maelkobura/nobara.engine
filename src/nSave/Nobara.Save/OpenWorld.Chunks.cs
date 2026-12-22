@@ -59,6 +59,7 @@ internal sealed partial class OpenWorld
                 return;
             }
 
+            Unknown.Count(content);
             var loaded = new LoadedChunk(this, request.Dimension, request.Chunk, record);
             if (!content.IsDeclined) loaded.ReadSections(content);
             content.Applied = loaded.Apply;
@@ -127,6 +128,7 @@ internal sealed partial class OpenWorld
 
         SettleGrids();
         AttachReunited();
+        Unknown.WarnOfNew(_services.Context.Logger, Info.Name);
         Cache.Flush();
         if (Cache.Current.TakeError() is { } error)
         {

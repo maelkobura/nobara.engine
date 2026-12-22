@@ -74,6 +74,55 @@ public abstract class GridSuite
     protected abstract IStorageBackend Backend { get; }
 
     [Fact]
+    public void TheBlocksOfAModuleThatIsRemovedComeBackWithItInAGrid()
+    {
+        ulong id;
+        ChunkRecord before;
+        using (SaveGame game = Start(create: true, blocks: SaveGame.Anvil + SaveGame.Lamp))
+        {
+            game.Load(Origin);
+            Grid grid = Create(game, WorldTransform.At(WorldPosition.FromBlocks(10, 3, 4)), (Origin, 3));
+            grid.Storage.GetOrCreateChunk(Origin).SetState(1, game.Blocks.Get("block:example.save.anvil").FirstState + 6);
+            Assert.True(game.Context.Resolve<IBlockTicks>().Schedule(grid, new BlockCoordinate(1, 0, 0), 500));
+            Assert.True(game.Save().Succeeded);
+            id = IdOf(game, grid);
+            before = Saved(game);
+        }
+
+        using (SaveGame game = Start(create: false))
+        {
+            game.Load(Origin);
+            game.Harness.TickUntil(game.Engine, () => _fleet.Grids.Count == 1);
+            Chunk chunk = _fleet.Grids[0].Storage.GetOrCreateChunk(Origin);
+            Assert.Equal(game.Blocks.Placeholder.DefaultState, chunk.GetState(1));
+            Assert.Equal(0, game.Context.Resolve<IBlockTicks>().CountScheduled(_fleet.Grids[0], Origin));
+            Assert.Single(game.Harness.Log.Entries, e => e.Level == Core.Logging.LogLevel.Warning && e.Message.Contains("block:example.save.anvil", StringComparison.Ordinal));
+
+            // The chunk is written again, with another lamp.
+            chunk.SetState(0, game.LampState(5));
+            Assert.True(game.Save().Succeeded);
+            ChunkRecord after = Saved(game);
+            Assert.NotEqual(before.Voxel, after.Voxel);
+            Assert.Contains("block:example.save.anvil[wear=6]", after.BlockStates);
+            _fleet.Grids.Clear();
+        }
+
+        using SaveGame last = Start(create: false, blocks: SaveGame.Anvil + SaveGame.Lamp);
+        last.Load(Origin);
+        last.Harness.TickUntil(last.Engine, () => _fleet.Grids.Count == 1);
+        Chunk back = _fleet.Grids[0].Storage.GetOrCreateChunk(Origin);
+        Assert.Equal(last.Blocks.Get("block:example.save.anvil").FirstState + 6, back.GetState(1));
+        Assert.Equal(last.LampState(5), back.GetState(0));
+        Assert.Equal(1, last.Context.Resolve<IBlockTicks>().CountScheduled(_fleet.Grids[0], Origin));
+
+        ChunkRecord Saved(SaveGame game)
+        {
+            using var saved = new SavedWorldReader(game);
+            return saved.GridChunk(SaveKeys.PackedGridChunk(DimensionId.Default, id, Origin))!;
+        }
+    }
+
+    [Fact]
     public void ASmallGridReturnsFromThePackWhenTheTerrainReachesIt()
     {
         var transform = new WorldTransform(WorldPosition.FromBlocks(10.25, 3.5, 4), Quaternion.CreateFromYawPitchRoll(0.5f, 0.25f, 0), Vector3.One);

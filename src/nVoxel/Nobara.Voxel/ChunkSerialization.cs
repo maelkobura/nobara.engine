@@ -55,6 +55,23 @@ public interface IChunkStateMap
     /// <param name="state">Receives the index of the state in the block registry.</param>
     /// <returns><see langword="false"/> when the value stands for no state of the context: the read fails.</returns>
     bool TryToLocal(uint stored, out uint state);
+
+    /// <summary>Gives the identity to write for a cell that holds another state than the one it was saved with.</summary>
+    /// <param name="original">The number of the state it was saved with (<see cref="IOriginalStates"/>).</param>
+    /// <param name="state">The state it holds, which the map writes when it keeps no original state, as it does by default.</param>
+    /// <returns>The value that is written.</returns>
+    /// <remarks>Called once for each pair of a chunk, from <see cref="IChunkSerialization.Write"/>, as <see cref="ToStored"/>.</remarks>
+    [HotPath]
+    uint ToStoredOriginal(uint original, uint state) => ToStored(state);
+
+    /// <summary>
+    /// Gives the number of the original state that a written value stands
+    /// for, when <see cref="TryToLocal"/> gave another state in its place.
+    /// Asked only by a read with <see cref="ChunkReadOptions.KeepUnknown"/>.
+    /// </summary>
+    /// <param name="stored">The written value.</param>
+    /// <returns>The number (<see cref="IOriginalStates"/>), or 0 when the context has the state, as by default.</returns>
+    uint GetOriginal(uint stored) => 0;
 }
 
 /// <summary>What <see cref="IChunkSerialization.Write"/> writes, and how.</summary>
@@ -64,7 +81,11 @@ public interface IChunkStateMap
 /// natural flags are left out, and so are the channels and block data types
 /// whose <c>IsReplicated</c> is <see langword="false"/>.
 /// </param>
-/// <param name="States">The identity of states on the medium, or <see langword="null"/> for the indices of the block registry.</param>
+/// <param name="States">
+/// The identity of states on the medium, or <see langword="null"/> for the
+/// indices of the block registry. Without a map, a cell that holds another
+/// state than the one it was saved with is written as what it holds.
+/// </param>
 public readonly record struct ChunkWriteOptions(ChunkSections Sections, bool ReplicatedOnly = false, IChunkStateMap? States = null);
 
 /// <summary>How <see cref="IChunkSerialization.TryRead"/> reads.</summary>
@@ -78,7 +99,9 @@ public readonly record struct ChunkWriteOptions(ChunkSections Sections, bool Rep
 /// declare is kept rather than refused, such as one of a module that a saved
 /// world had and that is absent now: the chunk holds its name, its width or
 /// its bytes, and writes it again as it read it (except with
-/// <see cref="ChunkWriteOptions.ReplicatedOnly"/>). A channel declared with
+/// <see cref="ChunkWriteOptions.ReplicatedOnly"/>). So are the states that
+/// <paramref name="States"/> gives another state for
+/// (<see cref="IChunkStateMap.GetOriginal"/>). A channel declared with
 /// another width is still refused. It cannot be combined with
 /// <paramref name="ReplicatedOnly"/>: what a server sends is always known.
 /// </param>
@@ -291,6 +314,9 @@ internal sealed class ChunkSerialization : IChunkSerialization
 
     // Reused by each thread that writes scheduled ticks.
     private readonly ThreadLocal<List<ChunkContent.ScheduledTickValue>> _ticks = new(static () => []);
+
+    // Reused by each thread that writes chunks with original states.
+    private readonly ThreadLocal<SplitPalette> _split = new(static () => new SplitPalette());
     private IBlockRegistry? _blocks;
 
     public ChunkSerialization(ChunkLoader loader) => _loader = loader;
@@ -364,7 +390,8 @@ internal sealed class ChunkSerialization : IChunkSerialization
         BinaryPrimitives.WriteUInt32LittleEndian(header[2..], chunk.Version);
         destination.Advance(HeaderSize);
 
-        WritePalette(chunk.Palette, destination, options.States);
+        if (options.States is { } states && !replicatedOnly && chunk.HasOriginalStates) WriteOriginals(chunk, destination, states, _split.Value!);
+        else WritePalette(chunk.Palette, destination, options.States);
         if ((sections & ChunkSections.Natural) != 0)
         {
             bool allNatural = natural.IsEmpty || natural.IndexOfAnyExcept(ulong.MaxValue) < 0;
@@ -392,7 +419,7 @@ internal sealed class ChunkSerialization : IChunkSerialization
         if (!reader.TryUInt32(out uint version)) return Truncated(out error);
         destination.Version = version;
 
-        if (!TryReadPalette(ref reader, destination, options.States, blocks.StateCount, out error)) return false;
+        if (!TryReadPalette(ref reader, destination, options, blocks.StateCount, out error)) return false;
         if ((sections & ChunkSections.Natural) != 0 && !TryReadNatural(ref reader, destination, out error)) return false;
         if ((sections & ChunkSections.Channels) != 0 && !TryReadChannels(ref reader, destination, options, out error)) return false;
         if ((sections & ChunkSections.BlockData) != 0 && !TryReadBlockData(ref reader, destination, options, out error)) return false;
@@ -419,6 +446,52 @@ internal sealed class ChunkSerialization : IChunkSerialization
         if (words.Length != WordsFor(bits)) throw new InvalidOperationException($"The palette holds {words.Length} index words for {count} entries.");
         WriteByte(destination, (byte)bits);
         WriteWords(destination, words);
+    }
+
+    // Cells that hold the same state may have been saved with different ones: the palette written tells them apart.
+    // Its entries are in the order of the cells, after the air, as in a chunk filled with the original states.
+    [HotPath]
+    private static void WriteOriginals(Chunk chunk, ChunkBuffer destination, IChunkStateMap states, SplitPalette split)
+    {
+        split.Clear();
+        ulong last = 0;
+        ushort index = 0;
+        for (int cell = 0; cell < Chunk.Volume; cell++)
+        {
+            uint state = chunk.GetState(cell);
+
+            // An empty cell has an original state while a split or a merge is about to fill it.
+            ulong key = state == 0 ? 0 : ((ulong)chunk.GetOriginalState(cell) << 32) | state;
+            if (key != last) index = split.IndexOf(last = key);
+            split.Cells[cell] = index;
+        }
+
+        List<ulong> keys = split.Keys;
+        bool isUniform = split.Cells.AsSpan().IndexOfAnyExcept(split.Cells[0]) < 0;
+        int first = isUniform ? split.Cells[0] : 0;
+        int count = isUniform ? 1 : keys.Count;
+        WriteVarint(destination, (uint)count);
+        for (int i = first; i < first + count; i++)
+        {
+            uint state = (uint)keys[i];
+            uint original = (uint)(keys[i] >> 32);
+            WriteVarint(destination, original == 0 ? states.ToStored(state) : states.ToStoredOriginal(original, state));
+        }
+
+        if (isUniform) return;
+        int bits = BitsFor(count);
+        WriteByte(destination, (byte)bits);
+        int length = WordsFor(bits) * sizeof(ulong);
+        Span<byte> bytes = destination.GetSpan(length);
+        int perWord = 64 / bits;
+        for (int w = 0, cell = 0; cell < Chunk.Volume; w++)
+        {
+            ulong word = 0;
+            for (int i = 0; i < perWord; i++, cell++) word |= (ulong)split.Cells[cell] << (i * bits);
+            BinaryPrimitives.WriteUInt64LittleEndian(bytes[(w * sizeof(ulong))..], word);
+        }
+
+        destination.Advance(length);
     }
 
     [HotPath]
@@ -543,7 +616,7 @@ internal sealed class ChunkSerialization : IChunkSerialization
     {
         List<ChunkContent.ScheduledTickValue> ticks = _ticks.Value!;
         ticks.Clear();
-        if (_loader.TryGetEntry(grid, chunk.Coordinate, out ChunkEntry? entry)) BlockTicks.CopyScheduled(entry!, ticks);
+        if (_loader.TryGetEntry(grid, chunk.Coordinate, out ChunkEntry? entry)) BlockTicks.CopyScheduled(entry!, chunk, ticks);
         WriteVarint(destination, (uint)ticks.Count);
         foreach (ChunkContent.ScheduledTickValue tick in ticks)
         {
@@ -554,11 +627,14 @@ internal sealed class ChunkSerialization : IChunkSerialization
         ticks.Clear();
     }
 
-    private static bool TryReadPalette(ref Reader reader, ChunkContent destination, IChunkStateMap? states, int stateCount, out string? error)
+    private static bool TryReadPalette(ref Reader reader, ChunkContent destination, in ChunkReadOptions options, int stateCount, out string? error)
     {
         if (!reader.TryVarint(out ulong count)) return Malformed(ref reader, out error);
         if (count is 0 or > MaxPaletteEntries) return Fail(out error, $"A palette of {count} entries is out of range.");
+        IChunkStateMap? states = options.States;
+        bool hasOriginals = false;
         uint[] entries = ArrayPool<uint>.Shared.Rent((int)count);
+        uint[] originals = ArrayPool<uint>.Shared.Rent((int)count);
         try
         {
             for (int i = 0; i < (int)count; i++)
@@ -569,12 +645,17 @@ internal sealed class ChunkSerialization : IChunkSerialization
                 if (states is not null && !states.TryToLocal((uint)stored, out state)) return Fail(out error, $"The palette entry {stored} stands for no block state of this context.");
                 if (state >= (uint)stateCount) return Fail(out error, $"The block state {state} is not in the registry, which holds {stateCount} states.");
                 entries[i] = state;
+                originals[i] = options.KeepUnknown && states is not null ? states.GetOriginal((uint)stored) : 0;
+                if (originals[i] > ushort.MaxValue) return Fail(out error, $"The original state {originals[i]} is out of range.");
+                hasOriginals |= originals[i] != 0;
             }
 
             Span<uint> cells = destination.States;
+            ulong[]? originalWords = hasOriginals ? destination.GetOriginalWords() : null;
             if (count == 1)
             {
                 cells.Fill(entries[0]);
+                if (originalWords is not null) Array.Fill(originalWords, Fill(DenseChannelBits.Sixteen, originals[0]));
                 error = null;
                 return true;
             }
@@ -592,6 +673,7 @@ internal sealed class ChunkSerialization : IChunkSerialization
                     int index = (int)((word >> (i * bits)) & mask);
                     if (index >= (int)count) return Fail(out error, $"Cell {cell} uses the palette index {index}, beyond its {count} entries.");
                     cells[cell] = entries[index];
+                    if (originalWords is not null) originalWords[cell >> 2] |= (ulong)originals[index] << ((cell & 3) * 16);
                 }
             }
 
@@ -601,6 +683,7 @@ internal sealed class ChunkSerialization : IChunkSerialization
         finally
         {
             ArrayPool<uint>.Shared.Return(entries);
+            ArrayPool<uint>.Shared.Return(originals);
         }
     }
 
@@ -848,6 +931,35 @@ internal sealed class ChunkSerialization : IChunkSerialization
     {
         public readonly DenseChannelDefinition Definition = definition;
         public readonly byte[] Name = name;
+    }
+
+    /// <summary>The palette of a chunk whose cells are told apart by their original state too, and the index of each cell in it.</summary>
+    private sealed class SplitPalette
+    {
+        private readonly Dictionary<ulong, ushort> _indices = [];
+
+        /// <summary>Gets the entries: the number of the original state in the high half, the state in the low one. The first is the air.</summary>
+        public List<ulong> Keys { [HotPath] get; } = [];
+
+        public ushort[] Cells { [HotPath] get; } = new ushort[Chunk.Volume];
+
+        [HotPath]
+        public void Clear()
+        {
+            _indices.Clear();
+            Keys.Clear();
+            IndexOf(0);
+        }
+
+        [HotPath]
+        public ushort IndexOf(ulong key)
+        {
+            if (_indices.TryGetValue(key, out ushort index)) return index;
+            index = (ushort)Keys.Count;
+            _indices.Add(key, index);
+            Keys.Add(key);
+            return index;
+        }
     }
 
     /// <summary>Reads the bytes of a chunk, front to back, without ever reading past them.</summary>

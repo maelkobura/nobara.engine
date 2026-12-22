@@ -227,6 +227,9 @@ internal sealed class BlockVisuals
 /// <summary>Builds <see cref="BlockVisuals"/> when nVoxel.Renderer starts.</summary>
 internal static class BlockVisualBuilder
 {
+    /// <summary>The texture of <see cref="IBlockRegistry.Placeholder"/>, a checker of two bright and dark tones.</summary>
+    public const string PlaceholderTexture = "texture://Nobara/Voxel/Placeholder";
+
     /// <summary>Builds the tables from the registries of the context and the resolved properties.</summary>
     /// <param name="context">The module, for its logger.</param>
     /// <param name="blocks">The blocks.</param>
@@ -307,6 +310,12 @@ internal static class BlockVisualBuilder
             for (int face = 0; face < 6; face++)
             {
                 reference[face] = ResolveTexture(textures, state, face, resources, problems, out referenceTurns[face]);
+            }
+
+            if (ReferenceEquals(type, blocks.Placeholder) && reference.IndexOfAnyExcept(0u) < 0)
+            {
+                // nBlocks runs on servers, which hold no texture: the look of the placeholder is here, unless an override gives it another one.
+                reference.Fill(BlockVisuals.Pack(resources.GetTexture(PlaceholderTexture).Location));
             }
 
             for (int face = 0; face < 6; face++)

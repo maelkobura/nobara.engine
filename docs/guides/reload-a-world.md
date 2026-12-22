@@ -72,9 +72,11 @@ Save often enough for what your players would accept to lose.
 
 ## When something does not load
 
-- **A chunk names a block that the game no longer has, or its record is
-  damaged.** The chunk fails to load, the log names the reason, and the save
-  keeps the record as it is.
+- **The record of a chunk is damaged.** The chunk fails to load, the log names
+  the reason, and the save keeps the record as it is.
+- **A chunk names a block that the game no longer has.** The chunk loads, with a
+  placeholder in place of the block: see [Remove a module from an existing
+  world](remove-a-module-from-a-world.md).
 - **The data of a player cannot be read, or a participant throws in `Load`.**
   The player does not enter, and nothing is written over their data.
 - **A module is gone.** The log names each module that saved the world and is

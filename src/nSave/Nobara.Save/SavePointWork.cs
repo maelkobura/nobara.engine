@@ -4,6 +4,7 @@
 
 using System.Diagnostics;
 using Google.Protobuf;
+using Nobara.Blocks;
 using Nobara.Core;
 using Nobara.Core.Jobs;
 using Nobara.Entity;
@@ -21,7 +22,9 @@ namespace Nobara.Save;
 /// <param name="Chunks">Writes chunks, one instance per thread.</param>
 /// <param name="Records">Turns records into blobs.</param>
 /// <param name="Contributions">Writes and reads what modules add to chunks.</param>
-internal sealed record CaptureTools(EntityRecords Entities, ThreadLocal<ChunkRecords> Chunks, StoredRecords Records, ChunkContributions Contributions)
+/// <param name="Blocks">The blocks of the context.</param>
+/// <param name="Originals">The block states that records name and the context lacks.</param>
+internal sealed record CaptureTools(EntityRecords Entities, ThreadLocal<ChunkRecords> Chunks, StoredRecords Records, ChunkContributions Contributions, IBlockRegistry Blocks, IOriginalStates Originals)
 {
     /// <summary>Writes a chunk with what modules add to it.</summary>
     public ChunkRecord WriteChunk(Grid terrain, Chunk chunk, List<(ModuleContext Module, Exception Exception)> faults)

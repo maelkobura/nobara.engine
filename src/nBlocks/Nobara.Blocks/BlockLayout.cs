@@ -147,6 +147,31 @@ internal sealed class BlockLayout
         return result;
     }
 
+    /// <summary>Reads the pairs of a state identifier that the type still has; the others are left out.</summary>
+    /// <param name="text">The pairs, such as <c>lit=true,age=7</c>.</param>
+    /// <returns>The property and the value number of each pair known.</returns>
+    public List<(int Property, int Value)> ParseKnownValues(string text)
+    {
+        var known = new List<(int, int)>();
+        foreach (string part in text.Split(',', StringSplitOptions.TrimEntries))
+        {
+            int equals = part.IndexOf('=', StringComparison.Ordinal);
+            if (equals <= 0)
+            {
+                continue;
+            }
+
+            int property = Properties.FindIndex(p => p.Name == part[..equals].Trim());
+            int value = property < 0 ? -1 : Properties[property].IndexOf(part[(equals + 1)..].Trim());
+            if (value >= 0)
+            {
+                known.Add((property, value));
+            }
+        }
+
+        return known;
+    }
+
     private static long Count(List<PropertyLayout> properties)
     {
         long count = 1;

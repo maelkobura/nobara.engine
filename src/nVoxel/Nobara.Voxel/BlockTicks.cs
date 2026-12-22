@@ -37,7 +37,7 @@ public interface IBlockTicks
     /// <summary>Gets the number of ticks scheduled in a chunk.</summary>
     /// <param name="grid">The grid.</param>
     /// <param name="chunk">The chunk.</param>
-    /// <returns>The number of ticks waiting in its queue.</returns>
+    /// <returns>The number of ticks waiting in its queue, without those that a save keeps for blocks whose module is absent.</returns>
     int CountScheduled(Grid grid, ChunkCoordinate chunk);
 
     /// <summary>
@@ -62,6 +62,7 @@ internal sealed class BlockTicks : IBlockTicks
     private readonly ChunkLoader _loader;
     private readonly ScheduledSystem _scheduled;
     private readonly RandomSystem _random;
+    private IBlockRegistry _blocks = null!;
     private IBlockHooks _hooks = null!;
     private IGameTime _time = null!;
     private ulong _sequence;
@@ -74,8 +75,9 @@ internal sealed class BlockTicks : IBlockTicks
         _random = new RandomSystem(this);
     }
 
-    public void Initialize(ModuleContext module, VoxelWorlds worlds, IBlockHooks hooks, IGameTime time, ITickSchedule schedule)
+    public void Initialize(ModuleContext module, VoxelWorlds worlds, IBlockRegistry blocks, IBlockHooks hooks, IGameTime time, ITickSchedule schedule)
     {
+        _blocks = blocks;
         _hooks = hooks;
         _time = time;
         schedule.AddSystem(module, "nobara.voxel.scheduled_ticks", TickStages.World, _scheduled, new TickSystemOptions
@@ -106,28 +108,33 @@ internal sealed class BlockTicks : IBlockTicks
             if (waiting.Target == target && waiting.LocalIndex == index) return true;
         }
 
-        var tick = new ScheduledBlockTick(target, _sequence++, index);
-        int at = queue.Count;
-        while (at > 0 && Before(tick, queue[at - 1])) at--;
-        queue.Insert(at, tick);
+        Insert(queue, new ScheduledBlockTick(target, _sequence++, index));
         entry.ScheduledVersion++;
         return true;
     }
 
-    /// <summary>Replaces the queue of a chunk with the ticks of a content, in their order of arrival for equal targets.</summary>
-    internal void Restore(ChunkEntry entry, List<ChunkContent.ScheduledTickValue> ticks)
+    /// <summary>
+    /// Replaces the queue of a chunk with the ticks of a content, in their
+    /// order of arrival for equal targets. The tick of a block whose module
+    /// is absent would find nobody: it is held apart, as long as the
+    /// placeholder of the block is there, and never comes due.
+    /// </summary>
+    internal void Restore(ChunkEntry entry, Chunk chunk, List<ChunkContent.ScheduledTickValue> ticks)
     {
         entry.ScheduledVersion++;
+        entry.Held = null;
         if (ticks.Count == 0)
         {
             entry.Scheduled = null;
             return;
         }
 
-        List<ScheduledBlockTick> queue = entry.Scheduled ??= [];
-        queue.Clear();
+        uint placeholder = _blocks.Placeholder.DefaultState;
+        (entry.Scheduled ??= []).Clear();
         foreach (ChunkContent.ScheduledTickValue value in ticks)
         {
+            bool isHeld = chunk.GetOriginalState(value.LocalIndex) != 0 && chunk.GetState(value.LocalIndex) == placeholder;
+            List<ScheduledBlockTick> queue = isHeld ? entry.Held ??= [] : entry.Scheduled;
             bool duplicate = false;
             foreach (ScheduledBlockTick waiting in queue)
             {
@@ -139,19 +146,39 @@ internal sealed class BlockTicks : IBlockTicks
             }
 
             if (duplicate) continue;
-            var tick = new ScheduledBlockTick(value.Target, _sequence++, value.LocalIndex);
-            int at = queue.Count;
-            while (at > 0 && Before(tick, queue[at - 1])) at--;
-            queue.Insert(at, tick);
+            Insert(queue, new ScheduledBlockTick(value.Target, _sequence++, value.LocalIndex));
         }
     }
 
-    /// <summary>Gives the ticks of a chunk in the order they come, earliest first.</summary>
+    /// <summary>Gives the ticks of a chunk in the order they come, earliest first, with those held for the blocks of absent modules that are still there.</summary>
     [HotPath]
-    internal static void CopyScheduled(ChunkEntry entry, List<ChunkContent.ScheduledTickValue> destination)
+    internal static void CopyScheduled(ChunkEntry entry, Chunk chunk, List<ChunkContent.ScheduledTickValue> destination)
     {
-        if (entry.Scheduled is not { } queue) return;
-        for (int i = queue.Count - 1; i >= 0; i--) destination.Add(new ChunkContent.ScheduledTickValue(queue[i].LocalIndex, queue[i].Target));
+        List<ScheduledBlockTick>? held = entry.Held;
+        int next = held is null ? -1 : held.Count - 1;
+        if (entry.Scheduled is { } queue)
+        {
+            for (int i = queue.Count - 1; i >= 0; i--)
+            {
+                for (; next >= 0 && Before(queue[i], held![next]); next--) CopyHeld(held[next], chunk, destination);
+                destination.Add(new ChunkContent.ScheduledTickValue(queue[i].LocalIndex, queue[i].Target));
+            }
+        }
+
+        for (; next >= 0; next--) CopyHeld(held![next], chunk, destination);
+    }
+
+    [HotPath]
+    private static void CopyHeld(ScheduledBlockTick tick, Chunk chunk, List<ChunkContent.ScheduledTickValue> destination)
+    {
+        if (chunk.GetOriginalState(tick.LocalIndex) != 0) destination.Add(new ChunkContent.ScheduledTickValue(tick.LocalIndex, tick.Target));
+    }
+
+    private static void Insert(List<ScheduledBlockTick> queue, ScheduledBlockTick tick)
+    {
+        int at = queue.Count;
+        while (at > 0 && Before(tick, queue[at - 1])) at--;
+        queue.Insert(at, tick);
     }
 
     public int CountScheduled(Grid grid, ChunkCoordinate chunk) =>

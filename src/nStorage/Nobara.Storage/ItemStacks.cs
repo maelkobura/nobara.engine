@@ -2,7 +2,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+using System.Collections.Concurrent;
 using Google.Protobuf;
+using Nobara.Core.Logging;
 using Nobara.Core.Resources;
 using Nobara.Items;
 using Nobara.Network;
@@ -24,6 +26,10 @@ internal sealed class ItemStacks : IItemStacks
     private Dictionary<ItemComponentType, int> _componentIndices = [];
     private ulong _nextIdentity = 1;
 
+    // The items of saves that no module defines, with the number of stacks read. Jobs read stacks too.
+    private readonly ConcurrentDictionary<string, long> _unknownItems = new(StringComparer.Ordinal);
+    private Logger? _logger;
+
     public ItemComponentType<ItemSize> Size { get; private set; } = null!;
 
     public ItemComponentType<UniqueItemId> Identity { get; private set; } = null!;
@@ -41,13 +47,14 @@ internal sealed class ItemStacks : IItemStacks
     /// initializes: the stacks are published during registration, before
     /// any service can be resolved.
     /// </summary>
-    public void Initialize(IItemRegistry items, INetwork network, ItemComponentType<ItemSize> size, ItemComponentType<UniqueItemId> identity, FreeProperty uniqueProperty)
+    public void Initialize(IItemRegistry items, INetwork network, Logger logger, ItemComponentType<ItemSize> size, ItemComponentType<UniqueItemId> identity, FreeProperty uniqueProperty)
     {
         _items = items;
         _network = network;
+        _logger = logger;
         Size = size;
         Identity = identity;
-        _interner = new StackInterner(identity, uniqueProperty);
+        _interner = new StackInterner(items, identity, uniqueProperty);
     }
 
     /// <summary>Takes the session tables: the one of the item types, which nItems registered, and the one of the component types.</summary>
@@ -121,7 +128,7 @@ internal sealed class ItemStacks : IItemStacks
         ulong identity = Interlocked.Increment(ref _nextIdentity) - 1;
         IdentitiesChanged?.Invoke();
         StackComponents set = stack.Differences;
-        return new ItemStack(_interner.Intern(set.Item, set.Changed.With(Identity, new UniqueItemId(identity)), set.RemovedSpan.ToArray(), set.UnknownSpan.ToArray()), 1);
+        return new ItemStack(_interner.Intern(set.Item, set.Changed.With(Identity, new UniqueItemId(identity)), set.RemovedSpan.ToArray(), set.UnknownSpan.ToArray(), set.Original), 1);
     }
 
     public ItemSize GetSize(in ItemStack stack) =>
@@ -130,6 +137,11 @@ internal sealed class ItemStacks : IItemStacks
     public ItemStackRecord ToRecord(in ItemStack stack)
     {
         StackComponents set = stack.Differences;
+        if (set.Original is { } original)
+        {
+            return new ItemStackRecord(original) { Count = (uint)stack.Count };
+        }
+
         var record = new ItemStackRecord { Item = set.Item.ObjectId, Count = (uint)stack.Count };
         var entries = new List<StackComponentRecord>(set.Changed.Count + set.RemovedSpan.Length + set.UnknownSpan.Length);
         foreach (ItemComponentType type in set.Changed.Types)
@@ -162,7 +174,7 @@ internal sealed class ItemStacks : IItemStacks
 
         if (!_items.TryGet(record.Item, out ItemType? item))
         {
-            throw new ItemStackFormatException($"The saved stack names the item '{record.Item}', which no module of this context defines.");
+            return ReadUnknown(record);
         }
 
         ItemComponents changed = ItemComponents.Empty;
@@ -208,6 +220,40 @@ internal sealed class ItemStacks : IItemStacks
         unknown.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
         StackComponents set = _interner.Intern(item, changed, StackInterner.Sorted(removed), [.. unknown]);
         return new ItemStack(set, (int)Math.Min(record.Count, int.MaxValue));
+    }
+
+    // The placeholder stands for an item that no module defines, and carries its record.
+    private ItemStack ReadUnknown(ItemStackRecord record)
+    {
+        if (_unknownItems.AddOrUpdate(record.Item, 1, static (_, stacks) => stacks + 1) == 1)
+        {
+            _logger?.Warning($"A save holds '{record.Item}', which no module defines: placeholders stand for its stacks, and the save keeps them until its module is back.");
+        }
+
+        foreach (StackComponentRecord entry in record.Components)
+        {
+            if (entry.Name != Identity.Name || entry.Removed) continue;
+            try
+            {
+                // The item keeps its identity: nobody else receives it meanwhile.
+                MovePast(((UniqueItemId)Identity.ReadValue(entry.Value.Span, entry.Version)).Value);
+            }
+            catch (InvalidProtocolBufferException)
+            {
+                // The module of the item finds out once it is back.
+            }
+        }
+
+        var original = new ItemStackRecord(record) { Count = 0 };
+        return new ItemStack(_interner.Intern(_items.Placeholder, ItemComponents.Empty, [], [], original), (int)Math.Min(record.Count, int.MaxValue));
+    }
+
+    /// <summary>Tells how many stacks were read of each item that no module defines.</summary>
+    public void SummarizeUnknown()
+    {
+        if (_unknownItems.IsEmpty) return;
+        IEnumerable<string> items = _unknownItems.OrderBy(static i => i.Key, StringComparer.Ordinal).Select(static i => $"'{i.Key}' in {i.Value} stacks");
+        _logger?.Info($"Unknown items read from saves: {string.Join(", ", items)}. A stack that loaded twice counts twice.");
     }
 
     public void Write(ref BitWriter writer, in ItemStack stack, NetworkConnection connection)

@@ -14,7 +14,8 @@ namespace Nobara.Save;
 /// Writes persistent entities into records and creates them back from
 /// records. An entity is written with its definition and the value of each
 /// persistent component it holds; the components of modules absent from the
-/// context, read with it, are written again as they were read.
+/// context, read with it, are written again as they were read, and so is the
+/// value of a component that could not be read, until the game changes it.
 /// </summary>
 internal sealed class EntityRecords(PersistentComponentRegistry components, IEntityWorlds worlds, IVoxelWorlds voxels)
 {
@@ -34,8 +35,8 @@ internal sealed class EntityRecords(PersistentComponentRegistry components, IEnt
         PersistentIds.WorldIds worldIds = ids.For(world);
 
         // Components of absent modules made the entity persistent when it was saved: it stays so.
-        IReadOnlyList<ComponentRecord> orphans = worldIds.GetOrphans(entity);
-        if (!always && orphans.Count == 0 && !components.IsPersistent(world, entity)) return null;
+        IReadOnlyList<UnreadableComponent> unreadable = GetUnchanged(world, entity, worldIds);
+        if (!always && !worldIds.HasOrphans(entity) && !components.IsPersistent(world, entity)) return null;
 
         var references = new PersistentReferences(world, worldIds, components);
         var record = new EntityRecord
@@ -46,6 +47,12 @@ internal sealed class EntityRecords(PersistentComponentRegistry components, IEnt
         };
         foreach (PersistentComponent component in components.Components)
         {
+            if (unreadable.FirstOrDefault(u => u.Component == component) is { } kept)
+            {
+                record.Components.Add(kept.Record);
+                continue;
+            }
+
             if (!world.Has(entity, component.Handle)) continue;
             ByteString data;
             try
@@ -64,11 +71,21 @@ internal sealed class EntityRecords(PersistentComponentRegistry components, IEnt
             record.Components.Add(new ComponentRecord { Type = component.Name, Version = component.Version, Data = data });
         }
 
-        record.Components.Add(orphans);
+        record.Components.Add(worldIds.GetOrphans(entity));
 
         // A grid moves by its own: the parent of its entity, if any, means nothing for it.
         if (!world.Has(entity, voxels.GridComponent)) record.Parent = ParentOf(world, entity, references) ?? worldIds.GetWaitingParent(entity);
         return record;
+    }
+
+    // The components read in vain that still hold what they were loaded with. What the game wrote since wins, for good.
+    private static IReadOnlyList<UnreadableComponent> GetUnchanged(EntityWorld world, EntityId entity, PersistentIds.WorldIds worldIds)
+    {
+        IReadOnlyList<UnreadableComponent> unreadable = worldIds.GetUnreadable(entity);
+        if (unreadable.Count == 0) return unreadable;
+        UnreadableComponent[] unchanged = [.. unreadable.Where(u => u.Component.IsSame(world, entity, u.Loaded))];
+        if (unchanged.Length < unreadable.Count) worldIds.SetUnreadable(entity, unchanged);
+        return unchanged;
     }
 
     /// <summary>Describes what an entity is attached to, and where, for its record or until its parent is back in memory.</summary>
@@ -121,7 +138,7 @@ internal sealed class EntityRecords(PersistentComponentRegistry components, IEnt
     /// <param name="ids">The persistent identifiers of the world.</param>
     /// <param name="created">Receives the entity of each record, in order; <see cref="EntityId.Null"/> for a record that is refused.</param>
     /// <param name="problems">Receives what was refused or could not be read, for the log; nothing when all went well.</param>
-    /// <returns><see langword="false"/> when the value of a component could not be read: writing the entity again would lose it.</returns>
+    /// <returns><see langword="false"/> when the value of a component could not be read: the entity has the one of its definition, or none, and writing it again keeps the one of the save until the game changes it.</returns>
     public bool Read(EntityWorld world, IReadOnlyList<EntityRecord> records, PersistentIds ids, Span<EntityId> created, List<string> problems)
     {
         ArgumentNullException.ThrowIfNull(world);
@@ -180,6 +197,7 @@ internal sealed class EntityRecords(PersistentComponentRegistry components, IEnt
         bool isComplete = true;
         var references = new PersistentReferences(world, worldIds, components);
         List<ComponentRecord>? orphans = null;
+        List<UnreadableComponent>? unreadable = null;
         foreach (ComponentRecord value in record.Components)
         {
             if (value.Type == except) continue;
@@ -197,12 +215,14 @@ internal sealed class EntityRecords(PersistentComponentRegistry components, IEnt
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
                 isComplete = false;
-                problems.Add($"The persistent component '{component.Name}' of entity {record.PersistentId} cannot be read: {exception.Message}");
+                (unreadable ??= []).Add(new UnreadableComponent(component, value, component.Copy(world, entity)));
+                problems.Add($"The persistent component '{component.Name}' of entity {record.PersistentId} cannot be read, and the save keeps it until the game changes it: {exception.Message}");
                 if (exception is not InvalidProtocolBufferException) component.Module.ReportFault(exception);
             }
         }
 
         if (orphans is not null) worldIds.SetOrphans(entity, [.. orphans]);
+        if (unreadable is not null) worldIds.SetUnreadable(entity, [.. unreadable]);
         return isComplete;
     }
 

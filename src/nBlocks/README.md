@@ -74,7 +74,10 @@ per process; each context builds its own block types from them.
 
 Each type has an index: 0 for the air, then the other types sorted by
 identifier, in ordinal order. The states of a type are contiguous, and the
-air is state 0. The same blocks give the same indices on every side and in
+air is state 0. The [placeholder
+block](../../docs/explanation/glossary.md#placeholder-block),
+`IBlockRegistry.Placeholder`, stands for the blocks that the context lacks.
+The same blocks give the same indices on every side and in
 every load. Use indices in memory and on the network between sides that
 loaded the same modules, never on disk.
 
@@ -107,6 +110,12 @@ string id = blocks.Describe(on);   // block:example.blocks.lamp[lit=true]
 the orientation turns, a property with `rotatesTo` gives its value to its
 target, and an `<Enum>` with `rotation` maps its values. Four turns give the
 same state.
+
+A state has a stable identifier, which a save uses (`Describe`,
+`TryParseState`). `TryParseClosestState` reads one that dates from another
+version of its module: a property that the block no longer has is left out, and
+one that is missing, or whose value no longer exists, takes its default value.
+It finds none for a cell of a multi-block whose part or orientation is lost.
 
 ### Free properties per state
 
@@ -215,8 +224,11 @@ type above the value of the distribution.
 ## Resources
 
 The resource type `Block`, described in [its
-reference](../../docs/reference/formats/block.md), and the air,
-`block:nobara.air`. Its plugin, `Nobara.Blocks.Build`, checks what the schema
+reference](../../docs/reference/formats/block.md), the air,
+`block:nobara.air`, and the placeholder, `block:nobara.placeholder`: an opaque
+cube with a single state, no item, and no behavior. An override may change
+its look, its shape, or its hardness, but gives it neither a state property nor
+an item. The plugin of the type, `Nobara.Blocks.Build`, checks what the schema
 cannot (`NBLK001` to `NBLK011`) and generates the item of `<CreateItem>`. The
 registry of the type accepts tags.
 

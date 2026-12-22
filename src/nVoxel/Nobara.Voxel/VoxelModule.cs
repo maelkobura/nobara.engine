@@ -23,6 +23,7 @@ public sealed class VoxelModule : IModule
     private BlockTicks? _ticks;
     private VoxelQueries? _queries;
     private ChunkSerialization? _serialization;
+    private OriginalStates? _originals;
 
     /// <inheritdoc/>
     public void Register(ModuleContext context)
@@ -50,6 +51,8 @@ public sealed class VoxelModule : IModule
         context.Publish<IVoxelQueries>(_queries);
         _serialization = new ChunkSerialization(_loader);
         context.Publish<IChunkSerialization>(_serialization);
+        _originals = new OriginalStates();
+        context.Publish<IOriginalStates>(_originals);
     }
 
     /// <inheritdoc/>
@@ -68,7 +71,7 @@ public sealed class VoxelModule : IModule
         IGameTime time = context.Resolve<IGameTime>();
         _loader!.Initialize(_batches, _heightMaps!, _multiBlocks!, blocks, time, context.Resolve<IWorldSessions>(), schedule);
         _batches.AttachLoading(_loader, _loader, _heightMaps!);
-        _ticks!.Initialize(context, _worlds, context.Resolve<Nobara.Blocks.IBlockHooks>(), time, schedule);
+        _ticks!.Initialize(context, _worlds, blocks, context.Resolve<Nobara.Blocks.IBlockHooks>(), time, schedule);
     }
 
     /// <inheritdoc/>

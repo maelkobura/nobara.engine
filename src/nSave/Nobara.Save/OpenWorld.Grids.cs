@@ -245,7 +245,7 @@ internal sealed partial class OpenWorld
             foreach (SavedGrid saved in dimension.Grids.Values)
             {
                 if (!saved.IsOutOfMemory || saved.HasFailed || !GridRecords.Meets(saved.Record!.Box, dimension.Reached, dimension.Reached.Count, dimension.Reached.Contains)) continue;
-                saved.Reading = new GridReading(saved, Cache, _services.Tools);
+                saved.Reading = new GridReading(saved, Cache, _services.Tools, Unknown);
                 saved.Reading.Handle = _services.Context.Jobs.Schedule(new ReadGridJob(saved.Reading), default(JobHandle), JobPriority.Background);
                 _reading.Add(saved);
             }
