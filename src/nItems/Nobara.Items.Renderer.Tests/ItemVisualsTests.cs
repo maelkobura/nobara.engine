@@ -6,6 +6,7 @@ using System.Numerics;
 using Nobara.Debug;
 using Nobara.Graphics;
 using Nobara.Items;
+using Nobara.Items.Renderer.Tests.Samples;
 using Nobara.Items.Renderer.Tests.Support;
 using Nobara.Renderer;
 
@@ -223,6 +224,35 @@ public sealed class ItemVisualsTests : IDisposable
         }
 
         Assert.Equal(0, allocated);
+    }
+
+    [Fact]
+    public void TheShopOfTheGuideShowsItsItems()
+    {
+        _harness.WithDebug = true;
+        _harness.Start();
+        IDebugUi ui = _harness.Context.Resolve<IDebugUi>();
+        ItemType apple = _harness.Item("apple"), stone = _harness.Item("stone");
+        new ShopModule().Start(_harness.Context);
+        ui.AddWindow(_harness.Context, new DebugWindowOptions { Title = "Shelf", Kind = DebugWindowKind.Screen }, new ShelfWindow(ui, _harness.Visuals, [apple, stone]));
+        _harness.Frame(4);
+
+        Assert.Equal(1, _harness.Render.World.Count);
+        Assert.Equal(2, _harness.Visuals.Statistics.Icons);
+
+        // The item becomes a block: the pedestal follows.
+        _harness.Content = _harness.Content.Replace("<Item><Name>Apple</Name><Content><Visual><Sprite>texture://Example/Pack/Apple</Sprite></Visual>", "<Item><Name>Apple</Name><Content><Visual><Model>mesh:example.pack.hammer</Model></Visual>", StringComparison.Ordinal);
+        _harness.Reload();
+        _harness.Frame(2);
+        Assert.Equal(ItemLook.Model, Mesh("apple").Look);
+        Assert.Same(Mesh("apple").Mesh, _harness.Render.MainView.Items[0].Mesh);
+        Assert.DoesNotContain(_harness.Log.Entries, e => e.Level >= Core.Logging.LogLevel.Error);
+
+        // It shows nothing anymore: neither does the pedestal.
+        _harness.Content = _harness.Content.Replace("<Item><Name>Apple</Name><Content><Visual><Model>mesh:example.pack.hammer</Model></Visual>", "<Item><Name>Apple</Name><Content>", StringComparison.Ordinal);
+        _harness.Reload();
+        _harness.Frame(2);
+        Assert.Equal(0, _harness.Render.World.Count);
     }
 
     [Fact]

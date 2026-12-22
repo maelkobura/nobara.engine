@@ -1,7 +1,8 @@
 # nItems
 
-This page is the module sheet of nItems, the item registry. It describes
-what the module provides to other modules and the rules it enforces. Terms
+This page is the module sheet of nItems, the item registry, and of its client
+extension nItems.Renderer, which shows items. It describes what the modules
+provide to other modules and the rules they enforce. Terms
 are defined in [the glossary](../../docs/explanation/glossary.md).
 
 ## Purpose
@@ -13,17 +14,32 @@ interaction, handlers, prolonged uses, and the usage service). It never
 holds instances of items: stacks belong to the module that stores them. It
 knows nothing of blocks or entities.
 
+nItems.Renderer (`nobara.items.renderer`) turns the declared look of items
+into what other modules show: a mesh for an item held or on the ground, and an
+icon for a user interface. It draws no inventory, no hand, and no item on the
+ground itself.
+
 ## Status
 
 `experimental`
 
 ## Level
 
+nItems:
+
 <!-- nobara:generated:begin level -->
 Platform module, on the client and on the server.
 <!-- nobara:generated:end -->
 
+nItems.Renderer:
+
+<!-- nobara:generated:begin level nobara.items.renderer -->
+Platform module, on the client.
+<!-- nobara:generated:end -->
+
 ## Dependencies
+
+nItems:
 
 <!-- nobara:generated:begin dependencies -->
 | Module | Versions | Kind |
@@ -35,7 +51,26 @@ Platform module, on the client and on the server.
 nGame times the prolonged uses: they follow the dimension clock of their
 actor, so the pause and a frozen dimension suspend them.
 
+nItems.Renderer:
+
+<!-- nobara:generated:begin dependencies nobara.items.renderer -->
+| Module | Versions | Kind |
+| --- | --- | --- |
+| `nobara.graphics` | `^1.0` | Required |
+| `nobara.items` | `^1.0` | Required |
+| `nobara.renderer` | `^1.0` | Required |
+| `nobara.blocks` | `^1.0` | Optional |
+| `nobara.debug` | `^1.0` | Optional |
+| `nobara.voxel.renderer` | `^1.0` | Optional |
+<!-- nobara:generated:end -->
+
+nVoxel.Renderer, with nBlocks, gives the geometry of the blocks that items
+place: without it, a block item needs a `<Visual>` of its own. nDebug shows
+the window `Item icons`.
+
 ## Entry points
+
+nItems:
 
 | Member | Use |
 | --- | --- |
@@ -49,7 +84,18 @@ actor, so the pause and a frozen dimension suspend them.
 | `ItemLoadException`, `ItemProblem` | Why the items cannot be loaded. |
 | `Nobara.Items.Build.DerivedItem` | Builds the content of an item that the plugin of another type derives from its resources. |
 
-The services are resolved with `context.Resolve<IItemRegistry>()` and
+nItems.Renderer:
+
+| Member | Use |
+| --- | --- |
+| `IItemVisuals` | The service, resolved with `context.Resolve<IItemVisuals>()`: the mesh (`GetMesh`) and the icon (`GetIcon`) of an item, the size of icons, and statistics. |
+| `ItemMesh`, `ItemLook` | The mesh of an item, with its materials, and what it shows: a model, a block, a sprite, or nothing. |
+| `ItemIcon` | The icon of an item: a layer of a texture array, and whether it is ready. |
+| `ItemVisualStatistics` | The number of looks made, and of icons ready, pending, and drawn. |
+| `ItemsRendererSettings` | The names of the configuration keys. |
+| `ItemsRendererModule` | The identifier of the module, and the rank of its pass at the insertion point of the user interface. |
+
+The services of nItems are resolved with `context.Resolve<IItemRegistry>()` and
 `context.Resolve<IItemUsage>()`; there is one of each per context. Call them
 on the loop thread of the context.
 
@@ -267,17 +313,102 @@ identifier. A server sends it at each connection, and a client decodes the item
 indices of the server with it. nItems also reads from nNetwork whether its
 context is a client connected to a server ([predicted handlers](#predicted-handlers)).
 
+### The look of an item
+
+nItems.Renderer shows an item as the first of these that it has:
+
+1. the model of its `<Visual>`: the mesh of the resource, as it is;
+2. the block it places, for an item with the component
+   `nobara.blocks.placeable`, in the state that the component names: the
+   default state of the block unless the item gives another. The mesh is that
+   of the block in the world, with its textures, its tint, and its opacity,
+   and every face showing;
+3. the sprite of its `<Visual>`, as an [extruded
+   sprite](../../docs/explanation/glossary.md#extruded-sprite).
+
+An item with none of them, or whose resource is missing, has no mesh: a warning
+names it the first time it is asked for, and its icon is a magenta and black
+checker. The [placeholder item](../../docs/explanation/glossary.md#placeholder-item)
+is shown as a sprite with this checker.
+
+Blocks and sprites are centered on the origin, and the cell of a block or the
+longest side of a sprite measures 1; a sprite stands in the XY plane and faces
++Z. A model keeps the size and the placement of its file:
+`RenderMesh.BoundsMin` and `BoundsMax` tell how to place it. The item of a
+multi-block shows all its cells, with the cell of its origin centered.
+
+The extrusion draws the image on the front and on the back, cut out by its
+alpha, and adds a side along each edge between an opaque texel and a
+transparent one, inside holes too. The keys `itemsrenderer.alphaThreshold` and
+`itemsrenderer.spriteThickness` set which texels are opaque and how thick the
+sprite is; the default thickness is one texel of a sprite of 16 texels.
+
+The materials of blocks and sprites use the shader
+`shader:nobara.items.renderer.item`, which any pipeline that draws the
+materials of nRenderer can draw. It shades the faces by their direction as the
+faces of blocks are, without the light of the world.
+
+### Icons
+
+An [item icon](../../docs/explanation/glossary.md#item-icon) is drawn the first
+time `GetIcon` asks for it, then kept. `GetIcon` returns at once: until the icon is drawn, it
+shows a provisional image, a dim square, and `IsReady` is `false`. At most
+`itemsrenderer.iconsPerFrame` icons are drawn in a frame, in a pass of the
+render graph at the insertion point of the user interface, before the engines of
+user interface.
+
+| Look | Icon |
+| --- | --- |
+| Block | Seen from above a corner, 45 degrees around and 30 degrees up, without perspective, its front (-Z) on the left. A block smaller than its cell keeps its proportions. |
+| Model | Seen from its front (+Z), 30 degrees to the side and 20 degrees up, without perspective, framed on its bounding box. |
+| Sprite | Its image, flat, without shading, over the whole icon. |
+
+Icons are layers of texture arrays, `Rgba8UnormSrgb`, one mip level. An array
+is allocated whole, with up to 256 layers and 16 MiB: 4 MiB for 256 icons of
+64 pixels, and 16 MiB for 16 icons of 512 pixels. The first row of a
+layer is the top of the icon. The background is transparent and the colors are
+multiplied by alpha: blend them with the factors one and one minus the source
+alpha.
+
+[Show an item](../../docs/guides/show-an-item.md) walks through both uses.
+
+In development mode, a hot reload of an item, or of the texture, the model, the
+material, or the block it shows makes its mesh and its icon again. The icon
+keeps its layer and its image until then; `Version` counts the changes.
+
 ## Events
 
 None.
 
 ## Configuration
 
+nItems:
+
 <!-- nobara:generated:begin configuration -->
 | Key | Scope | Type | Default | Values | Side |
 | --- | --- | --- | --- | --- | --- |
 | `items.defaultMaxStack` | distribution | int | `64` | 1 to … | both |
 <!-- nobara:generated:end -->
+
+nItems.Renderer:
+
+<!-- nobara:generated:begin configuration nobara.items.renderer -->
+| Key | Scope | Type | Default | Values | Side |
+| --- | --- | --- | --- | --- | --- |
+| `itemsrenderer.alphaThreshold` | distribution | float | `0.5` | 0.004 to 1 | client |
+| `itemsrenderer.iconSize` | distribution | int | `64` | 16 to 512 | client |
+| `itemsrenderer.iconsPerFrame` | distribution | int | `4` | 1 to 64 | client |
+| `itemsrenderer.spriteThickness` | distribution | float | `0.0625` | 0.001 to 1 | client |
+<!-- nobara:generated:end -->
+
+| Key | Effect |
+| --- | --- |
+| `itemsrenderer.iconSize` | The width and the height of icons, in pixels. Give the size at which the user interface shows them. |
+| `itemsrenderer.iconsPerFrame` | The largest number of icons drawn in one frame. |
+| `itemsrenderer.spriteThickness` | The thickness of extruded sprites, where their longest side measures 1. |
+| `itemsrenderer.alphaThreshold` | The alpha from which a texel of a sprite is opaque in its mesh. An icon keeps every alpha. |
+
+These keys are read when the module starts.
 
 ## Resources
 
@@ -294,6 +425,9 @@ frame: native fields, component values, look, and tags. The `ItemType` and
 the next tick. An item added or removed, or a value that fails its checks, is
 refused with a warning and needs a restart of the context.
 
+nItems.Renderer provides the shader `shader:nobara.items.renderer.item` and the
+texture of the placeholder, `texture:nobara.items.renderer.placeholder`.
+
 ## Constraints
 
 - Use the services on the loop thread of the context.
@@ -304,13 +438,25 @@ refused with a warning and needs a restart of the context.
 - Registering, converting, and rebuilding tables allocate; they happen while
   modules initialize, when nItems starts, and when resources reload.
 - nItems keeps no static state: each context has its own registry.
+- Use `IItemVisuals` on the loop thread of the client context, from the start
+  of nItems.Renderer on. The first request of an item makes its mesh, which
+  allocates; the next ones allocate nothing.
+- Sample an icon in a pass at the insertion point of the user interface, with
+  a rank above `ItemsRendererModule.IconOrder`.
 
 ## Known limitations
 
 - Item stacks, their storage, and their transactions are not part of nItems:
   see [nStorage](../nStorage/README.md).
-- Icons and the rendering of items are not provided; the placeholder has no
-  look of its own.
+- The mesh and the icon of an item are those of its type: a component that a
+  stack changes does not show.
+- A block item is shown as its block even when it declares a sprite; a
+  `<Model>` replaces the block.
+- The icon of a model keeps the parameters `Albedo`, `Color`, and `AlphaCutoff`
+  of its materials: the rest of a shader does not show in it.
+- Icons are drawn without antialiasing, and an item in the world is not lit.
+- The outline of an extruded sprite whose texture is filtered linearly is
+  smoothed, while its sides follow the texels.
 - A predicted use is not undone when the server refuses it: the handler
   shows it, and the replication corrects what the server owns. The service
   sends no event on the event bus.
