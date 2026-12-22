@@ -1,0 +1,68 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// The resource type Inventory: a layout of inventory, whose identifier is
+// derived from the namespace and the name, such as inventory:example.chest.
+// The plugin Nobara.Storage.Build checks what this schema cannot declare, and
+// nobara.storage checks it again when it loads the layouts, overrides applied.
+syntax = "proto3";
+
+package nobara.storage;
+
+import "nobara/options.proto";
+
+option csharp_namespace = "Nobara.Storage.Schemas";
+
+message Inventory {
+  option (nobara.resource_type) = "inventory";
+
+  // The sections, in the order written.
+  repeated Section section = 1 [(nobara.required) = true];
+}
+
+// <Section name="main" layout="list" size="27"/>
+message Section {
+  // A name of lowercase letters, digits, and underscores, once per inventory.
+  string name = 1 [(nobara.required) = true];
+
+  // "list" or "grid".
+  string layout = 2 [(nobara.required) = true];
+
+  // The number of slots of a list.
+  int32 size = 3 [(nobara.min) = 1];
+
+  // The columns and rows of a grid.
+  int32 width = 4 [(nobara.min) = 1];
+  int32 height = 5 [(nobara.min) = 1];
+
+  // The rules of every slot; those of Slot come on top of them.
+  optional int32 max_stack = 6 [(nobara.min) = 1];
+  optional bool insert = 7;
+  optional bool extract = 8;
+  string predicate = 9;
+  repeated TagFilter accept = 10;
+  repeated TagFilter refuse = 11;
+
+  // The slots of a list with rules of their own.
+  repeated Slot slot = 12;
+}
+
+// <Slot index="0"><Accept tag="#example.helmets"/></Slot>
+message Slot {
+  // The slot, from 0.
+  int32 index = 1 [(nobara.required) = true, (nobara.min) = 0];
+
+  optional int32 max_stack = 2 [(nobara.min) = 1];
+  optional bool insert = 3;
+  optional bool extract = 4;
+  string predicate = 5;
+  repeated TagFilter accept = 6;
+  repeated TagFilter refuse = 7;
+}
+
+// <Accept tag="#example.helmets"/>
+message TagFilter {
+  // A tag of the item registry: #example.helmets or #item:example.helmets.
+  string tag = 1 [(nobara.required) = true];
+}
