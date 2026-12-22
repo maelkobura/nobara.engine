@@ -60,6 +60,9 @@ internal sealed class ChunkEntry
     public List<ChunkCoordinate>? Links;
     public List<ScheduledBlockTick>? Scheduled;
 
+    // The ticks of the blocks whose module is absent, in the same order: they wait for it, and a save keeps them.
+    public List<ScheduledBlockTick>? Held;
+
     // Goes up each time the queue of scheduled ticks changes.
     public uint ScheduledVersion;
 
@@ -338,6 +341,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
             SetActive(entry, false);
             StopWaiting(entry);
             entry.Scheduled = null;
+            entry.Held = null;
             entry.Chunk = null;
             entry.State = ChunkLoadState.NotLoaded;
         }
@@ -373,7 +377,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         foreach (GridContent.Entry filled in content.Entries)
         {
             ChunkEntry entry = GetOrCreate(grid, entries, filled.Chunk.Coordinate);
-            if (filled.Ticks.Count > 0) _ticks?.Restore(entry, filled.Ticks);
+            if (filled.Ticks.Count > 0) _ticks?.Restore(entry, filled.Chunk, filled.Ticks);
             _heightMaps.OnLoaded(grid, filled.Chunk);
             Refresh(entry);
         }
@@ -461,7 +465,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
     }
 
     private static bool HasMetadata(ChunkContent content) =>
-        content.Natural is not null || content.ChannelList.Count > 0 || content.BlockDataList.Count > 0;
+        content.Natural is not null || content.ChannelList.Count > 0 || content.BlockDataList.Count > 0 || content.HasOriginalStates;
 
     // What a content carries beside cells and metadata: the version, the scheduled ticks, the heights of the column.
     private void ApplyExtras(ProductionSlot slot, Chunk chunk)
@@ -469,7 +473,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         ChunkEntry entry = slot.Entry!;
         ChunkContent content = slot.Content;
         if (content.Version is { } version) chunk.SetVersion(version);
-        if (content.TickList.Count > 0 || entry.Scheduled is { Count: > 0 }) _ticks?.Restore(entry, content.TickList);
+        if (content.TickList.Count > 0 || entry.Scheduled is { Count: > 0 } || entry.Held is not null) _ticks?.Restore(entry, chunk, content.TickList);
         if (content.HasColumnHeights) _heightMaps.SetKnown(entry.Grid, chunk.Coordinate, content.ColumnHeights, content.KeepsNewerHeights);
         slot.DeclinedApplied?.Invoke();
         content.Applied?.Invoke();
@@ -1037,6 +1041,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         SetActive(entry, false);
         if (entry.Chunk is { } chunk) _heightMaps.OnUnloading(grid, chunk);
         entry.Scheduled = null;
+        entry.Held = null;
         entry.Chunk = null;
         entry.State = ChunkLoadState.NotLoaded;
         StopWaiting(entry);

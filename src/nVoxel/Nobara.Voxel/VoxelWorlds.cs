@@ -290,7 +290,7 @@ internal sealed class VoxelWorlds : IVoxelWorlds, IDisposable
                 targetBatch.Add(new BlockChange(new BlockPosition(target.Identifier, destination.X, destination.Y, destination.Z), 0, rotated));
                 sourceBatch.Add(new BlockChange(new BlockPosition(absorbed.Identifier, sourceCell.X, sourceCell.Y, sourceCell.Z), state, 0));
                 Chunk targetChunk = target.Storage.GetOrCreateChunk(VoxelCoordinates.ToChunk(destination));
-                pair.Value.CopyCellMetadataTo(targetChunk, index, VoxelCoordinates.ToIndex(destination), quarterTurns);
+                pair.Value.CopyCellMetadataTo(targetChunk, index, VoxelCoordinates.ToIndex(destination), quarterTurns, keepsOriginal: rotated == state);
             }
         }
 
