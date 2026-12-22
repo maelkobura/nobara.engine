@@ -59,6 +59,7 @@ internal sealed partial class OpenWorld
         _services = services;
         Storage = opening.Storage!;
         Cache = new SaveCache(services.Context, services.Tools, Storage);
+        Unknown = new UnknownBlocks(services.Tools.Blocks, services.Tools.Originals);
         _metadata = opening.Metadata;
         Info = new SavedWorld(Storage.Name, WorldOpening.ToGuid(_metadata.Uuid));
         Ids = new PersistentIds(_metadata.NextPersistentId);
@@ -84,6 +85,9 @@ internal sealed partial class OpenWorld
 
     /// <summary>Gets what left memory since the last point.</summary>
     public SaveCache Cache { get; }
+
+    /// <summary>Gets the blocks that the world holds and this context lacks.</summary>
+    public UnknownBlocks Unknown { get; }
 
     /// <summary>Gets the name and the UUID of the world.</summary>
     public SavedWorld Info { get; }

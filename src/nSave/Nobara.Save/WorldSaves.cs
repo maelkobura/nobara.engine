@@ -268,6 +268,7 @@ internal sealed class WorldSaves : IWorldSaves
         world.StopReading();
         world.Cache.Close();
         CloseStorage(world.Storage);
+        world.Unknown.Summarize(_context.Logger, world.Info.Name);
         _world = null;
         _services!.Participants.ForgetChanges();
         _context.Logger.Info($"World '{world.Info.Name}' is closed.");

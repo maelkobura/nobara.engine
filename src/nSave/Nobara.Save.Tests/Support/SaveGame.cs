@@ -103,6 +103,9 @@ internal sealed class SaveGame : IDisposable
 
     public Ledger Ledger { get; } = new();
 
+    /// <summary>Gets or sets whether the converter of the health of pigs throws as it reads.</summary>
+    public bool FailHealth { get; set; }
+
     /// <summary>Gets the ledger as registered for each kind of domain.</summary>
     public Dictionary<SaveDomainKind, SaveParticipant> Participants { get; } = [];
 
@@ -214,6 +217,13 @@ internal sealed class SaveGame : IDisposable
         Harness.TickUntil(Engine, () => Array.TrueForAll(placements, p => Terrain.GetBlock(p.Position) == p.State));
     }
 
+    /// <summary>Breaks blocks through a batch, and runs the game until they are gone.</summary>
+    public void Break(params BlockCoordinate[] positions)
+    {
+        Context.Resolve<IVoxelBatches>().Break(Terrain, BlockActor.OfCommand("test"), BlockCause.Command, positions);
+        Harness.TickUntil(Engine, () => Array.TrueForAll(positions, p => Terrain.GetBlock(p) == 0));
+    }
+
     /// <summary>Gets the pigs alive, by persistent identifier; 0 for one that the save never saw.</summary>
     public (ulong Id, int Health)[] LivingPigs()
     {
@@ -268,12 +278,15 @@ internal sealed class SaveGame : IDisposable
     }
 
     /// <summary>Gets the states of a chunk as the save holds it, described by this game.</summary>
-    public string[] Describe(ChunkRecord record)
+    public string[] Describe(ChunkRecord record) => Read(record).States.ToArray().Select(Blocks.Describe).ToArray();
+
+    /// <summary>Reads a chunk as the save holds it.</summary>
+    public ChunkContent Read(ChunkRecord record)
     {
         var content = new ChunkContent();
-        var records = new ChunkRecords(Context.Resolve<IChunkSerialization>(), Blocks);
+        var records = new ChunkRecords(Context.Resolve<IChunkSerialization>(), Blocks, Context.Resolve<IOriginalStates>());
         Assert.True(records.TryRead(record, content, out string? error), error);
-        return content.States.ToArray().Select(Blocks.Describe).ToArray();
+        return content;
     }
 
     public static WorldTransform At(WorldPosition position) => new(position, Quaternion.Identity, Vector3.One);
@@ -282,7 +295,7 @@ internal sealed class SaveGame : IDisposable
     {
         IEntityWorlds worlds = context.Resolve<IEntityWorlds>();
         Health = worlds.RegisterComponent<Health>(context, "example.save.health");
-        context.Resolve<IPersistentComponents>().Mark(context, Health, new HealthConverter(), new PersistentComponentOptions { Version = 2 });
+        context.Resolve<IPersistentComponents>().Mark(context, Health, new HealthConverter(this), new PersistentComponentOptions { Version = 2 });
         foreach (SaveDomainKind kind in Enum.GetValues<SaveDomainKind>())
         {
             Participants.Add(kind, context.Resolve<ISaveParticipants>().Add(context, kind, "ledger", Ledger, new SaveParticipantOptions { Version = 3 }));
@@ -292,11 +305,12 @@ internal sealed class SaveGame : IDisposable
         saves.Services = saves.Services with { Players = Players };
     }
 
-    private sealed class HealthConverter : IComponentConverter<Health, HealthRecord>
+    private sealed class HealthConverter(SaveGame game) : IComponentConverter<Health, HealthRecord>
     {
         public HealthRecord Write(in Health value, PersistentReferences references) => new() { Value = value.Value, Maximum = value.Maximum };
 
-        public Health Read(HealthRecord message, in Health current, uint version, PersistentReferences references) => new() { Value = message.Value, Maximum = message.Maximum };
+        public Health Read(HealthRecord message, in Health current, uint version, PersistentReferences references) =>
+            game.FailHealth ? throw new InvalidOperationException("The health cannot be read.") : new() { Value = message.Value, Maximum = message.Maximum };
     }
 }
 

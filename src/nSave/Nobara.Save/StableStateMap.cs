@@ -15,6 +15,9 @@ namespace Nobara.Save;
 /// (<c>ChunkRecord.block_states</c>), such as
 /// <c>block:example.blocks.lamp[lit=true]</c>. No runtime index reaches the
 /// medium, so a world reads the same when modules add or remove blocks.
+/// A state that the context lacks becomes the closest state of its block, or
+/// the placeholder when the block itself is absent, and keeps its identifier
+/// as an original state (<see cref="IOriginalStates"/>).
 /// </summary>
 /// <remarks>
 /// One map writes the chunks of one thread, one at a time: <see cref="Begin"/>
@@ -24,17 +27,26 @@ namespace Nobara.Save;
 /// </remarks>
 internal sealed class StableStateMap : IChunkStateMap
 {
+    private const string Prefix = "block:";
+
     private readonly IBlockRegistry _blocks;
+    private readonly IOriginalStates _originals;
     private readonly int[] _storedOf;
-    private readonly List<uint> _states = [];
+
+    // The table being written: a state, or the number of an original state when the second value is not 0.
+    private readonly List<(uint State, uint Original)> _states = [];
+    private readonly Dictionary<uint, uint> _storedOriginals = [];
     private uint[] _local = [];
+    private uint[] _localOriginals = [];
     private int _localCount;
 
     /// <summary>Creates a map for the states of a registry.</summary>
     /// <param name="blocks">The registry, frozen.</param>
-    public StableStateMap(IBlockRegistry blocks)
+    /// <param name="originals">The original states of the context.</param>
+    public StableStateMap(IBlockRegistry blocks, IOriginalStates originals)
     {
         _blocks = blocks;
+        _originals = originals;
         _storedOf = new int[blocks.StateCount];
         Array.Fill(_storedOf, -1);
     }
@@ -45,8 +57,13 @@ internal sealed class StableStateMap : IChunkStateMap
     /// <summary>Starts the table of a chunk to write.</summary>
     public void Begin()
     {
-        foreach (uint state in _states) _storedOf[state] = -1;
+        foreach ((uint state, uint original) in _states)
+        {
+            if (original == 0) _storedOf[state] = -1;
+        }
+
         _states.Clear();
+        _storedOriginals.Clear();
     }
 
     /// <inheritdoc/>
@@ -58,10 +75,21 @@ internal sealed class StableStateMap : IChunkStateMap
         {
             stored = _states.Count;
             _storedOf[state] = stored;
-            _states.Add(state);
+            _states.Add((state, 0));
         }
 
         return (uint)stored;
+    }
+
+    /// <inheritdoc/>
+    [HotPath]
+    public uint ToStoredOriginal(uint original, uint state)
+    {
+        if (_storedOriginals.TryGetValue(original, out uint stored)) return stored;
+        stored = (uint)_states.Count;
+        _storedOriginals.Add(original, stored);
+        _states.Add((state, original));
+        return stored;
     }
 
     /// <summary>Writes the stable identifier of each state of the table, in the order of their positions.</summary>
@@ -69,29 +97,53 @@ internal sealed class StableStateMap : IChunkStateMap
     public void CopyTo(RepeatedField<string> table)
     {
         table.Clear();
-        foreach (uint state in _states) table.Add(_blocks.Describe(state));
+        foreach ((uint state, uint original) in _states) table.Add(original == 0 ? _blocks.Describe(state) : _originals.GetIdentifier(original));
     }
 
     /// <summary>Takes the table of a record to read, and finds the state of each identifier.</summary>
     /// <param name="table">The stable identifiers.</param>
     /// <param name="error">Why the table is refused, or <see langword="null"/>.</param>
-    /// <returns><see langword="false"/> when an identifier names no state of this context.</returns>
+    /// <returns><see langword="false"/> when an identifier is malformed, or when the context cannot number one more original state.</returns>
     public bool TryLoad(IReadOnlyList<string> table, out string? error)
     {
-        if (_local.Length < table.Count) _local = new uint[table.Count];
+        if (_local.Length < table.Count) (_local, _localOriginals) = (new uint[table.Count], new uint[table.Count]);
         _localCount = table.Count;
         for (int i = 0; i < table.Count; i++)
         {
-            if (!_blocks.TryParseState(table[i], out _local[i]))
+            _localOriginals[i] = 0;
+            if (_blocks.TryParseState(table[i], out _local[i])) continue;
+            if (!IsWellFormed(table[i]))
             {
                 _localCount = 0;
-                error = $"The block state '{table[i]}' is not known in this context.";
+                error = $"'{table[i]}' is not the identifier of a block state.";
                 return false;
             }
+
+            if (!_originals.TryAdd(table[i], out _localOriginals[i]))
+            {
+                _localCount = 0;
+                error = $"The block state '{table[i]}' is not known in this context, which holds too many unknown states already.";
+                return false;
+            }
+
+            if (!_blocks.TryParseClosestState(table[i], out _local[i])) _local[i] = _blocks.Placeholder.DefaultState;
         }
 
         error = null;
         return true;
+    }
+
+    /// <summary>Gets the identifier of the block of a state: what comes before its properties.</summary>
+    public static string BlockOf(string state)
+    {
+        int open = state.IndexOf('[', StringComparison.Ordinal);
+        return open < 0 ? state : state[..open];
+    }
+
+    private static bool IsWellFormed(string state)
+    {
+        string block = BlockOf(state);
+        return block.Length > Prefix.Length && block.StartsWith(Prefix, StringComparison.Ordinal) && (block.Length == state.Length || state.EndsWith(']'));
     }
 
     /// <inheritdoc/>
@@ -106,4 +158,7 @@ internal sealed class StableStateMap : IChunkStateMap
         state = 0;
         return false;
     }
+
+    /// <inheritdoc/>
+    public uint GetOriginal(uint stored) => stored < (uint)_localCount ? _localOriginals[stored] : 0;
 }
