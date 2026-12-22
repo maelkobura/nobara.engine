@@ -384,6 +384,37 @@ public abstract class AttachmentSuite
     }
 
     [Fact]
+    public void TheInventoriesOfAGridComeBackWithIt()
+    {
+        var fleet = new Fleet();
+        Action<ModuleContext> own = context => GridSuite.Register(context, fleet);
+        BlockCoordinate cell = new(1, 0, 0);
+        using (SaveGame game = Start(create: true, own))
+        {
+            game.Load(Origin);
+            Grid ship = game.Context.Resolve<IVoxelWorlds>().CreateGrid(game.Context, DimensionId.Default, new GridOptions { Transform = SaveGame.At(WorldPosition.FromBlocks(10, 3, 4)) });
+            fleet.Grids.Add(ship);
+            uint crate = game.Blocks.Get("block:example.save.crate").DefaultState;
+            game.Context.Resolve<IVoxelBatches>().Place(ship, BlockActor.OfCommand("test"), BlockCause.Command, [new BlockPlacement(cell, crate)]);
+            game.Harness.TickUntil(game.Engine, () => ship.GetBlock(cell) == crate);
+            Put(game, Owners(game).GetOrCreate(Of(ship.Entity), Crate(game))["main"].Slot(0), Coin, 9);
+            Put(game, Owners(game).GetOrCreate(OfCell(ship, cell))["main"].Slot(1), Coin, 4);
+            game.Save();
+        }
+
+        fleet.Grids.Clear();
+        using (SaveGame game = Start(create: false, own))
+        {
+            game.Load(Origin);
+            game.Harness.TickUntil(game.Engine, () => fleet.Grids.Count == 1);
+            Grid ship = fleet.Grids[0];
+            Assert.True(Owners(game).TryGet(Of(ship.Entity), out Inventory? hold));
+            Assert.True(Owners(game).TryGet(OfCell(ship, cell), out Inventory? chest));
+            Assert.Equal((9, 4), (hold["main"][0].Count, chest["main"][1].Count));
+        }
+    }
+
+    [Fact]
     public void AnEntityThatATickSystemDestroysGivesItsContent()
     {
         EntityId doomed = default;
