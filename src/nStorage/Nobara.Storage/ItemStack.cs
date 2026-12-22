@@ -25,7 +25,8 @@ namespace Nobara.Storage;
 /// <para>
 /// A stack with a <see cref="Identity">unique identity</see> holds one item.
 /// Copying the struct copies its identity: whoever stores stacks keeps a
-/// stack with an identity in one place, as the transactions of an inventory do.
+/// stack with an identity in one place. A transaction refuses to put it twice in
+/// the inventories that it changes; it does not search the others.
 /// </para>
 /// </remarks>
 public readonly struct ItemStack : IEquatable<ItemStack>

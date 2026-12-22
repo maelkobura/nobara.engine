@@ -222,8 +222,9 @@ public sealed class SectionLayout
 
 /// <summary>
 /// The description of an inventory: its named sections, in order. An
-/// <c>Inventory</c> resource gives one, and code creates others. It never
-/// changes, and any number of inventories share it.
+/// <c>Inventory</c> resource gives one, which
+/// <see cref="IInventories.GetLayout"/> returns, and code creates others. It
+/// never changes, and any number of inventories share it.
 /// </summary>
 public sealed class InventoryLayout
 {
