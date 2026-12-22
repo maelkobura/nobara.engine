@@ -46,6 +46,7 @@
     <ProjectReference Include="..\..\nContext\Nobara.Context\Nobara.Context.csproj" />
     <ProjectReference Include="..\..\nGame\Nobara.Game\Nobara.Game.csproj" />
     <ProjectReference Include="..\..\nSave\Nobara.Save.Tests\Nobara.Save.Tests.csproj" />
+    <ProjectReference Include="..\..\nSave\Nobara.Save.Disk\Nobara.Save.Disk.csproj" />
     <ProjectReference Include="..\..\Core\Nobara.Core\Nobara.Core.csproj" />
     <ProjectReference Include="..\..\..\tools\Nobara.ResourceCompiler\Nobara.ResourceCompiler.csproj" />
   </ItemGroup>

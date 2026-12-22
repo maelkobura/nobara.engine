@@ -56,8 +56,9 @@ public sealed class SavedIdentityTests
         SavePointResult changed = game.Save();
 
         Assert.True(first.Succeeded && unchanged.Succeeded && changed.Succeeded);
-        Assert.Equal(unchanged.Sections + 1, changed.Sections);
-        Assert.Equal(first.Sections, changed.Sections);
+
+        // The first point writes the section of the inventories too, empty.
+        Assert.Equal((2, 0, 1), (first.Sections, unchanged.Sections, changed.Sections));
     }
 
     /// <summary>A server with nNetwork and nStorage besides nSave, which keeps one world.</summary>

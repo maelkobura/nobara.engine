@@ -88,7 +88,7 @@ public interface IInventories
     /// <param name="connection">A connected client.</param>
     /// <param name="access">What the client receives of it.</param>
     /// <returns>The view; dispose it to close the inventory.</returns>
-    /// <exception cref="InvalidOperationException">This context is not a server, the client is not connected, or a transaction is being evaluated.</exception>
+    /// <exception cref="InvalidOperationException">This context is not a server, the client is not connected, the inventory is closed, or a transaction is being evaluated.</exception>
     /// <exception cref="ArgumentException">The inventory belongs to another context.</exception>
     InventoryView Open(Inventory inventory, NetworkConnection connection, InventoryAccess access);
 

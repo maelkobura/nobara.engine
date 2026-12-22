@@ -87,6 +87,11 @@ internal sealed class Inventories(ItemStacks stacks) : IInventories
             throw new ArgumentException($"The inventory '{inventory}' belongs to another context.", nameof(inventory));
         }
 
+        if (inventory.IsClosed)
+        {
+            throw new InvalidOperationException($"The inventory '{inventory}' is closed: what it belongs to is not in memory any more.");
+        }
+
         return Server.Open(inventory, connection, access);
     }
 
@@ -142,7 +147,17 @@ internal sealed class Inventories(ItemStacks stacks) : IInventories
             throw new InvalidOperationException("A client connected to a server receives its inventories from it.");
         }
 
-        return new Inventory(this, _nextId++, layout);
+        return new Inventory(this, TakeId(), layout);
+    }
+
+    /// <summary>Takes the identifier of the next inventory.</summary>
+    public ulong TakeId() => _nextId++;
+
+    /// <summary>Ends an inventory whose owner leaves, for its subscribers and for the clients.</summary>
+    public void Close(Inventory inventory)
+    {
+        inventory.Close();
+        Server?.CloseViews(inventory);
     }
 
     public InventoryTransaction CreateTransaction() => new(this);

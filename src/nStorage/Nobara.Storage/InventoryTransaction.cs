@@ -436,7 +436,7 @@ public sealed partial class InventoryTransaction
     {
         _changes.Clear();
         _changed.Clear();
-        if (CheckReceived() is { IsAccepted: false } unavailable)
+        if (CheckAvailable() is { IsAccepted: false } unavailable)
         {
             return unavailable;
         }
