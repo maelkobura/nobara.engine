@@ -56,6 +56,25 @@ public sealed class NetworkTests : IDisposable
     }
 
     [Fact]
+    public void TheClientReceivesAPlaceholderAndItsCountForAnUnknownItem()
+    {
+        ItemStack stack = Server.Stacks.FromRecord(new ItemStackRecord
+        {
+            Item = "item:example.gone.wand",
+            Count = 500,
+            Components = { new StackComponentRecord { Name = "example.gone.charm", Version = 1, Value = ByteString.CopyFrom(1, 2, 3) } },
+        });
+
+        Assert.True(RoundTrip(Server, _pair.ServerConnection, Client, _pair.ClientConnection, stack, out ItemStack received, out int bytes));
+
+        Assert.Equal(500, received.Count);
+        Assert.Same(Client.Registry.Placeholder, received.Item);
+        Assert.Null(received.Differences.OriginalItem);
+        Assert.False(received.CanStackWith(received));
+        Assert.True(bytes <= 5, $"{bytes} bytes");
+    }
+
+    [Fact]
     public void TheEmptyStackTakesOneByte()
     {
         Assert.True(RoundTrip(Server, _pair.ServerConnection, Client, _pair.ClientConnection, ItemStack.Empty, out ItemStack read, out int bytes));

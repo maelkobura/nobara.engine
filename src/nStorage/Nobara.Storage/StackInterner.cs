@@ -5,6 +5,7 @@
 using Nobara.Core;
 using Nobara.Core.Resources;
 using Nobara.Items;
+using Nobara.Storage.Records;
 
 namespace Nobara.Storage;
 
@@ -34,18 +35,23 @@ internal sealed class StackInterner
     private readonly Dictionary<int, List<WeakReference<StackComponents>>> _buckets = [];
     private StackComponents?[] _defaults = [];
     private readonly FreeProperty? _uniqueProperty;
+    private readonly IItemRegistry _items;
     private Uniqueness?[] _unique = [];
     private int _entries;
     private int _nextSweep = MinimumSweep;
 
-    public StackInterner(ItemComponentType<UniqueItemId> identity, FreeProperty? uniqueProperty)
+    public StackInterner(IItemRegistry items, ItemComponentType<UniqueItemId> identity, FreeProperty? uniqueProperty)
     {
+        _items = items;
         Identity = identity;
         _uniqueProperty = uniqueProperty;
     }
 
     /// <summary>Gets the component type of the unique identity.</summary>
     public ItemComponentType<UniqueItemId> Identity { get; }
+
+    /// <summary>Gets the item that stands for unknown ones, whose stacks never merge.</summary>
+    public ItemType Placeholder => _items.Placeholder;
 
     /// <summary>Gets the number of entries, dead or alive, of the weak part of the table.</summary>
     public int Entries
@@ -118,15 +124,16 @@ internal sealed class StackInterner
     /// <param name="changed">The values that differ from the defaults of the item.</param>
     /// <param name="removed">The default components removed, sorted by name.</param>
     /// <param name="unknown">The components of absent modules, sorted by name.</param>
+    /// <param name="original">What a save holds of the stack when its item is unknown, without its count; never changed after.</param>
     /// <returns>The set that every stack with these differences shares.</returns>
-    public StackComponents Intern(ItemType item, ItemComponents changed, ItemComponentType[] removed, UnknownComponent[] unknown)
+    public StackComponents Intern(ItemType item, ItemComponents changed, ItemComponentType[] removed, UnknownComponent[] unknown, ItemStackRecord? original = null)
     {
-        if (changed.Count == 0 && removed.Length == 0 && unknown.Length == 0)
+        if (changed.Count == 0 && removed.Length == 0 && unknown.Length == 0 && original is null)
         {
             return Default(item);
         }
 
-        var candidate = new StackComponents(this, item, changed, removed, unknown);
+        var candidate = new StackComponents(this, item, changed, removed, unknown, original);
         lock (_lock)
         {
             if (!_buckets.TryGetValue(candidate.Hash, out List<WeakReference<StackComponents>>? bucket))
@@ -220,7 +227,7 @@ internal sealed class StackInterner
         ItemComponentType[] removed = Remove(set.RemovedSpan, type);
         return ReferenceEquals(changed, set.Changed) && removed.Length == set.RemovedSpan.Length
             ? set
-            : Intern(set.Item, changed, removed, set.UnknownSpan.ToArray());
+            : Intern(set.Item, changed, removed, set.UnknownSpan.ToArray(), set.Original);
     }
 
     /// <summary>Gets the set without a component.</summary>
@@ -235,7 +242,7 @@ internal sealed class StackInterner
 
         return ReferenceEquals(changed, set.Changed) && removed.Length == set.RemovedSpan.Length
             ? set
-            : Intern(set.Item, changed, removed, set.UnknownSpan.ToArray());
+            : Intern(set.Item, changed, removed, set.UnknownSpan.ToArray(), set.Original);
     }
 
     /// <summary>Gets the set where a component has the default of the item.</summary>
@@ -245,7 +252,7 @@ internal sealed class StackInterner
         ItemComponentType[] removed = Remove(set.RemovedSpan, type);
         return ReferenceEquals(changed, set.Changed) && removed.Length == set.RemovedSpan.Length
             ? set
-            : Intern(set.Item, changed, removed, set.UnknownSpan.ToArray());
+            : Intern(set.Item, changed, removed, set.UnknownSpan.ToArray(), set.Original);
     }
 
     /// <summary>Sorts component types by name, the order of <see cref="StackComponents.Removed"/>.</summary>
