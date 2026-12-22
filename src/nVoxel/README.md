@@ -122,6 +122,7 @@ depends on nAudio. nNetwork.Voxel is optional too: it is the isolation class
 | `IChunkContentProvider`, `ChunkOffer`, `ChunkContent` | A source of whole chunks, such as a save or the network: blocks, version, natural flags, dense channels, block data, scheduled ticks, and the heights of the column. It may pass a chunk on once it has looked for it, refuse one it cannot read, or answer that it comes later, and wakes its handle (`ChunkProviderHandle.Wake`) when it has it. |
 | `IBlockTicks` | Scheduled ticks in a queue per chunk, on the dimension clock. Random ticks need no call: subscribe to `RandomTick`. |
 | `IChunkSerialization`, `ChunkBuffer`, `ChunkSections`, `ChunkWriteOptions`, `ChunkReadOptions`, `IChunkStateMap` | The one binary form of a chunk (version, palette and indices, natural flags, dense channels that hold a value other than their default, block data, scheduled ticks) that a save and the network share, each with its own compression; reading checks every value and never throws on a malformed input. |
+| `IOriginalStates`, `Chunk.GetOriginalState` | The state that a cell was saved with, when this context lacks it and another one stands in its place. |
 | `IHeightMaps` | The highest opaque block known in a column of blocks, and the copy of the map of a column of chunks (`CopyColumn`). |
 | `IVoxelQueries` | Block reads in grid coordinates, and raycasts, boxes, and spheres in the world. |
 
@@ -210,6 +211,18 @@ replaced resets the cell of an unknown channel to its default and drops its
 unknown block data, and a cut or a merge moves them with the cell, without
 rotating block data. A channel declared with another width is refused even
 then. `KeepUnknown` cannot be combined with `ReplicatedOnly`.
+
+With `KeepUnknown`, the `IChunkStateMap` may also give another state for one
+that the context lacks, such as the
+[placeholder block](../../docs/explanation/glossary.md#placeholder-block), and
+the number of the original one (`GetOriginal`), whose identifier
+`IOriginalStates` holds. The chunk keeps that number with the cell, 16 bits per
+cell in the chunks that have any, and `Write` asks the map for its written value
+(`ToStoredOriginal`). `Chunk.GetOriginalState` reads it. Breaking or replacing
+the block forgets it; a cut or a merge moves it with the block. Clients never
+receive it. The scheduled ticks of a placeholder are held: they never come due,
+`CountScheduled` leaves them out, and a save writes them as long as the block is
+there.
 
 ```csharp
 var buffer = new ChunkBuffer();
@@ -502,6 +515,10 @@ None.
 
 nVoxel: none. Block state indices are supplied by nBlocks and are never persisted by nVoxel in this version.
 
+nVoxel.Renderer provides the texture of the placeholder block,
+`texture://Nobara/Voxel/Placeholder`, a magenta and black checker. It draws the
+block with it unless an override gives the block a texture.
+
 nVoxel.Renderer reads free properties of the `Block` resources, which it
 declares, variants applied, when it starts:
 
@@ -690,6 +707,10 @@ nVoxel:
 - The transform of a grid entity written directly in its entity world, rather than through `GridTransformWriter`, is not refused, and the spatial index does not see it.
 - An unbounded grid is always a candidate in the spatial index; finite grids use transformed axis-aligned bounds.
 - A provisional change in a chunk of the terrain that the client does not hold shows nothing. A refused action is not told to the game: its blocks turn back.
+- A context numbers at most 65,535 distinct original states: a chunk that needs one more is refused.
+- Each cell of a multi-block whose module is absent is a placeholder of its own: breaking one leaves the others.
+- A merge that turns a grid turns neither the original state of a placeholder nor its block data. A block that is there, but whose saved state is not, turns as the state it shows, and forgets the saved one.
+- Scheduled ticks do not follow a block that a cut or a merge moves, those held for a placeholder included.
 - A settlement that arrives while the client waits for a chunk the server sends whole again may show the former state of a cell until the chunk lands.
 
 nVoxel.Renderer:

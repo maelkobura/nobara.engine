@@ -31,7 +31,9 @@ their stable identifier, and entities by their
 choose what is saved by marking
 [persistent components](../../docs/explanation/glossary.md#persistent-component).
 What a module absent from the context wrote is kept and written again
-unchanged.
+unchanged, its blocks included: a
+[placeholder](../../docs/explanation/glossary.md#placeholder-block) stands for
+each until the module is back.
 
 nSave opens the world of a [world
 session](../../docs/explanation/glossary.md#world-session) and commits
@@ -220,8 +222,17 @@ definition it was created from, the value of each persistent component, and the
 persistent entity it is attached to, with its place there.
 Reading it creates the entity from its definition, then gives it each value;
 an unknown definition gives an entity without it, and is reported. A
-converter that throws is charged to its module, and its component is
-skipped.
+converter that throws while it writes is charged to its module, and its
+component is skipped.
+
+A component whose value cannot be read, because its converter throws or its
+bytes are damaged, is reported, and the entity holds the value of its
+definition, or no such component. The save keeps the value it had, bytes and
+version, and writes it again as long as the entity holds what it held once
+loaded: with a repaired converter, the value is back. Once the game changes the
+component, or removes it, the new state is saved and the old value is gone. An
+entity that only such a component made persistent stays persistent. A player
+with such a component is still [refused](#loading).
 
 ### Persistent ids
 
@@ -261,6 +272,19 @@ stays persistent; a section stays in its slot or its chunk; a dense channel
 or block data of nVoxel stays in its chunk, read with `KeepUnknown`. A block
 replaced resets the cell of such a channel to the default value it was
 written with and drops such block data of the cell.
+
+A block whose module is absent is shown as the
+[placeholder block](../../docs/explanation/glossary.md#placeholder-block), and
+a state that its block no longer has as the closest state: the properties that
+still exist keep their value, the others take their default. A cell of a
+multi-block whose part or orientation is lost is shown as the placeholder. The
+cell keeps its
+saved state, with its block data and its scheduled ticks, and every point writes
+them again. Breaking or replacing the block, or changing its state, ends that:
+the save then holds what the game put there. The log warns once of each block
+met, as chunks and grids load, with the number of cells, and gives the totals
+when the world closes. The guide [Remove a module from an existing
+world](../../docs/guides/remove-a-module-from-a-world.md) tells what to expect.
 
 ### Worlds
 
@@ -361,9 +385,8 @@ data, and decompresses it. Three outcomes:
   scheduled ticks, and version back;
 - it holds none: the next provider makes the chunk. The entities that the save
   knows in it are created all the same;
-- it holds a record that cannot be read, such as one that names a block that
-  the game no longer has: the chunk fails with the reason, and no generator
-  replaces it.
+- it holds a record that cannot be read, such as a damaged one: the chunk fails
+  with the reason, and no generator replaces it.
 
 The entities of a chunk are created at the start of the next frame, from their
 definition and their persistent components, with their persistent id. They leave
@@ -639,8 +662,12 @@ None.
 - A persistent entity without a world transform has no chunk to be saved with:
   it is left out, with a warning. Keep its data in a participant.
 - A point cannot be canceled, and nothing saves periodically.
-- A chunk that names a block state unknown to the context is refused: there
-  is no substitute block yet.
+- A block or an item that a module renamed is unknown under its former name:
+  nothing maps the old identifier to the new one.
+- An entity whose definition is gone keeps its persistent components only, and
+  nothing stands for its look.
+- An entity whose saved world transform cannot be read has no chunk to be saved
+  with, unless its definition gives it one.
 - `PersistentReferences.Resolve` gives the null entity for one that is not in
   memory, and saving the component again then loses the reference. Hold an
   `EntityReference` to keep it.

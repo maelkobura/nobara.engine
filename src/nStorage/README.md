@@ -44,7 +44,7 @@ saves the counter of unique identities with the world.
 | --- | --- |
 | `IItemStacks` | Creates stacks (`Create`), gives identities (`AssignIdentity`, `HasUniqueIdentity`, `NextIdentity`), reads the size of a stack (`GetSize`), and writes stacks to a save (`ToRecord`, `FromRecord`) and to the network (`Write`, `TryRead`). |
 | `ItemStack` | A stack: `Item`, `Count`, `MaxCount`, `Components`, `Identity`, `Differences`; `CanStackWith`, `WithCount`, `Split`, `With`, `Without`, `Reset`. |
-| `StackComponents` | The interned differences of a stack from the defaults of its item: `Changed`, `Removed`, `Unknown`. |
+| `StackComponents` | The interned differences of a stack from the defaults of its item: `Changed`, `Removed`, `Unknown`, and `OriginalItem` for a placeholder. |
 | `ItemSize`, `UniqueItemId` | The values of the components `nobara.storage.size` and `nobara.storage.identity`. |
 | `UnknownComponent` | A component of a module absent from the context, kept as a save holds it. |
 | `ItemStackFormatException` | Why a saved stack cannot be read. |
@@ -149,8 +149,19 @@ layout is in [the item stack reference](../../docs/reference/formats/item-stack.
   `UnknownComponent`, and written again unchanged;
 - a component that differs and has no protobuf message cannot be written:
   `ToRecord` throws `ItemComponentNotSerializableException`;
-- an item that no module defines, or a value that is not a valid message of
-  its type, fails with `ItemStackFormatException`.
+- a stack whose item no module defines becomes a stack of the [placeholder
+  item](../../docs/explanation/glossary.md#placeholder-item);
+- a record without an item, or a value that is not a valid message of its type,
+  fails with `ItemStackFormatException`.
+
+A placeholder keeps the quantity, and the identifier and the components of the
+item it stands for, as they were saved: `ToRecord` writes them again byte for
+byte. `StackComponents.OriginalItem` gives that identifier. A placeholder can be
+moved and split, but `CanStackWith` is false with every other stack, even one
+that stands for the same item. What the game does to the components of a
+placeholder is not saved. A unique identity that the stack holds is not given to
+another item. The log warns once of each unknown item, and gives the number of
+stacks read with each when the context stops.
 
 ### Stacks on the network
 
@@ -160,7 +171,9 @@ index in the table `storage.components` and the bytes of its message. The
 indices are translated with the tables of the connection, in both
 directions. A stack whose bytes are not valid, that holds more items than the
 maximum of its item, or that a client sends with a unique identity, fails the
-read and marks the reader failed: only a server gives identities. The components of absent modules do not travel.
+read and marks the reader failed: only a server gives identities. The components of absent modules do not
+travel, nor does what a placeholder stands for: a client receives the
+placeholder and its quantity.
 
 ## Events
 
@@ -198,6 +211,7 @@ resources, and registers the item components `nobara.storage.size`
   effective components of its stacks, but keeps a difference that has become
   equal to the new default.
 - A stack read with more items than its maximum keeps them.
-- An item unknown when a save is read fails the read.
+- A stack of the placeholder that a client sends stands for nothing: its server
+  keeps its own stack rather than the one received.
 - On a client, a stack that the server sent without the components of absent
   modules does not compare equal to the stack of the server.

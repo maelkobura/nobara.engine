@@ -91,7 +91,11 @@ A chunk that nothing changed since the generator made it has no record. The
 entity of a player is in their `PlayerRecord`, not in a chunk.
 
 Reading a chunk maps each identifier of `block_states` to the runtime index
-of the state in this context.
+of the state in this context. An identifier that the context lacks is kept with
+the cells that use it, and written again ([absent modules](#absent-modules)).
+Two entries of the list may thus be shown as the same state. A chunk with an
+identifier that is malformed is refused: it starts with `block:`, and its
+properties, if any, end with `]`.
 
 ### `ColumnRecord`
 
@@ -138,7 +142,9 @@ whose chunks is damaged is not loaded, and the save keeps it as it is.
 
 An entity is created again from its definition, then each component of the
 record replaces the value that the definition gives. A component that the
-definition has and the record lacks keeps the value of the definition.
+definition has and the record lacks keeps the value of the definition. A
+component whose `data` cannot be read is written again with the same `version`
+and `data`, until the game changes the component of that entity.
 
 ### `ParentRecord`
 
@@ -205,6 +211,12 @@ was read and written again byte for byte.
 - **A component** of an absent module stays with its entity, and is written
   again after the components of the context. An entity that only such
   components made persistent stays persistent.
+- **A block** of an absent module keeps its identifier in `block_states`, and
+  its cells keep their block data and their scheduled ticks. The game shows the
+  [placeholder block](../../explanation/glossary.md#placeholder-block) in its
+  place. A state that a block no longer has is kept in the same way, and the game
+  shows the closest state of the block. The identifier leaves the cell when its
+  block is broken, replaced, or changes state.
 - **A section** of an absent module stays in its slot, in its chunk, or with its
   grid. A grid that an absent module created loads all the same, and keeps the
   name of that module.

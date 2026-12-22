@@ -1515,6 +1515,21 @@ rasterizer, depth, and blend states. A pipeline is created once and bound by
 a [command buffer](#command-buffer). See [the nGraphics module
 sheet](../../src/nGraphics/README.md#pipelines-and-resource-sets).
 
+### Placeholder block
+
+`block:nobara.placeholder`, an opaque cube that stands for a block that no module
+of the context defines, such as one that a saved world holds and whose module was
+removed. The cell keeps the saved state, which a save writes again as long as
+the placeholder is not broken or replaced; clients receive the placeholder
+alone. See [the nSave module sheet](../../src/nSave/README.md#absent-modules).
+
+### Placeholder item
+
+`item:nobara.placeholder`, which stands for an item that no module of the context
+defines. A stack of it keeps the identifier, the quantity, and the components of
+the stack it was saved as, and merges with no other. See [the nStorage module
+sheet](../../src/nStorage/README.md#saved-stacks).
+
 ### Platform module
 
 A module that provides a reusable foundation for other modules, such as
