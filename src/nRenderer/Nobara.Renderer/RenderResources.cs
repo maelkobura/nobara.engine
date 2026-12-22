@@ -202,6 +202,7 @@ internal sealed class RenderResources : IRenderResources
             }
 
             WriteLayer(array.Texture, texture.Location.Layer, asset.Image);
+            texture.Texels = asset.Image.Levels[0];
             texture.Version++;
         }
     }
@@ -509,7 +510,7 @@ internal sealed class RenderResources : IRenderResources
                 for (int layer = 0; layer < layers.Length; layer++)
                 {
                     WriteLayer(array.Texture, layer, layers[layer].Image);
-                    var texture = new RenderTexture(layers[layer].Data.ObjectId, layers[layer].Data.ResourceId, new TextureLocation(array.Index, layer), array);
+                    var texture = new RenderTexture(layers[layer].Data.ObjectId, layers[layer].Data.ResourceId, new TextureLocation(array.Index, layer), array) { Texels = layers[layer].Image.Levels[0] };
                     array.TexturesList.Add(texture);
                     Add(_textures, texture, layers[layer].Data);
                 }

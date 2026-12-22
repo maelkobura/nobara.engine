@@ -371,6 +371,9 @@ triangles on the CPU, positions, normals, texture coordinates, and indices in
 the ranges of the parts, for a module that builds geometry of its own from a
 mesh, such as the meshing of blocks.
 
+`RenderTexture.Texels` gives the texels of a texture on the CPU, as the image
+stores them, to compute geometry from an image.
+
 ### Chunk geometry
 
 `ChunkGeometry` keeps the geometry of chunks on the GPU, for a mesher. A

@@ -45,6 +45,13 @@ public sealed class RenderTexture
     /// <summary>Gets the texture array that holds the texture.</summary>
     public TextureArray Array { get; }
 
+    /// <summary>
+    /// Gets the texels of the largest mip level on the CPU, 4 bytes each (red,
+    /// green, blue, alpha) as the image stores them, first row first, for
+    /// modules that build geometry from an image. Shared: they must not be changed.
+    /// </summary>
+    public ReadOnlyMemory<byte> Texels { get; internal set; }
+
     /// <summary>Gets the number of times the texels were written again by a hot reload; 0 at start.</summary>
     public int Version { get; internal set; }
 
