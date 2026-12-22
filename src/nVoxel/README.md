@@ -130,7 +130,8 @@ nVoxel.Renderer:
 
 | Member | Use |
 | --- | --- |
-| `IVoxelMeshing` | The meshing of chunks: the registration of meshers, the visual of each state, whether a chunk is meshed, and statistics. |
+| `IVoxelMeshing` | The meshing of chunks: the registration of meshers, the visual of each state, the geometry of one block alone, whether a chunk is meshed, and statistics. |
+| `BlockGeometryPart` | The triangles of a block that share a texture, a category, and a tint, from `IVoxelMeshing.MeshBlock`. |
 | `IBlockMesher`, `BlockMeshContext`, `BlockMeshWriter` | The mesher of a shape added by a module: it receives a block of the frozen copy of its chunk, with its neighbors and its block data, and writes vertices and triangles. |
 | `BlockVisual` | The visual of a state: the texture of each face after its orientation, its tint, its category, and its orientation. |
 | `VoxelMeshingStatistics` | The chunks followed, waiting, and running, the sections, and the remeshes started, applied, and discarded. |

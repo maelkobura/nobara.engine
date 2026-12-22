@@ -42,7 +42,8 @@ public sealed class VoxelRendererModule : IModule
             context.Resolve<IChunkLoading>(),
             context.Resolve<IVoxelBatches>(),
             context.Resolve<IWorldSessions>(),
-            context.Resolve<IShapeRegistry>());
+            context.Resolve<IShapeRegistry>(),
+            context.Resolve<IMultiBlockRegistry>());
         if (context.IsModuleActive(LightingBridge.LightingModuleId))
         {
             _remesher.Lighting = UseLighting(context, _remesher);
