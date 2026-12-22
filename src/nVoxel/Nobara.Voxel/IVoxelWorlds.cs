@@ -50,6 +50,12 @@ public interface IVoxelWorlds
     /// <summary>Gets a grid by its dimension and handle.</summary>
     bool TryGet(DimensionId dimension, GridHandle handle, out Grid? grid);
 
+    /// <summary>Finds a grid by the neutral identifier that block positions hold.</summary>
+    /// <param name="identifier">The identifier (<see cref="Grid.Identifier"/>).</param>
+    /// <param name="grid">The grid, or <see langword="null"/>.</param>
+    /// <returns><see langword="true"/> when a grid in memory has the identifier.</returns>
+    bool TryGet(ulong identifier, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Grid? grid);
+
     /// <summary>Creates a grid entity and its separate chunk storage.</summary>
     /// <param name="owner">The module that owns the grid and must destroy it.</param>
     /// <param name="dimension">The dimension that contains it.</param>

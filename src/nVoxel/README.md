@@ -102,7 +102,7 @@ depends on nAudio. nNetwork.Voxel is optional too: it is the isolation class
 
 | Member | Use |
 | --- | --- |
-| `IVoxelWorlds` | Dimensions, terrain grids, grid creation and destruction, the spatial index, and the job data of the blocks of every chunk (`ChunkAccess`). |
+| `IVoxelWorlds` | Dimensions, terrain grids, grid creation and destruction, the grid that an identifier names, the spatial index, and the job data of the blocks of every chunk (`ChunkAccess`). |
 | `BlockCoordinate`, `ChunkCoordinate`, `LocalBlockCoordinate`, `VoxelCoordinates` | Overflow-checked grid coordinates and 32³ chunk indexing. |
 | `Grid`, `GridStorage`, `GridBounds` | ECS-backed grids and their resident chunk tables. |
 | `GridContent` | The chunks of a grid that does not exist yet, filled in a background job: `IVoxelWorlds.CreateGrid` creates the grid with all of them at once. |

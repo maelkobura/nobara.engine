@@ -22,6 +22,9 @@ public sealed class WorldTests
         Assert.Equal(4, harness.Owner.Worlds.Grids.Count);
         Assert.True(harness.Owner.Worlds.TryGetTerrain(DimensionId.Default, out Grid? terrain));
         Assert.NotNull(terrain);
+        Assert.True(harness.Owner.Worlds.TryGet(terrain.Identifier, out Grid? found));
+        Assert.Same(terrain, found);
+        Assert.False(harness.Owner.Worlds.TryGet(ulong.MaxValue, out _));
         GridSpatialIndex index = harness.Owner.Worlds.SpatialIndex;
         IReadOnlyList<Grid> candidates = index.Query(WorldPosition.FromBlocks(10, 0, 0), new Vector3(3));
         Assert.Contains(harness.Owner.CreatedGrids[1], candidates);

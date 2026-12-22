@@ -121,18 +121,15 @@ internal sealed class VoxelWorlds : IVoxelWorlds, IDisposable
         return false;
     }
 
+    public bool TryGet(ulong identifier, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Grid? grid) => _byIdentifier.TryGetValue(identifier, out grid);
+
     internal Grid Resolve(ulong identifier)
     {
-        if (TryResolve(identifier, out Grid? grid)) return grid!;
+        if (TryGet(identifier, out Grid? grid)) return grid;
         throw new ArgumentException($"The voxel grid identifier {identifier} is unknown.", nameof(identifier));
     }
 
-    internal bool TryResolve(ulong identifier, out Grid? grid)
-    {
-        return _byIdentifier.TryGetValue(identifier, out grid);
-    }
-
-    internal Grid? ResolveOrNull(ulong identifier) => TryResolve(identifier, out Grid? grid) ? grid : null;
+    internal Grid? ResolveOrNull(ulong identifier) => TryGet(identifier, out Grid? grid) ? grid : null;
 
     public Grid CreateGrid(ModuleContext owner, DimensionId dimension, GridOptions? options = null)
     {
