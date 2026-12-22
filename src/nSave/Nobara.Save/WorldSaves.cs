@@ -235,6 +235,7 @@ internal sealed class WorldSaves : IWorldSaves
         CompleteRunning();
         if (_world is null) return;
         _world.IsEnding = true;
+        _services!.Participants.Settle();
         _world.Settle();
         if (_requested is null && _saveOnStop && session.EndsForStopRequest)
         {
@@ -298,6 +299,8 @@ internal sealed class WorldSaves : IWorldSaves
 
     private void StartPoint()
     {
+        // Again: the handlers of what just loaded or left memory may have put off other writes.
+        _services!.Participants.Settle();
         _saving = _requested;
         _requested = null;
         using (_freeze.Begin()) _point = _world!.Capture();
@@ -382,7 +385,12 @@ internal sealed class WorldSaves : IWorldSaves
         if (_point is { Handle.IsCompleted: true }) FinishPoint();
         if (_duplication is { Handle.IsCompleted: true }) FinishDuplication();
 
-        _world?.Settle();
+        if (_world is not null)
+        {
+            _services!.Participants.Settle();
+            _world.Settle();
+        }
+
         if (_opening is null) _references.Serve(_world?.Ids ?? _unsaved);
 
         // Between the last tick of the previous frame and the next one: the world is the one that this tick left, paused or not.

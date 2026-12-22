@@ -238,6 +238,16 @@ public interface ISaveParticipants
     SaveParticipant Add<TState, TMessage>(ModuleContext module, SaveDomainKind kind, string name, ISaveParticipant<TState, TMessage> participant, SaveParticipantOptions? options = null)
         where TMessage : IMessage<TMessage>, new();
 
+    /// <summary>
+    /// Registers what a module does just before nSave looks at what changed:
+    /// it writes what it put off, so that neither a save point nor a chunk
+    /// that leaves memory misses it. Call it while the module initializes.
+    /// </summary>
+    /// <param name="module">The module that registers it; its exceptions are charged to the module.</param>
+    /// <param name="handler">The handler. It runs on the loop thread, outside any tick, at the start of each frame, again before a save point, and as the session ends, while a world is open.</param>
+    /// <exception cref="InvalidOperationException">The context started: register handlers while initializing.</exception>
+    void AddSettling(ModuleContext module, Action handler);
+
     /// <summary>Registers data that a module saves with each chunk of the terrains. Call it while the module initializes.</summary>
     /// <typeparam name="TContent">What the contributor prepares in a job for the loop thread.</typeparam>
     /// <typeparam name="TMessage">The message of the section.</typeparam>
@@ -301,6 +311,7 @@ internal sealed class SaveParticipantRegistry : ISaveParticipants
     private readonly List<SaveParticipant> _participants = [];
     private readonly List<ChunkContributor> _contributors = [];
     private readonly List<GridContributor> _gridContributors = [];
+    private readonly List<(ModuleContext Module, Action Handler)> _settling = [];
 
     /// <summary>Gets what modules save with each grid.</summary>
     public IReadOnlyList<GridContributor> GridContributors => _gridContributors;
@@ -330,6 +341,14 @@ internal sealed class SaveParticipantRegistry : ISaveParticipants
 
         _participants.Add(added);
         return added;
+    }
+
+    public void AddSettling(ModuleContext module, Action handler)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(handler);
+        if (Closed) throw new InvalidOperationException($"Module '{module.Module.Id}' registers a settling handler after nSave started: register handlers while the module initializes.");
+        _settling.Add((module, handler));
     }
 
     public void AddToChunks<TContent, TMessage>(ModuleContext module, string name, IChunkContributor<TContent, TMessage> contributor, ChunkContributorOptions? options = null)
@@ -375,6 +394,23 @@ internal sealed class SaveParticipantRegistry : ISaveParticipants
     {
         participant = _participants.Find(p => p.Kind == kind && p.Slot == slot);
         return participant is not null;
+    }
+
+    /// <summary>Lets the modules write what they put off.</summary>
+    internal void Settle()
+    {
+        foreach ((ModuleContext module, Action handler) in _settling)
+        {
+            if (!module.IsModuleActive(module.Module.Id)) continue;
+            try
+            {
+                handler();
+            }
+            catch (Exception exception) when (exception is not (OutOfMemoryException or EngineStopException))
+            {
+                module.ReportFault(exception);
+            }
+        }
     }
 
     /// <summary>Forgets the changes of every participant.</summary>

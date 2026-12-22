@@ -489,6 +489,11 @@ version that wrote it. A player loads when they connect, and is captured when
 they leave; `Unload` then tells the module to forget them, which happens later
 when a module keeps their entity in the world.
 
+A module that puts off some of its writes, such as the change of a component
+that a tick system did not declare, registers `ISaveParticipants.AddSettling`: the
+handler makes them just before nSave looks at what changed, at the start of each
+frame and again before a save point.
+
 Data that did not change keeps its section in the save, and nothing is written
 for it; a domain without a section yet is captured at the first point. A
 participant that throws in `Capture` or `Serialize` is charged to its module
