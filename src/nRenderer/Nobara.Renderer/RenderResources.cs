@@ -4,6 +4,7 @@
 
 using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using Nobara.Core;
 using Nobara.Core.Resources;
 using Nobara.Graphics;
@@ -26,6 +27,9 @@ internal sealed class RenderResources : IRenderResources
     private readonly Dictionary<RenderShader, ShaderState> _shaderStates = [];
     private readonly Dictionary<RenderMaterial, MaterialState> _materialStates = [];
     private readonly Dictionary<RenderMesh, MeshState> _meshStates = [];
+
+    // The materials made from code, with what they declare, to build them again when their shader changes.
+    private readonly Dictionary<RenderMaterial, S.Material> _codeMaterials = [];
     private readonly Dictionary<TextureFallback, (Texture Texture, Sampler Sampler)> _fallbacks = [];
     private GraphicsDevice? _device;
     private RenderTexture[] _textureList = [];
@@ -67,6 +71,70 @@ internal sealed class RenderResources : IRenderResources
     public RenderMaterial GetMaterial(string id) => TryGetMaterial(id, out RenderMaterial? value) ? value : throw NotFound(id);
 
     public RenderMesh GetMesh(string id) => TryGetMesh(id, out RenderMesh? value) ? value : throw NotFound(id);
+
+    public RenderMesh CreateMesh(MeshDescription description)
+    {
+        ArgumentNullException.ThrowIfNull(description);
+        GraphicsDevice device = Device;
+        var mesh = new RenderMesh(description.Name) { IsCreatedByCode = true };
+        Apply(mesh, CreateMeshState(device, description.Name, MeshData.From(description), Submeshes(description)));
+        return mesh;
+    }
+
+    public void UpdateMesh(RenderMesh mesh, MeshDescription description)
+    {
+        ArgumentNullException.ThrowIfNull(description);
+        CheckOwned(mesh);
+        Apply(mesh, CreateMeshState(Device, mesh.ObjectId, MeshData.From(description), Submeshes(description)));
+        mesh.Version++;
+    }
+
+    public void DestroyMesh(RenderMesh mesh)
+    {
+        CheckOwned(mesh);
+        _meshStates.Remove(mesh, out MeshState? state);
+        state!.Dispose();
+    }
+
+    public RenderMaterial CreateMaterial(MaterialDescription description)
+    {
+        ArgumentNullException.ThrowIfNull(description);
+        _ = Device;
+        var content = new S.Material
+        {
+            Shader = description.Shader.ObjectId,
+            Variant = description.Variant,
+            Mode = description.Mode.ToString().ToLowerInvariant(),
+        };
+        content.Texture.AddRange(description.Textures.Select(t => new S.MaterialTexture { Name = t.Key, Texture = t.Value.ObjectId }));
+        content.Parameter.AddRange(description.Parameters.Select(p => new S.MaterialParameter
+        {
+            Name = p.Key,
+            Value = string.Join(' ', p.Value.Select(v => v.ToString("R", CultureInfo.InvariantCulture))),
+        }));
+        var problems = new List<string>();
+        if (BuildMaterial(description.Name, description.Name, content, null, problems) is not { } state)
+        {
+            throw new RenderResourceException(problems);
+        }
+
+        var material = new RenderMaterial(description.Name) { IsCreatedByCode = true };
+        Apply(material, state);
+        _codeMaterials.Add(material, content);
+        return material;
+    }
+
+    public void DestroyMaterial(RenderMaterial material)
+    {
+        ArgumentNullException.ThrowIfNull(material);
+        if (!_codeMaterials.Remove(material))
+        {
+            throw new ArgumentException($"'{material}' is not a material that CreateMaterial made, or is destroyed.", nameof(material));
+        }
+
+        _materialStates.Remove(material, out MaterialState? state);
+        state!.Dispose();
+    }
 
     /// <summary>Creates the GPU objects of every resource.</summary>
     /// <exception cref="RenderResourceException">Resources cannot be used; nothing is created.</exception>
@@ -156,6 +224,7 @@ internal sealed class RenderResources : IRenderResources
 
         _shaderStates.Clear();
         _materialStates.Clear();
+        _codeMaterials.Clear();
         _meshStates.Clear();
         _fallbacks.Clear();
         _arrays.Clear();
@@ -272,6 +341,14 @@ internal sealed class RenderResources : IRenderResources
                 if (BuildMaterial(material, (shader, state), problems) is MaterialState materialState)
                 {
                     rebuilt.Add((_materials[material.Data.ObjectId], materialState));
+                }
+            }
+
+            foreach ((RenderMaterial material, S.Material content) in _codeMaterials.Where(m => m.Value.Shader == id))
+            {
+                if (BuildMaterial(material.ObjectId, material.ObjectId, content, (shader, state), problems) is { } materialState)
+                {
+                    rebuilt.Add((material, materialState));
                 }
             }
 
@@ -639,10 +716,12 @@ internal sealed class RenderResources : IRenderResources
 
     // Materials --------------------------------------------------------------
 
-    private MaterialState? BuildMaterial(MaterialAsset asset, (RenderShader Shader, ShaderState State)? candidate, List<string> problems)
+    private MaterialState? BuildMaterial(MaterialAsset asset, (RenderShader Shader, ShaderState State)? candidate, List<string> problems) =>
+        BuildMaterial(asset.Data.ToString(), asset.Data.ObjectId, asset.Content, candidate, problems);
+
+    // Messages begin with where: the place of a resource, or the name of a material made from code.
+    private MaterialState? BuildMaterial(string where, string name, S.Material content, (RenderShader Shader, ShaderState State)? candidate, List<string> problems)
     {
-        S.Material content = asset.Content;
-        string where = asset.Data.ToString();
         RenderShader? shader = candidate?.Shader;
         ShaderState? shaderState = candidate?.State;
         if (shader is null && (!_shaders.TryGetValue(content.Shader, out shader) || !_shaderStates.TryGetValue(shader, out shaderState)))
@@ -745,7 +824,7 @@ internal sealed class RenderResources : IRenderResources
         var state = new MaterialState { Shader = shader, Program = program!, Mode = mode!.Value, Textures = textures, Data = data };
         if (shaderState.Parameters is not null)
         {
-            state.Buffer = Device.CreateBuffer(new BufferDescription(data.Length, BufferUsage.Uniform) { Name = asset.Data.ObjectId });
+            state.Buffer = Device.CreateBuffer(new BufferDescription(data.Length, BufferUsage.Uniform) { Name = name });
             Device.UpdateBuffer(state.Buffer, 0, data);
         }
 
@@ -770,7 +849,7 @@ internal sealed class RenderResources : IRenderResources
                 bound.Add(BoundResource.Of(state.Buffer));
             }
 
-            state.Set = Device.CreateResourceSet(new ResourceSetDescription(layout, bound) { Name = asset.Data.ObjectId });
+            state.Set = Device.CreateResourceSet(new ResourceSetDescription(layout, bound) { Name = name });
         }
 
         return state;
@@ -843,17 +922,33 @@ internal sealed class RenderResources : IRenderResources
             return null;
         }
 
-        MeshData mesh = asset.Mesh;
+        return CreateMeshState(Device, asset.Data.ObjectId, asset.Mesh, [.. asset.Mesh.Parts.Select(p => new Submesh(p.Slot, p.FirstIndex, p.IndexCount, slots.GetValueOrDefault(p.Slot)))]);
+    }
+
+    private static MeshState CreateMeshState(GraphicsDevice device, string name, MeshData mesh, IReadOnlyList<Submesh> submeshes)
+    {
         var state = new MeshState
         {
-            Vertices = Device.CreateBuffer(new BufferDescription(mesh.VertexBytes.Length, BufferUsage.Vertex) { Name = asset.Data.ObjectId + " vertices" }),
-            Indices = Device.CreateBuffer(new BufferDescription(mesh.IndexBytes.Length, BufferUsage.Index) { Name = asset.Data.ObjectId + " indices" }),
+            Vertices = device.CreateBuffer(new BufferDescription(mesh.VertexBytes.Length, BufferUsage.Vertex) { Name = name + " vertices" }),
+            Indices = device.CreateBuffer(new BufferDescription(mesh.IndexBytes.Length, BufferUsage.Index) { Name = name + " indices" }),
             Mesh = mesh,
-            Submeshes = [.. mesh.Parts.Select(p => new Submesh(p.Slot, p.FirstIndex, p.IndexCount, slots.GetValueOrDefault(p.Slot)))],
+            Submeshes = submeshes,
         };
-        Device.UpdateBuffer(state.Vertices, 0, mesh.VertexBytes);
-        Device.UpdateBuffer(state.Indices, 0, mesh.IndexBytes);
+        device.UpdateBuffer(state.Vertices, 0, mesh.VertexBytes);
+        device.UpdateBuffer(state.Indices, 0, mesh.IndexBytes);
         return state;
+    }
+
+    private static IReadOnlyList<Submesh> Submeshes(MeshDescription description) =>
+        [.. description.Parts.Select(p => new Submesh(p.Slot, p.FirstIndex, p.IndexCount, p.Material))];
+
+    private void CheckOwned(RenderMesh mesh)
+    {
+        ArgumentNullException.ThrowIfNull(mesh);
+        if (!mesh.IsCreatedByCode || !_meshStates.ContainsKey(mesh))
+        {
+            throw new ArgumentException($"'{mesh}' is not a mesh that CreateMesh made, or is destroyed.", nameof(mesh));
+        }
     }
 
     private void Apply(RenderMesh mesh, MeshState state)

@@ -86,6 +86,7 @@ other module sees the types of these libraries.
 | `ShaderTextureBinding`, `ShaderParameterBlock`, `ShaderParameterInfo`, `ShaderBufferBinding` | What a shader reads, by name and binding. |
 | `RenderMaterial`, `MaterialMode` | A material: its shader and variant, its textures, its parameters in a uniform buffer, its resource set, and its render mode. |
 | `RenderMesh`, `Submesh`, `MeshGeometry` | A mesh: its vertex and index buffers, its parts with their materials, its bounds, and its triangles on the CPU. |
+| `MeshDescription`, `MeshPartDescription`, `MaterialDescription` | What a module gives to make a [mesh or a material from code](#meshes-and-materials-made-from-code). |
 | `TextureFilter`, `TextureColorSpace`, `ShaderParameterType`, `TextureFallback` | The settings of the resources. |
 | `RenderResourceException` | Resources that cannot be used together, such as a material that names a texture its shader does not declare. |
 | `RendererModule` | The identifier of the module and the type prefixes `shader`, `material`, `mesh`, and `texture`. |
@@ -371,6 +372,38 @@ triangles on the CPU, positions, normals, texture coordinates, and indices in
 the ranges of the parts, for a module that builds geometry of its own from a
 mesh, such as the meshing of blocks.
 
+### Meshes and materials made from code
+
+A module that computes its geometry makes a `RenderMesh` with
+`IRenderResources.CreateMesh`, and draws it as an object of the render world
+like the mesh of a resource. `CreateMaterial` makes a material from the same
+things that a `Material` resource declares.
+
+```csharp
+RenderMaterial cloth = resources.CreateMaterial(new MaterialDescription
+{
+    Name = "example.kites/red",
+    Shader = resources.GetShader("shader:example.shaders.cloth"),
+    Textures = new Dictionary<string, RenderTexture> { ["Albedo"] = resources.GetTexture("texture:example.kites.red") },
+});
+RenderMesh sail = resources.CreateMesh(new MeshDescription
+{
+    Name = "example.kites/sail",
+    Positions = positions,
+    TextureCoordinates = coordinates,
+    Indices = indices,
+    Parts = [new MeshPartDescription("sail", 0, indices.Length, cloth)],
+});
+```
+
+nRenderer copies the arrays, computes the normals when none are given, and
+always computes the tangents. `UpdateMesh` replaces the triangles of a mesh, whose
+objects show them at the next frame. The module keeps what it makes: these
+meshes and materials are in no list, and no identifier finds them.
+`DestroyMesh` and `DestroyMaterial` destroy them; nRenderer destroys the
+others when it is released. A hot reload of a shader builds its materials
+made from code again, like those of resources.
+
 `RenderTexture.Texels` gives the texels of a texture on the CPU, as the image
 stores them, to compute geometry from an image.
 
@@ -605,7 +638,8 @@ warning and need a restart.
   something changes. Extractors and passes of other modules keep the frame
   without allocation only if they allocate nothing themselves.
 - The render world and the camera change during extraction only.
-- The GPU objects are created at the start and on hot reload. Looking up an
+- The GPU objects of resources are created at the start and on hot reload;
+  making a mesh or a material from code allocates. Looking up an
   object by resource identifier allocates (the identifier is compared
   without regard to case): resolve objects at load, not in hot paths.
 - nRenderer keeps no static state; the native library of shaderc is never
