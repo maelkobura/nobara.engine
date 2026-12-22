@@ -31,12 +31,12 @@ public sealed class PlayerSaveTests : IDisposable
         NetworkPlayer second;
         using (SaveGame game = SaveGame.Start(backend, "Alpha", create: true, configure: g =>
         {
-            AddNetwork(g.Harness);
+            PlayerLink.AddNetwork(g.Harness);
             Action<ModuleContext>? initialize = g.Harness.OnInitialize;
             g.Harness.OnInitialize = context =>
             {
                 initialize!(context);
-                Declare(context);
+                PlayerLink.Declare(context);
 
                 // The players of the network, not those of the test game.
                 var saves = (WorldSaves)context.Resolve<IWorldSaves>();
@@ -48,12 +48,12 @@ public sealed class PlayerSaveTests : IDisposable
             Assert.Equal(game.Saves.Current!.Id, network.Players.WorldId);
             string address = network.Listen(INetworkTransports.UdpName, "127.0.0.1:0");
 
-            InputType<Nothing> type = null!;
-            AddNetwork(_client);
+            InputType<PlayerLink.Nothing> type = null!;
+            PlayerLink.AddNetwork(_client);
             _client.Resources = game.Harness.Resources;
-            _client.OnInitialize = context => type = Declare(context);
+            _client.OnInitialize = context => type = PlayerLink.Declare(context);
             using Engine host = _client.Start();
-            _client.Context.Resolve<INetwork>().Bots.Start(type, new Idle(), new BotOptions { Address = address, Count = 2 });
+            _client.Context.Resolve<INetwork>().Bots.Start(type, new PlayerLink.Idle(), new BotOptions { Address = address, Count = 2 });
             game.Harness.TickUntil(game.Engine, () =>
             {
                 _client.Tick(host);
@@ -84,10 +84,10 @@ public sealed class PlayerSaveTests : IDisposable
     {
         var backend = new MemoryStorageBackend();
         Guid id;
-        using (SaveGame game = StartServer(backend, create: true))
+        using (SaveGame game = PlayerLink.StartServer(backend, create: true))
         {
             ModuleContext context = game.Context;
-            using Link link = Connect(game);
+            using var link = new PlayerLink(game);
             NetworkPlayer player = link.Join("Ada");
             id = player.Identity.Uuid;
 
@@ -117,9 +117,9 @@ public sealed class PlayerSaveTests : IDisposable
             link.Leave();
         }
 
-        using (SaveGame game = StartServer(backend, create: false))
+        using (SaveGame game = PlayerLink.StartServer(backend, create: false))
         {
-            using Link link = Connect(game);
+            using var link = new PlayerLink(game);
             Verify(game, link.Join("Ada"));
         }
 
@@ -137,8 +137,8 @@ public sealed class PlayerSaveTests : IDisposable
     [Fact]
     public void APlayerConnectedAgainBeforeTheyLeftKeepsWhatIsInMemory()
     {
-        using SaveGame game = StartServer(new MemoryStorageBackend(), create: true);
-        using Link link = Connect(game);
+        using SaveGame game = PlayerLink.StartServer(new MemoryStorageBackend(), create: true);
+        using var link = new PlayerLink(game);
         NetworkPlayer player = link.Join("Ada");
         var id = SaveDomain.Of(player.Identity.Uuid);
         EntityId entity = game.SpawnPig(WorldPosition.FromBlocks(1, 1, 1), 8);
@@ -163,8 +163,8 @@ public sealed class PlayerSaveTests : IDisposable
     public void AGameGivesAnEntityToNewPlayersOnly()
     {
         FarmPlayers players = null!;
-        using SaveGame game = StartServer(new MemoryStorageBackend(), create: true, context => players = new FarmPlayers(context, SaveGame.Pig));
-        using Link link = Connect(game);
+        using SaveGame game = PlayerLink.StartServer(new MemoryStorageBackend(), create: true, context => players = new FarmPlayers(context, SaveGame.Pig));
+        using var link = new PlayerLink(game);
         IPlayerEntities entities = game.Context.Resolve<IPlayerEntities>();
         Assert.True(entities.TryGetEntity(link.Join("Ada"), out _, out EntityId entity));
         game.World.Set(entity, game.Health, new Health { Value = 3 });
@@ -181,9 +181,9 @@ public sealed class PlayerSaveTests : IDisposable
         var backend = new MemoryStorageBackend();
         Guid id;
         byte[] damaged = [1, 2, 3];
-        using (SaveGame game = StartServer(backend, create: true))
+        using (SaveGame game = PlayerLink.StartServer(backend, create: true))
         {
-            using Link link = Connect(game);
+            using var link = new PlayerLink(game);
             NetworkPlayer player = link.Join("Ada");
             id = player.Identity.Uuid;
             game.Ledger.Values[SaveDomain.Of(id)] = 41;
@@ -192,9 +192,9 @@ public sealed class PlayerSaveTests : IDisposable
         }
 
         // A participant that cannot take its section: the player is disconnected.
-        using (SaveGame game = StartServer(backend, create: false))
+        using (SaveGame game = PlayerLink.StartServer(backend, create: false))
         {
-            using Link link = Connect(game);
+            using var link = new PlayerLink(game);
             game.Ledger.FailLoad = true;
             link.Try("Ada");
             Assert.Empty(game.Context.Resolve<INetwork>().Players.Players);
@@ -208,9 +208,9 @@ public sealed class PlayerSaveTests : IDisposable
         }
 
         // A record that cannot be read: the player is refused before they enter.
-        using (SaveGame game = StartServer(backend, create: false))
+        using (SaveGame game = PlayerLink.StartServer(backend, create: false))
         {
-            using Link link = Connect(game);
+            using var link = new PlayerLink(game);
             link.Try("Ada");
             Assert.Empty(game.Context.Resolve<INetwork>().Players.Players);
             Assert.Contains(game.Harness.Log.Entries, e => e.ToString().Contains("is refused, and the save stays as it is", StringComparison.Ordinal));
@@ -227,9 +227,9 @@ public sealed class PlayerSaveTests : IDisposable
     {
         var backend = new MemoryStorageBackend();
         Guid id;
-        using (SaveGame game = StartServer(backend, create: true))
+        using (SaveGame game = PlayerLink.StartServer(backend, create: true))
         {
-            using Link link = Connect(game);
+            using var link = new PlayerLink(game);
             NetworkPlayer player = link.Join("Ada");
             id = player.Identity.Uuid;
             game.Context.Resolve<IPlayerEntities>().Bind(player, DimensionId.Default, game.SpawnPig(WorldPosition.FromBlocks(1, 1, 1), 8));
@@ -245,9 +245,9 @@ public sealed class PlayerSaveTests : IDisposable
             world.Overwrite(SaveKeys.PlayerRecord(id), damaged);
         }
 
-        using (SaveGame game = StartServer(backend, create: false))
+        using (SaveGame game = PlayerLink.StartServer(backend, create: false))
         {
-            using Link link = Connect(game);
+            using var link = new PlayerLink(game);
             link.Try("Ada");
             Assert.Empty(game.Context.Resolve<INetwork>().Players.Players);
             Assert.Empty(game.LivingPigs());
@@ -261,8 +261,8 @@ public sealed class PlayerSaveTests : IDisposable
     [Fact]
     public void AnEntityAttachedToAPlayerFindsThemAgainWhenTheyReturn()
     {
-        using SaveGame game = StartServer(new MemoryStorageBackend(), create: true);
-        using Link link = Connect(game);
+        using SaveGame game = PlayerLink.StartServer(new MemoryStorageBackend(), create: true);
+        using var link = new PlayerLink(game);
         IPlayerEntities entities = game.Context.Resolve<IPlayerEntities>();
         NetworkPlayer player = link.Join("Ada");
         EntityId body = game.SpawnPig(WorldPosition.FromBlocks(1, 1, 1), 8);
@@ -282,8 +282,8 @@ public sealed class PlayerSaveTests : IDisposable
     [Fact]
     public void ASectionThatFailsToSerializeAsAPlayerLeavesDoesNotHideTheOneOfTheSave()
     {
-        using SaveGame game = StartServer(new MemoryStorageBackend(), create: true);
-        using Link link = Connect(game);
+        using SaveGame game = PlayerLink.StartServer(new MemoryStorageBackend(), create: true);
+        using var link = new PlayerLink(game);
         SaveDomain domain = SaveDomain.Of(link.Join("Ada").Identity.Uuid);
         game.Ledger.Values[domain] = 41;
         Assert.True(game.Save().Succeeded);
@@ -295,134 +295,5 @@ public sealed class PlayerSaveTests : IDisposable
         game.Ledger.Values.Clear();
         link.Join("Ada");
         Assert.Equal(41, game.Ledger.Values[domain]);
-    }
-
-    private static SaveGame StartServer(IStorageBackend backend, bool create, Action<ModuleContext>? then = null) => SaveGame.Start(backend, "Alpha", create, configure: g =>
-    {
-        AddNetwork(g.Harness);
-        Action<ModuleContext>? initialize = g.Harness.OnInitialize;
-        g.Harness.OnInitialize = context =>
-        {
-            initialize!(context);
-            Declare(context);
-            var saves = (WorldSaves)context.Resolve<IWorldSaves>();
-            saves.Services = saves.Services with { Players = NetworkSavedPlayers.Create(context, LinkedSavedPlayers.Create(context)) };
-            then?.Invoke(context);
-        };
-    });
-
-    private static Link Connect(SaveGame game) => new(game);
-
-    /// <summary>A client of a game, whose only player joins and leaves.</summary>
-    private sealed class Link : IDisposable
-    {
-        private readonly SaveHarness _client = new() { Side = Side.Client };
-        private readonly SaveGame _game;
-        private readonly Engine _host;
-        private readonly string _address;
-        private readonly InputType<Nothing> _type;
-
-        public Link(SaveGame game)
-        {
-            _game = game;
-            _address = Network.Listen(INetworkTransports.UdpName, "127.0.0.1:0");
-            InputType<Nothing>? type = null;
-            AddNetwork(_client);
-            _client.Resources = game.Harness.Resources;
-            _client.OnInitialize = context => type = Declare(context);
-            _host = _client.Start();
-            _type = type!;
-        }
-
-        private INetwork Network => _game.Context.Resolve<INetwork>();
-
-        private INetworkBots Bots => _client.Context.Resolve<INetwork>().Bots;
-
-        public NetworkPlayer Join(string name)
-        {
-            Start(name);
-            Run(() => Network.Players.Players.Count == 1);
-            return Network.Players.Players[0];
-        }
-
-        /// <summary>Connects the same player a second time, which closes their first connection.</summary>
-        public NetworkPlayer Replace(string name)
-        {
-            NetworkPlayer first = Network.Players.Players[0];
-            Start(name);
-            Run(() => Network.Players.Players.Count == 1 && !ReferenceEquals(Network.Players.Players[0], first));
-            return Network.Players.Players[0];
-        }
-
-        /// <summary>Connects a player whom the server does not let in, or not for long.</summary>
-        public void Try(string name)
-        {
-            Start(name);
-            Run(() => Bots.Bots.Count == 0 || Bots.Bots[0].Connection?.State == ConnectionState.Disconnected);
-        }
-
-        public void Leave()
-        {
-            Bots.StopAll();
-            Run(() => Network.Players.Players.Count == 0);
-        }
-
-        public void Dispose()
-        {
-            _host.Dispose();
-            _client.Dispose();
-        }
-
-        private void Start(string name) => Bots.Start(_type, new Idle(), new BotOptions { Address = _address, Names = [name] });
-
-        private void Run(Func<bool> condition) => _game.Harness.TickUntil(_game.Engine, () =>
-        {
-            _client.Tick(_host);
-            Thread.Sleep(1);
-            return condition();
-        });
-    }
-
-    private static void AddNetwork(SaveHarness harness)
-    {
-        harness.Modules.Add((NetworkModule.ModuleId, typeof(NetworkModule)));
-        harness.Modules.Add((NetworkEntitiesModule.ModuleId, typeof(NetworkEntitiesModule)));
-    }
-
-    private static InputType<Nothing> Declare(ModuleContext context) => context.Resolve<INetwork>().Inputs.Declare<Nothing>("example.save.nothing");
-
-    private sealed class Idle : IBotScript<Nothing>
-    {
-        public Nothing Next(NetworkBot bot, ulong tick) => default;
-    }
-
-    /// <summary>An input that holds nothing.</summary>
-    private struct Nothing : INetSerializable<Nothing>
-    {
-        public static int MaxBitCount => 0;
-
-        public static int MaxDeltaBitCount => 0;
-
-        public static void Write(ref BitWriter writer, in Nothing value)
-        {
-        }
-
-        public static bool Read(ref BitReader reader, out Nothing value)
-        {
-            value = default;
-            return true;
-        }
-
-        public static bool HasChanges(in Nothing baseline, in Nothing value) => false;
-
-        public static void WriteDelta(ref BitWriter writer, in Nothing baseline, in Nothing value)
-        {
-        }
-
-        public static bool ReadDelta(ref BitReader reader, in Nothing baseline, out Nothing value)
-        {
-            value = default;
-            return true;
-        }
     }
 }

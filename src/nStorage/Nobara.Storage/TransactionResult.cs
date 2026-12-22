@@ -60,7 +60,7 @@ public enum TransactionRefusal
     /// <summary>On a client, a section is hidden from it: <see cref="InventorySection.IsHidden"/>.</summary>
     Hidden,
 
-    /// <summary>On a client, the server cannot be asked: an inventory is closed, or this client sent too many requests.</summary>
+    /// <summary>An inventory is closed (<see cref="Inventory.IsClosed"/>); or, on a client, the server cannot be asked, since this client sent too many requests.</summary>
     Unavailable,
 }
 

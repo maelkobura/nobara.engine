@@ -88,6 +88,24 @@ internal sealed class InventoryServer : IDisposable
         Sweep(views);
     }
 
+    /// <summary>Ends every view of an inventory.</summary>
+    public void CloseViews(Inventory inventory)
+    {
+        if (inventory.Views is not { } views)
+        {
+            return;
+        }
+
+        RequireIdle();
+        foreach (InventoryViews.Viewer viewer in views.Viewers)
+        {
+            viewer.Subscription?.Dispose();
+        }
+
+        views.Viewers.Clear();
+        Sweep(views);
+    }
+
     /// <summary>Sends the changes of an applied transaction to those who receive the inventory.</summary>
     public void Publish(in InventoryChanges changes, InventoryTransaction transaction)
     {
@@ -227,7 +245,7 @@ internal sealed class InventoryServer : IDisposable
         foreach (InventorySection section in inventory.Sections)
         {
             SectionLayout layout = section.Layout;
-            writer = Start(InventoryRecord.Section);
+            writer = Start(InventoryWireRecord.Section);
             writer.WriteBool(layout.Kind == SectionKind.Grid);
             writer.WriteBool(layout.OwnerOnly);
             writer.WriteVarUInt32((uint)layout.Width);
@@ -263,7 +281,7 @@ internal sealed class InventoryServer : IDisposable
             if ((whole || !change.Section.Layout.OwnerOnly) && !change.Before.IsEmpty
                 && (change.After.IsEmpty || change.Section.Layout.Kind == SectionKind.Grid))
             {
-                BitWriter writer = Start(InventoryRecord.Clear);
+                BitWriter writer = Start(InventoryWireRecord.Clear);
                 writer.WriteVarUInt32((uint)change.Section.Index);
                 writer.WriteVarUInt32((uint)change.Slot);
                 target.Publish(writer.WrittenSpan);
@@ -279,7 +297,7 @@ internal sealed class InventoryServer : IDisposable
             }
         }
 
-        BitWriter version = Start(InventoryRecord.Version);
+        BitWriter version = Start(InventoryWireRecord.Version);
         version.WriteVarUInt64(changes.Version);
         target.Publish(version.WrittenSpan);
     }
@@ -305,7 +323,7 @@ internal sealed class InventoryServer : IDisposable
     // The converter of a component is code of a module: the transaction is applied already, so its failure only loses the differences.
     private bool TryWritePut(InventorySection section, scoped in PlacedStack placed, scoped in ItemStack stack, out ReadOnlySpan<byte> bytes)
     {
-        BitWriter writer = Start(InventoryRecord.Put);
+        BitWriter writer = Start(InventoryWireRecord.Put);
         writer.WriteVarUInt32((uint)section.Index);
         writer.WriteVarUInt32((uint)placed.Slot);
         if (section.Layout.Kind == SectionKind.Grid)
@@ -330,7 +348,7 @@ internal sealed class InventoryServer : IDisposable
         return !writer.HasError;
     }
 
-    private BitWriter Start(InventoryRecord kind)
+    private BitWriter Start(InventoryWireRecord kind)
     {
         var writer = new BitWriter(_buffer);
         writer.WriteBits((ulong)kind, 2);

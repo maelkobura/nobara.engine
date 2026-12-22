@@ -7,7 +7,7 @@ using Nobara.Network;
 namespace Nobara.Storage;
 
 /// <summary>A kind of change of a replicated inventory.</summary>
-internal enum InventoryRecord : byte
+internal enum InventoryWireRecord : byte
 {
     /// <summary>A section of the layout, sent after the state, before the stacks.</summary>
     Section,

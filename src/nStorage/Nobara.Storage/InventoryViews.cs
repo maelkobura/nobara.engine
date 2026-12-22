@@ -44,7 +44,7 @@ public sealed class InventoryView : IDisposable
     /// <summary>Gets what the view gives access to.</summary>
     public InventoryAccess Access { get; }
 
-    /// <summary>Gets whether the view ended: disposed, or its connection closed, or the session of the world ended.</summary>
+    /// <summary>Gets whether the view ended: disposed, or its connection closed, or the inventory did (<see cref="Inventory.IsClosed"/>), or the session of the world ended.</summary>
     public bool IsRevoked => _disposed || _viewer.IsRevoked;
 
     /// <summary>Ends the view. Calling it again does nothing.</summary>

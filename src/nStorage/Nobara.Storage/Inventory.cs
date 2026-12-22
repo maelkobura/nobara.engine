@@ -53,9 +53,10 @@ public sealed class Inventory
     public bool IsReceived { get; internal init; }
 
     /// <summary>
-    /// Gets whether a client no longer receives the inventory: the server
-    /// closed it, or the connection did. It keeps the content it had, and
-    /// takes no more transactions.
+    /// Gets whether the inventory is over: on a client, the server closed it,
+    /// or the connection did; on a server, what it belongs to left memory or
+    /// was destroyed (<see cref="IInventoryOwners"/>). It keeps the content it
+    /// had, and takes no more transactions.
     /// </summary>
     public bool IsClosed { get; internal set; }
 
@@ -64,6 +65,9 @@ public sealed class Inventory
 
     /// <summary>Gets or sets, on a client, the version that the server last sent.</summary>
     internal ulong ReceivedVersion { get; set; }
+
+    /// <summary>Gets or sets what holds the inventory for its owner; <see langword="null"/> for one that a module created.</summary>
+    internal InventoryHolder? Holder { get; set; }
 
     /// <summary>Gets the service that created the inventory.</summary>
     internal Inventories Owner { get; }
@@ -137,7 +141,21 @@ public sealed class Inventory
     public override string ToString() => $"{Layout} #{Id} (version {Version})";
 
     /// <summary>Counts a transaction that changed the inventory.</summary>
-    internal void Advance() => Version++;
+    internal void Advance()
+    {
+        Version++;
+        Holder?.OnApplied();
+    }
+
+    /// <summary>Ends the inventory: no transaction, no rule, and no subscriber any more.</summary>
+    internal void Close()
+    {
+        IsClosed = true;
+        foreach (InventoryRegistration registration in (InventoryRegistration[])[.. Rules, .. Subscribers])
+        {
+            registration.Dispose();
+        }
+    }
 }
 
 /// <summary>One section of an <see cref="Inventory"/>, and the stacks it holds.</summary>

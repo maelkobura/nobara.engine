@@ -11,7 +11,8 @@ Prerequisites:
 
 - a module with a dependency on `nobara.network` and `nobara.storage`, on the
   client and on the server;
-- the inventories of a chest and of each player, created by the server.
+- the inventories of a chest and of each player, created by the server, or
+  [attached to them](give-an-inventory-to-a-block-or-an-entity.md).
 
 ## 1. Send each player their own inventory
 

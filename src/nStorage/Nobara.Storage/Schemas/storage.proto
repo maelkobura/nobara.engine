@@ -3,8 +3,9 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // The messages of nStorage in a save: a stack of items, the components that
-// nStorage registers, and the counter of unique identities of a world. See
-// docs/reference/formats/item-stack.md.
+// nStorage registers, the counter of unique identities of a world, and the
+// inventories. See docs/reference/formats/item-stack.md and
+// docs/reference/formats/inventory-record.md.
 syntax = "proto3";
 
 package nobara.storage;
@@ -54,4 +55,48 @@ message UniqueItemIdRecord {
 message ItemIdentitiesRecord {
   // The identity the next unique item receives. Never lowered.
   uint64 next = 1;
+}
+
+// The content of an inventory: the block data of a block, the component of an
+// entity, or an entry of a section.
+message InventoryRecord {
+  // The object identifier of the layout, such as inventory:example.chest;
+  // empty for a layout made in code. The owner of the inventory gives its
+  // layout first.
+  string layout = 1;
+
+  // The sections that hold something, in the order of the layout.
+  repeated InventorySectionRecord sections = 2;
+}
+
+// What one section of an inventory holds.
+message InventorySectionRecord {
+  // The name of the section.
+  string name = 1;
+
+  // The stacks, in the order of their slots.
+  repeated PlacedStackRecord stacks = 2;
+}
+
+// A stack in a section.
+message PlacedStackRecord {
+  // The slot; in a grid, the top-left cell, counted row by row.
+  uint32 slot = 1;
+
+  // Whether the stack is turned by 90 degrees in its grid.
+  bool rotated = 2;
+
+  ItemStackRecord stack = 3;
+}
+
+// The section "inventories" of the world, by key, and of a player, by name.
+message InventoriesRecord {
+  repeated NamedInventoryRecord inventories = 1;
+}
+
+// An inventory and what names it in its domain.
+message NamedInventoryRecord {
+  string name = 1;
+
+  InventoryRecord inventory = 2;
 }

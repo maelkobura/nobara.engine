@@ -75,6 +75,11 @@ public sealed partial class InventoryTransaction
         Merge,
         Swap,
         Rotate,
+
+        // Of the access service, over every section, and never refused.
+        InsertAll,
+        ExtractAll,
+        MoveAll,
     }
 
     private enum Target
@@ -316,12 +321,12 @@ public sealed partial class InventoryTransaction
     private int Add(in Operation operation)
     {
         RequireIdle();
-        if (operation.Kind != Kind.Insert)
+        if (operation.Kind is not (Kind.Insert or Kind.InsertAll))
         {
             RequireSlot(operation.From);
         }
 
-        if (operation.Kind is not (Kind.Extract or Kind.Rotate))
+        if (operation.Kind is not (Kind.Extract or Kind.Rotate or Kind.ExtractAll))
         {
             RequireSlot(operation.To);
         }
@@ -436,7 +441,7 @@ public sealed partial class InventoryTransaction
     {
         _changes.Clear();
         _changed.Clear();
-        if (CheckReceived() is { IsAccepted: false } unavailable)
+        if (CheckAvailable() is { IsAccepted: false } unavailable)
         {
             return unavailable;
         }
@@ -498,6 +503,16 @@ public sealed partial class InventoryTransaction
                 refusal = TakeOut(operation, out ItemStack taken, out _);
                 outcome = new Outcome(taken.Count, taken);
                 return refusal;
+            case Kind.InsertAll:
+                outcome = new Outcome(InsertAll(operation), ItemStack.Empty);
+                return TransactionRefusal.None;
+            case Kind.ExtractAll:
+                taken = ExtractAll(operation);
+                outcome = new Outcome(taken.Count, taken);
+                return TransactionRefusal.None;
+            case Kind.MoveAll:
+                outcome = new Outcome(MoveAll(operation), ItemStack.Empty);
+                return TransactionRefusal.None;
             case Kind.Swap:
                 return Exchange(operation.From, operation.To);
             case Kind.Rotate:
@@ -918,7 +933,7 @@ public sealed partial class InventoryTransaction
     }
 
     // For an insertion, only To is set; for an extraction and a rotation, only From.
-    private readonly record struct Operation(Kind Kind, InventorySlot From, InventorySlot To, ItemStack Stack, int Count, TransferMode Mode, bool? Rotated);
+    private readonly record struct Operation(Kind Kind, InventorySlot From, InventorySlot To, ItemStack Stack, int Count, TransferMode Mode, bool? Rotated, ItemFilter Filter = default);
 
     private readonly record struct Outcome(int Transferred, ItemStack Extracted);
 }

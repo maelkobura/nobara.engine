@@ -535,14 +535,14 @@ public sealed class PredictionTests : IDisposable
 
         byte[] Clear(uint slot) => Record((ref BitWriter w) =>
         {
-            w.WriteBits((ulong)InventoryRecord.Clear, 2);
+            w.WriteBits((ulong)InventoryWireRecord.Clear, 2);
             w.WriteVarUInt32(0);
             w.WriteVarUInt32(slot);
         });
 
         byte[] Put(uint slot) => Record((ref BitWriter w) =>
         {
-            w.WriteBits((ulong)InventoryRecord.Put, 2);
+            w.WriteBits((ulong)InventoryWireRecord.Put, 2);
             w.WriteVarUInt32(0);
             w.WriteVarUInt32(slot);
             Pair.Server.Internal.WriteToClients(ref w, Pair.Server.Stacks.Create(Pair.Server.Item(Pebble), 5));
@@ -550,7 +550,7 @@ public sealed class PredictionTests : IDisposable
 
         byte[] Version(ulong version) => Record((ref BitWriter w) =>
         {
-            w.WriteBits((ulong)InventoryRecord.Version, 2);
+            w.WriteBits((ulong)InventoryWireRecord.Version, 2);
             w.WriteVarUInt64(version);
         });
     }

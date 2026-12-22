@@ -4,9 +4,9 @@ This page is the reference for the forms of an [item
 stack](../../explanation/glossary.md#item-stack) that
 [nStorage](../../../src/nStorage/README.md) writes: the protobuf message that
 a save holds, defined in `src/nStorage/Nobara.Storage/Schemas/storage.proto`,
-and the bytes that travel on the network. A module that saves stacks, such as
-an inventory, nests the message in its own records; the [save
-records](save-records.md) give the rules those records follow.
+and the bytes that travel on the network. A module that saves stacks nests the
+message in its own records, as the [inventory records](inventory-record.md)
+do; the [save records](save-records.md) give the rules those records follow.
 
 ## Principles
 

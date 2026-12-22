@@ -163,6 +163,9 @@ such as quests.
 
 ## See also
 
+- [Give an inventory to a block or an
+  entity](give-an-inventory-to-a-block-or-an-entity.md), to save these
+  inventories with the chest and the player.
 - [Open a shared container](open-a-shared-container.md), to show these
   inventories to the players of a server.
 - [nStorage](../../src/nStorage/README.md#inventories), the operations and

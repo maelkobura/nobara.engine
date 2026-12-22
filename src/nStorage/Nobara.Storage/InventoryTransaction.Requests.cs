@@ -329,14 +329,9 @@ public sealed partial class InventoryTransaction
         }
     }
 
-    // On a client, what the server would refuse for reasons that the inventories do not hold.
-    private TransactionResult CheckReceived()
+    // What refuses the whole transaction before any operation: a closed inventory and, on a client, too many requests.
+    private TransactionResult CheckAvailable()
     {
-        if (_inventories.Client is null)
-        {
-            return default;
-        }
-
         foreach ((Inventory inventory, _) in _versions)
         {
             if (inventory.IsClosed)

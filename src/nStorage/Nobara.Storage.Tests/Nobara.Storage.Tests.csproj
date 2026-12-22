@@ -46,13 +46,15 @@
     <ProjectReference Include="..\..\nContext\Nobara.Context\Nobara.Context.csproj" />
     <ProjectReference Include="..\..\nGame\Nobara.Game\Nobara.Game.csproj" />
     <ProjectReference Include="..\..\nSave\Nobara.Save.Tests\Nobara.Save.Tests.csproj" />
+    <ProjectReference Include="..\..\nSave\Nobara.Save.Disk\Nobara.Save.Disk.csproj" />
     <ProjectReference Include="..\..\Core\Nobara.Core\Nobara.Core.csproj" />
     <ProjectReference Include="..\..\..\tools\Nobara.ResourceCompiler\Nobara.ResourceCompiler.csproj" />
   </ItemGroup>
 
-  <!-- The layouts of the guide "Build an inventory", which a test compiles. -->
+  <!-- The resources of the guides "Build an inventory" and "Give an inventory to a block or an entity", which tests compile. -->
   <ItemGroup>
     <None Update="Samples\inventories.nof" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Samples\owners.nof" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

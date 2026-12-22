@@ -189,24 +189,24 @@ internal sealed class InventoryClient : IReplicatedByteObjectReceiver, IDisposab
     private void Decode(ReplicatedObjectId id, ReadOnlySpan<byte> change)
     {
         var reader = new BitReader(change);
-        var kind = (InventoryRecord)reader.ReadBits(2);
-        if (kind == InventoryRecord.Section)
+        var kind = (InventoryWireRecord)reader.ReadBits(2);
+        if (kind == InventoryWireRecord.Section)
         {
             ReadSection(id, ref reader);
             return;
         }
 
         var entry = new Entry { Kind = EntryKind.Version, Object = id };
-        if (kind == InventoryRecord.Version)
+        if (kind == InventoryWireRecord.Version)
         {
             entry.Version = reader.ReadVarUInt64();
         }
         else
         {
-            entry.Kind = kind == InventoryRecord.Put ? EntryKind.Put : EntryKind.Clear;
+            entry.Kind = kind == InventoryWireRecord.Put ? EntryKind.Put : EntryKind.Clear;
             entry.Section = (int)Math.Min(reader.ReadVarUInt32(), int.MaxValue);
             entry.Slot = (int)Math.Min(reader.ReadVarUInt32(), int.MaxValue);
-            if (kind == InventoryRecord.Put && !ReadStack(ref reader, ref entry))
+            if (kind == InventoryWireRecord.Put && !ReadStack(ref reader, ref entry))
             {
                 reader.Fail();
             }

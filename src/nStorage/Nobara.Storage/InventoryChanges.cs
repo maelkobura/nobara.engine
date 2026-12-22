@@ -83,6 +83,8 @@ public sealed class InventoryRegistration : IDisposable
 
     internal InventoryRegistration(ModuleContext module, IInventoryReceiver receiver, Action<InventoryRegistration> remove) => (_module, Receiver, _remove) = (module, receiver, remove);
 
+    internal InventoryRegistration(ModuleContext module, Action<InventoryRemains> destroyed, Action<InventoryRegistration> remove) => (_module, Destroyed, _remove) = (module, destroyed, remove);
+
     /// <summary>Gets whether the registration was removed.</summary>
     public bool IsRevoked => _remove is null;
 
@@ -97,6 +99,9 @@ public sealed class InventoryRegistration : IDisposable
 
     /// <summary>Gets the receiver of a client.</summary>
     internal IInventoryReceiver? Receiver { get; }
+
+    /// <summary>Gets the handler of the inventories whose owner is destroyed.</summary>
+    internal Action<InventoryRemains>? Destroyed { get; }
 
     /// <summary>Removes the rule or the subscription: it is not called any more.</summary>
     public void Dispose()
@@ -117,6 +122,24 @@ public sealed class InventoryRegistration : IDisposable
         try
         {
             Handler!(changes);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            _module!.ReportFault(exception);
+        }
+    }
+
+    /// <summary>Gives the handler what is left of an inventory; what it throws follows the error policy of its module.</summary>
+    internal void Notify(InventoryRemains remains)
+    {
+        if (!IsCallable)
+        {
+            return;
+        }
+
+        try
+        {
+            Destroyed!(remains);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {

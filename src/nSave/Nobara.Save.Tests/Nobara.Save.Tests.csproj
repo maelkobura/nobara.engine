@@ -17,6 +17,7 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <InternalsVisibleTo Include="Nobara.Save.Disk.Tests" />
+    <InternalsVisibleTo Include="Nobara.Storage.Tests" />
   </ItemGroup>
 
   <ItemGroup>

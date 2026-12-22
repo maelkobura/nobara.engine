@@ -16,7 +16,9 @@ gives [inventories](../../docs/explanation/glossary.md#inventory) made of
 lists and spatial grids, whose layouts are resources and which change by
 atomic [transactions](../../docs/explanation/glossary.md#inventory-transaction).
 A server sends an inventory to the clients it opens it to, and they predict
-their own transactions. It defines no concrete container: a game [builds its
+their own transactions. An inventory may [belong to a block, an entity, a
+player, or the world](#attached-inventories), and is saved with it. nStorage
+defines no concrete container: a game [builds its
 own](../../docs/guides/build-an-inventory.md).
 
 ## Status
@@ -34,15 +36,25 @@ Platform module, on the client and on the server.
 <!-- nobara:generated:begin dependencies -->
 | Module | Versions | Kind |
 | --- | --- | --- |
+| `nobara.context` | `^1.0` | Required |
+| `nobara.game` | `^1.0` | Required |
 | `nobara.items` | `^1.0` | Required |
 | `nobara.network` | `^1.0` | Required |
+| `nobara.blocks` | `^1.0` | Optional |
+| `nobara.entity` | `^1.0` | Optional |
 | `nobara.save` | `^1.0` | Optional |
+| `nobara.voxel` | `^1.0` | Optional |
 <!-- nobara:generated:end -->
 
 nItems gives the items and the types of item components. nNetwork gives the
 session index tables that stacks travel with, and the replicated objects that
-carry the inventories. nSave, when present on a server,
-saves the counter of unique identities with the world.
+carry the inventories. nGame and nContext give the dimensions and the world
+sessions.
+
+Each optional module lets an inventory belong to something, on a server:
+nBlocks and nVoxel together to a block, nEntity to an entity, and nSave to a
+player or to a key of the world. nSave also saves the inventories, and the
+counter of unique identities, with the world.
 
 ## Entry points
 
@@ -63,11 +75,16 @@ saves the counter of unique identities with the world.
 | `InventoryView`, `InventoryAccess` | An inventory open to a client, as `Owner` or `Viewer`; dispose the view to close it. |
 | `IInventoryReceiver` | What a client hears: `OnOpened`, `OnClosed`, `OnRequestSettled`. |
 | `InventoryRegistration` | A rule, a subscription, or a receiver; dispose it to remove it. |
+| `IInventoryOwners` | On a server, the inventories of blocks, entities, players, and keys: `Supports`, `GetLayout`, `TryGet`, `GetOrCreate`, `Destroy`, `SubscribeDestroyed`. |
+| `InventoryOwner`, `InventoryOwnerKind` | What an inventory belongs to: `OfBlock`, `OfEntity`, `OfPlayer`, `OfKey`. |
+| `InventoryRemains`, `InventoryPlace` | What a destroyed owner leaves, and where it was. |
+| `IItemTransfers`, `AccessContext`, `AccessMode` | On a server, the access API for machines: `Insert`, `Extract`, `Move`, simulated or applied. |
 | `InventoryLoadException` | Why the layouts cannot be loaded. |
-| `Nobara.Storage.Records` | The messages of a save: `ItemStackRecord`, `StackComponentRecord`. |
+| `Nobara.Storage.Records` | The messages of a save: `ItemStackRecord`, `StackComponentRecord`, `InventoryRecord`. |
 
 The services are resolved with `context.Resolve<IItemStacks>()` and
 `context.Resolve<IInventories>()`; there is one of each per context.
+`IInventoryOwners` and `IItemTransfers` exist on a server only.
 
 <!-- nobara:generated:begin states -->
 States provided: none.
@@ -210,7 +227,7 @@ it.
 
 `Id` is given by the context, from 1, and lasts as long as the object.
 `Version` counts the transactions that changed the inventory. nStorage keeps
-no list of the inventories. A client connected to a server creates none: it
+no list of the inventories that a module creates. A client connected to a server creates none: it
 [receives them](#inventories-sent-to-clients).
 
 ### Transactions
@@ -251,7 +268,7 @@ The result gives the reason of a refusal, and the operation:
 | `DuplicateIdentity` | The inventory, or another one that the transaction changed, already holds the same unique identity. |
 | `Rule` | An acceptance rule refuses; `TransactionResult.Rule` names it. |
 | `Hidden` | On a client, the section is hidden from it. |
-| `Unavailable` | On a client, an inventory is closed, or the client sent too many requests. |
+| `Unavailable` | An inventory is closed; or, on a client, it sent too many requests. |
 
 `IgnoreDirections` lets the owner of an inventory, such as a machine, fill a
 slot that others only empty. It ignores no other rule.
@@ -352,6 +369,78 @@ message](../nNetwork/README.md#validation). The version given to `RequireVersion
 requests under way: the server refuses when one of them was refused, or when
 anyone else changed the inventory since.
 
+### Attached inventories
+
+`IInventories.Create` gives an inventory that the game keeps itself.
+`IInventoryOwners` gives those that belong to something, and that nStorage
+closes and saves with it. The guide [Give an inventory to a block or an
+entity](../../docs/guides/give-an-inventory-to-a-block-or-an-entity.md) shows
+them.
+
+| Owner | Needs | Layout | Saved in |
+| --- | --- | --- | --- |
+| Block | nBlocks and nVoxel | The free property `Inventory` of the block | The block data of its cell |
+| Entity | nEntity | The component `nobara.storage.inventory` | The component |
+| Player, by name | nSave | Given to `GetOrCreate` | A section of the player |
+| Key | nSave | Given to `GetOrCreate` | A section of the world |
+
+`Supports` tells whether the modules of a kind are in the distribution; the
+other methods throw for a kind that is not supported.
+
+- **First use.** `GetOrCreate` makes the inventory; `TryGet` never does. What a
+  save holds is read at the first use too: a chunk full of chests that nobody
+  opens creates no inventory.
+- **Layout.** The one given to `GetOrCreate` comes first, then the one of the
+  definition, then the one that the save names. An inventory in use keeps its
+  own. An owner whose definition names no layout may have an inventory all the
+  same. A definition that names an unknown layout stops the start of the
+  context.
+- **Start.** The inventories of keys are there from `SessionStarted`, once the
+  world is read: before, the methods throw. Those of a player are there once
+  they are connected.
+- **Out of memory.** The inventory closes when its owner leaves memory: with its
+  chunk, with its player, or as the session ends. `IsClosed` is `true`, its
+  views, rules, and subscribers end, and a transaction on it is refused with
+  `Unavailable`. The object is not used again: `TryGet` gives another one, with
+  the same content, when the owner is back. Add the rules and the subscribers
+  again to that one.
+- **Destroyed.** A block that is broken or replaced, an entity that is destroyed,
+  and an inventory given to `Destroy` close it too, and the handlers of
+  `SubscribeDestroyed` receive its content at the start of the next frame.
+  Without a handler, the content is lost. An empty inventory calls nobody.
+- **Blocks that move.** A split or a merge of grids takes the inventory along,
+  open as it is.
+- **Grids.** The entity of a grid may have an inventory as any other entity,
+  which follows the grid in the save.
+
+With nSave, an attached inventory refuses a stack that a save cannot write,
+one with a component without a protobuf message, with the rule
+`nobara.storage.saved`.
+
+The form in a save is in [the inventory
+records](../../docs/reference/formats/inventory-record.md). The inventory of a
+player is saved with them rather than with their entity, so that a new entity
+does not lose it.
+
+### Access API
+
+`IItemTransfers` serves machines, such as a hopper, which know neither the
+sections nor the slots of an inventory. It works with any inventory of the
+server:
+
+| Method | Effect |
+| --- | --- |
+| `Insert` | Puts items in each section in turn, as `InventoryTransaction.Insert` does. Returns the number inserted. |
+| `Extract` | Takes items by number, by item, or by filter: those of the first stack that can leave, and of the others that stack with it. |
+| `Move` | Moves items of any kind to another inventory, with an optional filter. What does not fit stays. |
+
+`AccessMode.Simulate` gives the same answer without any effect. A call is one
+transaction, with the cause `nobara.storage.transfer`: the directions, the
+filters, and the acceptance rules apply.
+
+`AccessContext` tells the face that the items go through, and what moves them.
+No rule reads the face yet.
+
 ## Events
 
 None on the event bus. The changes of inventories go to the [subscribers of
@@ -370,7 +459,12 @@ described in [the `Inventory`
 reference](../../docs/reference/formats/inventory.md). The plugin
 `Nobara.Storage.Build` checks it when a module is built.
 
-nStorage reads the free property `UniqueIdentity` (boolean) of `Item`
+nStorage reads the free property `Inventory` of `Block` resources, the object
+identifier of a layout, whose value may differ between the variants of a
+block, and registers the component `nobara.storage.inventory` of entities, whose
+`<Layout>` is one too.
+
+It reads the free property `UniqueIdentity` (boolean) of `Item`
 resources, and registers the item components `nobara.storage.size`
 (`<Width>` and `<Height>`, whole numbers from 1, 1 by default) and
 `nobara.storage.identity`, which an item never declares.
@@ -390,6 +484,13 @@ resources, and registers the item components `nobara.storage.size`
   of 64 × 64.
 - Reading an inventory allocates nothing, nor does a transaction used again
   with `Clear`, once it has run a few times.
+- A call of the access API allocates nothing once the service has run a few.
+- `TryGet` and `GetLayout` read the chunk or the component of the owner, and
+  `GetOrCreate` writes it the first time. A tick system that calls them
+  declares it: `IVoxelWorlds.ChunkAccess`, or the component. The transactions
+  that follow need no declaration.
+- An entity is marked as changed at the start of the next frame, before a save
+  point or the unload of its chunk.
 - Sending and receiving a change of slots allocates nothing, once run a few
   times, when the stack does not differ from its item.
 - A stack whose components take more than 60,000 bytes, or that holds a
@@ -404,12 +505,22 @@ resources, and registers the item components `nobara.storage.size`
 
 ## Known limitations
 
-- Inventories are not saved, and nothing attaches one to a block, an entity,
-  or a player: the game keeps the reference, and opens and closes the views.
+- The access API has no rule by face.
+- Replacing the state of a block removes its block data, and destroys its
+  inventory, unless the batch sets `PreserveData`.
+- A grid destroyed whole closes the inventories of its blocks, and calls no
+  handler of `SubscribeDestroyed` for them. Nor does the component
+  `nobara.storage.inventory` removed from an entity that stays, whose
+  inventory then lasts until the session ends.
+- In a session that keeps no world, the inventories of a player who leaves stay
+  until the session ends.
+- Do not copy the component `nobara.storage.inventory` from an entity to
+  another: both would refer to one inventory.
+- A change of the free property `Inventory` of a block needs a restart of the
+  context.
 - A client that changes its access to an inventory has the requests under way
   on it refused.
 - The rate of the requests of a client cannot be changed.
-- A block or an entity has no field that names a layout.
 - `TransferMode.UpTo` adapts to the slots, not to the acceptance rules: a
   rule accepts or refuses the whole transaction.
 - A unique identity is searched in the inventory that receives it and in those
