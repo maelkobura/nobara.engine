@@ -115,6 +115,36 @@ public interface INetworkObjects
     ObjectIntentType<TIntent> DeclareIntent<TIntent>(ReplicatedObjectType objectType, string name, MessageRate? rate = null)
         where TIntent : unmanaged, INetSerializable<TIntent>;
 
+    /// <summary>
+    /// Declares a type of replicated object whose state and changes are
+    /// opaque blocks of bytes, which the module writes and reads itself, for
+    /// content whose size varies. It shares the names and the rules of the
+    /// typed ones.
+    /// </summary>
+    /// <param name="name">A name unique among the types of objects of the distribution, prefixed with the short name of the module, such as <c>example.shelf</c>.</param>
+    /// <param name="maxStateSize">The largest state in bytes, at least 1.</param>
+    /// <param name="maxChangeSize">The largest change in bytes, at least 1.</param>
+    /// <returns>The type.</returns>
+    /// <exception cref="InvalidOperationException">A type of the same name, or of the same hash, is declared already.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A size is below 1.</exception>
+    /// <exception cref="ArgumentException">The name is empty, or a state or a change takes more than a reliable message carries, less a few bytes of header.</exception>
+    ReplicatedByteObjectType DeclareBytes(string name, int maxStateSize, int maxChangeSize);
+
+    /// <summary>
+    /// Declares a type of intent whose intents are opaque blocks of bytes, on
+    /// a type of object of either form. Client and server declare the same
+    /// ones.
+    /// </summary>
+    /// <param name="objectType">The type of the objects the intent targets.</param>
+    /// <param name="name">A name unique in the distribution among the message types, prefixed with the short name of the module.</param>
+    /// <param name="maxSize">The largest intent in bytes, at least 1. A server rejects a longer one.</param>
+    /// <param name="rate">The rate a server accepts from one connection; <see cref="MessageRate.Default"/> when <see langword="null"/>.</param>
+    /// <returns>The type of intent.</returns>
+    /// <exception cref="InvalidOperationException">A message type of the same name, or of the same hash, is declared already.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxSize"/> is below 1.</exception>
+    /// <exception cref="ArgumentException">The name is empty, the rate is invalid, <paramref name="objectType"/> was declared in another context, or an intent takes more than a reliable message carries.</exception>
+    ByteObjectIntentType DeclareByteIntent(ReplicatedObjectType objectType, string name, int maxSize, MessageRate? rate = null);
+
     /// <summary>Creates an object on a server, without subscribers.</summary>
     /// <typeparam name="TState">The state of the type.</typeparam>
     /// <typeparam name="TChange">The change of the type.</typeparam>
@@ -128,6 +158,16 @@ public interface INetworkObjects
     ReplicatedObject<TState, TChange> Create<TState, TChange>(ModuleContext owner, ReplicatedObjectType<TState, TChange> type, InitialStateWriter<TState, TChange> writeState)
         where TState : unmanaged, INetSerializable<TState>
         where TChange : unmanaged, INetSerializable<TChange>;
+
+    /// <summary>Creates a byte object on a server, without subscribers.</summary>
+    /// <param name="owner">The module that owns the object.</param>
+    /// <param name="type">The type of the object.</param>
+    /// <param name="writeState">Writes the initial state for a new subscriber, when it subscribes.</param>
+    /// <returns>The object, with a new identifier.</returns>
+    /// <exception cref="InvalidOperationException">The context is not a server.</exception>
+    /// <exception cref="ArgumentException"><paramref name="type"/> was declared in another context.</exception>
+    /// <remarks>The objects still alive when the session of the world ends are disposed by nNetwork.</remarks>
+    ReplicatedByteObject Create(ModuleContext owner, ReplicatedByteObjectType type, InitialByteStateWriter writeState);
 
     /// <summary>
     /// Sets the handler of a type of intent on a server: it validates each
@@ -144,6 +184,15 @@ public interface INetworkObjects
     NetworkSubscription HandleIntents<TIntent>(ModuleContext module, ObjectIntentType<TIntent> type, IntentHandler<TIntent> handler)
         where TIntent : unmanaged, INetSerializable<TIntent>;
 
+    /// <summary>Sets the handler of a type of byte intent on a server; an intent without a handler is refused.</summary>
+    /// <param name="module">The module that handles the intents: an exception of the handler is charged to it, and the intent is refused.</param>
+    /// <param name="type">The type of intent.</param>
+    /// <param name="handler">The handler, which decodes the intent and checks it.</param>
+    /// <returns>The subscription; dispose it to remove the handler.</returns>
+    /// <exception cref="InvalidOperationException">The context is not a server, or the type has a handler already.</exception>
+    /// <exception cref="ArgumentException"><paramref name="type"/> was declared in another context.</exception>
+    NetworkSubscription HandleIntents(ModuleContext module, ByteObjectIntentType type, ByteIntentHandler handler);
+
     /// <summary>Sets the receiver of a type of object on a client: it hears the objects of the type that the server sends.</summary>
     /// <typeparam name="TState">The state of the type.</typeparam>
     /// <typeparam name="TChange">The change of the type.</typeparam>
@@ -156,6 +205,15 @@ public interface INetworkObjects
     NetworkSubscription Receive<TState, TChange>(ModuleContext module, ReplicatedObjectType<TState, TChange> type, IReplicatedObjectReceiver<TState, TChange> receiver)
         where TState : unmanaged, INetSerializable<TState>
         where TChange : unmanaged, INetSerializable<TChange>;
+
+    /// <summary>Sets the receiver of a type of byte object on a client.</summary>
+    /// <param name="module">The receiving module: an exception of the receiver is charged to it.</param>
+    /// <param name="type">The type.</param>
+    /// <param name="receiver">The receiver. Without one, the client holds the objects of the type and drops what they carry.</param>
+    /// <returns>The subscription; dispose it to remove the receiver.</returns>
+    /// <exception cref="InvalidOperationException">The context is not a client, or the type has a receiver already.</exception>
+    /// <exception cref="ArgumentException"><paramref name="type"/> was declared in another context.</exception>
+    NetworkSubscription Receive(ModuleContext module, ReplicatedByteObjectType type, IReplicatedByteObjectReceiver receiver);
 
     /// <summary>Gets whether a client holds an object: it received its state, and not yet its end.</summary>
     /// <param name="id">The object.</param>
@@ -178,6 +236,17 @@ public interface INetworkObjects
     [HotPath]
     uint SendIntent<TIntent>(ObjectIntentType<TIntent> type, ReplicatedObjectId target, in TIntent intent)
         where TIntent : unmanaged, INetSerializable<TIntent>;
+
+    /// <summary>Sends a byte intent on an object that the client holds, to its server, as the typed form does.</summary>
+    /// <param name="type">The type of intent.</param>
+    /// <param name="target">The object.</param>
+    /// <param name="intent">The bytes, copied before the method returns.</param>
+    /// <returns>The number of the request, which the settlement gives back; 0 when nothing was sent, because the client does not hold the object or is not connected.</returns>
+    /// <exception cref="InvalidOperationException">The context is not a client.</exception>
+    /// <exception cref="ArgumentException"><paramref name="type"/> was declared in another context, <paramref name="target"/> is of another type than the one of the intent, or the intent is longer than its type declares.</exception>
+    /// <remarks>Allocation-free once the queues of the connection have grown to the traffic.</remarks>
+    [HotPath]
+    uint SendIntent(ByteObjectIntentType type, ReplicatedObjectId target, ReadOnlySpan<byte> intent);
 }
 
 /// <summary>Writes the initial state of an object for a new subscriber.</summary>
@@ -250,6 +319,20 @@ public interface IReplicatedObjectReceiver<TState, TChange>
     /// <param name="accepted">Whether the server accepted the intent.</param>
     [HotPath]
     void OnIntentSettled(ReplicatedObjectId id, uint request, bool accepted);
+
+    /// <summary>
+    /// Everything the server sent about its objects in one of its frames has
+    /// been heard: states, changes, ends, and settlements, whatever the
+    /// number of packets and their arrival. A receiver that shows several
+    /// objects together, or predicts intents, applies what it heard here, and
+    /// never shows half of a frame. It also comes once the objects are
+    /// released because the connection closed or the session ended.
+    /// </summary>
+    /// <remarks>It is called for the objects of every type, so possibly when nothing of this type was heard.</remarks>
+    [HotPath]
+    void OnFrameReceived()
+    {
+    }
 }
 
 /// <summary>Where an <see cref="InitialStateWriter{TState, TChange}"/> adds the changes that follow the state.</summary>
@@ -331,6 +414,10 @@ public abstract class ReplicatedObjectType
     /// <summary>Tells the receiver that an intent was settled.</summary>
     [HotPath]
     internal abstract void Settle(ReplicatedObjectId id, uint request, bool accepted);
+
+    /// <summary>Tells the receiver that a frame of the server was heard whole.</summary>
+    [HotPath]
+    internal abstract void EndFrame();
 }
 
 /// <summary>A type of replicated object with its state and its change.</summary>
@@ -458,6 +545,25 @@ public sealed class ReplicatedObjectType<TState, TChange> : ReplicatedObjectType
         try
         {
             receiver.Receiver.OnIntentSettled(id, request, accepted);
+        }
+        catch (Exception exception)
+        {
+            receiver.Module.ReportFault(exception);
+        }
+    }
+
+    /// <inheritdoc/>
+    [HotPath]
+    internal override void EndFrame()
+    {
+        if (_receiver is not { IsCallable: true } receiver)
+        {
+            return;
+        }
+
+        try
+        {
+            receiver.Receiver.OnFrameReceived();
         }
         catch (Exception exception)
         {

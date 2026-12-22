@@ -16,13 +16,15 @@ namespace Nobara.Network;
 /// <para>
 /// Every message travels on <see cref="NetworkChannel.Messages"/>, reliable
 /// and ordered. Records (a state, a change, an intent) are written by the
-/// generated serialization, each from a byte boundary.
+/// generated serialization, each from a byte boundary; those of a byte type
+/// are their length (variable-length integer), then the bytes.
 /// </para>
 /// <list type="bullet">
 /// <item><c>network.object_state</c>: the object (variable-length integer), its type (hash of its name, 32 bits), the number of changes (variable-length integer), the state, then the changes.</item>
 /// <item><c>network.object_changes</c>: the object, the number of changes, then the changes.</item>
 /// <item><c>network.object_end</c>: the object.</item>
 /// <item><c>network.intent_settled</c>: the number of the request, and whether it was accepted.</item>
+/// <item><c>network.object_frame</c>: nothing. It ends what a frame of the server sent to the connection.</item>
 /// <item>A type of intent: the object, the number of the request (variable-length integers), then the intent.</item>
 /// </list>
 /// <para>
@@ -30,7 +32,7 @@ namespace Nobara.Network;
 /// exceed one, continue in the next change messages.
 /// </para>
 /// </remarks>
-internal sealed class ObjectService : INetworkObjects
+internal sealed partial class ObjectService : INetworkObjects
 {
     /// <summary>The name of the state message.</summary>
     public const string StateName = "network.object_state";
@@ -43,6 +45,9 @@ internal sealed class ObjectService : INetworkObjects
 
     /// <summary>The name of the settlement message.</summary>
     public const string SettledName = "network.intent_settled";
+
+    /// <summary>The name of the message that ends a frame.</summary>
+    public const string FrameName = "network.object_frame";
 
     /// <summary>The most records in one message, whatever their size.</summary>
     public const int MaxRecordsPerMessage = 65_536;
@@ -62,6 +67,9 @@ internal sealed class ObjectService : INetworkObjects
     private readonly List<ReplicatedObject> _dirty = [];
     private readonly Dictionary<NetworkConnection, List<ReplicatedObject.Subscriber>> _byConnection = [];
     private readonly List<Settlement> _settlements = [];
+
+    // The connections that something was queued for since the last frame.
+    private readonly HashSet<NetworkConnection> _told = [];
     private readonly Dictionary<uint, ReplicatedObjectType> _held = [];
     private readonly Dictionary<uint, PendingIntent> _pending = [];
     private readonly List<KeyValuePair<uint, ReplicatedObjectType>> _releasing = [];
@@ -72,6 +80,7 @@ internal sealed class ObjectService : INetworkObjects
     private ByteMessageType? _changesType;
     private MessageType<ObjectEnd>? _endType;
     private MessageType<IntentSettlement>? _settledType;
+    private ByteMessageType? _frameType;
     private uint _nextId;
     private uint _nextRequest;
     private bool _writing;
@@ -112,8 +121,10 @@ internal sealed class ObjectService : INetworkObjects
         _changesType = _network.DeclareBytes(ChangesName, NetworkChannel.Messages, MessageDirection.ServerToClient, NetworkChannels.MaxReliableMessageSize, MessageRate.Unlimited);
         _endType = _network.Declare<ObjectEnd>(EndName, NetworkChannel.Messages, MessageDirection.ServerToClient, MessageRate.Unlimited);
         _settledType = _network.Declare<IntentSettlement>(SettledName, NetworkChannel.Messages, MessageDirection.ServerToClient, MessageRate.Unlimited);
+        _frameType = _network.DeclareBytes(FrameName, NetworkChannel.Messages, MessageDirection.ServerToClient, 1, MessageRate.Unlimited);
         if (!_isServer)
         {
+            _network.Subscribe(context, _frameType, (NetworkConnection _, ReadOnlySpan<byte> _) => EndFrame());
             _network.Subscribe(context, _stateType, ReceiveState);
             _network.Subscribe(context, _changesType, ReceiveChanges);
             _network.Subscribe(context, _endType, ReceiveEnd);
@@ -137,19 +148,7 @@ internal sealed class ObjectService : INetworkObjects
             throw new ArgumentException($"A change of the type of object '{name}' takes up to {type.MaxChangeSize} bytes, more than a reliable message carries.", nameof(TChange));
         }
 
-        if (_typesByName.ContainsKey(name))
-        {
-            throw new InvalidOperationException($"The type of object '{name}' is declared already.");
-        }
-
-        if (_typesById.TryGetValue(type.Id, out ReplicatedObjectType? clash))
-        {
-            throw new InvalidOperationException($"The types of objects '{name}' and '{clash.Name}' have the same hash; rename one of them.");
-        }
-
-        _types.Add(type);
-        _typesById.Add(type.Id, type);
-        _typesByName.Add(name, type);
+        Add(type);
         return type;
     }
 
@@ -188,14 +187,8 @@ internal sealed class ObjectService : INetworkObjects
             throw new InvalidOperationException("Only a server creates replicated objects; a client receives them.");
         }
 
-        do
-        {
-            _nextId++;
-        }
-        while (_nextId == 0 || _objects.ContainsKey(_nextId));
-
-        var created = new ReplicatedObject<TState, TChange>(this, new ReplicatedObjectId(_nextId), type, owner, writeState);
-        _objects.Add(_nextId, created);
+        var created = new ReplicatedObject<TState, TChange>(this, NextId(), type, owner, writeState);
+        _objects.Add(created.Id.Value, created);
         return created;
     }
 
@@ -243,44 +236,24 @@ internal sealed class ObjectService : INetworkObjects
             throw new InvalidOperationException("Only a client sends intents; a server handles them.");
         }
 
-        if (!_held.TryGetValue(target.Value, out ReplicatedObjectType? held))
+        if (!CanSend(type, target))
         {
             return 0;
-        }
-
-        if (!ReferenceEquals(held, type.ObjectType))
-        {
-            throw new ArgumentException($"The intent '{type.Name}' targets objects of type '{type.ObjectType.Name}', and {target} is of type '{held.Name}'.", nameof(target));
-        }
-
-        IReadOnlyList<NetworkConnection> connections = _network.Connections;
-        if (connections.Count == 0 || connections[0].State != ConnectionState.Connected)
-        {
-            return 0;
-        }
-
-        uint request = _nextRequest + 1;
-        if (request == 0)
-        {
-            request = 1;
         }
 
         var writer = new BitWriter(_message);
-        writer.WriteVarUInt32(target.Value);
-        writer.WriteVarUInt32(request);
+        uint request = WriteIntentHeader(ref writer, target);
         NetSerializer.Write(ref writer, in intent);
         if (writer.HasError)
         {
             throw new ArgumentException($"A field of the intent '{type.Name}' holds a value that its encoding cannot carry, such as a value out of its range or a float that is not finite.", nameof(intent));
         }
 
-        _network.Send(connections[0], type.Message, _message.AsSpan(0, writer.BytesWritten));
-        _nextRequest = request;
-        _pending[request] = new PendingIntent(target, held);
+        SendIntent(type, target, request, writer.BytesWritten);
         return request;
     }
 
-    /// <summary>Sends the changes of the frame, then the settlements of the intents.</summary>
+    /// <summary>Sends the changes of the frame, then the settlements of the intents, then the end of the frame to each connection told anything.</summary>
     [HotPath]
     public void Flush()
     {
@@ -301,9 +274,16 @@ internal sealed class ObjectService : INetworkObjects
         {
             Settlement settlement = _settlements[i];
             _network.Send(settlement.Connection, _settledType!, new IntentSettlement { Request = settlement.Request, Accepted = settlement.Accepted });
+            _told.Add(settlement.Connection);
         }
 
         _settlements.Clear();
+        foreach (NetworkConnection connection in _told)
+        {
+            _network.Send(connection, _frameType!, ReadOnlySpan<byte>.Empty);
+        }
+
+        _told.Clear();
     }
 
     /// <summary>A connection closed: on a server, its subscriptions end without a message; on a client, every object is released.</summary>
@@ -315,6 +295,7 @@ internal sealed class ObjectService : INetworkObjects
             return;
         }
 
+        _told.Remove(connection);
         if (_byConnection.Remove(connection, out List<ReplicatedObject.Subscriber>? subscribers))
         {
             foreach (ReplicatedObject.Subscriber subscriber in subscribers)
@@ -338,6 +319,7 @@ internal sealed class ObjectService : INetworkObjects
             alive.Dispose();
         }
 
+        // The ends of the objects are queued: _told keeps their connections until the frame ends.
         _dirty.Clear();
         _settlements.Clear();
         _byConnection.Clear();
@@ -381,8 +363,11 @@ internal sealed class ObjectService : INetworkObjects
         }
     }
 
-    internal void SendEnd(NetworkConnection connection, ReplicatedObjectId id) =>
+    internal void SendEnd(NetworkConnection connection, ReplicatedObjectId id)
+    {
         _network.Send(connection, _endType!, new ObjectEnd { Object = id.Value });
+        _told.Add(connection);
+    }
 
     internal void Forget(ReplicatedObject disposed) => _objects.Remove(disposed.Id.Value);
 
@@ -394,6 +379,36 @@ internal sealed class ObjectService : INetworkObjects
         where TState : unmanaged, INetSerializable<TState>
         where TChange : unmanaged, INetSerializable<TChange>
     {
+        BeginInitialState(target);
+        try
+        {
+            TState state = writeState(target, new InitialChanges<TChange>(_initialChanges));
+            _initialState.Append(in state);
+            SendInitialState(target, connection);
+        }
+        finally
+        {
+            EndInitialState();
+        }
+    }
+
+    /// <summary>Queues the initial state just written for a new subscriber: the state first, with the changes that fit in its message.</summary>
+    private void SendInitialState(ReplicatedObject target, NetworkConnection connection)
+    {
+        int count = Fit(_initialChanges, 0, _initialChanges.Count, StateHeaderMaxSize + _initialState.Length);
+        var writer = new BitWriter(_message);
+        writer.WriteVarUInt32(target.Id.Value);
+        writer.WriteUInt32(target.Type.Id);
+        writer.WriteVarUInt32((uint)count);
+        writer.WriteBytes(_initialState.Records(0, 1));
+        writer.WriteBytes(_initialChanges.Records(0, count));
+        _network.Send(connection, _stateType!, _message.AsSpan(0, writer.BytesWritten));
+        _told.Add(connection);
+        SendRecords(connection, null, target.Id, _initialChanges, count, _initialChanges.Count);
+    }
+
+    private void BeginInitialState(ReplicatedObject target)
+    {
         if (_writing)
         {
             throw new InvalidOperationException($"A writer of an initial state subscribed a connection to {target}; subscribe after the writer returns.");
@@ -402,28 +417,13 @@ internal sealed class ObjectService : INetworkObjects
         _writing = true;
         _initialState.Clear();
         _initialChanges.Clear();
-        try
-        {
-            TState state = writeState(target, new InitialChanges<TChange>(_initialChanges));
-            _initialState.Append(in state);
+    }
 
-            // The state goes first, with the changes that fit in its message.
-            int count = Fit(_initialChanges, 0, _initialChanges.Count, StateHeaderMaxSize + _initialState.Length);
-            var writer = new BitWriter(_message);
-            writer.WriteVarUInt32(target.Id.Value);
-            writer.WriteUInt32(target.Type.Id);
-            writer.WriteVarUInt32((uint)count);
-            writer.WriteBytes(_initialState.Records(0, 1));
-            writer.WriteBytes(_initialChanges.Records(0, count));
-            _network.Send(connection, _stateType!, _message.AsSpan(0, writer.BytesWritten));
-            SendRecords(connection, null, target.Id, _initialChanges, count, _initialChanges.Count);
-        }
-        finally
-        {
-            _writing = false;
-            _initialState.Clear();
-            _initialChanges.Clear();
-        }
+    private void EndInitialState()
+    {
+        _writing = false;
+        _initialState.Clear();
+        _initialChanges.Clear();
     }
 
     /// <summary>Sends the changes of a frame to the subscribers of an object: written once for those that hold the object since an earlier frame.</summary>
@@ -460,6 +460,7 @@ internal sealed class ObjectService : INetworkObjects
             if (connection is not null)
             {
                 _network.Send(connection, _changesType!, payload);
+                _told.Add(connection);
             }
             else
             {
@@ -468,6 +469,7 @@ internal sealed class ObjectService : INetworkObjects
                     if (subscribers[i].StartRecord == 0)
                     {
                         _network.Send(subscribers[i].Connection, _changesType!, payload);
+                        _told.Add(subscribers[i].Connection);
                     }
                 }
             }
@@ -602,11 +604,6 @@ internal sealed class ObjectService : INetworkObjects
     private void ReleaseAll()
     {
         _pending.Clear();
-        if (_held.Count == 0)
-        {
-            return;
-        }
-
         _releasing.AddRange(_held);
         _held.Clear();
         foreach (KeyValuePair<uint, ReplicatedObjectType> released in _releasing)
@@ -615,6 +612,86 @@ internal sealed class ObjectService : INetworkObjects
         }
 
         _releasing.Clear();
+        EndFrame();
+    }
+
+    /// <summary>Tells every receiver that it heard a whole frame.</summary>
+    [HotPath]
+    private void EndFrame()
+    {
+        for (int i = 0; i < _types.Count; i++)
+        {
+            _types[i].EndFrame();
+        }
+    }
+
+    private void Add(ReplicatedObjectType type)
+    {
+        if (_typesByName.ContainsKey(type.Name))
+        {
+            throw new InvalidOperationException($"The type of object '{type.Name}' is declared already.");
+        }
+
+        if (_typesById.TryGetValue(type.Id, out ReplicatedObjectType? clash))
+        {
+            throw new InvalidOperationException($"The types of objects '{type.Name}' and '{clash.Name}' have the same hash; rename one of them.");
+        }
+
+        _types.Add(type);
+        _typesById.Add(type.Id, type);
+        _typesByName.Add(type.Name, type);
+    }
+
+    private ReplicatedObjectId NextId()
+    {
+        do
+        {
+            _nextId++;
+        }
+        while (_nextId == 0 || _objects.ContainsKey(_nextId));
+
+        return new ReplicatedObjectId(_nextId);
+    }
+
+    /// <summary>Tells whether an intent may leave: the client holds its target, and is connected.</summary>
+    [HotPath]
+    private bool CanSend(ObjectIntentType type, ReplicatedObjectId target)
+    {
+        if (!_held.TryGetValue(target.Value, out ReplicatedObjectType? held))
+        {
+            return false;
+        }
+
+        if (!ReferenceEquals(held, type.ObjectType))
+        {
+            throw new ArgumentException($"The intent '{type.Name}' targets objects of type '{type.ObjectType.Name}', and {target} is of type '{held.Name}'.", nameof(target));
+        }
+
+        IReadOnlyList<NetworkConnection> connections = _network.Connections;
+        return connections.Count > 0 && connections[0].State == ConnectionState.Connected;
+    }
+
+    /// <summary>Writes the target and the next request number, taken once the intent is sent.</summary>
+    [HotPath]
+    private uint WriteIntentHeader(ref BitWriter writer, ReplicatedObjectId target)
+    {
+        uint request = _nextRequest + 1;
+        if (request == 0)
+        {
+            request = 1;
+        }
+
+        writer.WriteVarUInt32(target.Value);
+        writer.WriteVarUInt32(request);
+        return request;
+    }
+
+    [HotPath]
+    private void SendIntent(ObjectIntentType type, ReplicatedObjectId target, uint request, int size)
+    {
+        _network.Send(_network.Connections[0], type.Message, _message.AsSpan(0, size));
+        _nextRequest = request;
+        _pending[request] = new PendingIntent(target, type.ObjectType);
     }
 
     [HotPath]
@@ -686,6 +763,30 @@ internal sealed class ChangeLog
         return read && !reader.HasError;
     }
 
+    /// <summary>Reads a record of a byte type: its length, then its bytes.</summary>
+    /// <param name="bytes">The bytes from the record on.</param>
+    /// <param name="max">The most bytes the record may hold.</param>
+    /// <param name="value">The bytes of the record, without the length.</param>
+    /// <param name="size">The bytes of the record, with the length.</param>
+    /// <returns><see langword="false"/> when the record is malformed.</returns>
+    [HotPath]
+    public static bool TryReadBytes(ReadOnlySpan<byte> bytes, int max, out ReadOnlySpan<byte> value, out int size)
+    {
+        var reader = new BitReader(bytes);
+        uint length = reader.ReadVarUInt32();
+        int start = reader.BitPosition / 8;
+        if (reader.HasError || length > (uint)max || length > (uint)(bytes.Length - start))
+        {
+            value = default;
+            size = 0;
+            return false;
+        }
+
+        value = bytes.Slice(start, (int)length);
+        size = start + (int)length;
+        return true;
+    }
+
     /// <summary>Gets the offset where a record starts.</summary>
     [HotPath]
     public int StartOf(int record) => record == 0 ? 0 : _ends[record - 1];
@@ -704,18 +805,7 @@ internal sealed class ChangeLog
     public void Append<T>(in T value)
         where T : unmanaged, INetSerializable<T>
     {
-        int start = Length;
-        int largest = (NetSerializer.MaxBitCount<T>() + 7) / 8;
-        if (_bytes.Length - start < largest)
-        {
-            Array.Resize(ref _bytes, Math.Max(_bytes.Length * 2, start + largest));
-        }
-
-        if (Count == _ends.Length)
-        {
-            Array.Resize(ref _ends, _ends.Length * 2);
-        }
-
+        int start = Reserve((NetSerializer.MaxBitCount<T>() + 7) / 8);
         var writer = new BitWriter(_bytes.AsSpan(start));
         NetSerializer.Write(ref writer, in value);
         if (writer.HasError || !writer.AlignToByte())
@@ -727,9 +817,40 @@ internal sealed class ChangeLog
         Count++;
     }
 
+    /// <summary>Writes a record of a byte type: its length, then its bytes.</summary>
+    [HotPath]
+    public void AppendBytes(ReadOnlySpan<byte> value)
+    {
+        int start = Reserve(ReplicatedByteObjectType.LengthMaxSize + value.Length);
+        var writer = new BitWriter(_bytes.AsSpan(start));
+        writer.WriteVarUInt32((uint)value.Length);
+        writer.WriteBytes(value);
+        _ends[Count] = start + writer.BytesWritten;
+        Count++;
+    }
+
     /// <summary>Removes every record; the buffers are kept.</summary>
     [HotPath]
     public void Clear() => Count = 0;
+
+    /// <summary>Makes room for one more record.</summary>
+    /// <returns>Where it starts.</returns>
+    [HotPath]
+    private int Reserve(int largest)
+    {
+        int start = Length;
+        if (_bytes.Length - start < largest)
+        {
+            Array.Resize(ref _bytes, Math.Max(_bytes.Length * 2, start + largest));
+        }
+
+        if (Count == _ends.Length)
+        {
+            Array.Resize(ref _ends, _ends.Length * 2);
+        }
+
+        return start;
+    }
 }
 
 /// <summary>The end of a subscription, sent to the client.</summary>

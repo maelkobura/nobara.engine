@@ -168,7 +168,8 @@ The types used with them:
 | `MessageHandler<T>`, `ConnectionHandler`, `NetworkSubscription` | The handlers of messages and of connections, and the handle that removes them. |
 | `INetworkObjects`, `ReplicatedObjectType<TState, TChange>`, `ReplicatedObjectId` | Replicated objects: their types, declared on both sides, and the identifier a server gives each object; see [Replicated objects](#replicated-objects). The guide [Replicate an object outside the ECS](../../docs/guides/replicate-an-object-outside-the-ecs.md) shows them. |
 | `ReplicatedObject<TState, TChange>`, `InitialStateWriter<TState, TChange>`, `InitialChanges<TChange>`, `ObjectSubscription` | An object on a server, the writer of its initial state, and the handle of a subscribed connection. |
-| `IReplicatedObjectReceiver<TState, TChange>` | What a client hears of the objects of a type: their state, their changes, their end, and the settlements of its intents. |
+| `IReplicatedObjectReceiver<TState, TChange>` | What a client hears of the objects of a type: their state, their changes, their end, the settlements of its intents, and the end of each frame of the server. |
+| `ReplicatedByteObjectType`, `ReplicatedByteObject`, `ByteObjectIntentType`, `IReplicatedByteObjectReceiver`, `InitialByteStateWriter`, `ByteIntentHandler`, `IntentOutcome` | The byte form of the replicated objects and of their intents, for content whose size varies. |
 | `ObjectIntentType<T>`, `IntentHandler<T>` | A type of intent of clients on a type of object, and the handler that validates it on a server. |
 | `[NetSerializable]` | Marks a partial struct that the generator serializes. The guide [Make a type serializable](../../docs/guides/make-a-type-serializable.md) shows it. |
 | `[NetIgnore]`, `[NetBits]`, `[NetRange]`, `[NetVarInt]`, `[NetQuantize]` | Choose the encoding of a field: left off the wire, a number of bits, bounds, a variable-length integer, a quantization. |
@@ -1244,6 +1245,33 @@ number and the answer, after the changes of the frame; it may come after
 nNetwork never sends, gets no answer, and the intents still waiting when the
 connection closes are dropped.
 
+The messages of one frame of the server may take several packets, which
+arrive in different frames of the client. `OnFrameReceived` tells every
+receiver that all of them were heard: states, changes, ends, and
+settlements. A receiver that shows several objects together, or that
+predicts its intents, keeps what it hears and applies it there: it never
+shows an item that left one object and has not reached the other, nor the
+result of an intent twice. The call also follows the release of the objects
+when the connection closes or the session ends.
+
+#### Byte objects
+
+A serializable struct has a size known in advance. An object whose content
+varies in size, such as a stack of items with its components, is declared
+with `DeclareBytes(name, maxStateSize, maxChangeSize)`: its state and its
+changes are opaque blocks of bytes, which the module writes and reads
+itself. `DeclareByteIntent` does the same for an intent, on an object of
+either form. Everything else is the same: names, subscriptions, order, rates,
+and settlements.
+
+nNetwork checks the length of each block and hands it over as a span, valid
+during the call only. The handler of a byte intent decodes it, and returns
+an `IntentOutcome`: `Accepted`, `Refused`, or `Malformed` when the bytes are
+not an intent of the type. A malformed intent is refused, and counted as a
+rejected message.
+
+#### Messages of the objects
+
 Every message of the objects travels on `Messages`, reliable and ordered:
 
 | Message | Content |
@@ -1252,10 +1280,12 @@ Every message of the objects travels on `Messages`, reliable and ordered:
 | `network.object_changes` | The object, the number of changes, then the changes. |
 | `network.object_end` | The object. |
 | `network.intent_settled` | The number of the request, and whether it was accepted. |
+| `network.object_frame` | Nothing: it ends the messages above of one frame, for a connection that received at least one. |
 | A type of intent | The object and the number of the request (variable-length integers), then the intent. |
 
 The state, each change, and each intent start on a byte boundary, with zero
-padding bits after them; a message holds at most 65,536 changes. The changes
+padding bits after them; those of a byte type are their length
+(variable-length integer), then the bytes. A message holds at most 65,536 changes. The changes
 of a state that do not fit in its message follow in change messages.
 
 ### Validation

@@ -153,6 +153,13 @@ declared size, for content whose size varies, such as a serialized chunk. It
 shares the names, the hashes, and the validation of typed messages. See the
 [nNetwork module sheet](../../src/nNetwork/README.md#typed-messages).
 
+### Byte object
+
+A [replicated object](#replicated-object) whose state and changes are opaque
+blocks of bytes of at most a declared size, for content whose size varies,
+such as a stack of items with its components. See [the nNetwork module
+sheet](../../src/nNetwork/README.md#byte-objects).
+
 ### Center of mass
 
 The point of a [grid body](#grid-body) around which it turns, in the frame of
