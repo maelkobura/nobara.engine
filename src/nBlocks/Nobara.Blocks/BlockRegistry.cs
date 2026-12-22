@@ -17,6 +17,9 @@ internal sealed class BlockRegistry : IBlockRegistry
     /// <summary>The object identifier of the air.</summary>
     public const string AirId = "block:nobara.air";
 
+    /// <summary>The object identifier of the placeholder.</summary>
+    public const string PlaceholderId = "block:nobara.placeholder";
+
     private readonly Dictionary<string, BlockType> _byId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, BlockTag> _tagsById = new(StringComparer.Ordinal);
     private BlockType[] _types = [];
@@ -36,6 +39,8 @@ internal sealed class BlockRegistry : IBlockRegistry
     public IReadOnlyList<BlockType> Types => Frozen(_typesView);
 
     public BlockType Air => Frozen(_typesView)[0];
+
+    public BlockType Placeholder => Get(PlaceholderId);
 
     public int StateCount => _typeOfState.Length;
 
@@ -192,6 +197,41 @@ internal sealed class BlockRegistry : IBlockRegistry
         return true;
     }
 
+    public bool TryParseClosestState(string id, out uint state)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        state = 0;
+        int open = id.IndexOf('[', StringComparison.Ordinal);
+        if (!TryGet(open < 0 ? id : id[..open], out BlockType? type) || (open >= 0 && !id.EndsWith(']')))
+        {
+            return false;
+        }
+
+        state = type.DefaultState;
+        if (open < 0)
+        {
+            return true;
+        }
+
+        int placed = 0;
+        foreach ((int property, int value) in type.Layout.ParseKnownValues(id[(open + 1)..^1]))
+        {
+            state = With(state, type.Properties[property], value);
+            if (IsPlace(type.Properties[property])) placed++;
+        }
+
+        // A cell of a multi-block with another part or orientation would claim cells that are not its own.
+        if (type.Properties.Any(p => p.Kind == StatePropertyKind.Part) && placed < type.Properties.Count(IsPlace))
+        {
+            state = 0;
+            return false;
+        }
+
+        return true;
+
+        static bool IsPlace(StateProperty property) => property.Kind is StatePropertyKind.Part or StatePropertyKind.Orientation;
+    }
+
     public GenericElement?[] ResolveProperty(ModuleContext reader, FreeProperty property)
     {
         ArgumentNullException.ThrowIfNull(reader);
@@ -276,6 +316,17 @@ internal sealed class BlockRegistry : IBlockRegistry
             CheckAir(airLayout, problems);
         }
 
+        int placeholder = sorted.FindIndex(d => d.Data.ObjectId == PlaceholderId);
+        if (placeholder < 0)
+        {
+            throw new BlockLoadException([new BlockProblem(PlaceholderId, "the placeholder is missing: the resources of nobara.blocks are not loaded.", default)]);
+        }
+
+        if (layouts[placeholder] is { } placeholderLayout)
+        {
+            CheckPlaceholder(placeholderLayout, problems);
+        }
+
         if (total > int.MaxValue)
         {
             problems.Add(new BlockProblem(AirId, $"the types of blocks have {total} states together, above the limit of {int.MaxValue}.", default));
@@ -336,6 +387,10 @@ internal sealed class BlockRegistry : IBlockRegistry
             if (layout is not null && type.IsAir)
             {
                 CheckAir(layout, problems);
+            }
+            else if (layout is not null && type.ObjectId == PlaceholderId)
+            {
+                CheckPlaceholder(layout, problems);
             }
 
             if (layout is null || problems.Count > 0)
@@ -471,6 +526,15 @@ internal sealed class BlockRegistry : IBlockRegistry
         if (!same)
         {
             problems.Add(new BlockProblem(AirId, "the air has no shape, no collision, no state property, no variant, and no item, and is unbreakable; an override cannot change its content.", default));
+        }
+    }
+
+    // An override may change how the placeholder looks, not what makes it stand for any block.
+    private static void CheckPlaceholder(BlockLayout layout, List<BlockProblem> problems)
+    {
+        if (layout.StateCount != 1 || layout.Item is not null)
+        {
+            problems.Add(new BlockProblem(PlaceholderId, "the placeholder has no state property and no item; an override cannot give it one.", default));
         }
     }
 

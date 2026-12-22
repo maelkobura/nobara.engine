@@ -1,0 +1,18 @@
+<!--
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+-->
+<Nobara version="1.0.0" namespace="Nobara">
+  <!--
+    block:nobara.placeholder, shown in place of a block that no module of the
+    context defines, such as one that a saved world holds: an opaque cube that
+    breaks like any other block, with no behavior and no item.
+  -->
+  <Block>
+    <Name>Placeholder</Name>
+    <Content>
+      <Shape>shape:nobara.cube</Shape>
+    </Content>
+  </Block>
+</Nobara>
