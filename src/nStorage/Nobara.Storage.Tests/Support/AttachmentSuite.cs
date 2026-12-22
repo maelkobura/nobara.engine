@@ -2,7 +2,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+using System.Xml.Linq;
 using Nobara.Blocks;
+using Nobara.Context;
 using Nobara.Core;
 using Nobara.Core.Mathematics;
 using Nobara.Entity;
@@ -12,6 +14,7 @@ using Nobara.Network;
 using Nobara.Save;
 using Nobara.Save.Tests.Support;
 using Nobara.Storage.Build;
+using Nobara.Storage.Tests.Samples;
 using Nobara.Voxel;
 
 namespace Nobara.Storage.Tests.Support;
@@ -381,6 +384,110 @@ public abstract class AttachmentSuite
     }
 
     [Fact]
+    public void AnEntityThatATickSystemDestroysGivesItsContent()
+    {
+        EntityId doomed = default;
+        Action<ModuleContext> kill = context =>
+        {
+            IEntityWorlds worlds = context.Resolve<IEntityWorlds>();
+            worlds.AddSystem(context, "example.save.death", new DeathSystem(() => doomed), new EntitySystemOptions { Query = new QueryDescription { All = [worlds.WorldTransform] }, ChangesStructure = true });
+        };
+        using SaveGame game = SaveGame.Start(Backend, Alpha, create: true, configure: g =>
+        {
+            g.Harness.DevelopmentMode = true;
+            Configure(g, create: true, kill, null);
+        });
+        game.Load(Origin);
+
+        // The entity systems run in a dimension that simulates a chunk.
+        game.Context.Resolve<IChunkLoading>().AddTicket(game.Context, game.Terrain, Origin, TicketLevel.Active);
+        IVoxelWorlds voxels = game.Context.Resolve<IVoxelWorlds>();
+        EntityId mule = SpawnMule(game, WorldPosition.FromBlocks(1, 2, 3));
+        Put(game, Owners(game).GetOrCreate(Of(mule))["main"].Slot(0), Coin, 9);
+
+        // The system of nVoxel destroys the grid that a merge absorbs.
+        (Grid ship, Grid part) = (voxels.CreateGrid(game.Context, DimensionId.Default), voxels.CreateGrid(game.Context, DimensionId.Default));
+        game.Context.Resolve<IVoxelBatches>().Place(part, BlockActor.OfCommand("test"), BlockCause.Command, [new BlockPlacement(default, game.Blocks.Get("block:example.save.crate").DefaultState)]);
+        game.Harness.TickUntil(game.Engine, () => part.GetBlock(default) != 0);
+        InventoryOwner hold = Of(part.Entity);
+        Put(game, Owners(game).GetOrCreate(hold, Crate(game))["main"].Slot(0), Coin, 4);
+        var remains = new List<InventoryRemains>();
+        Owners(game).SubscribeDestroyed(game.Context, remains.Add);
+
+        doomed = mule;
+        voxels.Merge(game.Context, ship, part, 0, default);
+        game.Harness.TickUntil(game.Engine, () => part.IsDestroyed && !game.World.IsAlive(mule));
+        game.Tick(2);
+
+        Assert.Equal([(hold, 4), (Of(mule), 9)], remains.Select(r => (r.Owner, r.Stacks.Single().Count)).OrderBy(r => r.Count));
+    }
+
+    [Fact]
+    public void WhatACallbackMovesJustBeforeAPointIsInIt()
+    {
+        using (SaveGame game = Start(create: true))
+        {
+            game.Load([Origin, new ChunkCoordinate(1, 0, 0)]);
+            PlaceCrate(game, Near);
+            Inventory chest = Owners(game).GetOrCreate(At(game, Near));
+            Put(game, chest["main"].Slot(0), Coin, 6);
+            EntityId mule = SpawnMule(game, WorldPosition.FromBlocks(40, 2, 3));
+            Inventory load = Owners(game).GetOrCreate(Of(mule));
+            game.Save();
+
+            // What a callback posts waits for the next frame, and the point is taken in this one.
+            Task<SavePointResult>? point = null;
+            game.Context.Post(
+                _ =>
+                {
+                    InventoryTransaction transaction = Inventories(game).CreateTransaction();
+                    transaction.Move(chest["main"].Slot(0), load["main"].Slot(1));
+                    Assert.True(transaction.Apply().IsAccepted);
+                    point = game.Saves.RequestPoint();
+                },
+                null);
+            game.Harness.TickUntil(game.Engine, () => point is { IsCompleted: true });
+            game.EndSession();
+        }
+
+        using (SaveGame game = Start(create: false))
+        {
+            game.Load([Origin, new ChunkCoordinate(1, 0, 0)]);
+            game.Tick(2);
+            Assert.True(Owners(game).TryGet(At(game, Near), out Inventory? chest));
+            Assert.True(Owners(game).TryGet(Of(Assert.Single(Carriers(game))), out Inventory? load));
+            Assert.Equal((0, 6), (chest["main"][0].Count, load["main"][1].Count));
+        }
+    }
+
+    [Fact]
+    public void ABlockBrokenAsAGridSplitsGivesItsContentOnce()
+    {
+        using SaveGame game = Start(create: true);
+        IVoxelWorlds voxels = game.Context.Resolve<IVoxelWorlds>();
+        IVoxelBatches batches = game.Context.Resolve<IVoxelBatches>();
+        Grid ship = voxels.CreateGrid(game.Context, DimensionId.Default);
+        BlockCoordinate cell = new(5, 0, 0);
+        uint crate = game.Blocks.Get("block:example.save.crate").DefaultState;
+        batches.Place(ship, BlockActor.OfCommand("test"), BlockCause.Command, [new BlockPlacement(cell, crate)]);
+        game.Harness.TickUntil(game.Engine, () => ship.GetBlock(cell) == crate);
+        Put(game, Owners(game).GetOrCreate(OfCell(ship, cell))["main"].Slot(0), Coin, 3);
+        var remains = new List<InventoryRemains>();
+        Owners(game).SubscribeDestroyed(game.Context, remains.Add);
+
+        batches.Break(ship, BlockActor.OfCommand("test"), BlockCause.Command, [cell]);
+        Grid part = voxels.Split(game.Context, ship, [cell]);
+        game.Tick(4);
+
+        Assert.Equal(3, Assert.Single(remains).Stacks.Single().Count);
+        if (part.GetBlock(cell) != 0)
+        {
+            Inventory copy = Owners(game).GetOrCreate(OfCell(part, cell));
+            Assert.Equal((false, 0), (copy.IsClosed, copy["main"][0].Count));
+        }
+    }
+
+    [Fact]
     public void APlayerFindsTheirInventoriesAgain()
     {
         Guid id;
@@ -419,6 +526,54 @@ public abstract class AttachmentSuite
     }
 
     [Fact]
+    public void TheStoreroomOfTheGuideRuns()
+    {
+        // The names of the guide, in the namespace of the test module.
+        string body = string.Concat(XDocument.Load(Path.Combine(AppContext.BaseDirectory, "Samples", "owners.nof")).Root!.Elements()).Replace("example.arms", "example.save", StringComparison.Ordinal);
+        const string Health = """<Component ref="example.save.health"><Value>10</Value><Maximum>10</Maximum></Component>""";
+        byte[] resources = SaveHarness.Compile(body + $"<Entity><Name>Pig</Name><Content>{Health}</Content></Entity>", (typeof(StorageModule), new InventoryPlugin()));
+        var dropped = new List<(InventoryPlace Place, ItemStack Stack)>();
+        Storeroom room = null!;
+        using SaveGame game = PlayerLink.StartServer(Backend, create: true, configure: g => Configure(g, create: true, context => room = new Storeroom(context, (place, stack) => dropped.Add((place, stack))), resources));
+        using var link = new PlayerLink(game);
+        NetworkPlayer player = link.Join("Ada");
+        game.Load(Origin);
+        game.Place(Near, game.Blocks.Get("block:example.save.chest").DefaultState);
+        EntityId mule = SpawnMule(game, WorldPosition.FromBlocks(3, 3, 5));
+
+        using InventoryView? chest = room.Open(player.Connection, At(game, Near));
+        Assert.Null(room.Open(player.Connection, At(game, new BlockCoordinate(9, 9, 9))));
+        Put(game, chest!.Inventory["main"].Slot(0), Coin, 3);
+        Assert.True(room.Pour(At(game, Near), Of(mule)));
+        using InventoryView? load = room.Open(player.Connection, Of(mule));
+        Assert.Equal((2, 1), (chest.Inventory["main"][0].Count, load!.Inventory["main"][0].Count));
+        Put(game, room.GetBag(player, Inventories(game).GetLayout("inventory:example.save.bag"))["main"].Slot(0), Coin, 1);
+        Put(game, room.GetVault(4, Inventories(game).GetLayout("inventory:example.save.chest"))["main"].Slot(0), Coin, 1);
+
+        game.Break(Near);
+        game.Tick(2);
+
+        Assert.True(chest.IsRevoked);
+        Assert.Equal((Coin, 2), (dropped.Single().Stack.Item.ObjectId, dropped[0].Stack.Count));
+    }
+
+    [Fact]
+    public void AnInventoryUnderAKeyWaitsForTheWorldToBeRead()
+    {
+        InventoryOwner vault = InventoryOwner.OfKey("example.save.vault");
+        Exception? refused = null;
+        using SaveGame game = Start(create: true, context => context.Resolve<IWorldSessions>().SubscribeStarting(context, _ =>
+        {
+            IInventoryOwners owners = context.Resolve<IInventoryOwners>();
+            refused = Record.Exception(() => owners.GetOrCreate(vault, context.Resolve<IInventories>().GetLayout("inventory:example.save.crate")));
+        }));
+
+        Assert.IsType<InvalidOperationException>(refused);
+        Assert.False(Owners(game).TryGet(vault, out _));
+        Assert.False(Owners(game).GetOrCreate(vault, Crate(game)).IsClosed);
+    }
+
+    [Fact]
     public void AnInventoryUnderAKeyBelongsToTheWorld()
     {
         InventoryOwner vault = InventoryOwner.OfKey("example.save.vault/1");
@@ -436,7 +591,7 @@ public abstract class AttachmentSuite
             Assert.Equal((gone, null, 5), (remains.Single().Owner, remains[0].Place, remains[0].Stacks.Single().Count));
             game.Save();
             game.EndSession();
-            Assert.False(Owners(game).TryGet(vault, out _));
+            Assert.Throws<InvalidOperationException>(() => Owners(game).TryGet(vault, out _));
         }
 
         using (SaveGame game = Start(create: false))
@@ -607,6 +762,16 @@ public abstract class AttachmentSuite
             before?.Invoke(context);
             initialize?.Invoke(context);
         };
+    }
+
+    /// <summary>A system of the game that destroys an entity, and knows nothing of inventories.</summary>
+    private sealed class DeathSystem(Func<EntityId> doomed) : IEntitySystem
+    {
+        public void Run(in EntitySystemRun run)
+        {
+            EntityId entity = doomed();
+            if (!entity.IsNull && run.World.IsAlive(entity)) run.Commands.Destroy(entity);
+        }
     }
 
     private SaveGame Start(bool create, Action<ModuleContext>? initialize = null, byte[]? resources = null) =>
