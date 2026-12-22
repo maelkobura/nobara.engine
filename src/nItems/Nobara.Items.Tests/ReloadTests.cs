@@ -89,7 +89,7 @@ public sealed class ReloadTests : IDisposable
         Reload(engine, Food(16, "3", extra: "<Item><Name>Bread</Name><Content/></Item>"));
 
         Assert.False(_probe.Registry.TryGet("item:example.food.bread", out _));
-        Assert.Equal(2, _probe.Registry.Items.Count);
+        Assert.Equal(["item:example.food.apple", "item:example.food.steak", "item:nobara.placeholder"], _probe.Registry.Items.Select(i => i.ObjectId));
         Assert.Contains(_harness.Log.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("item:example.food.bread", StringComparison.Ordinal) && e.Message.Contains("restart", StringComparison.Ordinal));
     }
 

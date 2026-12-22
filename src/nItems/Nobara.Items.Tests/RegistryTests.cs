@@ -49,7 +49,7 @@ public sealed class RegistryTests : IDisposable
         using Engine engine = _harness.Start();
 
         Assert.True(registry.IsFrozen);
-        Assert.Equal(["item:example.food.apple", "item:example.food.steak", "item:example.food.sword"], registry.Items.Select(i => i.ObjectId));
+        Assert.Equal(["item:example.food.apple", "item:example.food.steak", "item:example.food.sword", "item:nobara.placeholder"], registry.Items.Select(i => i.ObjectId));
         ItemType steak = registry.Get("item:example.food.steak");
         Assert.Equal(1, steak.Index);
         Assert.Same(steak, registry.GetByIndex(1));
@@ -70,7 +70,21 @@ public sealed class RegistryTests : IDisposable
 
         Assert.False(registry.TryGet("item:example.food.bread", out _));
         Assert.Throws<KeyNotFoundException>(() => registry.Get("item:example.food.bread"));
-        Assert.Throws<ArgumentOutOfRangeException>(() => registry.GetByIndex(3));
+        Assert.Throws<ArgumentOutOfRangeException>(() => registry.GetByIndex(4));
+
+        ItemType placeholder = registry.Placeholder;
+        Assert.Same(placeholder, registry.Get("item:nobara.placeholder"));
+        Assert.Equal(int.MaxValue, placeholder.MaxStack);
+        Assert.Equal(0, placeholder.Components.Count);
+    }
+
+    [Fact]
+    public void AnOverrideDoesNotLimitTheStacksOfThePlaceholder()
+    {
+        _harness.Module("example.food", "<Nobara version=\"1.0.0\" namespace=\"Nobara\"><Item override=\"true\"><Name>Placeholder</Name><Content><MaxStack>16</MaxStack></Content></Item></Nobara>");
+        EngineStopException stop = Assert.Throws<EngineStopException>(() => _harness.Start());
+        ItemLoadException error = Assert.IsType<ItemLoadException>(stop.InnerException);
+        Assert.Contains("no limit to its stacks", Assert.Single(error.Problems).Message, StringComparison.Ordinal);
     }
 
     [Fact]

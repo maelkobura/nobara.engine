@@ -37,6 +37,14 @@ public interface IItemRegistry
     /// <exception cref="InvalidOperationException">The registry is not frozen yet.</exception>
     IReadOnlyList<ItemType> Items { get; }
 
+    /// <summary>
+    /// Gets <c>item:nobara.placeholder</c>, which stands for an item that no
+    /// module of the context defines, such as one that a save holds. It has
+    /// no component, and a stack of it holds any quantity.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The registry is not frozen yet.</exception>
+    ItemType Placeholder { get; }
+
     /// <summary>Gets the item tags, sorted by identifier.</summary>
     /// <exception cref="InvalidOperationException">The registry is not frozen yet.</exception>
     IReadOnlyList<ItemTag> Tags { get; }

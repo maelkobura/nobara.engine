@@ -13,7 +13,13 @@ namespace Nobara.Items;
 /// <summary>The item registry of one context.</summary>
 internal sealed class ItemRegistry : IItemRegistry
 {
+    /// <summary>The object identifier of the placeholder.</summary>
+    public const string PlaceholderId = "item:nobara.placeholder";
+
     private readonly List<ItemComponentType> _componentTypes = [];
+    // It stands for any item, in any quantity.
+    private const string PlaceholderRule = "the placeholder has no component, and no limit to its stacks; an override cannot change that.";
+
     private readonly Dictionary<string, ItemComponentType> _componentsByName = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ItemType> _byId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ItemTag> _tagsById = new(StringComparer.Ordinal);
@@ -28,6 +34,8 @@ internal sealed class ItemRegistry : IItemRegistry
     public int DefaultMaxStack { get; private set; } = 64;
 
     public IReadOnlyList<ItemType> Items => Frozen(_itemsView);
+
+    public ItemType Placeholder => Get(PlaceholderId);
 
     public IReadOnlyList<ItemTag> Tags => Frozen(_tagsView);
 
@@ -175,6 +183,15 @@ internal sealed class ItemRegistry : IItemRegistry
             _byId[item.ObjectId] = item;
         }
 
+        if (!_byId.TryGetValue(PlaceholderId, out ItemType? placeholder))
+        {
+            problems.Add(new ItemProblem(PlaceholderId, "the placeholder is missing: the resources of nobara.items are not loaded.", default));
+        }
+        else if (sorted[placeholder.Index].Components.Count > 0 || placeholder.MaxStack != int.MaxValue)
+        {
+            problems.Add(new ItemProblem(PlaceholderId, PlaceholderRule, placeholder.Data.Source));
+        }
+
         if (problems.Count > 0)
         {
             _byId.Clear();
@@ -211,6 +228,12 @@ internal sealed class ItemRegistry : IItemRegistry
 
             var problems = new List<ItemProblem>();
             ItemState? state = Build(definition, problems);
+            if (item.ObjectId == PlaceholderId && (definition.Components.Count > 0 || state?.MaxStack != int.MaxValue))
+            {
+                reload.Refuse(changed.ObjectId, PlaceholderRule);
+                continue;
+            }
+
             if (state is null)
             {
                 reload.Refuse(changed.ObjectId, string.Join("; ", problems.Select(p => p.ToString())));
