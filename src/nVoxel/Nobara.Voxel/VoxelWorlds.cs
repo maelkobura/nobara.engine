@@ -121,18 +121,15 @@ internal sealed class VoxelWorlds : IVoxelWorlds, IDisposable
         return false;
     }
 
+    public bool TryGet(ulong identifier, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Grid? grid) => _byIdentifier.TryGetValue(identifier, out grid);
+
     internal Grid Resolve(ulong identifier)
     {
-        if (TryResolve(identifier, out Grid? grid)) return grid!;
+        if (TryGet(identifier, out Grid? grid)) return grid;
         throw new ArgumentException($"The voxel grid identifier {identifier} is unknown.", nameof(identifier));
     }
 
-    internal bool TryResolve(ulong identifier, out Grid? grid)
-    {
-        return _byIdentifier.TryGetValue(identifier, out grid);
-    }
-
-    internal Grid? ResolveOrNull(ulong identifier) => TryResolve(identifier, out Grid? grid) ? grid : null;
+    internal Grid? ResolveOrNull(ulong identifier) => TryGet(identifier, out Grid? grid) ? grid : null;
 
     public Grid CreateGrid(ModuleContext owner, DimensionId dimension, GridOptions? options = null)
     {
@@ -277,6 +274,7 @@ internal sealed class VoxelWorlds : IVoxelWorlds, IDisposable
         var targetBatch = new BlockBatch { Cause = BlockCause.Merge, PreserveData = true };
         var sourceBatch = new BlockBatch { Cause = BlockCause.Merge };
         var occupied = new HashSet<BlockCoordinate>();
+        var moves = new List<(Chunk Source, int Index, BlockCoordinate Destination, bool KeepsOriginal)>();
         foreach (KeyValuePair<ChunkCoordinate, Chunk> pair in absorbed.Storage.ResidentChunks)
         {
             for (int index = 0; index < Chunk.Volume; index++)
@@ -289,9 +287,15 @@ internal sealed class VoxelWorlds : IVoxelWorlds, IDisposable
                 uint rotated = BlockRotation.RotateState(_batches!.Blocks, state, quarterTurns);
                 targetBatch.Add(new BlockChange(new BlockPosition(target.Identifier, destination.X, destination.Y, destination.Z), 0, rotated));
                 sourceBatch.Add(new BlockChange(new BlockPosition(absorbed.Identifier, sourceCell.X, sourceCell.Y, sourceCell.Z), state, 0));
-                Chunk targetChunk = target.Storage.GetOrCreateChunk(VoxelCoordinates.ToChunk(destination));
-                pair.Value.CopyCellMetadataTo(targetChunk, index, VoxelCoordinates.ToIndex(destination), quarterTurns, keepsOriginal: rotated == state);
+                moves.Add((pair.Value, index, destination, rotated == state));
             }
+        }
+
+        // Once every cell is known to be free: a merge that is refused changes nothing in the target.
+        foreach ((Chunk source, int index, BlockCoordinate destination, bool keepsOriginal) in moves)
+        {
+            Chunk targetChunk = target.Storage.GetOrCreateChunk(VoxelCoordinates.ToChunk(destination));
+            source.CopyCellMetadataTo(targetChunk, index, VoxelCoordinates.ToIndex(destination), quarterTurns, keepsOriginal);
         }
 
         _batches!.SubmitTechnical(targetBatch);

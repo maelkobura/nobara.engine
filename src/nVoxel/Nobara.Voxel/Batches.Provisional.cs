@@ -79,7 +79,7 @@ internal sealed partial class VoxelBatches
 
             // A chunk of the terrain the client does not hold shows nothing: the server sends it with its blocks. A
             // grid kept in memory has no chunk where it is empty: the cell starts one, as the server does.
-            if (!worlds.TryResolve(change.Position.Grid, out Grid? grid) || grid!.IsDestroyed || !TryGetShownChunk(grid, coordinate, out Chunk? chunk))
+            if (!worlds.TryGet(change.Position.Grid, out Grid? grid) || grid!.IsDestroyed || !TryGetShownChunk(grid, coordinate, out Chunk? chunk))
             {
                 skipped = true;
                 continue;
@@ -146,7 +146,7 @@ internal sealed partial class VoxelBatches
         foreach (BlockChange change in batch.Changes)
         {
             BlockCoordinate position = new(change.Position.X, change.Position.Y, change.Position.Z);
-            if (worlds.TryResolve(change.Position.Grid, out Grid? grid) && Provisional.IsProvisional(grid!, position))
+            if (worlds.TryGet(change.Position.Grid, out Grid? grid) && Provisional.IsProvisional(grid!, position))
             {
                 shown.Add(change);
             }
@@ -210,7 +210,7 @@ internal sealed partial class VoxelBatches
         foreach ((ulong gridId, BlockCoordinate position, uint authoritative) in _settled)
         {
             ChunkCoordinate coordinate = VoxelCoordinates.ToChunk(position);
-            if (!worlds.TryResolve(gridId, out Grid? grid) || grid!.IsDestroyed || !grid.Storage.TryGetChunk(coordinate, out Chunk? chunk) || chunk is null)
+            if (!worlds.TryGet(gridId, out Grid? grid) || grid!.IsDestroyed || !grid.Storage.TryGetChunk(coordinate, out Chunk? chunk) || chunk is null)
             {
                 continue;
             }

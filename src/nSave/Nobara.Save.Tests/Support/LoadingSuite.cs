@@ -109,6 +109,34 @@ public abstract class LoadingSuite
     }
 
     [Fact]
+    public void BlockDataChangedInPlaceIsSavedWithItsChunk()
+    {
+        using (SaveGame game = Start(create: true))
+        {
+            Chunk chunk = game.Load(Origin);
+            int[] box = [1];
+            Assert.True(chunk.AttachBlockData(SaveGame.Box, 5, box));
+            Assert.Equal(1, game.Save().Chunks);
+            Assert.Equal(0, game.Save().Chunks);
+
+            box[0] = 2;
+            chunk.MarkBlockDataChanged();
+            Assert.Equal(1, game.Save().Chunks);
+
+            // Between two points, the cache takes it as the chunk leaves.
+            box[0] = 3;
+            chunk.MarkBlockDataChanged();
+            game.UnloadAll();
+            Assert.Equal([3], game.Load(Origin).GetBlockData(SaveGame.Box, 5));
+            Assert.True(game.Save().Succeeded);
+        }
+
+        using SaveGame second = Start(create: false);
+        Assert.Equal([3], second.Load(Origin).GetBlockData(SaveGame.Box, 5));
+        Assert.Equal(0, second.Save().Chunks);
+    }
+
+    [Fact]
     public void WhatLeavesMemoryBetweenTwoPointsIsReadAgainFromTheCacheAndIsLostInACrash()
     {
         using (SaveGame game = Start(create: true))

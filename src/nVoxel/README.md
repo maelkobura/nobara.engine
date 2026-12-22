@@ -102,7 +102,7 @@ depends on nAudio. nNetwork.Voxel is optional too: it is the isolation class
 
 | Member | Use |
 | --- | --- |
-| `IVoxelWorlds` | Dimensions, terrain grids, grid creation and destruction, the spatial index, and the job data of the blocks of every chunk (`ChunkAccess`). |
+| `IVoxelWorlds` | Dimensions, terrain grids, grid creation and destruction, the grid that an identifier names, the spatial index, and the job data of the blocks of every chunk (`ChunkAccess`). |
 | `BlockCoordinate`, `ChunkCoordinate`, `LocalBlockCoordinate`, `VoxelCoordinates` | Overflow-checked grid coordinates and 32³ chunk indexing. |
 | `Grid`, `GridStorage`, `GridBounds` | ECS-backed grids and their resident chunk tables. |
 | `GridContent` | The chunks of a grid that does not exist yet, filled in a background job: `IVoxelWorlds.CreateGrid` creates the grid with all of them at once. |
@@ -241,6 +241,14 @@ write that leaves a value as it was changes nothing and notifies nobody. A
 write to a chunk that is not in memory when the batch applies is dropped.
 Replacing a block with a batch resets the metadata of the cell, so a write
 queued after the replacement sets the values of the new block.
+
+A module may also keep an object of its own as block data, make it at its first
+use, and change it in place, such as an inventory.
+`Chunk.AttachBlockData` attaches such a value at once, without a batch, when
+the cell has none; its type is not replicated, and nobody is notified. After
+each later change, the module calls `Chunk.MarkBlockDataChanged`. Both raise
+`Chunk.BlockDataVersion`, which a save compares with `Chunk.Version` to know
+that the chunk changed.
 
 ```csharp
 batches.WriteMetadata(grid, BlockActor.OfCommand("crack"), BlockCause.Damage,

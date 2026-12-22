@@ -624,7 +624,7 @@ internal sealed partial class VoxelBatches : IVoxelBatches, ITickSystem, IItemHa
         ReadOnlySpan<BlockChange> changes = batch.Changes;
         for (int i = 0; i < changes.Length; i++)
         {
-            if (batch.IsRemoved(i) || !worlds.TryResolve(changes[i].Position.Grid, out Grid? grid) || grid!.Residency != GridResidency.Tickets) continue;
+            if (batch.IsRemoved(i) || !worlds.TryGet(changes[i].Position.Grid, out Grid? grid) || grid!.Residency != GridResidency.Tickets) continue;
             ChunkCoordinate chunk = VoxelCoordinates.ToChunk(new BlockCoordinate(changes[i].Position.X, changes[i].Position.Y, changes[i].Position.Z));
             if (!grid.Storage.TryGetChunk(chunk, out _) && _loader.TryGetEntry(grid, chunk, out ChunkEntry? entry) && entry!.State == ChunkLoadState.Loading) return true;
         }
@@ -811,7 +811,7 @@ internal sealed partial class VoxelBatches : IVoxelBatches, ITickSystem, IItemHa
         foreach (NeighborChange change in current)
         {
             if (!seen.Add((change.Position.Grid, new BlockCoordinate(change.Position.X, change.Position.Y, change.Position.Z), change.Neighbor))) continue;
-            if (!worlds.TryResolve(change.Position.Grid, out Grid? grid)) continue;
+            if (!worlds.TryGet(change.Position.Grid, out Grid? grid)) continue;
             BlockCoordinate position = new(change.Position.X, change.Position.Y, change.Position.Z);
             uint state = grid!.GetBlock(position);
             if (state != blocks.Air.DefaultState && hooks.HasSubscribers(hooks.NeighborChanged, state))

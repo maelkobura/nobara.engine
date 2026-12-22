@@ -74,6 +74,30 @@ public abstract class GridSuite
     protected abstract IStorageBackend Backend { get; }
 
     [Fact]
+    public void BlockDataChangedInPlaceIsSavedWithItsGrid()
+    {
+        using (SaveGame game = Start(create: true))
+        {
+            game.Load(Origin);
+            Grid grid = Create(game, WorldTransform.At(WorldPosition.FromBlocks(10, 3, 4)), (Origin, 3));
+            Assert.True(game.Save().Succeeded);
+
+            int[] box = [1];
+            Chunk chunk = grid.Storage.GetOrCreateChunk(Origin);
+            Assert.True(chunk.AttachBlockData(SaveGame.Box, 0, box));
+            Assert.True(game.Save().Succeeded);
+            box[0] = 2;
+            chunk.MarkBlockDataChanged();
+            Assert.True(game.Save().Succeeded);
+        }
+
+        using SaveGame second = Start(create: false);
+        second.Load(Origin);
+        second.Harness.TickUntil(second.Engine, () => _fleet.Grids.Count == 1);
+        Assert.Equal([2], _fleet.Grids[0].Storage.GetOrCreateChunk(Origin).GetBlockData(SaveGame.Box, 0));
+    }
+
+    [Fact]
     public void TheBlocksOfAModuleThatIsRemovedComeBackWithItInAGrid()
     {
         ulong id;

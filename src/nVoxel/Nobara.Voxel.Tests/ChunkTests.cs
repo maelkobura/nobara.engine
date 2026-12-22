@@ -55,6 +55,29 @@ public sealed class ChunkTests
     }
 
     [Fact]
+    public void BlockDataAttachedOrChangedInPlaceRaisesItsOwnVersion()
+    {
+        var counters = new BlockDataType<int[]>("example.counters", static (_, _) => { }, static _ => [0]);
+        var replicated = new BlockDataType<int[]>("example.shown", static (_, _) => { }, static _ => [0]) { IsReplicated = true };
+        using var chunk = new Chunk(new ChunkCoordinate(0, 0, 0));
+        int[] value = [4];
+
+        Assert.True(chunk.AttachBlockData(counters, 3, value));
+        Assert.Same(value, chunk.GetBlockData(counters, 3));
+        Assert.Equal((0u, 1u), (chunk.Version, chunk.BlockDataVersion));
+
+        Assert.False(chunk.AttachBlockData(counters, 3, new[] { 5 }));
+        Assert.Same(value, chunk.GetBlockData(counters, 3));
+        Assert.Equal(1u, chunk.BlockDataVersion);
+
+        chunk.MarkBlockDataChanged();
+        Assert.Equal((0u, 2u), (chunk.Version, chunk.BlockDataVersion));
+        Assert.Throws<ArgumentException>(() => chunk.AttachBlockData(replicated, 3, value));
+        Assert.Throws<ArgumentException>(() => chunk.AttachBlockData(counters, 4, 5));
+        Assert.Throws<ArgumentOutOfRangeException>(() => chunk.AttachBlockData(counters, Chunk.Volume, value));
+    }
+
+    [Fact]
     public void BlockDataTypeProvidesSerializationAndRotationHook()
     {
         var dataType = new BlockDataType<int>(

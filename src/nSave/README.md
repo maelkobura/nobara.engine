@@ -340,7 +340,8 @@ while a point is written wait for its end, and one point serves them all.
 A point captures:
 
 - **chunks** of the terrain that changed since they were loaded or last
-  captured, scheduled ticks included. A chunk that the generator made and that
+  captured, with their scheduled ticks and the block data that a module changed
+  in place (`Chunk.MarkBlockDataChanged`). A chunk that the generator made and that
   nothing changed is not saved: the generator makes it again;
 - **persistent entities**, with the chunk they are in. An entity that appeared,
   changed, moved to another chunk, or was destroyed makes nSave write the
