@@ -5,6 +5,13 @@ has one meaning; the documentation does not use a second word for it.
 
 ## Terms
 
+### Access API
+
+The service of nStorage that inserts, extracts, and moves items over whole
+[inventories](#inventory), by item, by filter, or by number, for machines that
+know neither their sections nor their slots: `IItemTransfers`. See [the
+nStorage module sheet](../../src/nStorage/README.md#access-api).
+
 ### Ambient occlusion
 
 The darkening of the corners where blocks meet, computed by the mesher for
@@ -27,6 +34,14 @@ radius](#simulation-radius) of cells kept running. A cell leaves only once a
 margin beyond the view, so a player at the edge of a cell does not make
 chunks unload and load again. See [the nNetwork module
 sheet](../../src/nNetwork/README.md#areas-of-interest).
+
+### Attached inventory
+
+An [inventory](#inventory) that belongs to a block, an entity, a player, or a
+key of the world, and is saved in the data of this owner. nStorage creates it
+at its first use, closes it when the owner leaves memory, and gives its content
+to the game when the owner is destroyed. See [the nStorage module
+sheet](../../src/nStorage/README.md#attached-inventories).
 
 ### Auxiliary project
 
