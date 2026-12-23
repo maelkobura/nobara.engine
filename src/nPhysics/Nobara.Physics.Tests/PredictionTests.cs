@@ -583,6 +583,7 @@ public sealed class PredictionTests(ITestOutputHelper output)
             prediction.SendRaw(message);
         }
 
+        pair.Frame();   // the server sends its packets at the end of its frame
         pair.SetNetwork(OneWay, Jitter, loss: 0.05);
         pair.RunUntil(() => pair.Prediction.Rejected - rejected >= messages.Length, "the malformed states");
         pair.Client.Game.Input = new Walk { Z = 1 };
