@@ -8,6 +8,7 @@ using Nobara.Core;
 using Nobara.Core.Loop;
 using Nobara.Core.Profiling;
 using Nobara.Frames;
+using Nobara.Graphics;
 using Nobara.Input;
 
 namespace Nobara.Debug;
@@ -265,6 +266,17 @@ internal sealed class DebugUi : IDebugUi, IInputLayerHandler, IPhaseHandler, IDi
         {
             io.AddInputCharacterUTF16(c);
         }
+    }
+
+    public nint GetImage(Texture texture, int layer = 0, bool premultiplied = false)
+    {
+        ArgumentNullException.ThrowIfNull(texture);
+        if (!_drawing)
+        {
+            throw new InvalidOperationException("An image is asked for while a debug window is drawn.");
+        }
+
+        return _pass!.AddImage(texture, layer, premultiplied);
     }
 
     /// <summary>

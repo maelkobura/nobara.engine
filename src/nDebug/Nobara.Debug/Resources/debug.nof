@@ -6,13 +6,21 @@
 <Nobara version="1.0.0" namespace="Nobara/Debug">
   <!--
     The draw lists of Dear ImGui: 2D vertices with a color, textured by the
-    font atlas, which the pass binds at sampled texture binding 0.
+    font atlas, which the pass binds at sampled texture binding 0. The
+    variants draw an image of a debug window instead.
   -->
   <Shader>
     <Name>Imgui</Name>
     <Content>
       <Vertex>Shaders/imgui.vert</Vertex>
       <Fragment>Shaders/imgui.frag</Fragment>
+      <Variant name="Image">
+        <Define>IMAGE</Define>
+      </Variant>
+      <Variant name="ImageArray">
+        <Define>IMAGE</Define>
+        <Define>IMAGE_ARRAY</Define>
+      </Variant>
       <Uniform name="Frame" binding="0" />
     </Content>
   </Shader>

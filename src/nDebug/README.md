@@ -104,6 +104,26 @@ charged to its module, under its error policy; nDebug ends the window, and
 Dear ImGui closes what the content left open at the end of the frame. The
 windows of a module that is no longer active are not drawn.
 
+### Images in debug windows
+
+`IDebugUi.GetImage` gives the identifier that the functions of Dear ImGui
+which draw an image take. It accepts a 2D texture of nGraphics, or a layer of
+an array: the textures of nRenderer are such layers.
+
+```csharp
+public void Draw(DebugWindow window)
+{
+    nint wheat = _ui.GetImage(_texture.Array.Texture, _texture.Location.Layer);
+    ImGui.Image(wheat, new Vector2(64, 64));
+}
+```
+
+The identifier is good for the frame that is drawn: ask for it at each call of
+`Draw`. The texture must be ready to be sampled when the user interface is
+drawn. For an image rendered over a transparent background, whose colors are
+multiplied by alpha, pass `premultiplied: true`. The image shows with its row
+0 at the top, as nRenderer stores the images of textures.
+
 ### Add a debug window to a module
 
 A module that must run without nDebug depends on it optionally, and keeps its
@@ -258,7 +278,7 @@ nDebug provides two resources:
 
 | Resource | Use |
 | --- | --- |
-| `shader:nobara.debug.imgui` | The shader of the draw lists of Dear ImGui: 2D vertices with a color, and the font atlas at sampled texture binding 0. It decodes the sRGB colors of Dear ImGui when the target encodes colors itself or keeps linear values. |
+| `shader:nobara.debug.imgui` | The shader of the draw lists of Dear ImGui: 2D vertices with a color, and the font atlas at sampled texture binding 0. The variants `Image` and `ImageArray` draw the image of a debug window. It decodes the sRGB colors of Dear ImGui when the target encodes colors itself or keeps linear values. |
 | `inputaction:nobara.debug.toggle` | The action that opens and closes the tools, on F1. |
 
 ## Constraints
@@ -280,8 +300,7 @@ nDebug provides two resources:
 - Dear ImGui draws with its default font only, rasterized at the scale of the
   monitor of the window when it changes.
 - The positions and sizes of windows are not kept from one start to the next.
-- Only the font atlas is a texture of Dear ImGui: `ImGui.Image` cannot show a
-  texture of nRenderer.
+- Images are filtered linearly, whatever the filter of their texture resource.
 - The compositions of input methods are not shown in text fields, and the
   candidate window of an input method is not placed next to the field.
 - The clipboard of the system is not connected: copy and paste work inside

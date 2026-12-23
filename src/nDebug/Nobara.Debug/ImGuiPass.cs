@@ -27,13 +27,27 @@ internal sealed class ImGuiPass : IRenderInsertion, IRenderPass, IDisposable
     /// <summary>The identifier that Dear ImGui gives to the font atlas in its draw commands.</summary>
     public const nint AtlasId = 1;
 
+    // The variants of the shader that draw an image rather than the font atlas.
+    private const string ImageVariant = "Image";
+    private const string ImageArrayVariant = "ImageArray";
+
+    // What the first instance of a draw tells the shader about an image, above the number of its layer.
+    private const int Premultiplied = 1 << 16;
+    private const int EncodeSrgb = 1 << 17;
+
     private const int VertexSize = 20;
     private const int UniformSize = 80;
     private const int MinimumBufferSize = 64 * 1024;
 
     private readonly DebugUi _ui;
     private readonly List<DrawCommand> _commands = [];
-    private readonly List<(PixelFormat[] Colors, GraphicsPipeline Pipeline)> _pipelines = [];
+    private readonly List<(string Variant, PixelFormat[] Colors, GraphicsPipeline Pipeline)> _pipelines = [];
+
+    // The images of the frame, by identifier from AtlasId + 1, and the resource sets of their textures.
+    private readonly List<DebugImage> _images = [];
+    private readonly Dictionary<Texture, ImageSets> _imageSets = [];
+    private readonly List<Texture> _unused = [];
+    private long _frame;
     private GraphicsDevice? _device;
     private RenderShader? _shader;
     private Sampler? _sampler;
@@ -88,16 +102,33 @@ internal sealed class ImGuiPass : IRenderInsertion, IRenderPass, IDisposable
         ForgetSets();
     }
 
+    /// <summary>Gives an identifier to an image, for the frame that is built.</summary>
+    public nint AddImage(Texture texture, int layer, bool premultiplied)
+    {
+        if (texture.IsDisposed || texture.Dimension is not (TextureDimension.Texture2D or TextureDimension.Texture2DArray) || (texture.Usage & TextureUsage.Sampled) == 0)
+        {
+            throw new ArgumentException($"A debug window shows a 2D texture or a layer of an array, with the usage {nameof(TextureUsage.Sampled)}; '{texture.Name}' is not one, or is destroyed.", nameof(texture));
+        }
+
+        ArgumentOutOfRangeException.ThrowIfNegative(layer);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(layer, texture.DepthOrLayers);
+        _images.Add(new DebugImage(texture, layer | (premultiplied ? Premultiplied : 0)));
+        return AtlasId + _images.Count;
+    }
+
     public void Build(RenderGraphBuilder graph, in RenderInsertionPoint point) =>
         graph.AddRasterPass(PassName, this).Color(point.Color);
 
     public unsafe void Prepare(RenderPassContext context)
     {
         Framebuffer framebuffer = context.Framebuffer!;
+        _images.Clear();
+        _frame++;
         _draws = _device is not null && _ui.BuildFrame(framebuffer.Width, framebuffer.Height);
         _commands.Clear();
         if (!_draws)
         {
+            ForgetUnusedImages();
             return;
         }
 
@@ -105,6 +136,7 @@ internal sealed class ImGuiPass : IRenderInsertion, IRenderPass, IDisposable
         if (data.TotalVtxCount == 0)
         {
             _draws = false;
+            ForgetUnusedImages();
             return;
         }
 
@@ -123,7 +155,7 @@ internal sealed class ImGuiPass : IRenderInsertion, IRenderPass, IDisposable
                 ImDrawCmdPtr command = list.CmdBuffer[c];
                 if (command.UserCallback == IntPtr.Zero && command.ElemCount > 0)
                 {
-                    _commands.Add(new DrawCommand(command.ClipRect, (int)command.ElemCount, indexOffset + (int)command.IdxOffset, vertexOffset + (int)command.VtxOffset));
+                    _commands.Add(new DrawCommand(command.ClipRect, (int)command.ElemCount, indexOffset + (int)command.IdxOffset, vertexOffset + (int)command.VtxOffset, (int)(command.GetTexID() - AtlasId) - 1));
                 }
             }
 
@@ -136,7 +168,8 @@ internal sealed class ImGuiPass : IRenderInsertion, IRenderPass, IDisposable
             CreateLayout();
         }
 
-        _sets[slot] ??= _device!.CreateResourceSet(new ResourceSetDescription(_layout!, [BoundResource.Of(_uniforms![slot]), BoundResource.Of(_atlas!, _sampler!)]) { Name = $"nobara.debug.{slot}" });
+        _sets[slot] ??= CreateSet(slot, _atlas!);
+        BindImages(slot);
         var uniforms = new FrameUniforms(Projection(data.DisplayPos, data.DisplaySize), DecodesSrgb(framebuffer.ColorFormats[0]) ? 1 : 0);
         _device!.UpdateBuffer(_uniforms!.Current, 0, MemoryMarshal.AsBytes(new ReadOnlySpan<FrameUniforms>(ref uniforms)));
         _displayPos = data.DisplayPos;
@@ -154,10 +187,9 @@ internal sealed class ImGuiPass : IRenderInsertion, IRenderPass, IDisposable
         int slot = context.FrameIndex;
         CommandBuffer commands = context.Commands;
         commands.SetViewport(new Viewport(0, 0, framebuffer.Width, framebuffer.Height));
-        commands.SetPipeline(PipelineFor(framebuffer));
-        commands.SetResourceSet(0, _sets[slot]!);
-        commands.SetVertexBuffer(0, _vertices[slot]!);
-        commands.SetIndexBuffer(_indices[slot]!, IndexFormat.UInt16);
+        int encode = DecodesSrgb(framebuffer.ColorFormats[0]) ? 0 : EncodeSrgb;
+        GraphicsPipeline? bound = null;
+        ResourceSet? boundSet = null;
         foreach (DrawCommand draw in _commands)
         {
             // From the top-left corner of the display, in logical units, to pixels from the bottom-left corner of the target.
@@ -171,7 +203,30 @@ internal sealed class ImGuiPass : IRenderInsertion, IRenderPass, IDisposable
             }
 
             commands.SetScissor(new PixelRect((int)left, framebuffer.Height - (int)bottom, (int)(right - left), (int)(bottom - top)));
-            commands.DrawIndexed(draw.Count, 1, draw.FirstIndex, draw.BaseVertex);
+            DebugImage? image = draw.Image >= 0 && draw.Image < _images.Count ? _images[draw.Image] : null;
+            GraphicsPipeline pipeline = PipelineFor(framebuffer, image switch
+            {
+                null => string.Empty,
+                { Texture.Dimension: TextureDimension.Texture2DArray } => ImageArrayVariant,
+                _ => ImageVariant,
+            });
+            if (pipeline != bound)
+            {
+                commands.SetPipeline(pipeline);
+                commands.SetVertexBuffer(0, _vertices[slot]!);
+                commands.SetIndexBuffer(_indices[slot]!, IndexFormat.UInt16);
+                bound = pipeline;
+                boundSet = null;
+            }
+
+            ResourceSet set = image is { } shown ? _imageSets[shown.Texture].Sets[slot]! : _sets[slot]!;
+            if (set != boundSet)
+            {
+                commands.SetResourceSet(0, set);
+                boundSet = set;
+            }
+
+            commands.DrawIndexed(draw.Count, 1, draw.FirstIndex, draw.BaseVertex, image is { } options ? options.Options | encode : 0);
         }
     }
 
@@ -225,6 +280,47 @@ internal sealed class ImGuiPass : IRenderInsertion, IRenderPass, IDisposable
         return buffers[slot]!;
     }
 
+    private ResourceSet CreateSet(int slot, Texture texture) =>
+        _device!.CreateResourceSet(new ResourceSetDescription(_layout!, [BoundResource.Of(_uniforms![slot]), BoundResource.Of(texture, _sampler!)]) { Name = $"nobara.debug.{slot}" });
+
+    // The sets of an image live while windows show it at every frame.
+    private void BindImages(int slot)
+    {
+        foreach (DebugImage image in _images)
+        {
+            if (!_imageSets.TryGetValue(image.Texture, out ImageSets? sets))
+            {
+                sets = new ImageSets(new ResourceSet?[_sets.Length]);
+                _imageSets.Add(image.Texture, sets);
+            }
+
+            sets.Sets[slot] ??= CreateSet(slot, image.Texture);
+            sets.LastFrame = _frame;
+        }
+
+        ForgetUnusedImages();
+    }
+
+    // A set refers to its texture: one that a window stopped showing is let go.
+    private void ForgetUnusedImages()
+    {
+        foreach ((Texture texture, ImageSets sets) in _imageSets)
+        {
+            if (sets.LastFrame != _frame)
+            {
+                sets.Dispose();
+                _unused.Add(texture);
+            }
+        }
+
+        foreach (Texture texture in _unused)
+        {
+            _imageSets.Remove(texture);
+        }
+
+        _unused.Clear();
+    }
+
     // The layout and the pipelines follow the shader when a hot reload changes it.
     private void CreateLayout()
     {
@@ -247,11 +343,18 @@ internal sealed class ImGuiPass : IRenderInsertion, IRenderPass, IDisposable
             _sets[slot]?.Dispose();
             _sets[slot] = null;
         }
+
+        foreach (ImageSets sets in _imageSets.Values)
+        {
+            sets.Dispose();
+        }
+
+        _imageSets.Clear();
     }
 
     private void DisposePipelines()
     {
-        foreach ((_, GraphicsPipeline pipeline) in _pipelines)
+        foreach ((_, _, GraphicsPipeline pipeline) in _pipelines)
         {
             pipeline.Dispose();
         }
@@ -259,19 +362,23 @@ internal sealed class ImGuiPass : IRenderInsertion, IRenderPass, IDisposable
         _pipelines.Clear();
     }
 
-    // One pipeline per set of target formats, created the first time the pass draws to them.
-    private GraphicsPipeline PipelineFor(Framebuffer framebuffer)
+    // One pipeline per variant and set of target formats, created the first time the pass draws to them.
+    private GraphicsPipeline PipelineFor(Framebuffer framebuffer, string variant)
     {
         IReadOnlyList<PixelFormat> colors = framebuffer.ColorFormats;
-        foreach ((PixelFormat[] Colors, GraphicsPipeline Pipeline) entry in _pipelines)
+        foreach ((string Variant, PixelFormat[] Colors, GraphicsPipeline Pipeline) entry in _pipelines)
         {
-            if (Same(entry.Colors, colors))
+            if (entry.Variant == variant && Same(entry.Colors, colors))
             {
                 return entry.Pipeline;
             }
         }
 
-        ShaderProgram program = _shader!.Programs[0];
+        if (!_shader!.TryGetProgram(variant, out ShaderProgram? program))
+        {
+            throw new InvalidOperationException($"The shader '{ShaderId}' has no variant '{variant}'.");
+        }
+
         PixelFormat[] formats = [.. colors];
         GraphicsPipeline pipeline = _device!.CreateGraphicsPipeline(new GraphicsPipelineDescription
         {
@@ -293,7 +400,7 @@ internal sealed class ImGuiPass : IRenderInsertion, IRenderPass, IDisposable
             Blend = BlendState.AlphaBlend,
             Outputs = new OutputDescription(formats, framebuffer.DepthFormat),
         });
-        _pipelines.Add((formats, pipeline));
+        _pipelines.Add((variant, formats, pipeline));
         return pipeline;
     }
 
@@ -315,8 +422,26 @@ internal sealed class ImGuiPass : IRenderInsertion, IRenderPass, IDisposable
         return true;
     }
 
-    /// <summary>A command of a draw list: its clip rectangle, in logical units, and its indices in the buffers of the frame.</summary>
-    private readonly record struct DrawCommand(Vector4 Clip, int Count, int FirstIndex, int BaseVertex);
+    /// <summary>A command of a draw list: its clip rectangle, in logical units, its indices in the buffers of the frame, and its image, below 0 for the font atlas.</summary>
+    private readonly record struct DrawCommand(Vector4 Clip, int Count, int FirstIndex, int BaseVertex, int Image);
+
+    /// <summary>An image of the frame: its texture, and its layer and how its colors are kept, as the shader reads them.</summary>
+    private readonly record struct DebugImage(Texture Texture, int Options);
+
+    private sealed class ImageSets(ResourceSet?[] sets)
+    {
+        public ResourceSet?[] Sets { get; } = sets;
+
+        public long LastFrame { get; set; }
+
+        public void Dispose()
+        {
+            foreach (ResourceSet? set in Sets)
+            {
+                set?.Dispose();
+            }
+        }
+    }
 
     [StructLayout(LayoutKind.Sequential, Size = UniformSize)]
     private readonly record struct FrameUniforms(Matrix4x4 Projection, int DecodeSrgb);
