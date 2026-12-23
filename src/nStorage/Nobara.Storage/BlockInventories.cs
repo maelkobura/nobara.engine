@@ -172,6 +172,13 @@ internal sealed class BlockInventories : IInventoryOwnerKind
     {
         // A split and a merge move blocks from a grid to another one, which has the same data and is told first.
         bool moves = notification.Cause.Equals(BlockCause.Split) || notification.Cause.Equals(BlockCause.Merge);
+
+        // Most notifications are chunks that load: they remove no inventory, and going through their blocks costs a part of the tick.
+        if (!moves && !notification.HasRemovedData)
+        {
+            return;
+        }
+
         foreach (VoxelBlockChange change in notification.Changes)
         {
             if (change.RemovedData is { } removed)
