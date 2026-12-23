@@ -115,7 +115,7 @@ depends on nAudio. nNetwork.Voxel is optional too: it is the isolation class
 | `BlockRotation` | Quarter-turn transformations for block states and block-data values. |
 | `IVoxelBatches`, `CellMetadataWrite` | Tick-aligned placement, breaking, interaction, technical batches, writes of block data and dense channels (`WriteMetadata`), whether a batch waits for a grid (`HasPending`), and chunk notifications. |
 | `IProvisionalBlocks`, `IBlockRequestRouter`, `BlockRequest`, `ProvisionalStatistics` | The [provisional changes](#provisional-changes) of a client connected to a server: the router that sends its actions as requests, their settlement, and the state the server gave a cell shown ahead of it. |
-| `VoxelBatchNotification`, `VoxelBlockChange`, `RemovedBlockData` | Per-chunk results with the cause and the actor of the batch, removed block data, and optional notification filters. |
+| `VoxelBatchNotification`, `VoxelBlockChange`, `RemovedBlockData` | Per-chunk results with the cause and the actor of the batch, removed block data (`HasRemovedData` tells whether there is any), and optional notification filters. |
 | `IChunkLoading` | Chunk tickets, area and viewer tickets (`AreaTickets` lists the area tickets in effect), the chunk provider chain, `Reload` of a chunk in memory, residency subscriptions, chunk status, and the chunk limit of the context (`ChunkLimit`). |
 | `ChunkTicket`, `AreaTicket`, `ViewerTicket`, `TicketLevel`, `ChunkArea` | Revocable tickets that hold chunks loaded, active, or active at a reduced frequency. |
 | `IChunkProvider`, `ChunkRequest` | A source of chunks; the first provider that accepts a chunk produces it in a background job. |

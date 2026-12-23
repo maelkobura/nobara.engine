@@ -80,6 +80,7 @@ public sealed class MetadataBatchTests : IDisposable
         Assert.Equal(BlockCause.Command, notification.Cause);
         Assert.Equal(BlockActor.OfCommand("test"), notification.Actor);
         Assert.True(notification.IsTechnical);
+        Assert.False(notification.HasRemovedData);
         Assert.Equal(2, notification.Changes.Count);
         Assert.True(notification.Changes[0].LocalIndex < notification.Changes[1].LocalIndex);
         Assert.All(notification.Changes, change =>
@@ -123,6 +124,7 @@ public sealed class MetadataBatchTests : IDisposable
 
         Assert.Equal(0, chunk.GetBlockData(_counter, VoxelCoordinates.ToIndex(cell)));
         VoxelBlockChange change = Assert.Single(Assert.Single(_notifications).Changes);
+        Assert.True(_notifications[0].HasRemovedData);
         BlockDataEntry removed = Assert.Single(change.RemovedData!.Values);
         Assert.Same(_counter, removed.Type);
         Assert.Equal(11, Assert.IsType<int>(removed.Value));

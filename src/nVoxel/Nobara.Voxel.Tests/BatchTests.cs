@@ -40,8 +40,11 @@ public sealed class BatchTests : IDisposable
             BitConverter.TryWriteBytes(writer.GetSpan(sizeof(int)), value);
             writer.Advance(sizeof(int));
         }, static bytes => BitConverter.ToInt32(bytes));
+        var other = new BlockDataType<int>("example.batches.other", static (_, _) => { }, static _ => 0);
         var hooks = new List<string>();
         var notifications = new List<VoxelBatchNotification>();
+        var ofData = new List<VoxelBatchNotification>();
+        var ofOther = new List<VoxelBatchNotification>();
         _harness.OwnerResources = Bundle("<Block><Name>Cube</Name><Content><Shape>shape:nobara.cube</Shape></Content></Block>");
         _harness.ConfigureOwner = probe =>
         {
@@ -51,6 +54,8 @@ public sealed class BatchTests : IDisposable
             probe.Hooks.Subscribe(probe.Context, probe.Hooks.Breaking, type, new BatchRecorder(hooks, "breaking"));
             probe.Hooks.Subscribe(probe.Context, probe.Hooks.Broken, type, new BatchRecorder(hooks, "broken"));
             probe.Batches.Subscribe(probe.Context, notifications.Add);
+            probe.Batches.Subscribe(probe.Context, ofData.Add, dataType: data);
+            probe.Batches.Subscribe(probe.Context, ofOther.Add, dataType: other);
         };
 
         using Engine engine = _harness.Start();
@@ -85,6 +90,11 @@ public sealed class BatchTests : IDisposable
         Assert.Equal(_harness.Owner.Blocks.Air.DefaultState, change.NewState);
         Assert.NotNull(change.RemovedData);
         Assert.Equal(42, Assert.IsType<int>(Assert.Single(change.RemovedData!.Values).Value));
+        Assert.Equal([false, true], notifications.Select(notification => notification.HasRemovedData));
+
+        // A subscription that chooses a data type is told of the removals of that type only.
+        Assert.Equal([false, true], ofData.Select(notification => notification.HasRemovedData));
+        Assert.Equal([false, false], ofOther.Select(notification => notification.HasRemovedData));
     }
 
     [Fact]
