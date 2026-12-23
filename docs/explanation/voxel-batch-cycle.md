@@ -45,7 +45,9 @@ the call travel with it. A write to a chunk that is not in memory is dropped.
 
 Notifications are per chunk and per batch, with changes ordered by local chunk
 index, and carry the cause and the actor of the batch. A change carries
-the old state, the new state, whether metadata changed, and the block data detached from the old cell. A subscription can select a
+the old state, the new state, whether metadata changed, and the block data detached from the old cell;
+`HasRemovedData` tells whether any change of the notification has such data, so that a handler that only
+follows block data skips the others, such as those of the chunks that load. A subscription can select a
 block type, a tag, or a data type for the detached values.
 
 Neighbor hooks run after the storage pass. The handler receives the current

@@ -57,7 +57,7 @@ public readonly struct VoxelBlockChange
 /// <summary>A notification for one chunk after one batch was applied.</summary>
 public sealed class VoxelBatchNotification
 {
-    internal VoxelBatchNotification(Grid grid, ChunkCoordinate chunk, IReadOnlyList<VoxelBlockChange> changes, BlockCause cause, bool technical, BlockActor actor = default)
+    internal VoxelBatchNotification(Grid grid, ChunkCoordinate chunk, IReadOnlyList<VoxelBlockChange> changes, BlockCause cause, bool technical, BlockActor actor = default, bool hasRemovedData = false)
     {
         Grid = grid;
         Chunk = chunk;
@@ -65,6 +65,7 @@ public sealed class VoxelBatchNotification
         Cause = cause;
         IsTechnical = technical;
         Actor = actor;
+        HasRemovedData = hasRemovedData;
     }
 
     /// <summary>Gets the changed grid.</summary>
@@ -84,6 +85,14 @@ public sealed class VoxelBatchNotification
 
     /// <summary>Gets who acted: the actor of the batch, or <see cref="BlockActorKind.None"/> for a chunk produced by a provider.</summary>
     public BlockActor Actor { get; }
+
+    /// <summary>
+    /// Gets whether a change has <see cref="VoxelBlockChange.RemovedData"/>. A
+    /// handler that only follows block data reads it first, rather than going
+    /// through the changes: a chunk that loads reports up to 32,768 of them,
+    /// and removes no data.
+    /// </summary>
+    public bool HasRemovedData { get; }
 }
 
 /// <summary>A revocable voxel notification subscription.</summary>
@@ -735,6 +744,7 @@ internal sealed partial class VoxelBatches : IVoxelBatches, ITickSystem, IItemHa
                     {
                         VoxelBlockChange change = operation.Changes[i];
                         RemovedBlockData? removed = operation.Chunk.DetachAndReset(change.LocalIndex);
+                        operation.HasRemovedData |= removed is not null;
                         operation.Changes[i] = new VoxelBlockChange(change.LocalIndex, change.OldState, change.NewState, change.DataChanged || removed is not null, removed);
                     }
                 }
@@ -785,14 +795,16 @@ internal sealed partial class VoxelBatches : IVoxelBatches, ITickSystem, IItemHa
         {
             Chunk chunk = grid.Storage.GetOrCreateChunk(coordinate);
             var changes = new List<VoxelBlockChange>(cells.Count);
+            bool hasRemovedData = false;
             foreach ((int index, List<BlockDataEntry>? removed) in cells)
             {
                 uint state = chunk.GetState(index);
+                hasRemovedData |= removed is not null;
                 changes.Add(new VoxelBlockChange(index, state, state, true, removed is null ? null : new RemovedBlockData(removed)));
             }
 
             foreach (IVoxelChangeObserver observer in _observers) observer.OnApplied(grid, chunk, changes);
-            Notify(new VoxelBatchNotification(grid, coordinate, changes, batch.Cause, technical: true, batch.Actor));
+            Notify(new VoxelBatchNotification(grid, coordinate, changes, batch.Cause, technical: true, batch.Actor, hasRemovedData));
         }
     }
 
@@ -825,7 +837,7 @@ internal sealed partial class VoxelBatches : IVoxelBatches, ITickSystem, IItemHa
     {
         if (operation.Changes.Count == 0) return;
         operation.Changes.Sort((left, right) => left.LocalIndex.CompareTo(right.LocalIndex));
-        Notify(new VoxelBatchNotification(operation.Grid, operation.Chunk.Coordinate, operation.Changes, batch.Cause, technical, batch.Actor));
+        Notify(new VoxelBatchNotification(operation.Grid, operation.Chunk.Coordinate, operation.Changes, batch.Cause, technical, batch.Actor, operation.HasRemovedData));
     }
 
     private bool HasSubscriptions()
@@ -864,22 +876,26 @@ internal sealed partial class VoxelBatches : IVoxelBatches, ITickSystem, IItemHa
         foreach (NotificationSubscription subscription in _subscriptions)
         {
             if (subscription.Revoked) continue;
-            IReadOnlyList<VoxelBlockChange> filtered = Filter(notification.Changes, subscription);
+            IReadOnlyList<VoxelBlockChange> filtered = Filter(notification.Changes, subscription, out bool? hasRemovedData);
             if (filtered.Count == 0) continue;
-            subscription.Handler(new VoxelBatchNotification(notification.Grid, notification.Chunk, filtered, notification.Cause, notification.IsTechnical, notification.Actor));
+            subscription.Handler(new VoxelBatchNotification(notification.Grid, notification.Chunk, filtered, notification.Cause, notification.IsTechnical, notification.Actor, hasRemovedData ?? notification.HasRemovedData));
         }
     }
 
-    private IReadOnlyList<VoxelBlockChange> Filter(IReadOnlyList<VoxelBlockChange> changes, NotificationSubscription subscription)
+    // Tells whether the changes kept have removed data, or null when the subscription keeps them all.
+    private IReadOnlyList<VoxelBlockChange> Filter(IReadOnlyList<VoxelBlockChange> changes, NotificationSubscription subscription, out bool? hasRemovedData)
     {
+        hasRemovedData = null;
         if (subscription.Type is null && subscription.Tag is null && subscription.DataType is null) return changes;
         var filtered = new List<VoxelBlockChange>(changes.Count);
+        hasRemovedData = false;
         foreach (VoxelBlockChange change in changes)
         {
             uint state = change.NewState == blocks.Air.DefaultState ? change.OldState : change.NewState;
             if (subscription.Type is not null && !ReferenceEquals(blocks.TypeOf(state), subscription.Type)) continue;
             if (subscription.Tag is not null && !blocks.HasTag(state, subscription.Tag)) continue;
             RemovedBlockData? data = subscription.DataType is null || change.RemovedData is null ? change.RemovedData : Only(change.RemovedData, subscription.DataType);
+            hasRemovedData |= data is not null;
             filtered.Add(new VoxelBlockChange(change.LocalIndex, change.OldState, change.NewState, change.DataChanged, data));
         }
 
@@ -977,6 +993,7 @@ internal sealed partial class VoxelBatches : IVoxelBatches, ITickSystem, IItemHa
         public Chunk Chunk { get; }
         public List<PendingCell> Cells { get; } = [];
         public List<VoxelBlockChange> Changes { get; } = [];
+        public bool HasRemovedData { get; set; }
         public Action<bool?> Apply { get; }
 
         private void ApplyStates(bool? natural)
