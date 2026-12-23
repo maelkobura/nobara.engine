@@ -175,6 +175,9 @@ A scenario fails when a process:
 - does not stop within 30 seconds once asked, or does not start because the
   process it waits for was not ready.
 
+It also fails, before it starts any process, when no port is free for a
+`<Port>`.
+
 The output goes to `out/test/`, emptied for each scenario that runs:
 
 | Path | Content |

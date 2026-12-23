@@ -3,8 +3,6 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using System.Diagnostics;
-using System.Net;
-using System.Net.Sockets;
 using System.Xml.Linq;
 using Nobara.ResourceCompiler;
 using Nobara.ResourceCompiler.Manifests;
@@ -165,7 +163,12 @@ internal sealed class ScenarioRunner
             executables[spec.Name] = executable;
         }
 
-        Dictionary<string, int> ports = FreePorts(step.Ports);
+        if (FreePorts.Choose(step.Ports) is not { } ports)
+        {
+            result.Fail($"no port is free over both UDP and TCP for {string.Join(", ", step.Ports.Select(p => $"'{p}'"))}");
+            return TimeSpan.Zero;
+        }
+
         _reporter.Info($"  run {string.Join(", ", active.Select(p => p.Name))}");
         var watch = Stopwatch.StartNew();
         var processes = new Dictionary<string, GameProcess>(StringComparer.Ordinal);
@@ -466,47 +469,6 @@ internal sealed class ScenarioRunner
         }
 
         return text;
-    }
-
-    // Ports that no program uses now, over UDP and TCP on the loopback; all held until each is chosen, so they differ.
-    private static Dictionary<string, int> FreePorts(IReadOnlyList<string> names)
-    {
-        var ports = new Dictionary<string, int>(StringComparer.Ordinal);
-        var held = new List<Socket>();
-        try
-        {
-            foreach (string name in names)
-            {
-                for (int attempt = 0; attempt < 20; attempt++)
-                {
-                    var udp = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-                    udp.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-                    int port = ((IPEndPoint)udp.LocalEndPoint!).Port;
-                    held.Add(udp);
-                    var tcp = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-                    try
-                    {
-                        tcp.Bind(new IPEndPoint(IPAddress.Loopback, port));
-                        held.Add(tcp);
-                        ports[name] = port;
-                        break;
-                    }
-                    catch (SocketException)
-                    {
-                        tcp.Dispose();
-                    }
-                }
-            }
-        }
-        finally
-        {
-            foreach (Socket socket in held)
-            {
-                socket.Dispose();
-            }
-        }
-
-        return ports;
     }
 
     private static void DeleteFolder(string folder)

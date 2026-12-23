@@ -119,7 +119,9 @@ builds a target again when its stamp differs.
 `nobara test` reads every selected `scenario.nobara` before it runs one, and
 runs the scenarios one after the other. For a run, it chooses its ports by
 binding a UDP and a TCP socket of the loopback to the same port, all held
-until each port is chosen. Each process gets its data folder,
+until each port is chosen. It tries up to 4,096 ports for each, since
+Windows may reserve hundreds of them in a row for TCP alone; when none is
+free, the scenario fails. Each process gets its data folder,
 `out/test/<scenario>/<process>/`, with `--data`; its `measurements/` folder
 is emptied before it starts. With `--test`, the generated `main()` watches
 the standard input on a thread of its own and asks the main context to stop
