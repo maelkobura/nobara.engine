@@ -242,6 +242,24 @@ public sealed class ProvisionalTests : IDisposable
     }
 
     [Fact]
+    public void TheEndOfTheSessionForgetsWhatIsShownAndWhatWaits()
+    {
+        Start();
+        Place(Cell);
+        _harness.Tick(_engine);
+        Assert.Equal((1, 1), (Probe.Provisional.Count, Probe.Provisional.PendingRequests));
+
+        // A second request still waits for its tick, and so does the settlement that the end of the connection asks.
+        VoxelBatchHandle waiting = Place(new BlockCoordinate(1, 0, 0));
+        Probe.Provisional.SettleAll();
+        Probe.Sessions.End();
+        _harness.Tick(_engine, 2);
+
+        Assert.False(waiting.IsCompleted);
+        Assert.Equal((0, 0), (Probe.Provisional.Count, Probe.Provisional.PendingRequests));
+    }
+
+    [Fact]
     public void ARouterThatCannotSendRefusesTheActionAtOnce()
     {
         Start();

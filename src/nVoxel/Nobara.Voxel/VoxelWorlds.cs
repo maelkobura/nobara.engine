@@ -86,6 +86,7 @@ internal sealed class VoxelWorlds : IVoxelWorlds, IDisposable
         });
         sessions.SubscribeEnded(_module, _ =>
         {
+            _batches!.DropPending();
             foreach (Grid grid in _grids.Values.Where(grid => grid.OwnerModuleId == _module.Module.Id).ToArray()) DestroyCore(grid);
             foreach (DimensionId dimension in _dimensions.Keys.OrderByDescending(d => d.Value))
             {
