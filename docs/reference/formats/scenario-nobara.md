@@ -70,7 +70,7 @@ for example.
 
 | Element | Required | Content |
 | --- | --- | --- |
-| `<Port name="…"/>` | No | A free port of the loopback, chosen when the run starts, free over UDP and TCP; `{port:<name>}` gives it to the processes of the run. |
+| `<Port name="…"/>` | No | A free port of the loopback, chosen when the run starts, free over UDP and TCP; `{port:<name>}` gives it to the processes of the run. The scenario fails when no port is free. |
 | `<Process>` | Yes | A process to start; may repeat. |
 
 The run ends once every process has ended.
