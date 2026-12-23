@@ -72,6 +72,8 @@
   <Folder Name="/src/nItems/">
     <Project Path="src/nItems/Nobara.Items/Nobara.Items.csproj" />
     <Project Path="src/nItems/Nobara.Items.Build/Nobara.Items.Build.csproj" />
+    <Project Path="src/nItems/Nobara.Items.Renderer/Nobara.Items.Renderer.csproj" />
+    <Project Path="src/nItems/Nobara.Items.Renderer.Tests/Nobara.Items.Renderer.Tests.csproj" />
     <Project Path="src/nItems/Nobara.Items.Tests/Nobara.Items.Tests.csproj" />
   </Folder>
   <Folder Name="/src/nLighting/">

@@ -1,0 +1,28 @@
+<!--
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+-->
+<NobaraModule format="1">
+  <Id>nobara.items.renderer</Id>
+  <ShortName>ItemsRenderer</ShortName>
+  <Version>1.0.0</Version>
+  <Level>platform</Level>
+  <Side>client</Side>
+
+  <Dependencies>
+    <Module id="nobara.items" version="^1.0" />
+    <Module id="nobara.renderer" version="^1.0" />
+    <Module id="nobara.graphics" version="^1.0" />
+    <Module id="nobara.blocks" version="^1.0" optional="true" />
+    <Module id="nobara.voxel.renderer" version="^1.0" optional="true" />
+    <Module id="nobara.debug" version="^1.0" optional="true" />
+  </Dependencies>
+
+  <Settings>
+    <Setting key="itemsrenderer.iconSize" scope="distribution" type="int" min="16" max="512" default="64" side="client" />
+    <Setting key="itemsrenderer.iconsPerFrame" scope="distribution" type="int" min="1" max="64" default="4" side="client" />
+    <Setting key="itemsrenderer.spriteThickness" scope="distribution" type="float" min="0.001" max="1" default="0.0625" side="client" />
+    <Setting key="itemsrenderer.alphaThreshold" scope="distribution" type="float" min="0.004" max="1" default="0.5" side="client" />
+  </Settings>
+</NobaraModule>

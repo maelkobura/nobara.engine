@@ -36,6 +36,10 @@ player is described in [the core page](../../src/Core/README.md#configuration-ke
 | `input.invertY` | user | [nInput](../../src/nInput/README.md#configuration) |
 | `input.mouseSensitivity` | user | [nInput](../../src/nInput/README.md#configuration) |
 | `items.defaultMaxStack` | distribution | [nItems](../../src/nItems/README.md#configuration) |
+| `itemsrenderer.alphaThreshold` | distribution | [nItems.Renderer](../../src/nItems/README.md#configuration) |
+| `itemsrenderer.iconSize` | distribution | [nItems.Renderer](../../src/nItems/README.md#configuration) |
+| `itemsrenderer.iconsPerFrame` | distribution | [nItems.Renderer](../../src/nItems/README.md#configuration) |
+| `itemsrenderer.spriteThickness` | distribution | [nItems.Renderer](../../src/nItems/README.md#configuration) |
 | `lighting.color` | distribution | [nLighting](../../src/nLighting/README.md#configuration) |
 | `lighting.operationsPerTick` | distribution | [nLighting](../../src/nLighting/README.md#configuration) |
 | `lighting.save` | distribution | [nLighting](../../src/nLighting/README.md#configuration) |

@@ -56,7 +56,8 @@ and network name an item by this identifier only.
 The referenced object or resource must be defined by the module or one of its
 declared dependencies. An item without `<Visual>`, such as an item derived
 from a block, has no look of its own. nItems checks and keeps the
-declaration; it draws nothing.
+declaration; [nItems.Renderer](../../../src/nItems/README.md#the-look-of-an-item)
+draws it, and shows an item derived from a block as its block.
 
 ### Components
 

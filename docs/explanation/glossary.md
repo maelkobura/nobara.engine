@@ -739,6 +739,13 @@ Code of a module that copies what it draws to the [render
 world](#render-world) at every frame, before the frame is drawn: only what
 changed since its previous call. See [the frames of the renderer](render-frames.md#why-a-render-world-filled-by-extraction).
 
+### Extruded sprite
+
+A sprite with thickness: its image on the front and on the back, and a side
+along each edge of its opaque texels. nItems.Renderer shows so in the world the
+items that declare a sprite. See [the nItems module
+sheet](../../src/nItems/README.md#the-look-of-an-item).
+
 ### Face shade
 
 The factor by which the chunk shader of [UNGP](#ungp) darkens a face of
@@ -1101,6 +1108,12 @@ default values in the `.nof` file of the item, such as the nourishment of a
 food. A stack may change the value for itself. Not to be confused with a
 [component](#component) of an entity. See [the nItems module
 sheet](../../src/nItems/README.md#item-components).
+
+### Item icon
+
+The small image of an item for a user interface, drawn once from its model, its
+block, or its sprite by nItems.Renderer, and kept in a texture array. See [the
+nItems module sheet](../../src/nItems/README.md#icons).
 
 ### Item stack
 
