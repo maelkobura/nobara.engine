@@ -114,7 +114,7 @@ public sealed class VoxelBatchHandle
     /// <summary>Gets the nBlocks batch, including the final removals.</summary>
     public BlockBatch Batch { get; }
 
-    /// <summary>Gets whether the batch has been applied or cancelled.</summary>
+    /// <summary>Gets whether the batch has been applied or cancelled. A batch that still waits when the world session ends is dropped, and never completes.</summary>
     public bool IsCompleted { get; internal set; }
 
     internal Action? CompletedCallback { get; set; }
@@ -630,6 +630,19 @@ internal sealed partial class VoxelBatches : IVoxelBatches, ITickSystem, IItemHa
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Forgets what waits for the next World tick, at the end of a session:
+    /// the grids it changes go with the session. The settlements that wait go
+    /// too, so every provisional change is forgotten, with its request.
+    /// </summary>
+    internal void DropPending()
+    {
+        _pending.Clear();
+        _neighbors.Clear();
+        foreach (uint request in Provisional.PendingNumbers()) Provisional.TakeRequest(request, _settled);
+        _settled.Clear();
     }
 
     internal void Revoke(NotificationSubscription subscription) => subscription.Revoked = true;

@@ -427,6 +427,41 @@ public sealed class BatchTests : IDisposable
         Assert.DoesNotContain(_harness.Log.Entries, e => e.Level >= Nobara.Core.Logging.LogLevel.Error);
     }
 
+    [Fact]
+    public void ABatchThatWaitsWhenTheSessionEndsIsDroppedWithItsGrid()
+    {
+        var notifications = new List<VoxelBatchNotification>();
+        _harness.OwnerResources = Bundle("<Block><Name>Cube</Name><Content><Shape>shape:nobara.cube</Shape></Content></Block>");
+        _harness.ConfigureOwner = probe => probe.Batches.Subscribe(probe.Context, notifications.Add);
+        using Engine engine = _harness.Start();
+        _harness.Tick(engine, 2);
+        Probe probe = _harness.Owner;
+        uint cube = probe.Blocks.Get("block:example.batches.cube").DefaultState;
+        var position = new BlockCoordinate(0, 0, 0);
+
+        // The end of the session applies at the start of the next frame, before its World tick.
+        VoxelBatchHandle placed = probe.Batches.Place(probe.CreatedGrids[0], BlockActor.OfCommand("test"), BlockCause.Hand, [new BlockPlacement(position, cube)]);
+        var batch = new BlockBatch(1) { Cause = BlockCause.Hand };
+        batch.Add(new BlockChange(new BlockPosition(probe.CreatedGrids[1].Identifier, 0, 0, 0), 0, cube));
+        VoxelBatchHandle technical = probe.Batches.SubmitTechnical(batch);
+        probe.Sessions.End();
+        _harness.Tick(engine, 3);
+
+        Assert.Equal((false, false), (placed.IsCompleted, technical.IsCompleted));
+        Assert.Empty(notifications);
+
+        // The next session starts with nothing of the previous one, and its batches apply.
+        probe.Sessions.Start();
+        _harness.Tick(engine, 2);
+        Assert.Empty(notifications);
+        VoxelBatchHandle next = probe.Batches.Place(probe.CreatedGrids[0], BlockActor.OfCommand("test"), BlockCause.Hand, [new BlockPlacement(position, cube)]);
+        _harness.Tick(engine);
+
+        Assert.True(next.IsCompleted);
+        Assert.Single(notifications);
+        Assert.Equal(cube, probe.CreatedGrids[0].GetBlock(position));
+    }
+
     private static byte[] Bundle(string body)
     {
         string root = Path.Combine(Path.GetTempPath(), "nobara-batch-tests", Guid.NewGuid().ToString("N"));

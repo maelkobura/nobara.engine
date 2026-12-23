@@ -97,7 +97,7 @@ public interface IVoxelWorlds
     /// <summary>Merges one grid into another with a vertical-axis quarter-turn and integer offset.</summary>
     /// <param name="owner">The module that owns both grids.</param>
     /// <param name="target">The grid that receives the blocks.</param>
-    /// <param name="absorbed">The grid that is destroyed after its removal batch.</param>
+    /// <param name="absorbed">The grid that is destroyed after its removal batch. When the session ends before, its owner destroys it, as every grid it created.</param>
     /// <param name="quarterTurns">The clockwise relative quarter-turn, from 0 to 3.</param>
     /// <param name="offset">The target-grid offset applied after rotation.</param>
     void Merge(ModuleContext owner, Grid target, Grid absorbed, int quarterTurns, BlockCoordinate offset);
