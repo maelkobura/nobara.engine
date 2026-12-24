@@ -539,6 +539,14 @@ An event that a module queues instead of emitting at once. The event bus hands
 it to its handlers after the simulation, on the loop thread. Any thread can
 queue one, jobs included. A deferred event cannot be cancelled.
 
+### Deterministic generation
+
+World generation that gives the same blocks, to the bit, for the same seed,
+whatever the processor and the order in which the chunks are generated. An
+assembly that takes part in it is marked `[assembly: DeterministicGeneration]`,
+and the analyzers then report the operations that break it. See [the analyzer
+reference](../reference/analyzers.md#deterministic-generation-rules).
+
 ### Development build
 
 A build of a target for development, made with `nobara build --development`:
