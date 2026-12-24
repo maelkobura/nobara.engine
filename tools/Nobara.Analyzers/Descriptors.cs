@@ -18,6 +18,7 @@ internal static class Descriptors
     private const string Async = "Nobara.Async";
     private const string OptionalDependency = "Nobara.OptionalDependency";
     private const string Contracts = "Nobara.Contracts";
+    private const string Generation = "Nobara.Generation";
     private const string Help = "https://github.com/maelkobura/nobara.engine/blob/main/docs/reference/analyzers.md#";
 
     public static readonly DiagnosticDescriptor HotPathAllocation = new(
@@ -169,4 +170,24 @@ internal static class Descriptors
         isEnabledByDefault: true,
         "A contract assembly is installed as a library and never runs as a module: its module is the project next to it, which names its module class itself.",
         Help + "nob502");
+
+    public static readonly DiagnosticDescriptor GenerationInexactOperation = new(
+        "NOB701",
+        "Inexact calculation in generation code",
+        "'{0}' can give another result on another processor; use {1} instead",
+        Generation,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "Code that generates the world gives the same bits on every processor. Use the basic operations, the square root, and the exact members of Math, and DeterministicMath for the other functions.",
+        Help + "nob701");
+
+    public static readonly DiagnosticDescriptor GenerationVectorWidth = new(
+        "NOB702",
+        "SIMD result that depends on the processor in generation code",
+        "The result of '{0}' depends on {1}; use {2} instead",
+        Generation,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "Code that generates the world gives the same bits on every processor. Do not read the width of Vector<T>, and do not add the elements of a vector in an order that .NET chooses.",
+        Help + "nob702");
 }

@@ -37,6 +37,9 @@ internal static class KnownNames
     /// <summary><c>Nobara.Core.ModuleEntryAttribute</c>: names the module class of an assembly.</summary>
     public const string ModuleEntry = "ModuleEntryAttribute";
 
+    /// <summary><c>Nobara.Core.DeterministicGenerationAttribute</c>: marks an assembly that generates the world, or a contract of generation.</summary>
+    public const string DeterministicGeneration = "DeterministicGenerationAttribute";
+
     /// <summary>Returns whether <paramref name="attribute"/> is the recognized attribute named <paramref name="name"/>.</summary>
     public static bool Is(AttributeData attribute, string name) =>
         attribute.AttributeClass is { } type

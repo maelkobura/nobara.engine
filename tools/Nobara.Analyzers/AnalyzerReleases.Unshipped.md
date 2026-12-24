@@ -20,3 +20,5 @@ NOB402 | Nobara.OptionalDependency | Error | OptionalDependencyAnalyzer
 NOB403 | Nobara.OptionalDependency | Error | OptionalDependencyAnalyzer
 NOB501 | Nobara.Contracts | Error | ContractsAnalyzer
 NOB502 | Nobara.Contracts | Error | ContractsAnalyzer
+NOB701 | Nobara.Generation | Error | DeterministicMathAnalyzer
+NOB702 | Nobara.Generation | Error | DeterministicMathAnalyzer

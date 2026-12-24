@@ -51,6 +51,9 @@ internal static class AnalyzerVerifier
                 public string ModuleId { get; }
             }
 
+            [AttributeUsage(AttributeTargets.Assembly | AttributeTargets.Interface | AttributeTargets.Class)]
+            public sealed class DeterministicGenerationAttribute : Attribute { }
+
             [AttributeUsage(AttributeTargets.Assembly)]
             public sealed class ModuleEntryAttribute : Attribute
             {
