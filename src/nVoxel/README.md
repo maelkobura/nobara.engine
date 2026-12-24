@@ -123,7 +123,7 @@ depends on nAudio. nNetwork.Voxel is optional too: it is the isolation class
 | `IBlockTicks` | Scheduled ticks in a queue per chunk, on the dimension clock. Random ticks need no call: subscribe to `RandomTick`. |
 | `IChunkSerialization`, `ChunkBuffer`, `ChunkSections`, `ChunkWriteOptions`, `ChunkReadOptions`, `IChunkStateMap` | The one binary form of a chunk (version, palette and indices, natural flags, dense channels that hold a value other than their default, block data, scheduled ticks) that a save and the network share, each with its own compression; reading checks every value and never throws on a malformed input. |
 | `IOriginalStates`, `Chunk.GetOriginalState` | The state that a cell was saved with, when this context lacks it and another one stands in its place. |
-| `IHeightMaps` | The highest opaque block known in a column of blocks, and the copy of the map of a column of chunks (`CopyColumn`). |
+| `IHeightMaps` | The highest opaque block known in a column of blocks, the copy of the map of a column of chunks (`CopyColumn`), and the states that count (`IsOpaque`). |
 | `IVoxelQueries` | Block reads in grid coordinates, and raycasts, boxes, and spheres in the world. |
 
 nVoxel.Renderer:
@@ -272,7 +272,10 @@ those and of the blocks in memory, so a client knows the surface where the
 chunks above are not loaded. A known height is forgotten once its block is
 removed. Heights older than the blocks in memory, such as those of a save,
 are given with `keepNewer: true`: they serve only a column without a chunk
-in memory.
+in memory. The heights that a generator works out go through
+`SetGeneratedColumnHeights`: they serve a column that no content gave heights
+yet, and only fill what a save that declined the chunk did not know.
+`IHeightMaps.IsOpaque` tells the generator which states count.
 A provider that must act on a chunk only once it holds its content, such as
 the network applying the later changes of a server to it, sets
 `ChunkContent.Applied` from `Produce`: nVoxel calls it on the loop thread
@@ -305,8 +308,11 @@ store.Opened += handle.Wake;   // asks again for the chunks it answered Later
 
 A chunk answered `Later` is asked of no other provider: it stays `Loading`,
 counted in `PendingChunks`, until the provider calls
-`ChunkProviderHandle.Wake` on the loop thread, which asks it again at the
-next loading. Disposing the handle asks the other providers for the chunks
+`ChunkProviderHandle.Wake` on the loop thread, which asks it for all of them at the
+next loading. `Wake(grid, chunk)` asks for one chunk and leaves the others: a
+generator that finishes chunks one by one uses it, and reads with `IsWaiting`
+whether a ticket still holds a chunk and how soon it is wanted
+(`ChunkUrgency`: level, then distance). Disposing the handle asks the other providers for the chunks
 it kept; a chunk that no ticket holds any longer is forgotten.
 
 `IChunkLoading.Reload` asks the providers again for a chunk in memory, such
@@ -729,6 +735,10 @@ smooth light from a light that varies across the chunk.
 
 nVoxel:
 
+- A save does not tell a place of the height map that was never known from one
+  that was dug to the bottom of the chunks in memory. `SetGeneratedColumnHeights`
+  fills both: after such a shaft is saved, a chunk generated later in its column
+  gives it back the height of the ground, and it gets no sky light.
 - Model shapes use a full unit-block collision fallback; a renderer supplies the visual mesh separately.
 - nVoxel serializes chunks (`IChunkSerialization`) but keeps none: until a module saves them, an unloaded chunk loses its changes, its scheduled ticks, and its block data; its column of the height map is released once none of its chunks is in memory, with the heights known from a content.
 - Each context has its own providers; nVoxel has no provider of its own that reads a save or the network.
