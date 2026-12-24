@@ -52,9 +52,12 @@ player, holds a view area loaded and a smaller simulation area active.
 A chunk that a ticket holds and that is not in memory is asked of the chunk
 providers, in order of priority, such as a save, then a generator. The first
 that accepts it writes its block states in a background job, into a buffer of
-its own; the loop thread then applies the result at the `World` stage, as a
+its own, and prepares the palette and the heights of the chunk there; the loop
+thread then applies the result at the `World` stage, as a
 technical batch of cause `generation`, so subscribers of batch notifications
-see generated blocks like any other change. Until then, queries report the
+see generated blocks like any other change. A tick applies at most
+`voxel.chunksPerTick` chunks, those of the highest level and the nearest
+first; the others wait for the next tick. Until then, queries report the
 chunk as not loaded, never as air. A chunk that no provider accepts is air.
 
 A content provider writes whole chunks: their blocks, and when it has them

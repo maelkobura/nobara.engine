@@ -60,6 +60,29 @@ that changed. A batch submitted by that handler is included in the following
 batch pass, never in the pass currently being processed; this prevents a
 single edit from recursively walking the world in one tick.
 
+## The chunks that load
+
+The content that a provider produced enters the world as a technical batch of
+cause `generation`, at its place in the order of batches. What reads no shared
+state was done in the job of the provider: the palette, its packed indices,
+and the highest opaque block of each column. The loop thread copies the
+storage, merges the heights, and sends the notification, so the cost of a
+chunk on that thread barely depends on its blocks, except in the handlers that
+read each change, and for the heights of a chunk that holds a block whose data
+tells whether it is opaque: the loop thread reads those.
+
+At most `voxel.chunksPerTick` chunks apply per tick. The unit is a number of
+chunks rather than a time, so the bound does not change with the speed or the
+load of the machine. The results that wait keep their chunks loading, so a batch
+that writes in one of them waits too, and applies at the tick after the chunk
+entered the world.
+
+`VoxelBatchNotification.Changes` lists the blocks of such a chunk without
+copying them: it reads the buffers of the production, which serve another
+chunk once every handler was told. A handler copies the changes it keeps;
+reading one after it returned may throw `InvalidOperationException`. The changes
+of the other causes can be kept.
+
 ## Placement and grid moves
 
 `Place` expands every multiblock footprint and validates all target cells
