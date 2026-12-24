@@ -210,4 +210,14 @@ internal static class Descriptors
         isEnabledByDefault: true,
         "Code that generates the world does not depend on the order of a hash table. Sort the elements first, or keep them in a list, an array, or a sorted collection.",
         Help + "nob704");
+
+    public static readonly DiagnosticDescriptor GenerationUnmarkedAssembly = new(
+        "NOB705",
+        "Generation code in an unmarked assembly",
+        "'{0}' takes part in world generation through '{1}', but its assembly is not marked [assembly: DeterministicGeneration]",
+        Generation,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "An assembly that implements a contract of world generation is marked, so that the analyzers check its code for operations that break determinism.",
+        Help + "nob705");
 }
