@@ -1,0 +1,340 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+using Google.Protobuf;
+using Google.Protobuf.Reflection;
+using Nobara.Blocks;
+using Nobara.Blocks.Build;
+using Nobara.Context;
+using Nobara.Core;
+using Nobara.Core.Loading;
+using Nobara.Core.Logging;
+using Nobara.Entity;
+using Nobara.Game;
+using Nobara.Items;
+using Nobara.Items.Build;
+using Nobara.ResourceCompiler;
+using Nobara.ResourceCompiler.Nof;
+using Nobara.Voxel;
+using Nobara.World.Build;
+using Nobara.World.Tests.Schemas;
+using F = Nobara.Formats;
+
+namespace Nobara.World.Tests.Support;
+
+/// <summary>
+/// An engine whose modules live in memory: nWorld and the modules it needs, a
+/// generator module, <c>example.terrain</c>, and the content modules that a
+/// test compiles.
+/// </summary>
+internal sealed class WorldHarness : IDisposable
+{
+    public const string TerrainId = "example.terrain";
+    private const string PlayId = "example.play";
+    public const string HillsType = "example.terrain.hills";
+    private const string PlayState = "state:example.play.play";
+
+    private static readonly (string Id, Type Type, Func<IModule> Create)[] RealModules =
+    [
+        ("nobara.game", typeof(GameModule), () => new GameModule()),
+        ("nobara.context", typeof(ContextModule), () => new ContextModule()),
+        ("nobara.entity", typeof(EntityModule), () => new EntityModule()),
+        ("nobara.items", typeof(ItemsModule), () => new ItemsModule()),
+        ("nobara.blocks", typeof(BlocksModule), () => new BlocksModule()),
+        ("nobara.voxel", typeof(VoxelModule), () => new VoxelModule()),
+        ("nobara.world", typeof(WorldModule), () => new WorldModule()),
+    ];
+
+    private readonly List<(string Id, byte[] Resources)> _content = [];
+
+    /// <summary>Gets the generator module, as the compiler reads it from its assembly.</summary>
+    public static CompiledModule Terrain { get; } = new(
+        new F.ModuleManifest { Format = 1, Id = TerrainId, Version = "1.0.0" },
+        TerrainSchemas(),
+        new F.ResourceBundle { Format = 1, Module = TerrainId });
+
+    private static CompiledModule[] Platform { get; } =
+    [
+        CompiledModule.FromAssembly(typeof(ItemsModule).Assembly.Location)!,
+        CompiledModule.FromAssembly(typeof(BlocksModule).Assembly.Location)!,
+        CompiledModule.FromAssembly(typeof(WorldModule).Assembly.Location)!,
+        Terrain,
+    ];
+
+    public string Root { get; } = Path.Combine(Path.GetTempPath(), "nobara-world-tests", Guid.NewGuid().ToString("N"));
+
+    public MemoryLogSink Log { get; } = new();
+
+    public ManualClock Clock { get; } = new();
+
+    /// <summary>Gets the context of the generator module.</summary>
+    public ModuleContext Context { get; private set; } = null!;
+
+    /// <summary>Gets the registration of the type of generator, on a server.</summary>
+    public GeneratorTypeRegistration Registration { get; private set; } = null!;
+
+    /// <summary>Gets or sets what the generator module does when it initializes, instead of registering its type.</summary>
+    public Action<ModuleContext>? OnInitialize { get; set; }
+
+    /// <summary>Gets the context of a module that does not depend on the generator module.</summary>
+    public ModuleContext PlayContext { get; private set; } = null!;
+
+    /// <summary>Gets or sets what the error policy does when the generator module, which the content modules need, fails.</summary>
+    public F.Policy TerrainPolicy { get; set; } = F.Policy.Stop;
+
+    /// <summary>Gets the type of generator of the tests.</summary>
+    public static GeneratorType Hills { get; } = new GeneratorType(HillsType)
+        .WithBiomeParameters<HillsBiome>("hillsbiome")
+        .WithSettings<HillsSettings>("hillssettings");
+
+    /// <summary>Compiles the resources of a module that depends on nBlocks, nWorld, and the generator module.</summary>
+    public static CompilationResult Compile(string moduleId, string nof, params CompiledModule[] dependencies)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "nobara-world-tests", "nof-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "world.nof"), nof);
+            var compiler = new ResourceCompiler.ResourceCompiler(new ResourceCompilerOptions
+            {
+                ModuleId = moduleId,
+                ResourcesDirectory = root,
+                Dependencies = [.. Platform, .. dependencies],
+                Plugins = [new ItemPlugin(), new BlockPlugin(), new WorldPlugin(), new HillsBiomePlugin()],
+            });
+            return compiler.Compile(Directory.EnumerateFiles(root, "*.nof"));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    /// <summary>Compiles a module that must compile, for another module to depend on.</summary>
+    public static CompiledModule Module(string moduleId, string nof, params CompiledModule[] dependencies)
+    {
+        CompilationResult result = Compile(moduleId, nof, dependencies);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        return new CompiledModule(new F.ModuleManifest { Format = 1, Id = moduleId, Version = "1.0.0" }, null, result.Bundle!);
+    }
+
+    /// <summary>Adds content modules, which load in this order.</summary>
+    public WorldHarness With(params CompiledModule[] modules)
+    {
+        _content.AddRange(modules.Select(m => (m.Id, m.Resources.ToByteArray())));
+        return this;
+    }
+
+    public Engine Load(Side side = Side.Server)
+    {
+        var distribution = new F.DistributionManifest
+        {
+            Format = 1,
+            Id = "example",
+            Name = "Example",
+            Version = "0.1.0",
+            ErrorPolicy = new F.ErrorPolicy { DefaultPolicy = F.Policy.Stop },
+            Loop = new F.Loop { TickRate = 30 },
+            States = new F.InitialStates { Server = PlayState, Client = PlayState },
+        };
+        distribution.Loop.Phases.Add(new F.Phase { Name = "Input" });
+        distribution.Loop.Phases.Add(new F.Phase { Name = "Simulation", Fixed = true });
+        distribution.Loop.Phases.Add(new F.Phase { Name = "PostSimulation" });
+        foreach (string id in _content.Select(c => c.Id).Append(TerrainId))
+        {
+            distribution.ErrorPolicy.Modules.Add(new F.ModulePolicy { Module = id, Policy = TerrainPolicy });
+        }
+
+        foreach (string id in RealModules.Select(m => m.Id).Append(PlayId).Append(TerrainId).Concat(_content.Select(c => c.Id)))
+        {
+            distribution.Modules.Add(new F.DistributionModule { Id = id, Version = "1.0.0", Hash = ByteString.CopyFrom(new byte[32]) });
+        }
+
+        return Engine.Load(new EngineOptions
+        {
+            Side = side,
+            DistributionManifest = distribution.ToByteArray(),
+            ModuleSource = new Source(this),
+            Paths = EnginePaths.At(Root),
+            TimeProvider = Clock,
+            FramePacing = FramePacing.Free,
+            DevelopmentMode = true,
+            LogToConsole = false,
+            LogToFile = false,
+            LogSinks = [Log],
+            MinimumLogLevel = LogLevel.Debug,
+        });
+    }
+
+    public Engine Start(Side side = Side.Server)
+    {
+        Engine engine = Load(side);
+        engine.MainContext.Start();
+        return engine;
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(Root))
+        {
+            Directory.Delete(Root, recursive: true);
+        }
+    }
+
+    // The set that the build of the generator module embeds: its schema, and
+    // those that it imports as nWorld embeds them.
+    private static byte[] TerrainSchemas()
+    {
+        FileDescriptorSet set = FileDescriptorSet.Parser.ParseFrom(CompiledModule.FromAssembly(typeof(WorldModule).Assembly.Location)!.Schemas);
+        FileDescriptor schema = HillsReflection.Descriptor;
+        foreach (FileDescriptorProto file in set.File.Where(f => f.Name is "biome.proto" or "generator.proto").ToList())
+        {
+            set.File.Remove(file);
+        }
+
+        set.File.Add(FileDescriptorProto.Parser.ParseFrom(schema.SerializedData));
+        return set.ToByteArray();
+    }
+
+    private static F.ModuleManifest Manifest(string id, params string[] dependencies)
+    {
+        var manifest = new F.ModuleManifest { Format = 1, Id = id, Version = "1.0.0", Level = F.Level.Game, Side = F.Side.Both };
+        foreach (string dependency in dependencies)
+        {
+            manifest.Dependencies.Add(new F.Dependency { Id = dependency, Range = "^1.0" });
+        }
+
+        return manifest;
+    }
+
+    private sealed class Source(WorldHarness harness) : IModuleSource
+    {
+        public ModuleImage Discover(ExpectedModule module)
+        {
+            byte[] manifest;
+            if (RealModules.FirstOrDefault(m => m.Id == module.Id).Type is { } type)
+            {
+                using Stream stream = type.Assembly.GetManifestResourceStream("nobara/module.pb")!;
+                using var copy = new MemoryStream();
+                stream.CopyTo(copy);
+                manifest = copy.ToArray();
+            }
+            else if (module.Id == TerrainId)
+            {
+                manifest = Manifest(TerrainId, "nobara.world", "nobara.blocks").ToByteArray();
+            }
+            else if (module.Id == PlayId)
+            {
+                F.ModuleManifest play = Manifest(PlayId, "nobara.world", "nobara.context");
+                play.States.Add(new F.StateDeclaration { Id = PlayState });
+                manifest = play.ToByteArray();
+            }
+            else
+            {
+                manifest = Manifest(module.Id, "nobara.world", "nobara.blocks", TerrainId).ToByteArray();
+            }
+
+            return new ModuleImage(module.Id, "memory:" + module.Id, manifest);
+        }
+
+        public LoadedModule Load(ModuleImage image)
+        {
+            (string Id, Type Type, Func<IModule> Create) real = RealModules.FirstOrDefault(m => m.Id == image.Id);
+            if (real.Type is not null)
+            {
+                return new LoadedModule(real.Type.Assembly, real.Create);
+            }
+
+            if (image.Id == TerrainId)
+            {
+                return new LoadedModule(
+                    typeof(TerrainModule).Assembly,
+                    () => new TerrainModule(harness),
+                    name => name == "nobara/schemas.pb" ? new MemoryStream(Terrain.Schemas!) : null);
+            }
+
+            if (image.Id == PlayId)
+            {
+                return new LoadedModule(null, () => new PlayModule(harness));
+            }
+
+            byte[] resources = harness._content.Single(c => c.Id == image.Id).Resources;
+            return new LoadedModule(null, () => new ContentModule(), name => name == "nobara/resources.pb" ? new MemoryStream(resources) : null);
+        }
+    }
+
+    private sealed class TerrainModule(WorldHarness harness) : IModule
+    {
+        public void Register(ModuleContext context)
+        {
+            harness.Context = context;
+            context.Resources.RegisterDecoder("hillsbiome", data => new HillsBiome(data));
+            context.Resources.RegisterDecoder("hillssettings", data => new HillsSettings(data));
+        }
+
+        public void Initialize(ModuleContext context)
+        {
+            if (harness.OnInitialize is { } initialize)
+            {
+                initialize(context);
+            }
+            else if (context.TryResolve(out IGeneratorRegistry? generators))
+            {
+                harness.Registration = generators.RegisterType(context, Hills);
+            }
+        }
+    }
+
+    private sealed class PlayModule(WorldHarness harness) : IModule
+    {
+        public void Initialize(ModuleContext context)
+        {
+            harness.PlayContext = context;
+            context.Resolve<IStateStack>().Register(context, PlayState, () => new EmptyState());
+        }
+    }
+
+    private sealed class ContentModule : IModule;
+
+    private sealed class EmptyState : ApplicationState;
+}
+
+internal sealed class ManualClock : TimeProvider
+{
+    private long _ticks;
+
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+    public override long GetTimestamp() => Interlocked.Read(ref _ticks);
+
+    public void Advance(TimeSpan time) => Interlocked.Add(ref _ticks, time.Ticks);
+}
+
+internal sealed class MemoryLogSink : ILogSink
+{
+    private readonly List<LogEntry> _entries = [];
+
+    public IReadOnlyList<LogEntry> Entries
+    {
+        get
+        {
+            lock (_entries)
+            {
+                return _entries.ToArray();
+            }
+        }
+    }
+
+    public void Write(in LogEntry entry)
+    {
+        lock (_entries)
+        {
+            _entries.Add(entry);
+        }
+    }
+
+    public void Flush()
+    {
+    }
+}

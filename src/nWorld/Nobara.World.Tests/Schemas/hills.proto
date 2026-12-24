@@ -1,0 +1,35 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// The resource types of the generator module of the tests.
+syntax = "proto3";
+
+package nobara.tests.hills;
+
+import "nobara/options.proto";
+import "nobara/world/biome_target.proto";
+import "nobara/world/noise.proto";
+
+option csharp_namespace = "Nobara.World.Tests.Schemas";
+
+message HillsBiome {
+  option (nobara.resource_type) = "hillsbiome";
+
+  string biome = 1 [(nobara.ref) = "biome", (nobara.required) = true];
+  string generator = 2 [(nobara.ref) = "generator", (nobara.required) = true];
+  nobara.world.BiomeTarget target = 3;
+  int32 height = 4;
+  repeated Relief relief = 5;
+}
+
+message Relief {
+  nobara.world.Noise noise = 1 [(nobara.required) = true];
+}
+
+message HillsSettings {
+  option (nobara.resource_type) = "hillssettings";
+
+  string generator = 1 [(nobara.ref) = "generator", (nobara.required) = true];
+  double steepness = 2;
+}
