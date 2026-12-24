@@ -1,0 +1,46 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// A noise, written in place in any resource of world generation. The schema of
+// a generator module imports this file:
+//
+//   import "nobara/world/noise.proto";
+//   message Hills { nobara.world.Noise noise = 1; }
+//
+// NoiseSettings.Read turns the message into settings, and the plugins of
+// Nobara.World.Build check what this schema cannot declare.
+syntax = "proto3";
+
+package nobara.world;
+
+import "nobara/options.proto";
+
+option csharp_namespace = "Nobara.World.Schemas";
+
+enum NoiseType {
+  NOISE_TYPE_PERLIN = 0;
+  NOISE_TYPE_SIMPLEX = 1;
+  NOISE_TYPE_VALUE = 2;
+}
+
+// <Noise type="Simplex"><Frequency>0.01</Frequency><Octaves>4</Octaves></Noise>
+message Noise {
+  // Perlin when absent.
+  NoiseType type = 1;
+
+  // Cells per block in the first octave, from 2^-32 to 2^20; 0.01 when absent.
+  optional double frequency = 2;
+
+  // 1 when absent.
+  optional int32 octaves = 3 [(nobara.min) = 1, (nobara.max) = 16];
+
+  // The factor of the frequency from an octave to the next, above 0; 2 when absent.
+  optional double lacunarity = 4;
+
+  // The factor of the amplitude from an octave to the next; 0.5 when absent.
+  optional double persistence = 5 [(nobara.min) = 0];
+
+  // The largest distance of the noise from 0; 1 when absent.
+  optional double amplitude = 6;
+}
