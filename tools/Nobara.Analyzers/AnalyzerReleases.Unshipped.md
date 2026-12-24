@@ -23,3 +23,4 @@ NOB502 | Nobara.Contracts | Error | ContractsAnalyzer
 NOB701 | Nobara.Generation | Error | DeterministicMathAnalyzer
 NOB702 | Nobara.Generation | Error | DeterministicMathAnalyzer
 NOB703 | Nobara.Generation | Error | DeterministicSourcesAnalyzer
+NOB704 | Nobara.Generation | Error | UnorderedEnumerationAnalyzer

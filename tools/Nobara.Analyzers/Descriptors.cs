@@ -200,4 +200,14 @@ internal static class Descriptors
         isEnabledByDefault: true,
         "Code that generates the world depends only on the seed, the position, and the resources. Random numbers, hash codes, new identifiers, clocks, and the environment change between runs or machines.",
         Help + "nob703");
+
+    public static readonly DiagnosticDescriptor GenerationUnorderedEnumeration = new(
+        "NOB704",
+        "Enumeration without a fixed order in generation code",
+        "The order of the elements of '{0}' is not specified; sort them with a comparer that does not depend on the culture, or use a collection with a fixed order",
+        Generation,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "Code that generates the world does not depend on the order of a hash table. Sort the elements first, or keep them in a list, an array, or a sorted collection.",
+        Help + "nob704");
 }
