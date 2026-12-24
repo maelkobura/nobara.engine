@@ -291,6 +291,24 @@ public sealed class ChunkDiffTests
     }
 
     [Fact]
+    public void Sends_what_a_provider_changed_in_a_chunk_the_client_holds()
+    {
+        using var pair = new StreamPair();
+        StreamEngine client = Ready(pair);
+        World server = pair.Server.World;
+        uint stone = server.Blocks.Get(StreamEngine.StoneId).DefaultState;
+        server.Batches.Place(server.Terrain, BlockActor.OfCommand("test"), BlockCause.Hand, [new BlockPlacement(Cell, stone)]);
+        pair.RunUntil(() => client.World.Terrain.GetBlock(Cell) == stone, "the block");
+
+        // The generator gives the chunk without the block: a chunk that loads is sent whole, this one is held already.
+        Assert.True(server.Loading.Reload(server.Terrain, new ChunkCoordinate(0, 0, 0)));
+        pair.RunUntil(() => client.World.Terrain.GetBlock(Cell) == 0, "the chunk as generated");
+        Assert.Equal(2, client.World.Received.Diffs.Count);
+        Assert.True(client.World.Chunks.TryGetReceiveStatistics(out ChunkReceiveStatistics received));
+        Assert.Equal(0, received.Diffs.VersionMismatches);
+    }
+
+    [Fact]
     public void Sends_nothing_for_a_chunk_a_client_was_not_sent_yet()
     {
         using var pair = new StreamPair(client: null);

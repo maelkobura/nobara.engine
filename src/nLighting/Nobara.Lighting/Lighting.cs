@@ -64,6 +64,7 @@ internal sealed class Lighting : ILighting, ITickSystem, IDisposable
     private readonly List<(DimensionId Dimension, WorldPosition Position)> _points = [];
     private readonly Dictionary<EntityWorld, EntityQuery> _dynamicQueries = [];
     private readonly ulong[] _touched = new ulong[16];
+    private readonly int[] _columnHeights = new int[32 * 32];
     private readonly Action _stepCallback;
     private IReadOnlyList<DimensionId> _dimensions = [];
     private Propagator _propagator = null!;
@@ -558,6 +559,15 @@ internal sealed class Lighting : ILighting, ITickSystem, IDisposable
 
     private int ReadHeight(Grid grid, int x, int z) => _heights.TryGetHeight(grid, x, z, out int height) ? height : SkyColumn.Unknown;
 
+    // The heights of a column of chunks: at once from the map that nVoxel keeps, or block by block in a grid with bounds.
+    private void ReadHeights(Grid grid, ChunkCoordinate chunk, int[] heights)
+    {
+        if (_heights.CopyColumn(grid, chunk.X, chunk.Z, heights)) return;
+        int baseX = chunk.X * VoxelCoordinates.ChunkSize;
+        int baseZ = chunk.Z * VoxelCoordinates.ChunkSize;
+        for (int at = 0; at < heights.Length; at++) heights[at] = ReadHeight(grid, baseX + (at & 31), baseZ + (at >> 5));
+    }
+
     // The height of a column of blocks of a grid, from the columns of nLighting, or from nVoxel for a column without light.
     private int HeightAt(Grid grid, GridLight light, int x, int z) =>
         light.Columns.TryGetValue((x >> 5, z >> 5), out SkyColumn? column) ? column.Heights[(x & 31) + ((z & 31) * 32)] : ReadHeight(grid, x, z);
@@ -588,17 +598,16 @@ internal sealed class Lighting : ILighting, ITickSystem, IDisposable
         if (light.Chunks.ContainsKey(coordinate)) return;
 
         // The heights of the column, which this chunk may raise for the chunks below it.
-        int baseX = coordinate.X * VoxelCoordinates.ChunkSize;
-        int baseZ = coordinate.Z * VoxelCoordinates.ChunkSize;
         if (!light.Columns.TryGetValue((coordinate.X, coordinate.Z), out SkyColumn? column))
         {
             column = new SkyColumn();
-            for (int at = 0; at < 1024; at++) column.Heights[at] = ReadHeight(grid, baseX + (at & 31), baseZ + (at >> 5));
+            ReadHeights(grid, coordinate, column.Heights);
             light.Columns.Add((coordinate.X, coordinate.Z), column);
         }
         else
         {
-            for (int at = 0; at < 1024; at++) ChangeHeight(column, at, ReadHeight(grid, baseX + (at & 31), baseZ + (at >> 5)));
+            ReadHeights(grid, coordinate, _columnHeights);
+            for (int at = column.Heights.AsSpan().CommonPrefixLength(_columnHeights); at < 1024; at++) ChangeHeight(column, at, _columnHeights[at]);
         }
 
         int baseY = coordinate.Y * VoxelCoordinates.ChunkSize;
@@ -687,7 +696,13 @@ internal sealed class Lighting : ILighting, ITickSystem, IDisposable
     // Marks the cells on a face of a chunk whose light makes the chunk across it brighter.
     private void Spread(LightChunk from, int face, LightChunk to)
     {
-        if (from.IsUniform && from.UniformValue == 0) return;
+        if (from.IsUniform)
+        {
+            // Dark, or no brighter than a chunk that is uniform too, such as two chunks of open sky.
+            ushort most = Faces.Subtract(from.UniformValue, 0, 1);
+            if (most == 0 || (to.IsUniform && !Faces.Raises(most, to.UniformValue))) return;
+        }
+
         int side = Faces.Opposite(face);
         WorkState? work = null;
         for (int slot = 0; slot < Faces.Cells; slot++)
@@ -696,7 +711,10 @@ internal sealed class Lighting : ILighting, ITickSystem, IDisposable
             ushort leaving = Faces.Subtract(from.Get(cell), 0, 1);
             if (leaving == 0) continue;
             int entered = Faces.Cell(side, slot);
-            if (Faces.Raises(_propagator.Entering(to, entered, side, leaving), to.Get(entered))) (work ??= _propagator.Work(from)).MarkPending(cell);
+
+            // What enters is at most what leaves: the block is only read where that could make it brighter.
+            ushort there = to.Get(entered);
+            if (Faces.Raises(leaving, there) && Faces.Raises(_propagator.Entering(to, entered, side, leaving), there)) (work ??= _propagator.Work(from)).MarkPending(cell);
         }
     }
 

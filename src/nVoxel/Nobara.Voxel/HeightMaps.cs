@@ -46,14 +46,30 @@ public interface IHeightMaps
 /// <summary>The height maps of the grids without bounds, and the opacity of each state for them.</summary>
 internal sealed class HeightMaps : IHeightMaps, IVoxelChangeObserver
 {
+    /// <summary>A state that the height map does not see.</summary>
+    internal const byte Clear = 0;
+
+    /// <summary>A state that is opaque for the height map.</summary>
+    internal const byte Opaque = 1;
+
+    /// <summary>A state whose block data tells whether it is opaque.</summary>
+    internal const byte Instance = 2;
+
     private const int Unknown = int.MinValue;
 
     private readonly Dictionary<Grid, Dictionary<(int X, int Z), Column>> _maps = [];
     private IShapeRegistry _shapes = null!;
     private IBlockRegistry _blocks = null!;
 
-    // Per state: 0 not opaque, 1 opaque, 2 depends on the block data.
+    // Per state: Clear, Opaque, or Instance.
     private byte[] _opaque = [];
+
+    /// <summary>Gets what each state does to the height map, by state index; read by the jobs that prepare chunks.</summary>
+    internal ReadOnlySpan<byte> Opacity
+    {
+        [HotPath]
+        get => _opaque;
+    }
 
     public void Start(IShapeRegistry shapes, IBlockRegistry blocks)
     {
@@ -66,12 +82,12 @@ internal sealed class HeightMaps : IHeightMaps, IVoxelChangeObserver
             if (type.IsAir || blocks.GetOpacity(state) != BlockOpacity.Opaque) continue;
             if (shapes.TryGet(type.Shape, out IBlockShape? shape) && shape!.IsInstanceDependent)
             {
-                _opaque[state] = 2;
+                _opaque[state] = Instance;
                 continue;
             }
 
             FaceMask faces = shapes.Get(state, BlockDataView.Empty).Opacity;
-            _opaque[state] = faces[BlockFace.Up] || faces[BlockFace.Down] ? (byte)1 : (byte)0;
+            _opaque[state] = faces[BlockFace.Up] || faces[BlockFace.Down] ? Opaque : Clear;
         }
     }
 
@@ -132,12 +148,27 @@ internal sealed class HeightMaps : IHeightMaps, IVoxelChangeObserver
         heights.CopyTo(column.Known ??= new int[ColumnSize]);
     }
 
-    internal void OnLoaded(Grid grid, Chunk chunk)
+    /// <summary>Counts a chunk that entered memory in the map of its column.</summary>
+    /// <param name="grid">The grid.</param>
+    /// <param name="chunk">The chunk, with its blocks.</param>
+    /// <param name="prepared">What a job worked out from the blocks of the chunk, or <see langword="null"/> to read them here.</param>
+    internal void OnLoaded(Grid grid, Chunk chunk, PreparedChunk? prepared = null)
     {
         if (grid.Bounds is not null) return;
         Column column = GetColumn(grid, chunk.Coordinate);
         column.Resident++;
         int baseY = chunk.Coordinate.Y * VoxelCoordinates.ChunkSize;
+        if (prepared is { HasTops: true })
+        {
+            ReadOnlySpan<sbyte> tops = prepared.Tops;
+            for (int at = 0; at < tops.Length; at++)
+            {
+                if (tops[at] != PreparedChunk.NoTop && baseY + tops[at] > column.Heights[at]) column.Heights[at] = baseY + tops[at];
+            }
+
+            return;
+        }
+
         for (int z = 0; z < 32; z++)
         {
             for (int x = 0; x < 32; x++)
@@ -193,8 +224,8 @@ internal sealed class HeightMaps : IHeightMaps, IVoxelChangeObserver
     private bool IsOpaque(Chunk chunk, int localIndex)
     {
         uint state = chunk.GetState(localIndex);
-        byte opaque = state < (uint)_opaque.Length ? _opaque[state] : (byte)0;
-        if (opaque != 2) return opaque == 1;
+        byte opaque = state < (uint)_opaque.Length ? _opaque[state] : Clear;
+        if (opaque != Instance) return opaque == Opaque;
         FaceMask faces = _shapes.Get(state, new BlockDataView(chunk, localIndex)).Opacity;
         return faces[BlockFace.Up] || faces[BlockFace.Down];
     }

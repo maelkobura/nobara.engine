@@ -126,6 +126,7 @@ internal sealed class VoxelHarness : IDisposable
         (VoxelSettings.RandomTicksPerChunk, F.SettingDeclaration.Types.Scope.Distribution, F.SettingDeclaration.Types.Type.Int, "3"),
         (VoxelSettings.ReducedTickInterval, F.SettingDeclaration.Types.Scope.Distribution, F.SettingDeclaration.Types.Type.Int, "4"),
         (VoxelSettings.UnloadDelay, F.SettingDeclaration.Types.Scope.Distribution, F.SettingDeclaration.Types.Type.Int, "300"),
+        (VoxelSettings.ChunksPerTick, F.SettingDeclaration.Types.Scope.Distribution, F.SettingDeclaration.Types.Type.Int, "64"),
         (VoxelSettings.FreezeInactiveDimensions, F.SettingDeclaration.Types.Scope.Distribution, F.SettingDeclaration.Types.Type.Bool, "true"),
         (VoxelSettings.ChunkLimit, F.SettingDeclaration.Types.Scope.Distribution, F.SettingDeclaration.Types.Type.Int, "250000"),
     ];

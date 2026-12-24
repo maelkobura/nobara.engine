@@ -78,7 +78,10 @@ internal sealed class ProductionSlot
 {
     public ChunkContent Content { get; } = new();
 
-    public ReadOnlySpan<uint> States => Content.States;
+    // What the job worked out from the content, once IsPrepared.
+    public PreparedChunk Prepared { get; } = new();
+
+    public bool IsPrepared;
 
     // Whether the result replaces a chunk in memory.
     public bool IsReload;
@@ -113,6 +116,11 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
     private readonly List<ChunkEntry> _waiting = [];
     private readonly List<ProductionSlot> _inFlight = [];
     private readonly Stack<ProductionSlot> _slots = new();
+
+    // The results that wait for their turn to apply, within the chunks that a tick applies.
+    private readonly List<ProductionSlot> _ready = [];
+    private readonly List<VoxelBlockChange> _changes = [];
+    private readonly uint[] _previous = new uint[Chunk.Volume];
     private readonly List<ChunkEntry> _candidates = [];
     private readonly List<ChunkProviderHandle> _providers = [];
     private readonly List<ChunkResidencySubscription> _subscriptions = [];
@@ -134,10 +142,10 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
     private bool _freezeInactive;
     private int _providerSequence;
     private long _tick;
-    private int _pending;
+    private int _chunksPerTick = 1;
 
-    // The productions collected at this tick: their results apply at this tick, after the loading, so they no longer hold a worker.
-    private int _collected;
+    // The chunks applied at this tick, which count toward the budget.
+    private int _applied;
     private readonly Action _loadCallback;
 
     public ChunkLoader(ModuleContext module, VoxelWorlds worlds)
@@ -162,11 +170,17 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         }
     }
 
-    public int PendingChunks => _requestCount + _inFlight.Count + _waiting.Count;
+    public int PendingChunks => _requestCount + _inFlight.Count + _ready.Count + _waiting.Count;
 
     public int ChunkLimit => _module.Settings.GetInt(VoxelSettings.ChunkLimit);
 
     public IReadOnlyList<AreaTicketView> AreaTickets => _areaView ??= new AreaTicketList(_areas);
+
+    /// <summary>Gets or sets the most productions under way at once, in place of two per worker, for tests; 0 for two per worker.</summary>
+    internal int ProductionLimit { get; set; }
+
+    /// <summary>Gets the results that wait for a tick to apply them, for tests.</summary>
+    internal int ReadyChunks => _ready.Count + _inFlight.Count(static slot => slot.Handle.IsCompleted);
 
     /// <summary>Gets the resident chunks whose tickets make them tick, in a stable order.</summary>
     internal List<ChunkEntry> ActiveChunks
@@ -395,14 +409,15 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
     internal ProvisionalLayer? Provisional { get; set; }
 
     /// <summary>Applies the result of a provider, called by the batches at its turn in the order of batches.</summary>
-    internal void ApplyFill(ProductionSlot slot, List<VoxelBlockChange>? changes, Action<Grid, Chunk, List<VoxelBlockChange>?> notify)
+    internal void ApplyFill(ProductionSlot slot, Action<Grid, Chunk, LoadedChanges> notify)
     {
         ChunkEntry entry = slot.Entry!;
         Grid grid = entry.Grid;
-        _pending--;
         entry.Slot = null;
         try
         {
+            // Every provider passed the chunk on: it is empty.
+            if (!slot.IsPrepared) slot.Prepared.Prepare(slot.Content.States, _heightMaps.Opacity);
             if (slot.IsReload)
             {
                 ApplyReload(slot, notify);
@@ -420,13 +435,13 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
             Provisional?.ForgetChunk(grid, entry.Coordinate);
             Chunk chunk = grid.Storage.AddChunkSilently(entry.Coordinate);
             ChunkContent content = slot.Content;
-            chunk.Fill(content.States, changes);
+            chunk.Take(slot.Prepared);
             if (HasMetadata(content)) chunk.ReplaceMetadata(content);
             ApplyExtras(slot, chunk);
             entry.Chunk = chunk;
             entry.State = ChunkLoadState.Loaded;
-            _heightMaps.OnLoaded(grid, chunk);
-            notify(grid, chunk, changes);
+            _heightMaps.OnLoaded(grid, chunk, slot.Prepared);
+            notify(grid, chunk, new LoadedChanges(slot.Prepared, content.StateArray));
             Refresh(entry);
             if (entry.Total == 0) MarkCandidate(entry);
             Raise(new ChunkResidencyChange(ChunkResidencyKind.Loaded, grid, entry.Coordinate));
@@ -438,24 +453,26 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
     }
 
     // A new content for a chunk in memory: every cell, and the metadata, replaced at once.
-    private void ApplyReload(ProductionSlot slot, Action<Grid, Chunk, List<VoxelBlockChange>?> notify)
+    private void ApplyReload(ProductionSlot slot, Action<Grid, Chunk, LoadedChanges> notify)
     {
         ChunkEntry entry = slot.Entry!;
         Grid grid = entry.Grid;
         if (grid.IsDestroyed || !_grids.ContainsKey(grid) || entry.State != ChunkLoadState.Loaded || !grid.Storage.TryGetChunk(entry.Coordinate, out Chunk? chunk))
         {
+            AskAgain(entry);
             return;
         }
 
         ChunkContent content = slot.Content;
-        var changes = new List<VoxelBlockChange>();
+        List<VoxelBlockChange> changes = _changes;
+        changes.Clear();
         if (entry.HoldsLinks) SetLinks(entry, false);
-        chunk!.Fill(content.States, changes);
+        chunk!.Replace(slot.Prepared, content.States, _previous, changes);
         chunk.ReplaceMetadata(content);
         Provisional?.Reapply(grid, chunk, changes);
         ApplyExtras(slot, chunk);
         _heightMaps.OnApplied(grid, chunk, changes);
-        notify(grid, chunk, changes);
+        notify(grid, chunk, new LoadedChanges(changes));
         Refresh(entry);
         if (entry.Reload && !entry.IsRequested && entry.WaitingFor is null)
         {
@@ -498,13 +515,14 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         if (_sessions.State is not (SessionState.Starting or SessionState.Active)) return;
 
         // Loading allocates (chunks, entries, notifications); a world that loads nothing does not reach it.
-        if (_inFlight.Count > 0 || _candidates.Count > 0 || _requestCount > 0 || _loadingTask is not null) _loadCallback();
+        if (_inFlight.Count > 0 || _ready.Count > 0 || _candidates.Count > 0 || _requestCount > 0 || _loadingTask is not null) _loadCallback();
         ApplyFreezePolicy();
     }
 
     private void Load()
     {
         CollectProductions();
+        SubmitReady();
         Unload();
         Dispatch();
         TrackLoadingTask();
@@ -561,6 +579,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         _freezeInactive = _module.Settings.GetBool(VoxelSettings.FreezeInactiveDimensions);
         RandomTicksPerChunk = _module.Settings.GetInt(VoxelSettings.RandomTicksPerChunk);
         ReducedTickInterval = _module.Settings.GetInt(VoxelSettings.ReducedTickInterval);
+        _chunksPerTick = _module.Settings.GetInt(VoxelSettings.ChunksPerTick);
         _loadingTask = session.Loading.Add("chunks of the simulation area", 1);
     }
 
@@ -574,6 +593,13 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         }
 
         _inFlight.Clear();
+        foreach (ProductionSlot slot in _ready)
+        {
+            slot.Entry!.Slot = null;
+            Recycle(slot);
+        }
+
+        _ready.Clear();
         foreach ((ChunkEntry entry, RequestKey _) in _requests.UnorderedItems) entry.IsRequested = false;
         foreach (ChunkEntry entry in _candidates) entry.IsCandidate = false;
         foreach (ChunkEntry entry in _active) entry.ActiveIndex = -1;
@@ -582,8 +608,6 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         _candidates.Clear();
         _active.Clear();
         _activeByDimension.Clear();
-        _pending = 0;
-        _collected = 0;
         foreach (LoadingRegistration ticket in _tickets) ticket.IsDetached = true;
         _areas.Clear();
         foreach (DimensionId dimension in _frozenByVoxel)
@@ -892,7 +916,6 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
 
     private void CollectProductions()
     {
-        _collected = 0;
         for (int i = _inFlight.Count - 1; i >= 0; i--)
         {
             ProductionSlot slot = _inFlight[i];
@@ -907,23 +930,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
                 continue;
             }
 
-            if (slot.IsReload)
-            {
-                if (entry.Grid.IsDestroyed || slot.Provider!.IsDisposed || entry.State != ChunkLoadState.Loaded)
-                {
-                    Recycle(slot);
-                    continue;
-                }
-            }
-            else if (entry.Total == 0 || entry.Grid.IsDestroyed || slot.Provider!.IsDisposed || entry.State != ChunkLoadState.Loading)
-            {
-                if (entry.State == ChunkLoadState.Loading) entry.State = ChunkLoadState.NotLoaded;
-                if (entry.Total > 0 && !entry.Grid.IsDestroyed && entry.State == ChunkLoadState.NotLoaded) Refresh(entry);
-                Forget(entry);
-                Recycle(slot);
-                continue;
-            }
-
+            if (DropsStale(slot)) continue;
             if (slot.Content.Refusal is { } refusal)
             {
                 _module.Logger.Error($"Chunk {entry.Coordinate} of grid {entry.Grid.Identifier} cannot be loaded: {refusal}");
@@ -932,16 +939,57 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
             }
 
             if (slot.Content.IsDeclined && PassOn(slot)) continue;
-            Submit(slot);
+            entry.Slot = slot;
+            _ready.Add(slot);
         }
     }
 
-    private void Submit(ProductionSlot slot)
+    // Gives up a result that nobody waits for any longer: no ticket holds the chunk, its grid is destroyed, or its provider is gone.
+    private bool DropsStale(ProductionSlot slot)
     {
-        slot.Entry!.Slot = slot;
-        _pending++;
-        _collected++;
-        _batches.SubmitFill(slot);
+        ChunkEntry entry = slot.Entry!;
+        bool gone = entry.Grid.IsDestroyed || slot.Provider!.IsDisposed;
+        bool wanted = slot.IsReload ? entry.State == ChunkLoadState.Loaded : entry.Total > 0 && entry.State == ChunkLoadState.Loading;
+        if (!gone && wanted) return false;
+        entry.Slot = null;
+        AskAgain(entry);
+        Recycle(slot);
+        return true;
+    }
+
+    // A production of the chunk ended without a content for it: what still waits for one, a ticket or a later reload, asks again.
+    private void AskAgain(ChunkEntry entry)
+    {
+        if (entry.State == ChunkLoadState.Loaded)
+        {
+            if (entry.Reload && !entry.Grid.IsDestroyed && !entry.IsRequested && entry.WaitingFor is null) Request(entry);
+            return;
+        }
+
+        if (entry.State == ChunkLoadState.Loading) entry.State = ChunkLoadState.NotLoaded;
+        if (entry.Total > 0 && !entry.Grid.IsDestroyed && entry.State == ChunkLoadState.NotLoaded) Refresh(entry);
+        Forget(entry);
+    }
+
+    // Hands the results to the batches, those of the highest level and the shortest distance first, up to the chunks that a tick applies.
+    private void SubmitReady()
+    {
+        _applied = 0;
+        if (_ready.Count == 0) return;
+        int kept = 0;
+        for (int i = 0; i < _ready.Count; i++)
+        {
+            // It may have waited since an earlier tick.
+            if (!DropsStale(_ready[i])) _ready[kept++] = _ready[i];
+        }
+
+        _ready.RemoveRange(kept, _ready.Count - kept);
+
+        // By the tickets of now: a player may have moved while the results waited.
+        _ready.Sort(static (a, b) => RequestKey.Of(a.Entry!).CompareTo(RequestKey.Of(b.Entry!)));
+        _applied = Math.Min(_ready.Count, _chunksPerTick);
+        for (int i = 0; i < _applied; i++) _batches.SubmitFill(_ready[i]);
+        _ready.RemoveRange(0, _applied);
     }
 
     // Asks the providers behind the one that declined a chunk after it looked for it; false when none is left, and the content, empty, is the chunk.
@@ -979,7 +1027,8 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
     private void Produce(ProductionSlot slot)
     {
         slot.Entry!.Slot = slot;
-        slot.Handle = _module.Jobs.Schedule(new ProduceJob(slot), default, JobPriority.Background);
+        slot.IsPrepared = false;
+        slot.Handle = _module.Jobs.Schedule(new ProduceJob(slot, _heightMaps), default, JobPriority.Background);
         _inFlight.Add(slot);
     }
 
@@ -996,7 +1045,8 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         ChunkEntry entry = slot.Entry!;
         if (slot.IsReload)
         {
-            // The chunk keeps the content it had.
+            // The chunk keeps the content it had, if it is still in memory.
+            AskAgain(entry);
             Recycle(slot);
             return;
         }
@@ -1044,6 +1094,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         entry.Held = null;
         entry.Chunk = null;
         entry.State = ChunkLoadState.NotLoaded;
+        entry.Reload = false;
         StopWaiting(entry);
         grid.Storage.RemoveChunk(entry.Coordinate);
         Forget(entry);
@@ -1066,8 +1117,9 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
             return;
         }
 
-        // Two productions per worker under way; the results that apply at this tick hold no worker, those of an earlier tick still waiting do.
-        int capacity = Math.Max(2, _module.Jobs.WorkerCount * 2) - _inFlight.Count - (_pending - _collected);
+        // Two productions per worker under way; the results that apply at this tick hold no worker, those that wait for a later one do.
+        int limit = ProductionLimit > 0 ? ProductionLimit : Math.Max(2, _module.Jobs.WorkerCount * 2);
+        int capacity = limit - _inFlight.Count - _ready.Count;
         if (capacity <= 0) return;
 
         // Only the requests dispatched leave the queue: the others keep their place, with no sort of the whole queue.
@@ -1088,8 +1140,23 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
             if (provider is null)
             {
                 // No provider produces the chunk: it is air; a chunk asked again keeps its content.
-                if (reload) entry.Reload = false;
-                else entry.Grid.Storage.GetOrCreateChunk(entry.Coordinate);
+                if (reload)
+                {
+                    entry.Reload = false;
+                    continue;
+                }
+
+                if (_applied >= _chunksPerTick)
+                {
+                    // Its turn comes at the next tick, at the same place in the queue.
+                    entry.IsRequested = true;
+                    _requestCount++;
+                    Enqueue(entry);
+                    break;
+                }
+
+                _applied++;
+                entry.Grid.Storage.GetOrCreateChunk(entry.Coordinate);
                 continue;
             }
 
@@ -1145,6 +1212,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         slot.Error = null;
         slot.IsReload = false;
         slot.Continues = false;
+        slot.IsPrepared = false;
         slot.DeclinedApplied = null;
         slot.Handle = default;
         _slots.Push(slot);
@@ -1223,9 +1291,10 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
     private readonly struct ProduceJob : IJob
     {
         private readonly ProductionSlot _slot;
+        private readonly HeightMaps _heightMaps;
 
         [HotPath]
-        public ProduceJob(ProductionSlot slot) => _slot = slot;
+        public ProduceJob(ProductionSlot slot, HeightMaps heightMaps) => (_slot, _heightMaps) = (slot, heightMaps);
 
         [HotPath]
         public void Execute()
@@ -1237,6 +1306,11 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
                 ChunkProviderHandle provider = _slot.Provider!;
                 if (provider.ContentProvider is { } contentProvider) contentProvider.Produce(_slot.Request, content);
                 else provider.Provider!.Produce(_slot.Request, content.States);
+                if (content.IsDeclined || content.Refusal is not null) return;
+
+                // Nothing here reads the world: the loop thread is left with copying the result.
+                _slot.Prepared.Prepare(content.States, _heightMaps.Opacity);
+                _slot.IsPrepared = true;
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
