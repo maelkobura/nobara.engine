@@ -146,6 +146,23 @@ public interface IChunkProvider
     void Produce(in ChunkRequest request, Span<uint> states);
 }
 
+/// <summary>
+/// How soon a chunk is wanted: a higher level comes first, then a shorter
+/// distance. A chunk that is more urgent than another compares as lower.
+/// </summary>
+/// <param name="Level">The highest level of its tickets, or <see langword="null"/> when no ticket holds it.</param>
+/// <param name="SquaredDistance">The squared distance, in chunks, to the nearest center of an area ticket that holds the chunk; <see cref="int.MaxValue"/> when it is not known.</param>
+[HotPath]
+public readonly record struct ChunkUrgency(TicketLevel? Level, int SquaredDistance) : IComparable<ChunkUrgency>
+{
+    /// <inheritdoc/>
+    public int CompareTo(ChunkUrgency other)
+    {
+        int level = (other.Level is { } theirs ? (int)theirs : -1).CompareTo(Level is { } own ? (int)own : -1);
+        return level != 0 ? level : SquaredDistance.CompareTo(other.SquaredDistance);
+    }
+}
+
 /// <summary>What a content provider answers when it is asked for a chunk.</summary>
 public enum ChunkOffer
 {
@@ -159,7 +176,7 @@ public enum ChunkOffer
     /// It will produce the chunk, but not yet, such as a chunk that the
     /// network has not brought: no other provider is asked, the chunk stays
     /// <see cref="ChunkLoadState.Loading"/>, and the provider is asked again
-    /// after it calls <see cref="ChunkProviderHandle.Wake"/>.
+    /// after it calls <see cref="ChunkProviderHandle.Wake()"/>.
     /// </summary>
     Later,
 }
@@ -383,6 +400,35 @@ public sealed class ChunkProviderHandle : LoadingRegistration
         if (IsDisposed) return;
         _loader.Wake(this);
     }
+
+    /// <summary>
+    /// Asks the content provider again, at the next loading, for one chunk it
+    /// answered <see cref="ChunkOffer.Later"/>, and leaves the others. The
+    /// providers before it are asked first, as for a new request. Call it on
+    /// the loop thread of the context.
+    /// </summary>
+    /// <param name="grid">The grid.</param>
+    /// <param name="chunk">The chunk.</param>
+    /// <returns><see langword="false"/> when nVoxel does not keep the chunk for this provider; nothing is asked then.</returns>
+    public bool Wake(Grid grid, ChunkCoordinate chunk)
+    {
+        ArgumentNullException.ThrowIfNull(grid);
+        return !IsDisposed && _loader.Wake(this, grid, chunk);
+    }
+
+    /// <summary>
+    /// Tells whether nVoxel still keeps for this provider a chunk it answered
+    /// <see cref="ChunkOffer.Later"/>, and how soon the chunk is wanted now: a
+    /// provider that prepares chunks over several ticks gives up those that no
+    /// ticket holds any longer, and prepares the most urgent first. Call it on
+    /// the loop thread of the context.
+    /// </summary>
+    /// <param name="grid">The grid.</param>
+    /// <param name="chunk">The chunk.</param>
+    /// <param name="urgency">How soon the chunk is wanted, by the tickets of now.</param>
+    /// <returns><see langword="true"/> until the provider wakes or no ticket holds the chunk.</returns>
+    [HotPath]
+    public bool IsWaiting(Grid grid, ChunkCoordinate chunk, out ChunkUrgency urgency) => _loader.IsWaiting(this, grid, chunk, out urgency);
 
     private protected override void OnDispose() => _loader.Release(this);
 }

@@ -4,6 +4,7 @@
 
 using Nobara.Blocks;
 using Nobara.Core;
+using Nobara.Core.Mathematics;
 
 namespace Nobara.Voxel.Tests;
 
@@ -17,15 +18,89 @@ public sealed class WaitingChunkTests : IDisposable
 
     private readonly VoxelHarness _harness = new();
     private readonly Generator _generator = new();
+    private ChunkProviderHandle _handle = null!;
 
     public WaitingChunkTests()
     {
         _harness.OwnerResources = LoadingTests.Bundle(Blocks);
         _harness.VoxelDefaults[VoxelSettings.UnloadDelay] = "0";
-        _harness.ConfigureOwner = probe => probe.Loading.AddProvider(probe.Context, _generator);
+        _harness.ConfigureOwner = probe => _handle = probe.Loading.AddProvider(probe.Context, _generator);
     }
 
     public void Dispose() => _harness.Dispose();
+
+    [Fact]
+    public void WakingOneChunkLeavesTheOthersWaiting()
+    {
+        using Engine engine = Start(out Probe probe, out Grid terrain);
+        ChunkCoordinate[] chunks = [.. Enumerable.Range(0, 5).Select(x => new ChunkCoordinate(x, 0, 0))];
+        ChunkTicket[] tickets = [.. chunks.Select(c => probe.Loading.AddTicket(probe.Context, terrain, c, TicketLevel.Loaded))];
+        _harness.Tick(engine, 2);
+        Assert.All(chunks, c => Assert.True(_handle.IsWaiting(terrain, c, out _)));
+        int asked = _generator.Offers;
+
+        // The first, one in the middle, and the last of the list, in turn.
+        foreach (int index in new[] { 0, 2, 4 })
+        {
+            _generator.Ready.Add(chunks[index]);
+            Assert.True(_handle.Wake(terrain, chunks[index]));
+            Assert.False(_handle.IsWaiting(terrain, chunks[index], out _));
+            Assert.False(_handle.Wake(terrain, chunks[index]));
+            LoadingTests.RunUntil(_harness, engine, () => probe.Loading.GetStatus(terrain, chunks[index]).IsLoaded);
+        }
+
+        Assert.Equal(asked + 3, _generator.Offers);
+        Assert.Equal(2, probe.Loading.PendingChunks);
+        Assert.True(_handle.IsWaiting(terrain, chunks[1], out _));
+        Assert.True(_handle.IsWaiting(terrain, chunks[3], out _));
+
+        _generator.Ready.UnionWith(chunks);
+        _handle.Wake();
+        LoadingTests.RunUntil(_harness, engine, () => probe.Loading.PendingChunks == 0);
+        Assert.All(chunks, c => Assert.True(probe.Loading.GetStatus(terrain, c).IsLoaded));
+        foreach (ChunkTicket ticket in tickets) ticket.Dispose();
+    }
+
+    [Fact]
+    public void AChunkThatNoTicketHoldsAnyLongerIsNoLongerWaiting()
+    {
+        using Engine engine = Start(out Probe probe, out Grid terrain);
+        var chunk = new ChunkCoordinate(3, 0, 0);
+        ChunkTicket ticket = probe.Loading.AddTicket(probe.Context, terrain, chunk, TicketLevel.Loaded);
+        _harness.Tick(engine, 2);
+        Assert.True(_handle.IsWaiting(terrain, chunk, out _));
+
+        ticket.Dispose();
+
+        Assert.False(_handle.IsWaiting(terrain, chunk, out _));
+        Assert.False(_handle.Wake(terrain, chunk));
+        Assert.Equal(0, probe.Loading.PendingChunks);
+    }
+
+    [Fact]
+    public void TheUrgencyOfAWaitingChunkFollowsItsTickets()
+    {
+        using Engine engine = Start(out Probe probe, out Grid terrain);
+        var near = new ChunkCoordinate(0, 0, 0);
+        var far = new ChunkCoordinate(2, 0, 0);
+        using AreaTicket area = probe.Loading.AddAreaTicket(probe.Context, terrain, WorldPosition.FromBlocks(1, 1, 1), new ChunkArea(2, 0), TicketLevel.Loaded);
+        _harness.Tick(engine, 2);
+        Assert.True(_handle.IsWaiting(terrain, near, out ChunkUrgency first));
+        Assert.True(_handle.IsWaiting(terrain, far, out ChunkUrgency second));
+        Assert.Equal(new ChunkUrgency(TicketLevel.Loaded, 0), first);
+        Assert.Equal(new ChunkUrgency(TicketLevel.Loaded, 4), second);
+        Assert.True(first.CompareTo(second) < 0);
+
+        area.Move(WorldPosition.FromBlocks(65, 1, 1));
+        Assert.True(_handle.IsWaiting(terrain, far, out second));
+        Assert.Equal(0, second.SquaredDistance);
+
+        using ChunkTicket active = probe.Loading.AddTicket(probe.Context, terrain, near, TicketLevel.Active);
+        Assert.True(_handle.IsWaiting(terrain, near, out first));
+        Assert.Equal(TicketLevel.Active, first.Level);
+        Assert.True(first.CompareTo(second) < 0);
+        Assert.True(second.CompareTo(new ChunkUrgency(null, 0)) < 0);
+    }
 
     [Fact]
     public void GeneratedHeightsServeAColumnWithoutHeightsEvenWithAChunkInMemory()

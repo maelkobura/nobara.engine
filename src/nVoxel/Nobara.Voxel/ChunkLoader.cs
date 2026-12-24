@@ -55,6 +55,9 @@ internal sealed class ChunkEntry
 
     // The content provider that answered Later, until it wakes.
     public ChunkProviderHandle? WaitingFor;
+
+    // The place in the list of the chunks kept for later, or -1.
+    public int WaitingIndex = -1;
     public ProductionSlot? Slot;
     public Chunk? Chunk;
     public List<ChunkCoordinate>? Links;
@@ -70,7 +73,11 @@ internal sealed class ChunkEntry
 
     public int Total => Loaded + Reduced + Active + Linked;
 
-    public TicketLevel? Level => Active > 0 ? TicketLevel.Active : Reduced > 0 ? TicketLevel.ReducedActive : Loaded + Linked > 0 ? TicketLevel.Loaded : null;
+    public TicketLevel? Level
+    {
+        [HotPath]
+        get => Active > 0 ? TicketLevel.Active : Reduced > 0 ? TicketLevel.ReducedActive : Loaded + Linked > 0 ? TicketLevel.Loaded : null;
+    }
 }
 
 /// <summary>A buffer and a job that produce one chunk.</summary>
@@ -273,23 +280,52 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
 
     internal void Wake(ChunkProviderHandle provider)
     {
+        // Waking a chunk moves the last one to its place, which this loop has already seen.
         for (int i = _waiting.Count - 1; i >= 0; i--)
         {
-            ChunkEntry entry = _waiting[i];
-            if (entry.WaitingFor is not null && !ReferenceEquals(entry.WaitingFor, provider)) continue;
-            _waiting.RemoveAt(i);
-            bool asked = entry.WaitingFor is not null;
-            entry.WaitingFor = null;
-            if (!asked || entry.IsRequested || entry.Grid.IsDestroyed) continue;
-            if ((entry.State == ChunkLoadState.Loading && entry.Total > 0) || (entry.Reload && entry.State == ChunkLoadState.Loaded))
-            {
-                Request(entry);
-            }
-            else
-            {
-                Forget(entry);
-            }
+            if (ReferenceEquals(_waiting[i].WaitingFor, provider)) Wake(_waiting[i]);
         }
+    }
+
+    internal bool Wake(ChunkProviderHandle provider, Grid grid, ChunkCoordinate chunk)
+    {
+        if (!TryGetEntry(grid, chunk, out ChunkEntry? entry) || !ReferenceEquals(entry!.WaitingFor, provider)) return false;
+        Wake(entry);
+        return true;
+    }
+
+    [HotPath]
+    internal bool IsWaiting(ChunkProviderHandle provider, Grid grid, ChunkCoordinate chunk, out ChunkUrgency urgency)
+    {
+        if (!TryGetEntry(grid, chunk, out ChunkEntry? entry) || !ReferenceEquals(entry!.WaitingFor, provider))
+        {
+            urgency = default;
+            return false;
+        }
+
+        urgency = new ChunkUrgency(entry.Level, entry.Priority);
+        return true;
+    }
+
+    private void Wake(ChunkEntry entry)
+    {
+        StopWaiting(entry);
+        if (entry.IsRequested || entry.Grid.IsDestroyed) return;
+        if ((entry.State == ChunkLoadState.Loading && entry.Total > 0) || (entry.Reload && entry.State == ChunkLoadState.Loaded))
+        {
+            Request(entry);
+        }
+        else
+        {
+            Forget(entry);
+        }
+    }
+
+    private void KeepForLater(ChunkEntry entry, ChunkProviderHandle provider)
+    {
+        entry.WaitingFor = provider;
+        entry.WaitingIndex = _waiting.Count;
+        _waiting.Add(entry);
     }
 
     private ChunkProviderHandle AddProvider(ChunkProviderHandle handle)
@@ -1012,8 +1048,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         {
             // Asked from the first provider again once this one wakes.
             entry.Reload = slot.IsReload;
-            entry.WaitingFor = provider;
-            _waiting.Add(entry);
+            KeepForLater(entry, provider);
             Recycle(slot);
             return true;
         }
@@ -1105,7 +1140,11 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
     {
         if (entry.WaitingFor is null) return;
         entry.WaitingFor = null;
-        _waiting.Remove(entry);
+        ChunkEntry last = _waiting[^1];
+        _waiting[entry.WaitingIndex] = last;
+        last.WaitingIndex = entry.WaitingIndex;
+        _waiting.RemoveAt(_waiting.Count - 1);
+        entry.WaitingIndex = -1;
     }
 
     private void Dispatch()
@@ -1162,8 +1201,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
 
             if (offer == ChunkOffer.Later)
             {
-                entry.WaitingFor = provider;
-                _waiting.Add(entry);
+                KeepForLater(entry, provider);
                 continue;
             }
 
