@@ -64,6 +64,13 @@ internal sealed partial class ChunkStreamer
             return;
         }
 
+        bool eventful = !notification.Cause.Equals(BlockCause.Generation);
+        if (!eventful && notification.Grid.IsTerrain && !IsHeld(notification.Grid, notification.Chunk))
+        {
+            // A chunk that loads and that no client holds: those that wait for it receive it whole.
+            return;
+        }
+
         var key = new DirtyKey(notification.Grid, notification.Chunk);
         ref ChunkDirty? slot = ref CollectionsMarshal.GetValueRefOrAddDefault(_dirty, key, out bool exists);
         if (!exists)
@@ -72,7 +79,6 @@ internal sealed partial class ChunkStreamer
         }
 
         ChunkDirty dirty = slot!;
-        bool eventful = !notification.Cause.Equals(BlockCause.Generation);
         DiffEvent? chunkEvent = null;
         IReadOnlyList<VoxelBlockChange> changes = notification.Changes;
         for (int i = 0; i < changes.Count; i++)
@@ -85,6 +91,22 @@ internal sealed partial class ChunkStreamer
                 chunkEvent?.Add(change.LocalIndex, change.OldState, change.NewState);
             }
         }
+    }
+
+    /// <summary>Tells whether a client was sent a chunk of the terrain and still follows it, such as in the margin of its area.</summary>
+    [HotPath]
+    private bool IsHeld(Grid terrain, ChunkCoordinate chunk)
+    {
+        var cell = new AreaCell(chunk.X, chunk.Y, chunk.Z);
+        for (int i = 0; i < _ordered.Count; i++)
+        {
+            if (ReferenceEquals(_ordered[i].Terrain, terrain) && _ordered[i].Sent.ContainsKey(cell))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
