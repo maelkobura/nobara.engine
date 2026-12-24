@@ -1,0 +1,31 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// The place of a biome on the axes of the selector of its generator. The
+// schema of the biome parameters of a generator module imports this file:
+//
+//   import "nobara/world/biome_target.proto";
+//   message ExampleBiome { nobara.world.BiomeTarget target = 3; }
+syntax = "proto3";
+
+package nobara.world;
+
+import "nobara/options.proto";
+
+option csharp_namespace = "Nobara.World.Schemas";
+
+// <Target><Axis name="temperature" value="0.3"/><Axis name="depth" min="20"/></Target>
+message BiomeTarget {
+  repeated TargetAxis axis = 1 [(nobara.required) = true];
+}
+
+// A point, with value, or a range, with min, max, or both.
+message TargetAxis {
+  // An axis of the selector of the generator, once per target.
+  string name = 1 [(nobara.required) = true];
+  optional double value = 2;
+  // A side that is absent has no bound.
+  optional double min = 3;
+  optional double max = 4;
+}

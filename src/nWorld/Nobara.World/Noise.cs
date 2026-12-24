@@ -78,32 +78,18 @@ public sealed class Noise
     public Noise(NoiseSettings settings, GenerationSeed seed)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        Check(settings.Algorithm is NoiseAlgorithm.Perlin or NoiseAlgorithm.Simplex or NoiseAlgorithm.Value, nameof(NoiseSettings.Algorithm), "is unknown");
-        Check(settings.Octaves is >= 1 and <= NoiseSettings.MaxOctaves, nameof(NoiseSettings.Octaves), $"must be from 1 to {NoiseSettings.MaxOctaves}");
-        Check(settings.Lacunarity > 0 && double.IsFinite(settings.Lacunarity), nameof(NoiseSettings.Lacunarity), "must be finite and above 0");
-        Check(settings.Persistence >= 0 && double.IsFinite(settings.Persistence), nameof(NoiseSettings.Persistence), "must be finite and 0 or more");
-        Check(double.IsFinite(settings.Amplitude), nameof(NoiseSettings.Amplitude), "must be finite");
-
-        double total = 0;
-        double weight = 1;
-        for (int i = 0; i < settings.Octaves; i++)
+        if (settings.FindProblem() is { } problem)
         {
-            total += weight;
-            weight *= settings.Persistence;
+            throw new ArgumentException($"The setting {problem.Setting} of a noise {problem.Message}.", nameof(settings));
         }
 
-        Check(double.IsFinite(total), nameof(NoiseSettings.Persistence), "is too large for this number of octaves");
-
+        double total = settings.TotalWeight();
         Settings = settings;
         _octaves = new Octave[settings.Octaves];
         double frequency = settings.Frequency;
-        weight = 1;
+        double weight = 1;
         for (int i = 0; i < _octaves.Length; i++)
         {
-            Check(
-                frequency is >= NoiseSettings.MinFrequency and <= NoiseSettings.MaxFrequency,
-                nameof(NoiseSettings.Frequency),
-                "must be from 2^-32 to 2^20 in every octave");
             _octaves[i] = new Octave(settings.Algorithm, frequency, settings.Amplitude * (weight / total), seed.Derive((ulong)i));
             frequency *= settings.Lacunarity;
             weight *= settings.Persistence;
@@ -333,14 +319,6 @@ public sealed class Noise
 
             line[i] += octave.Amplitude * segment.At(Fraction(px));
             px += step;
-        }
-    }
-
-    private static void Check(bool condition, string setting, string message)
-    {
-        if (!condition)
-        {
-            throw new ArgumentException($"The setting {setting} of a noise {message}.", "settings");
         }
     }
 

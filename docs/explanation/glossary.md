@@ -65,6 +65,33 @@ from which a difference is written: only the fields that changed since the
 baseline are sent. See [the nNetwork module
 sheet](../../src/nNetwork/README.md#serializable-structs).
 
+### Biome
+
+A kind of place of a generated world, such as plains or caves, with its colors
+and its climate. Every module may read a biome; how a generator makes it is in
+its [biome parameters](#biome-parameters). See [the `Biome`
+resource](../reference/formats/biome.md).
+
+### Biome parameters
+
+What one type of generator reads to make a [biome](#biome): a resource that
+names the biome and the [generator](#generator), so that a module adds a biome
+to a generator without changing it. See [the `Generator`
+resource](../reference/formats/generator.md#biomes-of-a-generator).
+
+### Biome selector
+
+What a [generator](#generator) uses to choose the [biome](#biome) of a position,
+from the values of its axes there. An axis, such as `temperature` or `depth`,
+takes its value from a [noise](#noise) or from the depth. See [the `Generator`
+resource](../reference/formats/generator.md#selector).
+
+### Biome target
+
+The place of a [biome](#biome) on the axes of the [selector](#biome-selector) of
+its generator, such as a temperature or a depth: a value or a range on each
+axis. See [the `Generator` resource](../reference/formats/generator.md#target).
+
 ### Bit packing
 
 Writing values on just the bits they need, one after the other with no
@@ -826,12 +853,31 @@ The time of the simulated world, as opposed to real time: the tick number of
 the context and the dimension clocks. It stops during a pause and follows the
 time scale. See [the nGame module sheet](../../src/nGame/README.md#game-time).
 
+### Generation band
+
+The heights that a [generator](#generator) fills. There is only air above it,
+and a single block or nothing below. It does not limit where players build. See
+[the `Generator` resource](../reference/formats/generator.md#content).
+
 ### Generation seed
 
 A number of 64 bits from which the generation of a world draws all that is
 random. Others are derived from it by hashing: that of a stage, of a chunk, of a
 feature. A client never receives it. See [the nWorld module
 sheet](../../src/nWorld/README.md#random-draws).
+
+### Generation stage
+
+A step of the generation of a chunk, such as its caves, that a
+[generator](#generator) can turn off by name. Not to be confused with a
+[stage](#stage) of the simulation tick. See [the `Generator`
+resource](../reference/formats/generator.md#content).
+
+### Generator
+
+A description of a world to generate, which a dimension may use: a type of
+generator, which a module registers in code, and its settings, which are
+resources. See [the `Generator` resource](../reference/formats/generator.md).
 
 ### Generic representation
 
@@ -1507,8 +1553,9 @@ See [the nWorld module sheet](../../src/nWorld/README.md#noises).
 ### nWorld
 
 The framework of [world generation](#deterministic-generation): functions,
-random draws, and [noises](#noise) that give the same bits on every machine. It
-generates nothing itself. See [the nWorld module
+random draws, and [noises](#noise) that give the same bits on every machine, and
+the resources of [generators](#generator) and [biomes](#biome). It generates
+nothing itself. See [the nWorld module
 sheet](../../src/nWorld/README.md).
 
 ### Object identifier

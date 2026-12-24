@@ -1,0 +1,74 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// The resource type Generator: a generator that a dimension may use, such as
+// generator:example.worlds.overworld. The settings of its type, and those of
+// its biomes, are resources of the module that provides the type; they name
+// the generator. The plugin Nobara.World.Build checks what this schema cannot
+// declare, and nobara.world checks it again when it loads the generators,
+// overrides applied.
+syntax = "proto3";
+
+package nobara.world;
+
+import "nobara/options.proto";
+import "nobara/world/noise.proto";
+
+option csharp_namespace = "Nobara.World.Schemas";
+
+message Generator {
+  option (nobara.resource_type) = "generator";
+
+  // The type of generator, registered in code: example.terrain.hills.
+  string type = 1 [(nobara.required) = true];
+
+  // The blocks that the generator fills.
+  Band band = 2 [(nobara.required) = true];
+
+  // The block that fills everything below the band; nothing when absent.
+  string fill = 3 [(nobara.ref) = "block"];
+
+  // How a biome is chosen at a position.
+  BiomeSelector selector = 4;
+
+  // The stages to turn off; those that are not written run.
+  repeated Stage stage = 5;
+}
+
+// <Band min="-64" max="255"/>: both are part of the band.
+message Band {
+  int32 min = 1 [(nobara.required) = true];
+  int32 max = 2 [(nobara.required) = true];
+}
+
+message BiomeSelector {
+  // The selector: nobara.world.nearest when absent.
+  string type = 1;
+
+  // The axes on which the biomes of the generator have their place.
+  repeated SelectorAxis axis = 2 [(nobara.required) = true];
+}
+
+// <Axis name="temperature"><Noise type="Simplex"/></Axis>
+message SelectorAxis {
+  // Lowercase letters, digits, and underscores, once per selector.
+  string name = 1 [(nobara.required) = true];
+
+  // Where the value at a position comes from.
+  oneof source {
+    Noise noise = 2;
+    Depth depth = 3;
+  }
+}
+
+// The depth of the position, rather than a noise.
+message Depth {
+}
+
+// <Stage name="example.terrain.caves" enabled="false"/>
+message Stage {
+  // The name of the stage, once per generator.
+  string name = 1 [(nobara.required) = true];
+  bool enabled = 2 [(nobara.required) = true];
+}
