@@ -41,7 +41,7 @@ None.
 | `StateOptions` | How a state behaves in the stack: `KeepStatesBelowRunning`. |
 | `GlobalEvent`, `StopRequested` | Events of the whole application that the active state decides about first, and their default action. |
 | `IWorldSessions` | Starts and ends the world sessions (`Start`, `End`), subscribes to their events, and registers world state counters. |
-| `WorldSession` | A session: its number, its state, its loading tasks, and why it ended or failed. |
+| `WorldSession` | A session: its number, a random seed drawn for it, its state, its loading tasks, and why it ended or failed. |
 | `LoadingTasks`, `LoadingTask` | What a session waits for before it is active, and the aggregated progress for a loading screen. |
 | `SessionSubscription` | A handler of the session events or a world state counter; dispose it to remove it. |
 | `IIntegratedServer` | Starts and stops the integrated server of a client (`Start`, `Stop`), and tells where it is (`State`) and why it ended on its own (`UnexpectedStop`). |

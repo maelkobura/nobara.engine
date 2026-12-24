@@ -75,6 +75,7 @@ public sealed class WorldSessionTests : IDisposable
         Flow();
         Probe world = null!;
         int chunks = 0;
+        var seeds = new HashSet<ulong>();
         World("example.world", p =>
         {
             world = p;
@@ -92,6 +93,7 @@ public sealed class WorldSessionTests : IDisposable
             _harness.Frame(engine);
             Assert.Equal(SessionState.Active, session.State);
             Assert.Equal(number, session.Number);
+            Assert.True(seeds.Add(session.RandomSeed));
             Assert.Equal(4, chunks);
 
             Sessions.End();

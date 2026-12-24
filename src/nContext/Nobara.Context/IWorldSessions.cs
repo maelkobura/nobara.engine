@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+using System.Security.Cryptography;
 using Nobara.Core;
 
 namespace Nobara.Context;
@@ -120,6 +121,13 @@ public sealed class WorldSession
 
     /// <summary>Gets the number of the session in its context, from 1.</summary>
     public int Number { get; }
+
+    /// <summary>
+    /// Gets 64 bits drawn at random for this session, for a module that needs
+    /// a value that differs from one new world to the next, such as the seed
+    /// of a world that is given none.
+    /// </summary>
+    public ulong RandomSeed { get; } = BitConverter.ToUInt64(RandomNumberGenerator.GetBytes(sizeof(ulong)));
 
     /// <summary>Gets where the session is: from <see cref="SessionState.Starting"/> to <see cref="SessionState.Ended"/>.</summary>
     public SessionState State { get; internal set; } = SessionState.Starting;
