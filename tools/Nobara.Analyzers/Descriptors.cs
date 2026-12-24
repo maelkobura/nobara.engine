@@ -190,4 +190,14 @@ internal static class Descriptors
         isEnabledByDefault: true,
         "Code that generates the world gives the same bits on every processor. Do not read the width of Vector<T>, and do not add the elements of a vector in an order that .NET chooses.",
         Help + "nob702");
+
+    public static readonly DiagnosticDescriptor GenerationVaryingSource = new(
+        "NOB703",
+        "Value that changes between runs in generation code",
+        "The value of '{0}' changes between runs or machines; {1} instead",
+        Generation,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "Code that generates the world depends only on the seed, the position, and the resources. Random numbers, hash codes, new identifiers, clocks, and the environment change between runs or machines.",
+        Help + "nob703");
 }
