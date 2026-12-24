@@ -126,7 +126,7 @@ public static class CharacterController
     /// <summary>The slowest downward speed, in blocks per second, at which a character that touches the ground is reported as landing.</summary>
     public const float LandingSpeed = 1f;
 
-    /// <summary>The number of steps a character spends in the air before it leaves its support grid.</summary>
+    /// <summary>The number of steps a character spends in the air before it leaves its support grid; it stays longer on a tilted grid, until it is out of the boxes that hold the cells along the axes of the world.</summary>
     public const int SupportGraceSteps = 3;
 
     /// <summary>The steepest a grid can be turned, in degrees from the vertical of the world, to be a support grid.</summary>

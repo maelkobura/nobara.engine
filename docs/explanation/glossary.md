@@ -2130,7 +2130,8 @@ The grid a character stands on. The
 the grid entity, through a [parent link](#parent-link), so that it moves and
 turns with the grid, and resolves its collisions in the frame of the grid. It
 changes the support grid when the ground belongs to another grid, and takes
-it away a few steps after the character leaves the ground.
+it away a few steps after the character leaves the ground, later when
+the grid is tilted and its cells are still close.
 
 ### Surface cell
 

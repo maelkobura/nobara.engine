@@ -179,7 +179,7 @@ internal sealed partial class PhysicsSimulation
             }
 
             _boxCount = 0;
-            GatherCells(voxels, frame, center, extent, centerInWorld);
+            GatherCells(voxels, frame, center, extent, centerInWorld, whole: false);
             if (_boxCount == 0)
             {
                 continue;

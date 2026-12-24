@@ -241,6 +241,136 @@ public sealed class CharacterTests(ITestOutputHelper output)
         Assert.True(scene.State(character).IsGrounded);
     }
 
+    [Theory]
+    [InlineData(0.7f, 0.35f, 0.5f, 0.5f)]
+    [InlineData(0f, 0.35f, 0.5f, 0.5f)]
+    [InlineData(0f, -0.1f, 1.3f, -0.8f)]
+    [InlineData(2.1f, 0.6f, -1.2f, 1.7f)]
+    [InlineData(0.4f, 0.75f, 0f, 0f)]
+    public void ACharacterThatFallsOntoATiltedGridStandsOnIt(float turn, float tilt, float x, float z)
+    {
+        foreach (bool full in new[] { false, true })
+        {
+            using var scene = new CharacterScene(Small);
+            Grid grid = scene.Platform(scene.Voxels.At(14, 5, 16), Tilt(turn, tilt));
+            EntityId character = scene.AddCharacter(grid.Transform.TransformPoint(new Vector3(x, 3f, z)));
+            if (full)
+            {
+                scene.Drive(character, new Vector3(0, -3, 0));
+            }
+
+            scene.Voxels.Tick(90);
+
+            AssertStandsOn(scene, character, grid, 1f);
+            Assert.Single(scene.Events.Landings);
+            Vector3 place = scene.Local(character);
+            scene.Voxels.Tick(60);
+            AssertStandsOn(scene, character, grid, 1f);
+            Assert.True(Vector3.Distance(place, scene.Local(character)) < 1e-3f, $"It slid from {place} to {scene.Local(character)}.");
+        }
+    }
+
+    [Theory]
+    [InlineData(1f)]
+    [InlineData(2.5f)]
+    [InlineData(6f)]
+    public void ACharacterThatJumpsOnATiltedGridComesBackOntoIt(float jumpSpeed)
+    {
+        using var scene = new CharacterScene(Small);
+        Grid grid = scene.Platform(scene.Voxels.At(14, 5, 16), Tilt(0.7f, 0.35f));
+        EntityId character = scene.AddCharacter(grid.Transform.TransformPoint(new Vector3(0.5f, 2.2f, 0.5f)));
+        scene.Voxels.Tick(60);
+        scene.Walk(character, Vector3.Zero, jumpSpeed);
+        scene.Voxels.Tick(1);
+        Assert.False(scene.State(character).IsGrounded);
+        scene.Walk(character, Vector3.Zero);
+        scene.Voxels.Tick(120);
+
+        AssertStandsOn(scene, character, grid, 1f);
+    }
+
+    [Fact]
+    public void ACharacterThatWalksDownAStepOfATiltedGridStaysOnIt()
+    {
+        using var scene = new CharacterScene(Small);
+        Grid grid = scene.Platform(scene.Voxels.At(14, 5, 16), Tilt(0.7f, 0.35f));
+        var step = new BlockCoordinate(0, 1, 0);
+        grid.Storage.GetOrCreateChunk(VoxelCoordinates.ToChunk(step)).Palette.Set(VoxelCoordinates.ToIndex(step), scene.Voxels.State("stone"));
+        EntityId character = scene.AddCharacter(grid.Transform.TransformPoint(new Vector3(0.5f, 3.2f, 0.5f)));
+        scene.Voxels.Tick(60);
+        AssertStandsOn(scene, character, grid, 2f);
+        scene.Walk(character, Vector3.Transform(new Vector3(0, 0, 2), grid.Transform.Rotation));
+        scene.Voxels.Tick(50);
+        scene.Walk(character, Vector3.Zero);
+        scene.Voxels.Tick(60);
+
+        AssertStandsOn(scene, character, grid, 1f);
+    }
+
+    [Fact]
+    public void ACharacterGoesFromATiltedGridToALevelOneAndBack()
+    {
+        using var scene = new CharacterScene(Small);
+        Grid deck = scene.Platform(scene.Voxels.At(12, 5, 16), Tilt(0f, 0.2f));
+        WorldPosition edge = deck.Transform.TransformPoint(new Vector3(4f, 1f, 0f));
+        Grid dock = scene.Platform(edge.Offset(new Vector3(3f, -1f, 0f)), Quaternion.Identity);
+        EntityId character = scene.AddCharacter(deck.Transform.TransformPoint(new Vector3(2f, 2f, 0.5f)));
+        scene.Voxels.Tick(60);
+        AssertStandsOn(scene, character, deck, 1f);
+
+        for (int trip = 0; trip < 3; trip++)
+        {
+            Cross(new Vector3(2, 0, 0), dock);
+            Cross(new Vector3(-2, 0, 0), deck);
+        }
+
+        void Cross(Vector3 velocity, Grid target)
+        {
+            float goal = target.Transform.TransformPoint(new Vector3(target == dock ? 0f : 2f, 1f, 0.5f)).RelativeTo(scene.Voxels.At(0, 0, 0)).X;
+            scene.Walk(character, velocity);
+            for (int i = 0; i < 200 && (scene.Transform(character).Position.RelativeTo(scene.Voxels.At(0, 0, 0)).X - goal) * velocity.X < 0; i++)
+            {
+                scene.Voxels.Tick(1);
+            }
+
+            scene.Walk(character, Vector3.Zero);
+            scene.Voxels.Tick(30);
+            AssertStandsOn(scene, character, target, 1f);
+        }
+    }
+
+    [Fact]
+    public void ACharacterLandsOnATiltedGridThatMoves()
+    {
+        using var scene = new CharacterScene(Small);
+        WorldPosition origin = scene.Voxels.At(12, 5, 16);
+        Quaternion tilt = Tilt(0.7f, 0.35f);
+        Grid grid = scene.Platform(origin, tilt);
+        BodyHandle body = scene.MakeKinematic(grid);
+        EntityId character = scene.AddCharacter(grid.Transform.TransformPoint(new Vector3(1.5f, 2.5f, 0.5f)));
+        for (int tick = 1; tick <= 90; tick++)
+        {
+            scene.Physics.SetKinematicTarget(body, origin.Offset(new Vector3(0.03f * tick, 0.01f * tick, 0)), tilt);
+            scene.Voxels.Tick(1);
+        }
+
+        AssertStandsOn(scene, character, grid, 1f);
+    }
+
+    [Theory]
+    [InlineData(0.35f)]
+    [InlineData(0.75f)]
+    public void ACharacterThatFallsOnTheUpperEdgeOfATiltedGridStandsOnIt(float tilt)
+    {
+        using var scene = new CharacterScene(Small);
+        Grid grid = scene.Platform(scene.Voxels.At(14, 6, 16), Tilt(0f, tilt));
+        Vector3 edge = grid.Transform.TransformPoint(new Vector3(4f, 1f, 0.5f)).RelativeTo(scene.Voxels.At(0, 0, 0));
+        EntityId character = scene.AddCharacter(scene.Voxels.At(edge.X + 0.1, edge.Y + 1.0, edge.Z));
+        scene.Voxels.Tick(90);
+
+        AssertStandsOn(scene, character, grid, 1f);
+    }
+
     [Fact]
     public void ACharacterStaysOnAKinematicGridThatTurnsFor1000Ticks()
     {
@@ -452,17 +582,20 @@ public sealed class CharacterTests(ITestOutputHelper output)
         Assert.True(scene.State(character).IsGrounded);
     }
 
-    [Fact]
-    public void MovingCharactersAllocatesNothingOnceStable()
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(0.35f)]
+    public void MovingCharactersAllocatesNothingOnceStable(float tilt)
     {
         using var scene = new CharacterScene(Small);
-        Grid grid = scene.Platform(scene.Voxels.At(10, 4, 10), Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.3f));
+        Grid grid = scene.Platform(scene.Voxels.At(10, 4, 10), Tilt(0.3f, tilt));
         EntityId walker = scene.AddCharacter(scene.Voxels.At(16.5, 0, 16.5));
         EntityId rider = scene.AddCharacter(grid.Transform.TransformPoint(new Vector3(0.5f, 1.2f, 0.5f)));
         scene.Voxels.Scene.Add(scene.Voxels.At(16.5, 1, 20), scene.Physics.CreateBox(new Vector3(4, 2, 1)), BodyKind.Static);
         for (int tick = 0; tick < 40; tick++)
         {
             Shuttle(scene, walker, rider, tick);
+            Hop(tick);
             scene.Voxels.Tick();
         }
 
@@ -474,6 +607,7 @@ public sealed class CharacterTests(ITestOutputHelper output)
             for (int tick = 40 + (30 * round); tick < 70 + (30 * round); tick++)
             {
                 Shuttle(scene, walker, rider, tick);
+                Hop(tick);
                 scene.Voxels.Tick();
             }
 
@@ -482,6 +616,15 @@ public sealed class CharacterTests(ITestOutputHelper output)
 
         Assert.Equal(0, allocated);
         Assert.Equal(grid.Entity, scene.State(rider).Support);
+
+        // On the tilted grid, the rider leaves it and lands on it again too.
+        void Hop(int tick)
+        {
+            if (tilt != 0 && tick % 30 == 0)
+            {
+                scene.Walk(rider, Vector3.Zero, jumpSpeed: 6);
+            }
+        }
     }
 
     [Fact]
@@ -700,6 +843,19 @@ public sealed class CharacterTests(ITestOutputHelper output)
         output.WriteLine($"200 characters: {idle.TotalMilliseconds / 30:F3} ms per step standing, {walking.TotalMilliseconds / 30:F3} ms walking and jumping ({walking.TotalMilliseconds / 30 / 200 * 1000:F1} µs per character).");
         Assert.All(characters, character => Assert.False(scene.State(character).IsFrozen));
         Assert.True(walking.TotalMilliseconds / 30 < 50, $"A step takes {walking.TotalMilliseconds / 30} ms.");
+    }
+
+    /// <summary>A rotation about the vertical, then a tilt about the Z axis of the grid.</summary>
+    private static Quaternion Tilt(float turn, float tilt) =>
+        Quaternion.CreateFromAxisAngle(Vector3.UnitY, turn) * Quaternion.CreateFromAxisAngle(Vector3.UnitZ, tilt);
+
+    /// <summary>Checks that a character stands on a grid, its feet at a height of that grid.</summary>
+    private static void AssertStandsOn(CharacterScene scene, EntityId character, Grid grid, float height)
+    {
+        CharacterState state = scene.State(character);
+        Assert.True(state.IsGrounded, $"In the air at {scene.Offset(character)}.");
+        Assert.Equal(grid.Entity, state.Support);
+        Assert.Equal(height, scene.Local(character).Y, 0.001f);
     }
 
     /// <summary>Keeps two characters walking back and forth, one jumping now and then.</summary>
