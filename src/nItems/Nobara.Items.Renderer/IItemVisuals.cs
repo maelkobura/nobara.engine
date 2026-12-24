@@ -38,6 +38,17 @@ public interface IItemVisuals
     /// <returns>The icon, always the same object for an item; it shows a provisional image until <see cref="ItemIcon.IsReady"/>.</returns>
     /// <exception cref="InvalidOperationException">nItems.Renderer has not started.</exception>
     ItemIcon GetIcon(ItemType item);
+
+    /// <summary>Creates an icon that turns, for an item that a user interface puts forward, such as the selected one.</summary>
+    /// <remarks>
+    /// Unlike the still icon, it is not shared, and it is drawn again each time
+    /// its angle changes: create one for each item that turns at the same time,
+    /// and give it another item rather than creating another icon.
+    /// </remarks>
+    /// <param name="item">The item it shows first.</param>
+    /// <returns>The icon, at the angle 0; the caller disposes it.</returns>
+    /// <exception cref="InvalidOperationException">nItems.Renderer has not started.</exception>
+    TurningItemIcon CreateTurningIcon(ItemType item);
 }
 
 /// <summary>What an item is shown as.</summary>
@@ -126,6 +137,6 @@ public sealed class ItemIcon
 /// <param name="Meshes">The number of items whose look was made.</param>
 /// <param name="Icons">The number of icons ready.</param>
 /// <param name="Pending">The number of icons that wait to be drawn, for the first time or again.</param>
-/// <param name="Drawn">The number of icons drawn since the start, those drawn again included.</param>
+/// <param name="Drawn">The number of icons drawn since the start, those drawn again included, and turning icons left out.</param>
 /// <param name="IconArrays">The number of texture arrays that hold icons.</param>
 public readonly record struct ItemVisualStatistics(int Meshes, int Icons, int Pending, int Drawn, int IconArrays);

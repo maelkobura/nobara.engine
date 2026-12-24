@@ -13,16 +13,30 @@ namespace Nobara.Items.Renderer;
 /// <summary>A texture array of icons, with its usage once the commands recorded so far run, and once those submitted do.</summary>
 internal sealed class IconArray(Texture texture)
 {
+    private ResourceUsage _submittedUsage = ResourceUsage.Undefined;
+
     public Texture Texture { get; } = texture;
 
     public ResourceUsage Usage { get; set; } = ResourceUsage.Undefined;
 
-    public ResourceUsage SubmittedUsage { get; set; } = ResourceUsage.Undefined;
+    /// <summary>Keeps the usage that the last commands gave the texture, or the one before them when they were dropped.</summary>
+    public void Settle(bool dropped)
+    {
+        if (dropped)
+        {
+            Usage = _submittedUsage;
+        }
+        else
+        {
+            _submittedUsage = Usage;
+        }
+    }
 }
 
 /// <summary>
 /// The icons: the layers of texture arrays, drawn once, a few per frame, in a
-/// pass before those of the user interfaces.
+/// pass before those of the user interfaces. The turning icons have an array of
+/// one layer each, drawn in the same pass when they change.
 /// </summary>
 /// <remarks>
 /// An icon is drawn in a layer of its own with a depth buffer that all share.
@@ -68,6 +82,8 @@ internal sealed class IconCache : IRenderInsertion, IRenderPass, IDisposable
     private readonly List<IconArray> _arrays = [];
     private readonly Queue<ItemEntry> _queue = new();
     private readonly List<(ItemEntry Entry, IconArray Array, int Layer, Framebuffer Target)> _drawing = [];
+    private readonly List<TurningItemIcon> _turning = [];
+    private readonly List<TurningItemIcon> _turningDrawn = [];
     private readonly GraphicsPipeline?[] _pipelines = new GraphicsPipeline?[3];
     private int _pipelineVersion = -1;
     private int _layers;
@@ -123,6 +139,24 @@ internal sealed class IconCache : IRenderInsertion, IRenderPass, IDisposable
         }
     }
 
+    /// <summary>Creates a turning icon, drawn from the next frame on.</summary>
+    public TurningItemIcon CreateTurning(ItemVisuals visuals, ItemEntry entry, ItemIcon still)
+    {
+        const string Name = "nobara.items.icons.turning";
+        Texture texture = _device.CreateTexture(Array2D(1, TextureUsage.RenderTarget | TextureUsage.Sampled) with { Name = Name });
+        Framebuffer framebuffer = _device.CreateFramebuffer(new FramebufferDescription([new FramebufferAttachment(texture)], new FramebufferAttachment(_depth)) { Name = Name });
+        var views = new PerFrame<GpuBuffer>(_device, slot => _device.CreateBuffer(new BufferDescription(ViewSize, BufferUsage.Uniform) { Name = $"{Name}.view.{slot}" }));
+        var models = new PerFrame<GpuBuffer>(_device, slot => _device.CreateBuffer(new BufferDescription(ViewSize, BufferUsage.Vertex) { Name = $"{Name}.model.{slot}" }));
+        ResourceSet[] sets = [.. Enumerable.Range(0, views.Count).Select(slot =>
+            _device.CreateResourceSet(new ResourceSetDescription(_viewLayout, [BoundResource.Of(views[slot])]) { Name = $"{Name}.view.{slot}" }))];
+        var icon = new TurningItemIcon(visuals, this, entry, still, new IconImage(new IconArray(texture), framebuffer, views, models, sets));
+        _turning.Add(icon);
+        return icon;
+    }
+
+    /// <summary>Forgets a turning icon that is disposed.</summary>
+    public void Remove(TurningItemIcon icon) => _turning.Remove(icon);
+
     // The graph is kept from frame to frame: the pass is always there, and does nothing when no icon waits.
     public void Build(RenderGraphBuilder graph, in RenderInsertionPoint point) =>
         graph.AddComputePass(PassName, this).KeepAlive();
@@ -141,6 +175,14 @@ internal sealed class IconCache : IRenderInsertion, IRenderPass, IDisposable
             (IconArray array, int layer) = entry.Array is { } known ? (known, entry.Icon!.Layer) : NextLayer();
             _drawing.Add((entry, array, layer, Target(entry, array, layer, _drawing.Count)));
             entry.IsQueued = false;
+        }
+
+        foreach (TurningItemIcon icon in _turning)
+        {
+            if (icon.Prepare(_device))
+            {
+                _turningDrawn.Add(icon);
+            }
         }
     }
 
@@ -161,15 +203,19 @@ internal sealed class IconCache : IRenderInsertion, IRenderPass, IDisposable
 
         foreach ((_, IconArray array, _, _) in _drawing)
         {
+            array.Settle(dropped);
+        }
+
+        foreach (TurningItemIcon icon in _turningDrawn)
+        {
+            icon.Image.Target.Settle(dropped);
             if (dropped)
             {
-                array.Usage = array.SubmittedUsage;
-            }
-            else
-            {
-                array.SubmittedUsage = array.Usage;
+                icon.Forget();
             }
         }
+
+        _turningDrawn.Clear();
 
         if (!dropped)
         {
@@ -189,7 +235,7 @@ internal sealed class IconCache : IRenderInsertion, IRenderPass, IDisposable
     public void Execute(RenderPassContext context)
     {
         CommandBuffer commands = context.Commands;
-        if (_drawing.Count == 0)
+        if (_drawing.Count == 0 && _turningDrawn.Count == 0)
         {
             return;
         }
@@ -206,24 +252,7 @@ internal sealed class IconCache : IRenderInsertion, IRenderPass, IDisposable
             (ItemEntry entry, IconArray array, int layer, Framebuffer target) = _drawing[i];
             ItemIcon icon = entry.Icon!;
 
-            commands.Barrier(array.Texture, array.Usage, ResourceUsage.ColorTarget);
-            commands.BeginRenderPass(target, new RenderPassDescription { ClearColor = new ColorF(0, 0, 0, 0), ClearDepth = Camera.ClearDepth });
-            commands.SetViewport(new Viewport(0, 0, Size, Size));
-            commands.SetScissor(new PixelRect(0, 0, Size, Size));
-            foreach (IconPart part in entry.IconParts)
-            {
-                commands.SetPipeline(PipelineFor(part.Material.Mode));
-                commands.SetResourceSet(0, _viewSets[context.FrameIndex][i]);
-                commands.SetResourceSet(1, part.Material.ResourceSet!);
-                commands.SetVertexBuffer(0, part.Mesh.VertexBuffer);
-                commands.SetVertexBuffer(1, _identity);
-                commands.SetIndexBuffer(part.Mesh.IndexBuffer, IndexFormat.UInt32);
-                commands.DrawIndexed(part.IndexCount, 1, part.FirstIndex);
-            }
-
-            commands.EndRenderPass();
-            commands.Barrier(array.Texture, ResourceUsage.ColorTarget, ResourceUsage.Sampled);
-            array.Usage = ResourceUsage.Sampled;
+            Draw(commands, array, target, entry.IconParts, _viewSets[context.FrameIndex][i], _identity);
             target.Dispose();
             if (!icon.IsReady)
             {
@@ -237,11 +266,46 @@ internal sealed class IconCache : IRenderInsertion, IRenderPass, IDisposable
             icon.Version++;
             Drawn++;
         }
+
+        foreach (TurningItemIcon icon in _turningDrawn)
+        {
+            IconImage image = icon.Image;
+            Draw(commands, image.Target, image.Framebuffer, icon.Look.Parts, image.ViewSet(context.FrameIndex), image.Model(context.FrameIndex));
+            icon.Drawn();
+        }
+    }
+
+    private void Draw(CommandBuffer commands, IconArray array, Framebuffer target, List<IconPart> parts, ResourceSet view, GpuBuffer model)
+    {
+        commands.Barrier(array.Texture, array.Usage, ResourceUsage.ColorTarget);
+        commands.BeginRenderPass(target, new RenderPassDescription { ClearColor = new ColorF(0, 0, 0, 0), ClearDepth = Camera.ClearDepth });
+        commands.SetViewport(new Viewport(0, 0, Size, Size));
+        commands.SetScissor(new PixelRect(0, 0, Size, Size));
+        foreach (IconPart part in parts)
+        {
+            commands.SetPipeline(PipelineFor(part.Material.Mode));
+            commands.SetResourceSet(0, view);
+            commands.SetResourceSet(1, part.Material.ResourceSet!);
+            commands.SetVertexBuffer(0, part.Mesh.VertexBuffer);
+            commands.SetVertexBuffer(1, model);
+            commands.SetIndexBuffer(part.Mesh.IndexBuffer, IndexFormat.UInt32);
+            commands.DrawIndexed(part.IndexCount, 1, part.FirstIndex);
+        }
+
+        commands.EndRenderPass();
+        commands.Barrier(array.Texture, ResourceUsage.ColorTarget, ResourceUsage.Sampled);
+        array.Usage = ResourceUsage.Sampled;
     }
 
     public void Dispose()
     {
         DisposePipelines();
+        foreach (TurningItemIcon icon in _turning)
+        {
+            icon.Release();
+        }
+
+        _turning.Clear();
         foreach (ResourceSet set in _viewSets.SelectMany(s => s))
         {
             set.Dispose();
