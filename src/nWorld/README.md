@@ -1,8 +1,8 @@
 # nWorld
 
 nWorld is the framework of world generation. It holds the calculations that a
-generator is written with: mathematical functions, random draws, and noises
-that give the same bits on every machine.
+generator is written with, which give the same bits on every machine, and the
+resources that describe generators and biomes.
 
 The reasons for the design are in [deterministic
 generation](../../docs/explanation/deterministic-generation.md).
@@ -14,7 +14,12 @@ nWorld gives the code that generates a world what it needs to be
 `DeterministicMath` replaces the functions of `Math` whose result changes with
 the platform, `GenerationSeed` and `DerivedRandom` replace a global random
 number generator, and `Noise` gives coherent noises that stay correct a billion
-blocks from the origin. It generates nothing itself.
+blocks from the origin.
+
+It also defines [biomes](../../docs/explanation/glossary.md#biome) and
+[generators](../../docs/explanation/glossary.md#generator) as data, so that a
+module adds or changes one of them without touching the others. It generates
+nothing itself: a generator module registers a type of generator.
 
 ## Status
 
@@ -26,9 +31,8 @@ blocks from the origin. It generates nothing itself.
 Platform module, on the client and on the server.
 <!-- nobara:generated:end -->
 
-The module registers nothing in either context. Its types are plain
-calculations, meant for the server: a client never generates a world nor
-receives its seed.
+Biomes exist on both sides: a client needs their colors. Generators exist on the
+server only: a client never generates a world nor receives its seed.
 
 ## Dependencies
 
@@ -41,8 +45,14 @@ receives its seed.
 
 ## Entry points
 
-The module exposes no service and joins no tick step: a generator uses the
-types directly.
+The module joins no tick step.
+
+| Service | Side | Use |
+| --- | --- | --- |
+| `IBiomeRegistry` | Both | The biomes and their tags, from the initialization of the modules that depend on nWorld. |
+| `IGeneratorRegistry` | Server | Registers a type of generator while modules initialize; gives the generators from their start. |
+
+A generator uses the other types directly:
 
 | Type | Use |
 | --- | --- |
@@ -51,6 +61,8 @@ types directly.
 | `DerivedRandom` | The random number generator of a seed: integers without bias, real numbers, weighted draws, random order. |
 | `Noise` | A noise in two or three dimensions, for one point, a block of points, or a chunk. |
 | `NoiseSettings`, `NoiseAlgorithm` | The shape of a noise: algorithm, frequency, octaves, lacunarity, persistence, and amplitude. |
+| `GeneratorType`, `IBiomeParameters`, `IGeneratorSettings` | What a generator module declares. |
+| `Generator`, `GeneratorBiome`, `BiomeTarget` | What nWorld gives it, sorted by identifier. |
 
 ### Mathematical functions
 
@@ -105,6 +117,53 @@ hills.FillChunk(density, chunk); // 32,768 values, in the order of the blocks of
 - Positions are in blocks. The noise does not repeat between -2⁴⁰ and 2⁴⁰, far
   beyond the coordinates of blocks.
 
+### Types of generator
+
+A generator module defines a resource type for what it reads in each biome,
+and, if it has settings of its own, a second one:
+
+```proto
+import "nobara/world/biome_target.proto";
+import "nobara/world/noise.proto";
+
+message HillsBiome {
+  option (nobara.resource_type) = "hillsbiome";
+  string biome = 1 [(nobara.ref) = "biome", (nobara.required) = true];
+  string generator = 2 [(nobara.ref) = "generator", (nobara.required) = true];
+  nobara.world.BiomeTarget target = 3;
+  nobara.world.Noise relief = 4;
+}
+```
+
+It decodes them into classes that implement `IBiomeParameters` and
+`IGeneratorSettings`, then registers its type:
+
+```csharp
+public void Register(ModuleContext context)
+{
+    context.Resources.RegisterDecoder("hillsbiome", data => new HillsBiome(data));
+    context.Resources.RegisterDecoder("hillssettings", data => new HillsSettings(data));
+}
+
+public void Initialize(ModuleContext context)
+{
+    if (context.TryResolve(out IGeneratorRegistry? generators))
+    {
+        _registration = generators.RegisterType(context, new GeneratorType("example.terrain.hills")
+            .WithBiomeParameters<HillsBiome>("hillsbiome")
+            .WithSettings<HillsSettings>("hillssettings"));
+    }
+}
+```
+
+`Generator.Biomes` then holds every `HillsBiome` that names the generator,
+whichever module defines it. Disposing the registration withdraws the type:
+`Generator.IsAvailable` becomes `false`.
+
+The build plugin of the module derives from `BiomeParametersPlugin` of
+`Nobara.World.Build`, which reports invalid noises and targets, and two biomes
+at the same place, with the file and the line.
+
 ## Events
 
 None.
@@ -115,13 +174,26 @@ None.
 
 ## Resources
 
-None.
+| Type | Prefix | Content |
+| --- | --- | --- |
+| [`Biome`](../../docs/reference/formats/biome.md) | `biome:` | Colors, climate, tags, and free properties. |
+| [`Generator`](../../docs/reference/formats/generator.md) | `generator:` | Type, band, selector, and stages. |
+
+The schemas of other modules may import
+[`<Noise>`](../../docs/reference/formats/noise.md) and
+[`<Target>`](../../docs/reference/formats/generator.md#target).
 
 ## Constraints
 
 - The assembly is marked `[assembly: DeterministicGeneration]`: the [rules of
   deterministic generation](../../docs/reference/analyzers.md#deterministic-generation-rules)
-  apply to all its code.
+  apply to all its code. An assembly that implements `IBiomeParameters` or
+  `IGeneratorSettings` follows them too.
+- The registries never change after they are built, so any thread may read them.
+  An open world keeps its generation settings: a reload in development mode is
+  refused with a warning.
+- `Biome.Index` and `Generator.Index` change when a module is added. Save, send,
+  and derive seeds from the identifier instead.
 - **The bits are a contract.** A change to a function, to the derivation of the
   seeds, to a draw, or to a noise changes every world generated afterward, and
   leaves seams in those that exist. The tests freeze reference values: a
@@ -141,8 +213,11 @@ None.
 
 ## Known limitations
 
-- nWorld has no generation pipeline, no biome, and no resource type: a noise is
-  declared in code only.
+- nWorld has no generation pipeline: a type of generator is only a name and the
+  resources it reads. The names of the stages are not checked.
+- No selector is implemented: the name and the axes of a `<Selector>` are read,
+  and nothing places the biomes in the world.
+- The colors of a biome are not used in rendering.
 - `DeterministicMath` has no tangent, no inverse trigonometric function, and no
   hyperbolic function.
 - `Noise.FillChunk` uses no SIMD instructions.
