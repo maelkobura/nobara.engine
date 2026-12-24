@@ -91,6 +91,9 @@ internal sealed class WorldHarness : IDisposable
     /// <summary>Gets or sets what that module does when it initializes.</summary>
     public Action<ModuleContext>? OnPlayInitialize { get; set; }
 
+    /// <summary>Gets or sets what that module does when it is released.</summary>
+    public Action? OnPlayRelease { get; set; }
+
     /// <summary>Gets or sets what happens when the initial state is entered, such as the start of a session.</summary>
     public Action<ModuleContext>? OnEnter { get; set; }
 
@@ -350,6 +353,8 @@ internal sealed class WorldHarness : IDisposable
 
     private sealed class PlayModule(WorldHarness harness) : IModule
     {
+        public void Release(ModuleContext context) => harness.OnPlayRelease?.Invoke();
+
         public void Initialize(ModuleContext context)
         {
             harness.PlayContext = context;
