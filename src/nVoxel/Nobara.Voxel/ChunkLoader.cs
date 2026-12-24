@@ -491,7 +491,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         ChunkContent content = slot.Content;
         if (content.Version is { } version) chunk.SetVersion(version);
         if (content.TickList.Count > 0 || entry.Scheduled is { Count: > 0 } || entry.Held is not null) _ticks?.Restore(entry, chunk, content.TickList);
-        if (content.HasColumnHeights) _heightMaps.SetKnown(entry.Grid, chunk.Coordinate, content.ColumnHeights, content.KeepsNewerHeights);
+        if (content.HasColumnHeights) _heightMaps.SetKnown(entry.Grid, chunk.Coordinate, content.ColumnHeights, content.HeightsUse);
         slot.DeclinedApplied?.Invoke();
         content.Applied?.Invoke();
     }
