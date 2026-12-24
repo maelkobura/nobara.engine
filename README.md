@@ -3,6 +3,10 @@
 Nobara is a modular voxel game engine written in C# on .NET. A game is an
 assembly of modules on top of a small core.
 
+![A voxel world with trees and glass blocks on a grass plain, under the debug windows of the lighting, the frame and tick rates, and the inventories](docs/images/debug-tools.webp)
+
+*A test world, with the debug tools of [nDebug](src/nDebug/README.md) open.*
+
 ## Status
 
 Early development: the build tools, the [core](src/Core/README.md), and the
