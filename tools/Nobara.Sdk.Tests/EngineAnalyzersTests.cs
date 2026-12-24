@@ -51,6 +51,26 @@ public sealed class EngineAnalyzersTests : IDisposable
     }
 
     [Theory]
+    [InlineData("", true)]
+    [InlineData("[assembly: Nobara.Core.DeterministicGeneration]", false)]
+    public void Checks_the_determinism_of_a_module_that_marks_its_assembly(string mark, bool builds)
+    {
+        string project = _workspace.WriteModule(
+            "Nobara.Relief",
+            "<Id>nobara.relief</Id><Version>1.0.0</Version>",
+            mark + """
+
+            namespace Nobara.Core { internal sealed class DeterministicGenerationAttribute : System.Attribute { } }
+            namespace Nobara.Relief { public static class Hills { public static double Height(double x) => System.Math.Sin(x); } }
+            """);
+
+        DotnetResult result = _workspace.Build(project);
+
+        Assert.True(builds == (result.ExitCode == 0), result.Output);
+        Assert.Equal(!builds, result.Output.Contains("error NOB701", StringComparison.Ordinal));
+    }
+
+    [Theory]
     [InlineData("class Renderer { Nobara.Lighting.Light _light; }", false)]
     [InlineData("[Nobara.Core.UsesOptionalDependency(\"nobara.lighting\")] class LightingBridge { Nobara.Lighting.Light _light; }", true)]
     public void Confines_an_optional_dependency_declared_in_the_manifest(string code, bool builds)
