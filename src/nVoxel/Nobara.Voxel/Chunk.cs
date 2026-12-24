@@ -152,6 +152,42 @@ public sealed class Chunk : IDisposable
         if (changed) Version++;
     }
 
+    /// <summary>Takes, in a chunk of air that just entered its grid, the cells that a job prepared, keeping them natural.</summary>
+    internal void Take(PreparedChunk prepared)
+    {
+        RequireAlive();
+        _access?.CheckWrite();
+        if (prepared.IsUniform && prepared.Entries[0] == 0) return;
+        ReplacePalette(prepared);
+        Version++;
+    }
+
+    /// <summary>Replaces every cell with those that a job prepared, keeping the metadata.</summary>
+    /// <param name="prepared">The new cells.</param>
+    /// <param name="states">The 32,768 states they were prepared from.</param>
+    /// <param name="previous">A buffer of 32,768 states, which receives the cells before.</param>
+    /// <param name="changes">Receives the cells whose state changed, in local-index order.</param>
+    internal void Replace(PreparedChunk prepared, ReadOnlySpan<uint> states, Span<uint> previous, List<VoxelBlockChange> changes)
+    {
+        RequireAlive();
+        _access?.CheckWrite();
+        _palette.CopyTo(previous);
+        for (int i = previous.CommonPrefixLength(states); i < Volume; i++)
+        {
+            if (previous[i] != states[i]) changes.Add(new VoxelBlockChange(i, previous[i], states[i], false, null));
+        }
+
+        if (changes.Count == 0) return;
+        ReplacePalette(prepared);
+        Version++;
+    }
+
+    private void ReplacePalette(PreparedChunk prepared)
+    {
+        _palette.Dispose();
+        _palette = prepared.IsUniform ? new Palette(prepared.Entries[0]) : new Palette(prepared.Entries, prepared.Words, prepared.Bits);
+    }
+
     internal RemovedBlockData? DetachAndReset(int localIndex)
     {
         RequireAlive();

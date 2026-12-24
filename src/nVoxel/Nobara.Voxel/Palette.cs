@@ -37,6 +37,18 @@ public sealed class Palette : IDisposable
         _count = 1;
     }
 
+    /// <summary>Copies a palette worked out elsewhere: its entries, and the index of each cell, packed as <see cref="IndexWords"/> gives them.</summary>
+    internal Palette(ReadOnlySpan<uint> entries, ReadOnlySpan<ulong> words, int bits)
+        : this()
+    {
+        _values = new NativeArray<uint>(entries.Length, clear: false);
+        entries.CopyTo(_values.AsSpan());
+        _indices = new NativeArray<ulong>(words.Length, clear: false);
+        words.CopyTo(_indices.AsSpan());
+        _count = entries.Length;
+        _bits = bits;
+    }
+
     /// <summary>Gets whether this palette stores one value for every cell.</summary>
     public bool IsUniform => _values is null;
 
@@ -157,6 +169,26 @@ public sealed class Palette : IDisposable
         get => _indices is null ? default : _indices.AsSpan();
     }
 
+    /// <summary>Copies the state of every cell of a chunk, word by word.</summary>
+    /// <param name="states">Receives the 32,768 states, by local index.</param>
+    [HotPath]
+    internal void CopyTo(Span<uint> states)
+    {
+        if (_values is null)
+        {
+            states.Fill(_uniform);
+            return;
+        }
+
+        ReadOnlySpan<uint> values = _values.AsSpan();
+        ulong mask = Mask(_bits);
+        int cell = 0;
+        foreach (ulong word in _indices!.AsSpan())
+        {
+            for (int shift = 0; shift < 64; shift += _bits) states[cell++] = values[(int)((word >> shift) & mask)];
+        }
+    }
+
     /// <summary>Releases the native palette and index memory.</summary>
     public void Dispose()
     {
@@ -219,7 +251,9 @@ public sealed class Palette : IDisposable
         _bits = bits;
     }
 
-    private static int BitsFor(int count) => count <= 2 ? 1 : count <= 4 ? 2 : count <= 16 ? 4 : count <= 256 ? 8 : 16;
+    /// <summary>Gets the bits of an index in a palette of a number of entries, in palette mode.</summary>
+    [HotPath]
+    internal static int BitsFor(int count) => count <= 2 ? 1 : count <= 4 ? 2 : count <= 16 ? 4 : count <= 256 ? 8 : 16;
 
     [HotPath]
     private static int BitOperationsFor(int bits) => bits switch { 1 => 6, 2 => 5, 4 => 4, 8 => 3, 16 => 2, _ => throw new InvalidOperationException() };
