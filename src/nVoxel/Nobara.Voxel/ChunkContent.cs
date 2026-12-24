@@ -38,6 +38,9 @@ public sealed class ChunkContent
         get => _states;
     }
 
+    /// <summary>Gets the block states as an array, for a reader that outlives a span.</summary>
+    internal uint[] StateArray => _states;
+
     /// <summary>
     /// Gets or sets the version the chunk takes, such as the version of the
     /// same chunk on a server, so that later changes can be checked against

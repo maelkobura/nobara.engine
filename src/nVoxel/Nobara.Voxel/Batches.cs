@@ -74,7 +74,12 @@ public sealed class VoxelBatchNotification
     /// <summary>Gets the changed chunk.</summary>
     public ChunkCoordinate Chunk { get; }
 
-    /// <summary>Gets the changes in local chunk-index order.</summary>
+    /// <summary>
+    /// Gets the changes in local chunk-index order. Those of a chunk that a
+    /// provider filled (<see cref="BlockCause.Generation"/>) can be read only
+    /// while the handler runs, on any thread: a handler copies those it keeps.
+    /// Reading one afterward may throw <see cref="InvalidOperationException"/>.
+    /// </summary>
     public IReadOnlyList<VoxelBlockChange> Changes { get; }
 
     /// <summary>Gets the cause carried by the batch.</summary>
@@ -324,7 +329,7 @@ internal sealed partial class VoxelBatches : IVoxelBatches, ITickSystem, IItemHa
     private ulong _nextMultiBlock = 1;
     private readonly List<IVoxelChangeObserver> _observers = [];
     private readonly List<PendingBatch> _waiting = [];
-    private readonly Action<Grid, Chunk, List<VoxelBlockChange>?> _notifyFillCallback;
+    private readonly Action<Grid, Chunk, LoadedChanges> _notifyFillCallback;
     private ChunkLoader? _loader;
 
     public VoxelBatches(ModuleContext context, VoxelWorlds worlds)
@@ -671,7 +676,7 @@ internal sealed partial class VoxelBatches : IVoxelBatches, ITickSystem, IItemHa
     {
         if (pending.Fill is { } fill)
         {
-            _loader!.ApplyFill(fill, HasSubscriptions() ? new List<VoxelBlockChange>() : null, _notifyFillCallback);
+            _loader!.ApplyFill(fill, _notifyFillCallback);
             return;
         }
 
@@ -874,13 +879,25 @@ internal sealed partial class VoxelBatches : IVoxelBatches, ITickSystem, IItemHa
             if (state != 0) changes.Add(new VoxelBlockChange(i, 0, state, false, null));
         }
 
-        NotifyFill(grid, chunk, changes);
+        NotifyGenerated(grid, chunk, changes);
     }
 
-    // A provider result: the cells it changed, already in local-index order.
-    private void NotifyFill(Grid grid, Chunk chunk, List<VoxelBlockChange>? changes)
+    // A provider result: the cells it changed, already in local-index order, read from buffers that serve another chunk afterward.
+    private void NotifyFill(Grid grid, Chunk chunk, LoadedChanges changes)
     {
-        if (changes is null || changes.Count == 0) return;
+        try
+        {
+            NotifyGenerated(grid, chunk, changes);
+        }
+        finally
+        {
+            changes.Close();
+        }
+    }
+
+    private void NotifyGenerated(Grid grid, Chunk chunk, IReadOnlyList<VoxelBlockChange> changes)
+    {
+        if (changes.Count == 0 || !HasSubscriptions()) return;
         Notify(new VoxelBatchNotification(grid, chunk.Coordinate, changes, BlockCause.Generation, technical: true));
     }
 
@@ -891,6 +908,12 @@ internal sealed partial class VoxelBatches : IVoxelBatches, ITickSystem, IItemHa
             if (subscription.Revoked) continue;
             IReadOnlyList<VoxelBlockChange> filtered = Filter(notification.Changes, subscription, out bool? hasRemovedData);
             if (filtered.Count == 0) continue;
+            if (ReferenceEquals(filtered, notification.Changes))
+            {
+                subscription.Handler(notification);
+                continue;
+            }
+
             subscription.Handler(new VoxelBatchNotification(notification.Grid, notification.Chunk, filtered, notification.Cause, notification.IsTechnical, notification.Actor, hasRemovedData ?? notification.HasRemovedData));
         }
     }
@@ -900,19 +923,42 @@ internal sealed partial class VoxelBatches : IVoxelBatches, ITickSystem, IItemHa
     {
         hasRemovedData = null;
         if (subscription.Type is null && subscription.Tag is null && subscription.DataType is null) return changes;
-        var filtered = new List<VoxelBlockChange>(changes.Count);
+        if (changes is LoadedChanges loaded)
+        {
+            // A chunk that loads removes no data, and its palette tells at once that it has no block of the type or tag.
+            if (subscription.Type is null && subscription.Tag is null) return changes;
+            if (!MayMatch(loaded, subscription)) return [];
+        }
+
+        var filtered = new List<VoxelBlockChange>();
         hasRemovedData = false;
         foreach (VoxelBlockChange change in changes)
         {
             uint state = change.NewState == blocks.Air.DefaultState ? change.OldState : change.NewState;
-            if (subscription.Type is not null && !ReferenceEquals(blocks.TypeOf(state), subscription.Type)) continue;
-            if (subscription.Tag is not null && !blocks.HasTag(state, subscription.Tag)) continue;
+            if (!Matches(state, subscription)) continue;
             RemovedBlockData? data = subscription.DataType is null || change.RemovedData is null ? change.RemovedData : Only(change.RemovedData, subscription.DataType);
             hasRemovedData |= data is not null;
             filtered.Add(new VoxelBlockChange(change.LocalIndex, change.OldState, change.NewState, change.DataChanged, data));
         }
 
         return filtered;
+    }
+
+    private bool Matches(uint state, NotificationSubscription subscription) =>
+        (subscription.Type is null || ReferenceEquals(blocks.TypeOf(state), subscription.Type))
+        && (subscription.Tag is null || blocks.HasTag(state, subscription.Tag));
+
+    // Whether a chunk that took the content of a provider may have a change that a subscription asked for.
+    private bool MayMatch(LoadedChanges changes, NotificationSubscription subscription)
+    {
+        ReadOnlySpan<uint> states = changes.NewStates;
+        if (states.IsEmpty) return true;
+        foreach (uint state in states)
+        {
+            if (state != blocks.Air.DefaultState && Matches(state, subscription)) return true;
+        }
+
+        return false;
     }
 
     private static RemovedBlockData? Only(RemovedBlockData data, IBlockDataType type)

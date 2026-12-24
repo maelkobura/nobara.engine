@@ -78,7 +78,10 @@ internal sealed class ProductionSlot
 {
     public ChunkContent Content { get; } = new();
 
-    public ReadOnlySpan<uint> States => Content.States;
+    // What the job worked out from the content, once IsPrepared.
+    public PreparedChunk Prepared { get; } = new();
+
+    public bool IsPrepared;
 
     // Whether the result replaces a chunk in memory.
     public bool IsReload;
@@ -113,6 +116,8 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
     private readonly List<ChunkEntry> _waiting = [];
     private readonly List<ProductionSlot> _inFlight = [];
     private readonly Stack<ProductionSlot> _slots = new();
+    private readonly List<VoxelBlockChange> _changes = [];
+    private readonly uint[] _previous = new uint[Chunk.Volume];
     private readonly List<ChunkEntry> _candidates = [];
     private readonly List<ChunkProviderHandle> _providers = [];
     private readonly List<ChunkResidencySubscription> _subscriptions = [];
@@ -395,7 +400,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
     internal ProvisionalLayer? Provisional { get; set; }
 
     /// <summary>Applies the result of a provider, called by the batches at its turn in the order of batches.</summary>
-    internal void ApplyFill(ProductionSlot slot, List<VoxelBlockChange>? changes, Action<Grid, Chunk, List<VoxelBlockChange>?> notify)
+    internal void ApplyFill(ProductionSlot slot, Action<Grid, Chunk, LoadedChanges> notify)
     {
         ChunkEntry entry = slot.Entry!;
         Grid grid = entry.Grid;
@@ -403,6 +408,8 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         entry.Slot = null;
         try
         {
+            // Every provider passed the chunk on: it is empty.
+            if (!slot.IsPrepared) slot.Prepared.Prepare(slot.Content.States, _heightMaps.Opacity);
             if (slot.IsReload)
             {
                 ApplyReload(slot, notify);
@@ -420,13 +427,13 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
             Provisional?.ForgetChunk(grid, entry.Coordinate);
             Chunk chunk = grid.Storage.AddChunkSilently(entry.Coordinate);
             ChunkContent content = slot.Content;
-            chunk.Fill(content.States, changes);
+            chunk.Take(slot.Prepared);
             if (HasMetadata(content)) chunk.ReplaceMetadata(content);
             ApplyExtras(slot, chunk);
             entry.Chunk = chunk;
             entry.State = ChunkLoadState.Loaded;
-            _heightMaps.OnLoaded(grid, chunk);
-            notify(grid, chunk, changes);
+            _heightMaps.OnLoaded(grid, chunk, slot.Prepared);
+            notify(grid, chunk, new LoadedChanges(slot.Prepared, content.StateArray));
             Refresh(entry);
             if (entry.Total == 0) MarkCandidate(entry);
             Raise(new ChunkResidencyChange(ChunkResidencyKind.Loaded, grid, entry.Coordinate));
@@ -438,7 +445,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
     }
 
     // A new content for a chunk in memory: every cell, and the metadata, replaced at once.
-    private void ApplyReload(ProductionSlot slot, Action<Grid, Chunk, List<VoxelBlockChange>?> notify)
+    private void ApplyReload(ProductionSlot slot, Action<Grid, Chunk, LoadedChanges> notify)
     {
         ChunkEntry entry = slot.Entry!;
         Grid grid = entry.Grid;
@@ -448,14 +455,15 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         }
 
         ChunkContent content = slot.Content;
-        var changes = new List<VoxelBlockChange>();
+        List<VoxelBlockChange> changes = _changes;
+        changes.Clear();
         if (entry.HoldsLinks) SetLinks(entry, false);
-        chunk!.Fill(content.States, changes);
+        chunk!.Replace(slot.Prepared, content.States, _previous, changes);
         chunk.ReplaceMetadata(content);
         Provisional?.Reapply(grid, chunk, changes);
         ApplyExtras(slot, chunk);
         _heightMaps.OnApplied(grid, chunk, changes);
-        notify(grid, chunk, changes);
+        notify(grid, chunk, new LoadedChanges(changes));
         Refresh(entry);
         if (entry.Reload && !entry.IsRequested && entry.WaitingFor is null)
         {
@@ -979,7 +987,8 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
     private void Produce(ProductionSlot slot)
     {
         slot.Entry!.Slot = slot;
-        slot.Handle = _module.Jobs.Schedule(new ProduceJob(slot), default, JobPriority.Background);
+        slot.IsPrepared = false;
+        slot.Handle = _module.Jobs.Schedule(new ProduceJob(slot, _heightMaps), default, JobPriority.Background);
         _inFlight.Add(slot);
     }
 
@@ -1145,6 +1154,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         slot.Error = null;
         slot.IsReload = false;
         slot.Continues = false;
+        slot.IsPrepared = false;
         slot.DeclinedApplied = null;
         slot.Handle = default;
         _slots.Push(slot);
@@ -1223,9 +1233,10 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
     private readonly struct ProduceJob : IJob
     {
         private readonly ProductionSlot _slot;
+        private readonly HeightMaps _heightMaps;
 
         [HotPath]
-        public ProduceJob(ProductionSlot slot) => _slot = slot;
+        public ProduceJob(ProductionSlot slot, HeightMaps heightMaps) => (_slot, _heightMaps) = (slot, heightMaps);
 
         [HotPath]
         public void Execute()
@@ -1237,6 +1248,11 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
                 ChunkProviderHandle provider = _slot.Provider!;
                 if (provider.ContentProvider is { } contentProvider) contentProvider.Produce(_slot.Request, content);
                 else provider.Provider!.Produce(_slot.Request, content.States);
+                if (content.IsDeclined || content.Refusal is not null) return;
+
+                // Nothing here reads the world: the loop thread is left with copying the result.
+                _slot.Prepared.Prepare(content.States, _heightMaps.Opacity);
+                _slot.IsPrepared = true;
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
