@@ -158,7 +158,7 @@ internal sealed partial class PhysicsSimulation
             Vector3 center = feet + new Vector3(0, extent.Y, 0);
             WorldPosition centerInWorld = frame.ToWorld(center);
             _boxCount = 0;
-            GatherCells(voxels, frame, center, extent, centerInWorld);
+            GatherCells(voxels, frame, center, extent, centerInWorld, whole: false);
             if (_boxCount == 0)
             {
                 continue;

@@ -287,7 +287,7 @@ internal sealed partial class PhysicsSimulation
         else
         {
             state.AirSteps = airSteps + 1;
-            if (support is not null && state.AirSteps > CharacterController.SupportGraceSteps)
+            if (support is not null && state.AirSteps > CharacterController.SupportGraceSteps && !InTiltedBoxes(support, frame, feetInWorld, body))
             {
                 next = null;
             }
@@ -304,6 +304,10 @@ internal sealed partial class PhysicsSimulation
 
             ChangeSupport(ref record, feetInWorld, next);
             state.Support = next?.Entity ?? EntityId.Null;
+            if (grounded && next is not null)
+            {
+                Settle(record, frame, half, body, ref ground, ref feetInWorld);
+            }
         }
         else if (support is not null)
         {
@@ -566,7 +570,7 @@ internal sealed partial class PhysicsSimulation
                 Grid grid = _characterGrids[g];
                 if (!grid.IsDestroyed && grid.Dimension == dimension && grid.Transform.Scale == Vector3.One && grid != _ignoredGrid)
                 {
-                    GatherCells(grid, frame, center, extent, centerInWorld);
+                    GatherCells(grid, frame, center, extent, centerInWorld, whole: true);
                 }
             }
         }
@@ -608,9 +612,15 @@ internal sealed partial class PhysicsSimulation
         }
     }
 
-    /// <summary>Collects the boxes of the cells of a grid that a box of the frame of the character reaches.</summary>
+    /// <summary>
+    /// Collects the boxes of the cells of a grid that a box of the frame of
+    /// the character reaches. With <paramref name="whole"/>, the cells of a
+    /// tilted grid count by the boxes that hold them in that frame, not by
+    /// their own volume: the box rises above the cell, so the feet would be
+    /// below its top before the cell is reached.
+    /// </summary>
     [HotPath]
-    private void GatherCells(Grid grid, in Frame frame, Vector3 center, Vector3 extent, in WorldPosition centerInWorld)
+    private void GatherCells(Grid grid, in Frame frame, Vector3 center, Vector3 extent, in WorldPosition centerInWorld, bool whole)
     {
         WorldTransform transform = PoseOf(grid);
         Quaternion rotation = Quaternion.Normalize(transform.Rotation);
@@ -618,7 +628,11 @@ internal sealed partial class PhysicsSimulation
         bool aligned = 1f - MathF.Abs(toGrid.W) < 1e-6f;
         Difference(centerInWorld, transform.Position, out double rx, out double ry, out double rz);
         Rotate(Quaternion.Conjugate(rotation), rx, ry, rz, out double gx, out double gy, out double gz);   // the center in the frame of the grid, in double precision a billion blocks away
-        Vector3 reach = aligned ? extent : Spread(toGrid, extent);
+        Quaternion toFrame = Quaternion.Conjugate(toGrid);
+        whole &= !SameVertical(toGrid, Quaternion.Identity);
+        Vector3 reach = aligned ? extent
+            : whole ? Spread(toGrid, extent + Spread(toFrame, new Vector3(0.5f))) - new Vector3(0.5f)   // the centers of the cells whose boxes are reached, then their near sides
+            : Spread(toGrid, extent);
         double minX = Math.Floor(gx - reach.X);
         double minY = Math.Floor(gy - reach.Y);
         double minZ = Math.Floor(gz - reach.Z);
@@ -630,7 +644,8 @@ internal sealed partial class PhysicsSimulation
             return;
         }
 
-        Quaternion toFrame = Quaternion.Conjugate(toGrid);
+        Vector3 low = center - extent;
+        Vector3 high = center + extent;
         Chunk? chunk = null;
         ChunkCoordinate held = default;
         GridHandle handle = grid.Handle;
@@ -677,6 +692,11 @@ internal sealed partial class PhysicsSimulation
                         else
                         {
                             AddOrientedBox(center + Vector3.Transform(corner, toFrame), toFrame, box.Minimum, box.Maximum, ground);
+                            ref CharacterBox added = ref _boxes[_boxCount - 1];
+                            if (whole && (added.Max.X < low.X || added.Min.X > high.X || added.Max.Y < low.Y || added.Min.Y > high.Y || added.Max.Z < low.Z || added.Min.Z > high.Z))
+                            {
+                                _boxCount--;   // the search is wider than the reach
+                            }
                         }
                     }
                 }
@@ -775,6 +795,98 @@ internal sealed partial class PhysicsSimulation
 
         record.Support = next;
     }
+
+    /// <summary>
+    /// Puts the feet of a character that takes a tilted support grid on the
+    /// surface of that grid: it landed on the box that holds a cell along the
+    /// axes of its former frame, which rises above the cell. Without this, it
+    /// would start in the air, or inside the cell.
+    /// </summary>
+    [HotPath]
+    private void Settle(in CharacterRecord record, in Frame before, Vector3 half, in CharacterBody body, ref CharacterGround ground, ref WorldPosition feetInWorld)
+    {
+        Grid grid = record.Support!;
+        EntityWorld world = record.World!;
+        FrameOf(world, record.Entity, grid, out Frame frame, out Vector3 feet);
+        if (SameVertical(before.Rotation, frame.Rotation))
+        {
+            return;   // the top of the box was the top of the cell
+        }
+
+        float reach = 1f + MathF.Max(half.X, half.Z);   // the boxes rise above the surface by less, up to MaxSupportTilt
+        Vector3 minimum = feet - half;
+        Vector3 maximum = feet + half + new Vector3(0, body.Size.Y, 0);
+        GatherBoxes(record.Dimension, frame, minimum - new Vector3(Skin, reach + Skin, Skin), maximum + new Vector3(Skin, body.StepHeight + Skin, Skin), body.Filter);
+        float move = RiseOutOf(grid.Handle, minimum, maximum, body.StepHeight);
+        if (move > 0)
+        {
+            if (ClipY(minimum, maximum, move) != move)
+            {
+                return;   // no room above
+            }
+        }
+        else
+        {
+            move = ClipY(minimum, maximum, -reach);
+            if (move == -reach)
+            {
+                return;   // past the edge of the grid: it falls
+            }
+        }
+
+        feet.Y += move;
+        CharacterGround under = GroundUnder(feet, half);
+        ground = under.Kind == CharacterGroundKind.None ? ground : under;
+        LocalTransform local = world.Read(record.Entity, _localTransform) with { Position = feet };
+        world.Set(record.Entity, _localTransform, local);
+        world.Set(record.Entity, _transform, grid.Transform.Combine(local.Position, local.Rotation, local.Scale));
+        feetInWorld = frame.ToWorld(feet);
+    }
+
+    /// <summary>Gets how far a character rises to come out of the boxes of a grid that its feet are in, of those no higher than a step.</summary>
+    [HotPath]
+    private float RiseOutOf(GridHandle grid, Vector3 minimum, Vector3 maximum, float step)
+    {
+        float rise = 0;
+        for (int i = 0; i < _boxCount; i++)
+        {
+            ref CharacterBox box = ref _boxes[i];
+            float above = box.Max.Y - minimum.Y;
+            if (box.Ground.Kind == CharacterGroundKind.Block && box.Ground.Grid == grid && box.Min.Y < minimum.Y && above > Skin && above <= step
+                && box.Max.X > minimum.X + Skin && box.Min.X < maximum.X - Skin && box.Max.Z > minimum.Z + Skin && box.Min.Z < maximum.Z - Skin)
+            {
+                rise = MathF.Max(rise, above);
+            }
+        }
+
+        return rise;
+    }
+
+    /// <summary>
+    /// Tells whether a character in the air near its tilted support grid is
+    /// still inside the boxes that hold the cells of the grid along the axes
+    /// of the world. Off the grid, those boxes would no longer stop it, and it
+    /// would fall through the cells.
+    /// </summary>
+    [HotPath]
+    private bool InTiltedBoxes(Grid support, in Frame frame, in WorldPosition feet, in CharacterBody body)
+    {
+        if (SameVertical(frame.Rotation, Quaternion.Identity) || !CanSupport(support) || (body.Filter.Mask & CollisionFilter.VoxelLayer) == 0)
+        {
+            return false;
+        }
+
+        var world = new Frame(new WorldPosition(feet.ChunkX, feet.ChunkY, feet.ChunkZ, Vector3.Zero), Quaternion.Identity);
+        Vector3 center = feet.Local + new Vector3(0, body.Size.Y / 2, 0);
+        _boxCount = 0;
+        GatherCells(support, world, center, (body.Size / 2) - new Vector3(Skin), world.ToWorld(center), whole: true);
+        return _boxCount > 0;
+    }
+
+    /// <summary>Tells whether two frames have the same vertical.</summary>
+    [HotPath]
+    private static bool SameVertical(Quaternion first, Quaternion second) =>
+        Vector3.DistanceSquared(Vector3.Transform(Vector3.UnitY, first), Vector3.Transform(Vector3.UnitY, second)) < 1e-8f;
 
     /// <summary>Gets the velocity of a grid at a point of the world: the velocities of its body, those of its shown pose for a replicated grid, or none for a grid that is no body and does not move.</summary>
     [HotPath]
