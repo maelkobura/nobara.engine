@@ -19,6 +19,29 @@ is not empty, `Nobara.Sdk`:
 
 A type whose constraints fit in these options needs no plugin code.
 
+### Schemas of a dependency
+
+A schema can use a message that a dependency declares, as the content of an
+element of its own types. It imports the file by its path in the `Schemas/`
+folder of the dependency:
+
+```proto
+import "example/gems/cut.proto";
+
+message Ring {
+  option (nobara.resource_type) = "ring";
+  example.gems.Cut cut = 1;
+}
+```
+
+- The dependency is declared in `module.nobara`; a dependency of a dependency
+  is not searched. When the imported file itself imports a schema of a third
+  module, declare that module too.
+- The class of the message is the one of the assembly of the dependency.
+- The path of a schema file is unique among the schemas that a module sees. A
+  module that means a file to be imported keeps it in folders of its own name,
+  such as `Schemas/example/gems/cut.proto`, without a resource type in it.
+
 ## Example
 
 ```proto

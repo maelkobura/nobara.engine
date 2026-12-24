@@ -245,6 +245,12 @@ Every module embeds `nobara/module.pb` and `nobara/resources.pb`; a module with
 schemas also embeds `nobara/schemas.pb`, and the binary files referenced by its
 resources are embedded as `nobara/files/<path>`.
 
+A schema may import a schema of a declared dependency, by its path in the
+`Schemas/` folder of that dependency; see [the schema options
+reference](../../docs/reference/formats/proto-options.md#schemas-of-a-dependency).
+The SDK gives `protoc` the `Schemas/` folder of every local module that the
+module depends on (`NobaraAddSchemaImports`).
+
 The plugin of a dependency is the project `Nobara.X.Build` in the folder of
 the dependency `Nobara.X`, next to its project. When it exists, the SDK adds
 it as a project reference that does not reference its assembly, so that it is
@@ -300,8 +306,8 @@ restoring the solution puts them.
 
 - The version range of a dependency is not checked against the version of a
   local project.
-- Plugins and source generators of dependencies restored as packages are not
-  found.
+- Plugins, source generators, and importable schemas of dependencies restored
+  as packages are not found.
 - The resource compiler runs in a .NET task host: an MSBuild that cannot start
   one cannot build modules.
 - The SDK is not published as a package.
