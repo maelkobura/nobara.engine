@@ -56,6 +56,19 @@ public abstract class ResourcePlugin
     {
     }
 
+    /// <summary>
+    /// Checks the resources of the module against each other and against those
+    /// of its dependencies, such as two resources that claim the same place.
+    /// </summary>
+    /// <param name="context">The resources and the means to report problems.</param>
+    /// <remarks>
+    /// The compiler calls it on every compilation, once every resource is valid
+    /// by itself, and its references resolved. Its XML is no longer available.
+    /// </remarks>
+    public virtual void ValidateTogether(ResourceSetContext context)
+    {
+    }
+
     /// <summary>Generates resources derived from a resource, such as the item of a block.</summary>
     /// <param name="context">The resource and the means to report problems.</param>
     /// <returns>The derived resources, compiled like resources written in the same file.</returns>

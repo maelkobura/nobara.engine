@@ -291,6 +291,7 @@ public sealed class ResourceCompiler
 
         var linker = new Linker(_options.ModuleId, _resources, _schemas, diagnostics);
         ResourceBundle bundle = linker.Link(units, _options.Dependencies, fileHashes);
+        ValidateTogether(bundle, diagnostics);
         var embedded = new List<EmbeddedFile>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (string path in bundle.Files)
@@ -382,6 +383,52 @@ public sealed class ResourceCompiler
         }
 
         return (bundle, embedded);
+    }
+
+    // The checks between resources need valid ones: a failed link has unknown
+    // references and duplicates.
+    private void ValidateTogether(ResourceBundle bundle, DiagnosticBag diagnostics)
+    {
+        if (diagnostics.HasErrors || _plugins.All.Count == 0)
+        {
+            return;
+        }
+
+        HashSet<string> overridden = bundle.Resources
+            .Concat(_options.Dependencies.SelectMany(d => d.Resources.Resources))
+            .Where(r => r.Override is not null)
+            .Select(r => r.ObjectId)
+            .ToHashSet(StringComparer.Ordinal);
+        List<SetResource> resources = bundle.Resources.Where(r => r.Override is null).Select(r => new SetResource(r, _options.ModuleId, isOwn: true, overridden.Contains(r.ObjectId)))
+            .Concat(_options.Dependencies.SelectMany(d => d.Resources.Resources.Where(r => r.Override is null).Select(r => new SetResource(r, d.Id, isOwn: false, overridden.Contains(r.ObjectId)))))
+            .DistinctBy(r => r.ObjectId, StringComparer.Ordinal)
+            .OrderBy(r => r.ObjectId, StringComparer.Ordinal)
+            .ToList();
+        var context = new ResourceSetContext(resources, (code, message, at, isError) =>
+        {
+            Location? location = at is { IsOwn: true, Source: { } source }
+                ? new Location(Path.Combine(_resources, source.File.Replace('/', Path.DirectorySeparatorChar)), (int)source.Line, (int)source.Column)
+                : null;
+            if (isError)
+            {
+                diagnostics.Error(code, message, location);
+            }
+            else
+            {
+                diagnostics.Warning(code, message, location);
+            }
+        });
+        foreach (ResourcePlugin plugin in _plugins.All)
+        {
+            try
+            {
+                plugin.ValidateTogether(context);
+            }
+            catch (Exception exception)
+            {
+                diagnostics.Error("NRC602", $"plugin {plugin.GetType().FullName} failed on the resources of the module: {exception.Message}", null);
+            }
+        }
     }
 
     // What the plugins make of a file depends on its bytes and on the

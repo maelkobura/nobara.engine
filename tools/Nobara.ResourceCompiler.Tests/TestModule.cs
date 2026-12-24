@@ -161,6 +161,24 @@ internal sealed class TestPlugin : ResourcePlugin
         }
     }
 
+    // Two gems of the same color, except yellow ones, are one too many.
+    public override void ValidateTogether(ResourceSetContext context)
+    {
+        var colors = new Dictionary<string, SetResource>(StringComparer.Ordinal);
+        foreach (SetResource gem in context.OfType("Gem").OrderBy(g => g.IsOwn))
+        {
+            string color = gem.Parse(Gem.Parser).Color;
+            if (color == "yellow")
+            {
+                context.Warning("TEST005", "a yellow gem", gem);
+            }
+            else if (!gem.IsOverridden && !colors.TryAdd(color, gem))
+            {
+                context.Error("TEST004", $"'{gem}' has the color of '{colors[color]}' of '{colors[color].ModuleId}'", gem);
+            }
+        }
+    }
+
     public override IEnumerable<DerivedResource> Derive(ResourceContext context)
     {
         bool create = context.Message.Name switch

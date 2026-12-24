@@ -128,8 +128,16 @@ public sealed class BlockPlugin : ResourcePlugin
 | `Schemas` | Schemas given as descriptors, in addition to those embedded in the assemblies. |
 | `Converters` | `SchemaConverter` instances, each from one version of a type to the next. |
 | `Validate` | Rules that the options of the schema cannot express. |
+| `ValidateTogether` | Rules between resources, such as two that claim the same place. |
 | `Derive` | Resources generated from a resource, such as the item of a block, compiled like written ones. |
 | `ProcessFile` | Changes a binary file referenced by a resource of the type before it is embedded. |
+
+`ValidateTogether` receives a `ResourceSetContext`: the resources of the module
+and of its dependencies, sorted by object identifier, with their compiled
+content. Overrides are not listed; `IsOverridden` marks the resources that one
+of them changes. It runs on every compilation, after linking
+and only when no error was reported before. A problem names the file and the
+line of its resource when the module being compiled defines it.
 
 `ProcessFile` receives a `FileContext`: the path and the bytes of the file,
 and `References`, the resources of the module that reference it, sorted by

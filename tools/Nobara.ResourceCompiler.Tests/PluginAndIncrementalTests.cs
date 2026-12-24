@@ -41,6 +41,46 @@ public sealed class PluginAndIncrementalTests : IDisposable
     }
 
     [Fact]
+    public void Lets_a_plugin_check_the_resources_of_a_module_together()
+    {
+        _module.Plugins.Add(new TestPlugin());
+        _module.CacheFile = Path.Combine(_module.Root, "cache.pb");
+        _module.Write("a.nof", NofText("Example/Gems", "<Gem><Name>Ruby</Name><Content><Color>red</Color></Content></Gem>"));
+        Expect.Success(_module.Compile());
+        _module.Write("b.nof", NofText("Example/Gems", "\n<Gem><Name>Spinel</Name><Content><Color>red</Color></Content></Gem>"));
+
+        CompilationResult result = _module.Compile();
+
+        Diagnostic error = Expect.Error(result, "TEST004");
+        Assert.EndsWith("b.nof", error.File, StringComparison.Ordinal);
+        Assert.Equal(3, error.Line);
+        Assert.Equal(["a.nof"], result.ReusedFiles);
+        Expect.Error(_module.Compile(), "TEST004");
+    }
+
+    [Fact]
+    public void Lets_a_plugin_check_the_resources_of_a_module_with_those_of_its_dependencies()
+    {
+        using var dependency = new TestModule("example.gems");
+        dependency.Plugins.Add(new TestPlugin());
+        dependency.Write("gems.nof", NofText("Example/Gems", """
+            <Gem><Name>Ruby</Name><Content><Color>red</Color></Content></Gem>
+            <Gem><Name>Citrine</Name><Content><Color>yellow</Color></Content></Gem>
+            """));
+        _module.Dependencies.Add(dependency.CompileAsDependency());
+        _module.Plugins.Add(new TestPlugin());
+        _module.Write("more.nof", NofText("Example/More", "<Gem><Name>Garnet</Name><Content><Color>red</Color></Content></Gem>"));
+
+        CompilationResult result = _module.Compile();
+
+        Assert.Contains("'example.gems'", Expect.Error(result, "TEST004").Message);
+        Assert.Empty(Expect.Warning(result.Diagnostics, "TEST005").File);
+
+        _module.Write("over.nof", NofText("Example/Gems", "<Gem override=\"true\"><Name>Ruby</Name><Content><Color>pink</Color></Content></Gem>"));
+        Expect.Success(_module.Compile());
+    }
+
+    [Fact]
     public void Compiles_the_resources_that_a_plugin_derives()
     {
         _module.Plugins.Add(new TestPlugin());
