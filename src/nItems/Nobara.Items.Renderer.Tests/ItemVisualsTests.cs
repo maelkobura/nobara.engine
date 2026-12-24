@@ -322,6 +322,214 @@ public sealed class ItemVisualsTests : IDisposable
         Assert.DoesNotContain(_harness.Warnings, w => w.Contains("Debug", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void ATurningIconShowsTheStillOneUntilItIsDrawnThenIsDrawnOnlyWhenItChanges()
+    {
+        _harness.Start();
+        ItemIcon stone = _harness.ReadyIcon("stone"), apple = _harness.ReadyIcon("apple");
+        using TurningItemIcon turning = _harness.Visuals.CreateTurningIcon(_harness.Item("stone"));
+        Assert.Equal((false, stone.Texture, stone.Layer), (turning.IsReady, turning.Texture, turning.Layer));
+
+        _harness.Frame(3);
+        Assert.True(turning.IsReady);
+        Assert.NotSame(stone.Texture, turning.Texture);
+        Assert.Equal((TextureDimension.Texture2DArray, stone.Texture.Width, 0), (turning.Texture.Dimension, turning.Texture.Width, turning.Layer));
+        Assert.Equal(1, turning.DrawCount);
+
+        for (int i = 1; i <= 3; i++)
+        {
+            turning.Angle = i;
+            _harness.Frame(2);
+        }
+
+        Assert.Equal(4, turning.DrawCount);
+
+        turning.Item = _harness.Item("apple");
+        Assert.Equal((false, apple.Texture, apple.Layer), (turning.IsReady, turning.Texture, turning.Layer));
+        _harness.Frame();
+        Assert.True(turning.IsReady);
+        Assert.Equal((1, 1), (stone.Version, apple.Version));
+        Assert.DoesNotContain(_harness.Log.Entries, e => e.Level >= Core.Logging.LogLevel.Error);
+    }
+
+    [Fact]
+    public void ATurningIconFollowsAHotReload()
+    {
+        _harness.Start();
+        using TurningItemIcon turning = _harness.Visuals.CreateTurningIcon(_harness.Item("apple"));
+        _harness.Frame(2);
+        int drawn = turning.DrawCount;
+
+        _harness.Images["apple"] = Png.Solid(8, 8, 0, 0, 255, 255);
+        _harness.Reload();
+        _harness.Frame(2);
+
+        Assert.Equal(drawn + 1, turning.DrawCount);
+    }
+
+    [Fact]
+    public void ATurningIconOfAFrameThatIsDroppedIsDrawnAgain()
+    {
+        _harness.Policy = Formats.Policy.Log;
+        _harness.Start();
+        var failing = new FailingPass();
+        _harness.Render.Insert(_harness.Context, RenderInsertionPoints.Ui, failing);
+        _harness.ReadyIcon("stone");
+        using TurningItemIcon turning = _harness.Visuals.CreateTurningIcon(_harness.Item("stone"));
+
+        failing.Fails = true;
+        _harness.Frame();
+        failing.Fails = false;
+        _harness.Frame(3);
+
+        // The usage validator of the fake device checks the barriers of the second draw.
+        Assert.Equal((true, 2), (turning.IsReady, turning.DrawCount));
+        Assert.Single(_harness.Log.Entries, e => e.Level >= Core.Logging.LogLevel.Error);
+    }
+
+    [Fact]
+    public void ATurningIconRefusesABadAngleAndEverythingOnceDisposed()
+    {
+        _harness.Start();
+        TurningItemIcon turning = _harness.Visuals.CreateTurningIcon(_harness.Item("stone"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => turning.Angle = float.NaN);
+        _harness.Frame(2);
+        Texture texture = turning.Texture;
+
+        turning.Dispose();
+        turning.Dispose();
+        _harness.Frame(2);
+
+        Assert.True(texture.IsDisposed);
+        Assert.False(turning.IsReady);
+        Assert.Throws<ObjectDisposedException>(() => turning.Angle = 1);
+        Assert.Throws<ObjectDisposedException>(() => turning.Item = _harness.Item("apple"));
+
+        // One that its module forgets goes with nItems.Renderer.
+        TurningItemIcon forgotten = _harness.Visuals.CreateTurningIcon(_harness.Item("stone"));
+        _harness.Frame(2);
+        texture = forgotten.Texture;
+        _harness.Engine.Dispose();
+        Assert.True(texture.IsDisposed);
+    }
+
+    [Theory]
+    [InlineData(ItemLook.Block, 1, 1, 1)]
+    [InlineData(ItemLook.Block, 1, 0.5f, 1)]
+    [InlineData(ItemLook.Block, 2, 1, 1)]
+    [InlineData(ItemLook.Model, 0.4f, 1.2f, 0.2f)]
+    [InlineData(ItemLook.Model, 3, 0.1f, 0.5f)]
+    [InlineData(ItemLook.Sprite, 1, 1, 0.0625f)]
+    public void ATurningItemStaysWholeAtEveryAngle(ItemLook look, float x, float y, float z)
+    {
+        var offset = new Vector3(0.3f, 2, -1);
+        Vector3 min = look == ItemLook.Block ? new Vector3(-0.5f) : offset;
+        Vector3 max = min + new Vector3(x, y, z);
+
+        Matrix4x4 view = IconFraming.FrameTurning(look, min, max, out Vector3 pivot);
+
+        for (int degrees = 0; degrees < 360; degrees += 5)
+        {
+            Matrix4x4 transform = IconFraming.Turn(pivot, float.DegreesToRadians(degrees)) * view;
+            for (int corner = 0; corner < 8; corner++)
+            {
+                Vector3 seen = Vector3.Transform(new Vector3((corner & 1) == 0 ? min.X : max.X, (corner & 2) == 0 ? min.Y : max.Y, (corner & 4) == 0 ? min.Z : max.Z), transform);
+                Assert.InRange(seen.X, -1.0001f, 1.0001f);
+                Assert.InRange(seen.Y, -1.0001f, 1.0001f);
+                Assert.InRange(seen.Z, 0.0499f, 0.9501f);
+            }
+        }
+    }
+
+    [Fact]
+    public void TheCheckerOfAMissingLookDoesNotTurn()
+    {
+        _harness.Start();
+        using TurningItemIcon turning = _harness.Visuals.CreateTurningIcon(_harness.Item("idea"));
+        _harness.Frame(2);
+
+        turning.Angle = 1;
+        _harness.Frame(2);
+
+        Assert.Equal((true, 1), (turning.IsReady, turning.DrawCount));
+    }
+
+    [Fact]
+    public void TurningIconsAreOutsideTheLimitOfIconsPerFrame()
+    {
+        _harness.Settings[ItemsRendererSettings.IconsPerFrame] = "1";
+        _harness.Start();
+        TurningItemIcon[] turning = [.. ((string[])["apple", "stone", "hammer"]).Select(i => _harness.Visuals.CreateTurningIcon(_harness.Item(i)))];
+
+        _harness.Frame();
+
+        Assert.All(turning, t => Assert.True(t.IsReady));
+        Assert.Equal(1, _harness.Visuals.Statistics.Icons);
+    }
+
+    [Fact]
+    public void AnAngleTurnsCounterclockwiseSeenFromAbove()
+    {
+        // What faces +Z turns toward +X, around the pivot.
+        var pivot = new Vector3(1, 2, 3);
+        Vector3 turned = Vector3.Transform(pivot + Vector3.UnitZ, IconFraming.Turn(pivot, MathF.PI / 2));
+
+        Assert.True(Vector3.Distance(pivot + Vector3.UnitX, turned) < 1e-5f, turned.ToString());
+    }
+
+    [Fact]
+    public void TurningAnIconAllocatesNothing()
+    {
+        _harness.Start();
+        using TurningItemIcon turning = _harness.Visuals.CreateTurningIcon(_harness.Item("stone"));
+        _harness.Frame(2);
+        GraphicsDevice device = _harness.Device;
+
+        // Other threads of the runtime may allocate on this one in a round; one clean round is enough.
+        long allocated = long.MaxValue;
+        for (int round = 0; round < 10 && allocated != 0; round++)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 1; i <= 1000; i++)
+            {
+                turning.Angle = i;
+                turning.Prepare(device);
+            }
+
+            allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+
+        Assert.Equal(0, allocated);
+    }
+
+    [Fact]
+    public void ACubeThatTurnsHasTheSizeOfItsStillIcon()
+    {
+        Matrix4x4 still = IconFraming.Frame(ItemLook.Block, new Vector3(-0.5f), new Vector3(0.5f));
+        Matrix4x4 turning = IconFraming.FrameTurning(ItemLook.Block, new Vector3(-0.5f), new Vector3(0.5f), out _);
+
+        var corner = new Vector3(0.5f);
+        Assert.True(Vector3.Distance(Vector3.Transform(corner, still), Vector3.Transform(corner, turning)) < 1e-4f);
+    }
+
+    [Fact]
+    public void TheCounterOfTheGuideTurnsTheSelectedItem()
+    {
+        _harness.WithDebug = true;
+        _harness.Start();
+        IDebugUi ui = _harness.Context.Resolve<IDebugUi>();
+        ItemType apple = _harness.Item("apple"), stone = _harness.Item("stone");
+        using var counter = new CounterWindow(ui, _harness.Visuals, [apple, stone]);
+        ui.AddWindow(_harness.Context, new DebugWindowOptions { Title = "Counter", Kind = DebugWindowKind.Screen }, counter);
+        _harness.Frame(3);
+        counter.Select(stone);
+        _harness.Frame(4);
+        counter.Select(apple);
+        _harness.Frame(4);
+
+        Assert.DoesNotContain(_harness.Log.Entries, e => e.Level >= Core.Logging.LogLevel.Error);
+    }
+
     private sealed class FailingPass : IRenderInsertion, IRenderPass
     {
         public bool Fails { get; set; }
