@@ -35,6 +35,24 @@
     <Protobuf Include="$(NobaraProtoDirectory)/nobara/options.proto" ProtoRoot="$(NobaraProtoDirectory)" GrpcServices="None" Access="Internal" />
   </ItemGroup>
 
+  <!--
+    A schema imports a schema of a dependency by its path in the Schemas/
+    folder of that dependency, as in import "example/gems/cut.proto". The
+    classes of the imported schema are those of the assembly of the
+    dependency: they are not generated again. Schemas of dependencies restored
+    as packages are not found.
+  -->
+  <Target Name="NobaraAddSchemaImports" AfterTargets="NobaraReadModule" Condition="'$(NobaraProjectKind)' == 'Module' and '@(NobaraSchema)' != ''">
+    <ItemGroup>
+      <_NobaraSchemaImportCandidate Include="@(_NobaraModuleProjectReference->'%(RootDir)%(Directory)Schemas')" />
+      <_NobaraSchemaImport Include="@(_NobaraSchemaImportCandidate->'%(FullPath)')" Condition="Exists('%(FullPath)')" />
+      <_NobaraImportableSchema Include="%(_NobaraSchemaImport.FullPath)/**/*.proto" Condition="'@(_NobaraSchemaImport)' != ''" />
+      <Protobuf Condition="'%(Protobuf.ProtoRoot)' == 'Schemas'">
+        <AdditionalImportDirs>$(NobaraProtoDirectory);@(_NobaraSchemaImport)</AdditionalImportDirs>
+      </Protobuf>
+    </ItemGroup>
+  </Target>
+
   <UsingTask TaskName="Nobara.ResourceCompiler.MSBuild.CompileResources"
              AssemblyFile="$(NobaraCompilerTaskAssembly)"
              TaskFactory="TaskHostFactory"
@@ -49,10 +67,13 @@
   <Target Name="NobaraCompileSchemaSet"
           Condition="'$(NobaraProjectKind)' == 'Module' and '@(NobaraSchema)' != ''"
           DependsOnTargets="Protobuf_ResolvePlatform"
-          Inputs="@(NobaraSchema);$(NobaraProtoDirectory)/nobara/options.proto"
+          Inputs="@(NobaraSchema);@(_NobaraImportableSchema);$(NobaraProtoDirectory)/nobara/options.proto"
           Outputs="$(NobaraSchemaSetFile)">
+    <PropertyGroup>
+      <_NobaraSchemaImportOptions>@(_NobaraSchemaImport->'--proto_path=&quot;%(Identity)&quot;', ' ')</_NobaraSchemaImportOptions>
+    </PropertyGroup>
     <MakeDir Directories="$(NobaraIntermediateDirectory)" />
-    <Exec Command="&quot;$(Protobuf_ProtocFullPath)&quot; --include_imports --descriptor_set_out=&quot;$(NobaraSchemaSetFile)&quot; --proto_path=&quot;$(MSBuildProjectDirectory)/Schemas&quot; --proto_path=&quot;$(NobaraProtoDirectory)&quot; --proto_path=&quot;$(Protobuf_StandardImportsPath)&quot; @(NobaraSchema->'&quot;%(FullPath)&quot;', ' ')"
+    <Exec Command="&quot;$(Protobuf_ProtocFullPath)&quot; --include_imports --descriptor_set_out=&quot;$(NobaraSchemaSetFile)&quot; --proto_path=&quot;$(MSBuildProjectDirectory)/Schemas&quot; --proto_path=&quot;$(NobaraProtoDirectory)&quot; $(_NobaraSchemaImportOptions) --proto_path=&quot;$(Protobuf_StandardImportsPath)&quot; @(NobaraSchema->'&quot;%(FullPath)&quot;', ' ')"
           StandardOutputImportance="low" />
   </Target>
 

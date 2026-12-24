@@ -172,6 +172,52 @@ public sealed class ResourceBuildTests : IDisposable
     }
 
     [Fact]
+    public void Imports_a_schema_of_a_dependency()
+    {
+        string gems = WriteGems();
+        _workspace.Write("Sample.Gems/Schemas/sample/gems/cut.proto", """
+            syntax = "proto3";
+            package sample.gems;
+            import "nobara/options.proto";
+            option csharp_namespace = "Sample.Gems.Schemas";
+
+            message Cut {
+              int32 facets = 1 [(nobara.min) = 3, (nobara.required) = true];
+            }
+            """);
+        string shop = _workspace.WriteModule(
+            "Sample.Shop",
+            """<Id>sample.shop</Id><Version>1.0.0</Version><Level>game</Level><Dependencies><Module id="sample.gems" version="^1.0" /></Dependencies>""",
+            "namespace Sample.Shop; public static class Marker { public static Sample.Gems.Schemas.Cut Cut => new Sample.Shop.Schemas.Ring().Cut; }");
+        _workspace.Write("Sample.Shop/Schemas/ring.proto", """
+            syntax = "proto3";
+            package sample.shop;
+            import "nobara/options.proto";
+            import "sample/gems/cut.proto";
+            option csharp_namespace = "Sample.Shop.Schemas";
+
+            message Ring {
+              option (nobara.resource_type) = "ring";
+              sample.gems.Cut cut = 1;
+            }
+            """);
+        _workspace.Write("Sample.Shop/Resources/shop.nof", """
+            <Nobara version="1.0.0" namespace="Sample/Shop">
+              <Ring><Name>Plain</Name><Content><Cut facets="2"/></Content></Ring>
+            </Nobara>
+            """);
+        _workspace.MapModules(("sample.gems", gems));
+
+        DotnetResult failed = _workspace.Build(shop);
+        _workspace.Write("Sample.Shop/Resources/shop.nof", File.ReadAllText(Path.Combine(_workspace.Root, "Sample.Shop/Resources/shop.nof")).Replace("\"2\"", "\"8\"", StringComparison.Ordinal));
+        DotnetResult built = _workspace.Build(shop);
+
+        Assert.True(failed.Output.Contains("error NRC310", StringComparison.Ordinal), failed.Output);
+        Assert.Contains("shop.nof(2,", failed.Output);
+        Assert.True(built.ExitCode == 0, built.Output);
+    }
+
+    [Fact]
     public void Refuses_a_type_of_a_module_that_is_only_a_transitive_dependency()
     {
         string gems = WriteGems();
