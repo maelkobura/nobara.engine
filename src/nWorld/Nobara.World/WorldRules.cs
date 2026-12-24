@@ -24,7 +24,34 @@ internal sealed record WorldRuleProblem(string Code, string Message, string Path
 internal static class WorldRules
 {
     public const string InvalidNoise = "NWLD001";
+    public const string InvalidTint = "NWLD002";
+    public const string InvalidClimate = "NWLD003";
     public const string InvalidTarget = "NWLD007";
+
+    public static void CheckBiome(Schemas.Biome content, List<WorldRuleProblem> problems)
+    {
+        if (content.Tints is { } tints)
+        {
+            CheckColor(tints.Grass, "Tints@grass", optional: true, problems);
+            CheckColor(tints.Foliage, "Tints@foliage", optional: true, problems);
+            CheckColor(tints.Water, "Tints@water", optional: true, problems);
+            var blocks = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < tints.Block.Count; i++)
+            {
+                CheckColor(tints.Block[i].Color, $"Tints/Block[{i}]@color", optional: false, problems);
+                if (!blocks.Add(tints.Block[i].Block))
+                {
+                    problems.Add(new WorldRuleProblem(InvalidTint, $"the biome gives two colors to '{tints.Block[i].Block}'", $"Tints/Block[{i}]@block"));
+                }
+            }
+        }
+
+        if (content.Climate is { } climate)
+        {
+            CheckClimate(climate.HasTemperature, climate.Temperature, "temperature", problems);
+            CheckClimate(climate.HasHumidity, climate.Humidity, "humidity", problems);
+        }
+    }
 
     public static void CheckTarget(Schemas.BiomeTarget content, string path, List<WorldRuleProblem> problems)
     {
@@ -82,6 +109,23 @@ internal static class WorldRules
         else if (!names.Add(name))
         {
             problems.Add(new WorldRuleProblem(code, $"the axis '{name}' is written twice", at + "@name"));
+        }
+    }
+
+    private static void CheckColor(string color, string path, bool optional, List<WorldRuleProblem> problems)
+    {
+        if (!(optional && color.Length == 0) && !BiomeColor.TryParse(color, out _))
+        {
+            problems.Add(new WorldRuleProblem(InvalidTint, $"'{color}' is not a color, such as '#79C05A'", path));
+        }
+    }
+
+    // The schema declares these bounds: only an override breaks them.
+    private static void CheckClimate(bool present, float value, string name, List<WorldRuleProblem> problems)
+    {
+        if (present && value is not (>= 0 and <= 1))
+        {
+            problems.Add(new WorldRuleProblem(InvalidClimate, $"the {name} is from 0 to 1", $"Climate@{name}"));
         }
     }
 }

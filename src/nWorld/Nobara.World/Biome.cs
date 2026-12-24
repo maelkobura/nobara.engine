@@ -1,0 +1,109 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+using System.Collections.Immutable;
+using Nobara.Blocks;
+using Nobara.Core.Collections;
+using Nobara.Core.Resources;
+
+namespace Nobara.World;
+
+/// <summary>The color that a biome gives one type of block.</summary>
+/// <param name="Block">The type of block.</param>
+/// <param name="Color">The color.</param>
+public readonly record struct BlockTint(BlockType Block, BiomeColor Color);
+
+/// <summary>
+/// A biome: what every module may know of it, whatever the generator that
+/// places it. It comes from a <c>Biome</c> resource, with its overrides.
+/// </summary>
+/// <remarks>Instances are immutable, and there is one per biome in a context.</remarks>
+public sealed class Biome
+{
+    internal Biome(int index, ResourceData resource, Schemas.Biome content, ImmutableArray<BlockTint> blockTints)
+    {
+        Index = index;
+        Resource = resource;
+        GrassColor = ReadColor(content.Tints?.Grass);
+        FoliageColor = ReadColor(content.Tints?.Foliage);
+        WaterColor = ReadColor(content.Tints?.Water);
+        BlockTints = blockTints;
+        Temperature = content.Climate is { HasTemperature: true } warm ? warm.Temperature : 0.5f;
+        Humidity = content.Climate is { HasHumidity: true } wet ? wet.Humidity : 0.5f;
+    }
+
+    /// <summary>Gets the object identifier: <c>biome:example.biomes.plains</c>.</summary>
+    public string ObjectId => Resource.ObjectId;
+
+    /// <summary>
+    /// Gets the place of the biome in <see cref="IBiomeRegistry.Biomes"/>. It
+    /// changes when a module adds a biome: never save it, send it, or derive a
+    /// seed from it.
+    /// </summary>
+    public int Index { get; }
+
+    /// <summary>Gets the resource, from which a module reads the free properties it declared.</summary>
+    public ResourceData Resource { get; }
+
+    /// <summary>Gets the color of the grass; white when the biome does not give one.</summary>
+    public BiomeColor GrassColor { get; }
+
+    /// <summary>Gets the color of the foliage; white when the biome does not give one.</summary>
+    public BiomeColor FoliageColor { get; }
+
+    /// <summary>Gets the color of the water; white when the biome does not give one.</summary>
+    public BiomeColor WaterColor { get; }
+
+    /// <summary>Gets the colors of single types of blocks, which replace the three others, sorted by the identifier of the block.</summary>
+    public ImmutableArray<BlockTint> BlockTints { get; }
+
+    /// <summary>Gets the temperature, from the coldest, 0, to the hottest, 1; 0.5 when the biome does not give one.</summary>
+    public float Temperature { get; }
+
+    /// <summary>Gets the humidity, from the driest, 0, to the wettest, 1; 0.5 when the biome does not give one.</summary>
+    public float Humidity { get; }
+
+    /// <summary>Returns the object identifier.</summary>
+    /// <returns>The object identifier.</returns>
+    public override string ToString() => ObjectId;
+
+    private static BiomeColor ReadColor(string? text) => BiomeColor.TryParse(text, out BiomeColor color) ? color : BiomeColor.White;
+}
+
+/// <summary>A tag of biomes, resolved: every member, nested tags expanded.</summary>
+public sealed class BiomeTag
+{
+    private readonly BitSet _members;
+
+    internal BiomeTag(string id, IReadOnlyList<Biome> members, int capacity)
+    {
+        Id = id;
+        Members = members;
+        _members = new BitSet(Math.Max(capacity, 1));
+        foreach (Biome biome in members)
+        {
+            _members.Add(biome.Index);
+        }
+    }
+
+    /// <summary>Gets the identifier in full form: <c>#biome:example.cold</c>.</summary>
+    public string Id { get; }
+
+    /// <summary>Gets the members, sorted by identifier.</summary>
+    public IReadOnlyList<Biome> Members { get; }
+
+    /// <summary>Tells whether a biome is a member of the tag.</summary>
+    /// <param name="biome">The biome.</param>
+    /// <returns><see langword="true"/> when the biome is a member.</returns>
+    [Nobara.Core.HotPath]
+    public bool Contains(Biome biome)
+    {
+        ArgumentNullException.ThrowIfNull(biome);
+        return _members.Contains(biome.Index);
+    }
+
+    /// <summary>Returns the identifier.</summary>
+    /// <returns>The identifier in full form.</returns>
+    public override string ToString() => Id;
+}
