@@ -390,15 +390,26 @@ state.
 Chunk loading runs at the `World` stage, in the system
 `nobara.voxel.loading`, before the batches: it collects the results of the
 providers, which then apply in the order of batches as technical batches of
-cause `generation`; unloads the chunks that no ticket held for
-`voxel.unloadDelay` ticks; and asks the providers for the next chunks,
-at most two per worker under way (a result that applies at the tick no
-longer counts),
+cause `generation`, at most `voxel.chunksPerTick` of them; unloads the chunks
+that no ticket held for `voxel.unloadDelay` ticks; and asks the providers for
+the next chunks, at most two per worker under way (a result that applies at
+the tick no longer counts, one that waits for a later tick does),
 nearest chunks of the highest level first, and, between chunks of the same
 level and distance, such as those of single chunk tickets, the longest
 waiting first. The requests wait in a priority queue: a dispatch takes only
 the chunks it asks for, so its cost does not grow with the number of chunks
-that wait. `IChunkLoading.SubscribeResidency`
+that wait.
+
+The job that runs a provider also prepares its result: the palette of the
+chunk, its packed indices, the cells that hold a block, and the highest
+opaque block of each column, except in a chunk that holds a block whose data
+tells whether it is opaque: the loop thread reads those heights. The loop
+thread copies the result, merges the heights
+in the height map, and tells the subscribers. The results over
+`voxel.chunksPerTick` wait for the next tick, in the order of the requests,
+by the tickets of that tick: a chunk whose tickets were dropped meanwhile is
+given up. A chunk of air that no provider takes counts as one.
+`IChunkLoading.SubscribeResidency`
 reports a chunk once it is loaded with its blocks, and before it leaves
 memory, including when its grid is destroyed. The systems
 `nobara.voxel.scheduled_ticks` and `nobara.voxel.random_ticks` run after the
@@ -491,6 +502,7 @@ nVoxel:
 | Key | Scope | Type | Default | Values | Side |
 | --- | --- | --- | --- | --- | --- |
 | `voxel.chunkLimit` | distribution | int | `250000` | 1000 to 100000000 | both |
+| `voxel.chunksPerTick` | distribution | int | `64` | 1 to 65536 | both |
 | `voxel.freezeInactiveDimensions` | distribution | bool | `true` |  | both |
 | `voxel.randomTicksPerChunk` | distribution | int | `3` | 0 to 4096 | both |
 | `voxel.reducedTickInterval` | distribution | int | `4` | 2 to 64 | both |
@@ -507,6 +519,7 @@ nVoxel:
 | `voxel.simulationRadius`, `voxel.simulationHeight` | The simulation area of `AddViewer`, held active: its blocks tick. The defaults hold 245 chunks. |
 | `voxel.randomTicksPerChunk` | The cells drawn at random in each active chunk at each tick; a drawn cell whose type subscribes to `RandomTick` receives it. 0 turns random ticks off. |
 | `voxel.reducedTickInterval` | A chunk held at `ReducedActive` ticks once every this many ticks. |
+| `voxel.chunksPerTick` | The number of chunks that providers produced, or that are of air because none took them, that enter the world in one tick at most, in all the grids; the others wait for the next tick, the nearest of the highest level first. Lower it when the handlers of a game make a chunk that loads expensive; raise it when chunks of air fill a large area. Two productions per worker at most are under way, so with 32 workers or fewer the default bounds only the chunks of air. Read when a session starts. |
 | `voxel.unloadDelay` | The ticks a chunk stays in memory once no ticket holds it. |
 | `voxel.freezeInactiveDimensions` | When `true`, nVoxel freezes the clock of a dimension that has no active chunk during a session, and unfreezes it when a chunk becomes active again. A dimension frozen by another module stays frozen. A context without authority over game time, such as a client connected to a server, freezes nothing: its server sends the freezes. |
 | `voxel.chunkLimit` | The number of chunks in memory that the context aims to stay under, in all its grids, given by `IChunkLoading.ChunkLimit`. nVoxel refuses no chunk beyond it: the modules that place tickets for players hold fewer as `LoadedChunks` and `PendingChunks` approach it. |
@@ -701,6 +714,12 @@ are at most `IVoxelMeshing.MaxRunning` of them, twice the number of workers
 by default. Each also keeps the light of the cells of its copy (76 KiB), and,
 with nLighting, the frozen copy of the light that nLighting fills (76 KiB).
 The tables of the visual hold about 100 bytes per block state.
+
+Each production under way, at most two per worker, keeps the buffers of its
+chunk: 128 KiB of states and 194 KiB of prepared data, 322 KiB in all, and
+128 KiB more once it met a chunk of more than 16 states. They are reused from
+chunk to chunk. A chunk that loads allocates about 2 KB of managed memory,
+the objects that live as long as it does, light included.
 
 A remesh of a chunk of surface (hills of dirt on stone, 4,488 triangles) took
 1.1 to 1.2 ms in a release build, with its code compiled, and 1.5 ms with

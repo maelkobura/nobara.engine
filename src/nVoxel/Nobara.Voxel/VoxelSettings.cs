@@ -28,6 +28,9 @@ public static class VoxelSettings
     /// <summary>The number of ticks a chunk without a ticket stays loaded; a <c>distribution</c> key.</summary>
     public const string UnloadDelay = "voxel.unloadDelay";
 
+    /// <summary>The number of chunks that enter the world in one tick at most, produced by a provider or of air because none took them; a <c>distribution</c> key.</summary>
+    public const string ChunksPerTick = "voxel.chunksPerTick";
+
     /// <summary>Whether nVoxel freezes the clock of a dimension that has no active chunk; a <c>distribution</c> key.</summary>
     public const string FreezeInactiveDimensions = "voxel.freezeInactiveDimensions";
 
