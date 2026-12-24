@@ -125,6 +125,7 @@
   </Folder>
   <Folder Name="/src/nWorld/">
     <Project Path="src/nWorld/Nobara.World/Nobara.World.csproj" />
+    <Project Path="src/nWorld/Nobara.World.Build/Nobara.World.Build.csproj" />
     <Project Path="src/nWorld/Nobara.World.Tests/Nobara.World.Tests.csproj" />
   </Folder>
   <Folder Name="/tools/">
