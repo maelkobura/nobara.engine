@@ -13,8 +13,9 @@ namespace Nobara.World;
 
 /// <summary>
 /// The module of world generation: it provides the calculations that a
-/// generator is written with, and defines the resource type <c>Biome</c>. It
-/// publishes <see cref="IBiomeRegistry"/>.
+/// generator is written with, and defines the resource types <c>Biome</c> and
+/// <c>Generator</c>. It publishes <see cref="IBiomeRegistry"/>, and
+/// <see cref="IGeneratorRegistry"/> on the server.
 /// </summary>
 public sealed class WorldModule : IModule
 {
@@ -24,15 +25,28 @@ public sealed class WorldModule : IModule
     /// <summary>The type prefix of the identifiers of biomes: <c>biome</c>.</summary>
     public const string BiomeType = "biome";
 
+    /// <summary>The type prefix of the identifiers of generators: <c>generator</c>.</summary>
+    public const string GeneratorType = "generator";
+
     private BiomeRegistry? _biomes;
+    private GeneratorRegistry? _generators;
 
     /// <inheritdoc/>
     public void Register(ModuleContext context)
     {
         _biomes = new BiomeRegistry();
         context.Resources.RegisterDecoder(BiomeType, BiomeDefinition.Decode);
+        context.Resources.RegisterDecoder(GeneratorType, GeneratorDefinition.Decode);
         context.Resources.RegisterReloadHandler(BiomeType, KeepSettings);
+        context.Resources.RegisterReloadHandler(GeneratorType, KeepSettings);
         context.Publish<IBiomeRegistry>(_biomes);
+
+        // A client never generates: a call that needs a generator fails there instead of giving another world.
+        if (context.Side == Side.Server)
+        {
+            _generators = new GeneratorRegistry();
+            context.Publish<IGeneratorRegistry>(_generators);
+        }
     }
 
     /// <inheritdoc/>
@@ -40,6 +54,17 @@ public sealed class WorldModule : IModule
     {
         _biomes!.Build(context.Resources.GetAll<BiomeDefinition>(BiomeType), context.Resources.GetTags(BiomeType), context.Resolve<IBlockRegistry>());
         context.Logger.Info($"The biome registry holds {_biomes.Biomes.Count} biomes and {_biomes.Tags.Count} tags.");
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>The generators are built here: the modules that depend on nWorld register their types while they initialize.</remarks>
+    public void Start(ModuleContext context)
+    {
+        if (_generators is not null)
+        {
+            _generators.Build(context, context.Resources.GetAll<GeneratorDefinition>(GeneratorType), _biomes!, context.Resolve<IBlockRegistry>());
+            context.Logger.Info($"The generator registry holds {_generators.Generators.Count} generators.");
+        }
     }
 
     // New settings in an open world would leave seams between its chunks.

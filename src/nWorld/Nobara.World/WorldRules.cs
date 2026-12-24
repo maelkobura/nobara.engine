@@ -26,7 +26,12 @@ internal static class WorldRules
     public const string InvalidNoise = "NWLD001";
     public const string InvalidTint = "NWLD002";
     public const string InvalidClimate = "NWLD003";
+    public const string InvalidBand = "NWLD004";
+    public const string InvalidName = "NWLD005";
+    public const string InvalidSelector = "NWLD006";
     public const string InvalidTarget = "NWLD007";
+    public const string SameTarget = "NWLD008";
+    public const string UnknownAxis = "NWLD009";
 
     public static void CheckBiome(Schemas.Biome content, List<WorldRuleProblem> problems)
     {
@@ -50,6 +55,42 @@ internal static class WorldRules
         {
             CheckClimate(climate.HasTemperature, climate.Temperature, "temperature", problems);
             CheckClimate(climate.HasHumidity, climate.Humidity, "humidity", problems);
+        }
+    }
+
+    public static void CheckGenerator(Schemas.Generator content, List<WorldRuleProblem> problems)
+    {
+        if (!IsQualifiedName(content.Type))
+        {
+            problems.Add(new WorldRuleProblem(InvalidName, $"'{content.Type}' is not the name of a type of generator, such as 'example.terrain.hills'", "@type"));
+        }
+
+        if (content.Band is not { } band)
+        {
+            problems.Add(new WorldRuleProblem(InvalidBand, "a generator needs a <Band>", string.Empty));
+        }
+        else if (band.Min > band.Max)
+        {
+            problems.Add(new WorldRuleProblem(InvalidBand, $"the band goes from {band.Min} to {band.Max}, so it holds no block; 'min' is the lowest block and 'max' the highest, both included", "Band"));
+        }
+
+        if (content.Selector is { } selector)
+        {
+            CheckSelector(selector, problems);
+        }
+
+        var stages = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < content.Stage.Count; i++)
+        {
+            string name = content.Stage[i].Name;
+            if (!IsQualifiedName(name))
+            {
+                problems.Add(new WorldRuleProblem(InvalidName, $"'{name}' is not the name of a stage, such as 'example.terrain.caves'", $"Stage[{i}]@name"));
+            }
+            else if (!stages.Add(name))
+            {
+                problems.Add(new WorldRuleProblem(InvalidName, $"the stage '{name}' is written twice", $"Stage[{i}]@name"));
+            }
         }
     }
 
@@ -99,6 +140,35 @@ internal static class WorldRules
     /// <summary>Tells whether a text is a single name in lowercase.</summary>
     public static bool IsSimpleName(string name) =>
         name.Length > 0 && name.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '_');
+
+    private static void CheckSelector(BiomeSelector selector, List<WorldRuleProblem> problems)
+    {
+        if (selector.Type.Length > 0 && !IsQualifiedName(selector.Type))
+        {
+            problems.Add(new WorldRuleProblem(InvalidName, $"'{selector.Type}' is not the name of a selector, such as '{BiomeSelectorSettings.DefaultType}'", "Selector@type"));
+        }
+
+        if (selector.Axis.Count == 0)
+        {
+            problems.Add(new WorldRuleProblem(InvalidSelector, "a selector has one <Axis> at least", "Selector"));
+        }
+
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < selector.Axis.Count; i++)
+        {
+            SelectorAxis axis = selector.Axis[i];
+            string at = $"Selector/Axis[{i}]";
+            CheckAxisName(axis.Name, names, InvalidSelector, at, problems);
+            if (axis.SourceCase == SelectorAxis.SourceOneofCase.None)
+            {
+                problems.Add(new WorldRuleProblem(InvalidSelector, $"the axis '{axis.Name}' needs a <Noise> or a <Depth>", at));
+            }
+            else if (axis.Noise is { } noise)
+            {
+                CheckNoise(noise, at + "/Noise", problems);
+            }
+        }
+    }
 
     private static void CheckAxisName(string name, HashSet<string> names, string code, string at, List<WorldRuleProblem> problems)
     {

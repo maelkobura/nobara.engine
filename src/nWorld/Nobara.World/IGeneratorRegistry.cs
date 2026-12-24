@@ -1,0 +1,49 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+using System.Diagnostics.CodeAnalysis;
+using Nobara.Core;
+
+namespace Nobara.World;
+
+/// <summary>
+/// The types of generator that modules register, and the generators that the
+/// <c>Generator</c> resources define with them. It exists on the server only:
+/// a module that also runs on the client resolves it with
+/// <c>context.TryResolve</c>.
+/// </summary>
+/// <remarks>
+/// A module registers its types while it initializes. nWorld builds the
+/// generators when it starts, before the modules that depend on it start, and
+/// never changes them afterward: a reload of the resources in development mode
+/// applies to the next start. Any thread may read them.
+/// </remarks>
+public interface IGeneratorRegistry
+{
+    /// <summary>Gets the generators, sorted by identifier, which does not depend on the order in which the modules load.</summary>
+    /// <exception cref="InvalidOperationException">nWorld is not started.</exception>
+    IReadOnlyList<Generator> Generators { get; }
+
+    /// <summary>Registers a type of generator.</summary>
+    /// <param name="module">The module that provides it.</param>
+    /// <param name="type">The type.</param>
+    /// <returns>The registration, which withdraws the type.</returns>
+    /// <exception cref="ArgumentException">The name is not that of the module, a dot, and a name in lowercase, or it is already registered.</exception>
+    /// <exception cref="InvalidOperationException">The generators are already built.</exception>
+    GeneratorTypeRegistration RegisterType(ModuleContext module, GeneratorType type);
+
+    /// <summary>Gets a generator by its object identifier.</summary>
+    /// <param name="objectId">The identifier: <c>generator:example.worlds.overworld</c>.</param>
+    /// <returns>The generator.</returns>
+    /// <exception cref="KeyNotFoundException">No generator has that identifier.</exception>
+    /// <exception cref="InvalidOperationException">nWorld is not started.</exception>
+    Generator Get(string objectId);
+
+    /// <summary>Finds a generator by its object identifier.</summary>
+    /// <param name="objectId">The identifier.</param>
+    /// <param name="generator">The generator, or <see langword="null"/>.</param>
+    /// <returns><see langword="true"/> when the generator exists.</returns>
+    /// <exception cref="InvalidOperationException">nWorld is not started.</exception>
+    bool TryGet(string objectId, [NotNullWhen(true)] out Generator? generator);
+}
