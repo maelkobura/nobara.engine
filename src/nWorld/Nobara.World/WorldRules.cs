@@ -1,0 +1,87 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+using Nobara.World.Schemas;
+
+namespace Nobara.World;
+
+/// <summary>A problem in the content of a resource of world generation.</summary>
+/// <param name="Code">The diagnostic code.</param>
+/// <param name="Message">What is wrong, without a final period.</param>
+/// <param name="Path">
+/// Where: the elements from <c>&lt;Content&gt;</c>, separated by slashes, each
+/// followed by its position among those of the same name when it repeats, then
+/// the field after an at sign: <c>Selector/Axis[1]/Noise@frequency</c>.
+/// </param>
+internal sealed record WorldRuleProblem(string Code, string Message, string Path);
+
+/// <summary>
+/// The rules of the resources of world generation that their schemas cannot
+/// declare. The plugins apply them when a resource is built, and the module
+/// when it is loaded, since an override may break them.
+/// </summary>
+internal static class WorldRules
+{
+    public const string InvalidNoise = "NWLD001";
+    public const string InvalidTarget = "NWLD007";
+
+    public static void CheckTarget(Schemas.BiomeTarget content, string path, List<WorldRuleProblem> problems)
+    {
+        if (content.Axis.Count == 0)
+        {
+            problems.Add(new WorldRuleProblem(InvalidTarget, "a target names one axis at least", path));
+        }
+
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < content.Axis.Count; i++)
+        {
+            TargetAxis axis = content.Axis[i];
+            string at = $"{path}/Axis[{i}]";
+            CheckAxisName(axis.Name, names, InvalidTarget, at, problems);
+            if (axis.HasValue == (axis.HasMin || axis.HasMax))
+            {
+                problems.Add(new WorldRuleProblem(InvalidTarget, $"the axis '{axis.Name}' takes either 'value', or 'min', 'max', or both", at));
+            }
+            else if (!double.IsFinite(axis.Value) || !double.IsFinite(axis.Min) || !double.IsFinite(axis.Max))
+            {
+                problems.Add(new WorldRuleProblem(InvalidTarget, $"the axis '{axis.Name}' takes finite numbers", at));
+            }
+            else if (axis.HasMin && axis.HasMax && axis.Min > axis.Max)
+            {
+                problems.Add(new WorldRuleProblem(InvalidTarget, $"the range of the axis '{axis.Name}' holds no value: its 'min' is above its 'max'", at));
+            }
+        }
+    }
+
+    public static void CheckNoise(Schemas.Noise content, string path, List<WorldRuleProblem> problems)
+    {
+        if (NoiseSettings.Convert(content).FindProblem() is { } problem)
+        {
+            problems.Add(new WorldRuleProblem(InvalidNoise, $"the {problem.Setting.ToLowerInvariant()} of the noise {problem.Message}", $"{path}@{problem.Setting.ToLowerInvariant()}"));
+        }
+    }
+
+    /// <summary>Tells whether a text is a name that code registers: that of a module, then a name of its own.</summary>
+    public static bool IsQualifiedName(string name)
+    {
+        string[] parts = name.Split('.');
+        return parts.Length > 1 && parts.All(IsSimpleName);
+    }
+
+    /// <summary>Tells whether a text is a single name in lowercase.</summary>
+    public static bool IsSimpleName(string name) =>
+        name.Length > 0 && name.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '_');
+
+    private static void CheckAxisName(string name, HashSet<string> names, string code, string at, List<WorldRuleProblem> problems)
+    {
+        if (!IsSimpleName(name))
+        {
+            problems.Add(new WorldRuleProblem(code, $"'{name}' is not the name of an axis: lowercase letters, digits, and underscores, such as 'temperature'", at + "@name"));
+        }
+        else if (!names.Add(name))
+        {
+            problems.Add(new WorldRuleProblem(code, $"the axis '{name}' is written twice", at + "@name"));
+        }
+    }
+}
