@@ -2228,6 +2228,13 @@ The way packets travel between a client and a server, behind one interface of
 in a transport extension. A server may listen with several transports at
 once. See [the nNetwork module sheet](../../src/nNetwork/README.md#transports).
 
+### Turning icon
+
+An [item icon](#item-icon) that one module owns and turns around the vertical
+axis, such as the one of the selected slot of an inventory: nItems.Renderer
+draws it again when its angle changes. See [the nItems module
+sheet](../../src/nItems/README.md#turning-icons).
+
 ### Typed message
 
 A [serializable struct](#serializable-struct) that a module declares to

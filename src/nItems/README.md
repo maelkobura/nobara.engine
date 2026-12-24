@@ -88,9 +88,10 @@ nItems.Renderer:
 
 | Member | Use |
 | --- | --- |
-| `IItemVisuals` | The service, resolved with `context.Resolve<IItemVisuals>()`: the mesh (`GetMesh`) and the icon (`GetIcon`) of an item, the size of icons, and statistics. |
+| `IItemVisuals` | The service, resolved with `context.Resolve<IItemVisuals>()`: the mesh (`GetMesh`) and the icon (`GetIcon`) of an item, an icon that turns (`CreateTurningIcon`), the size of icons, and statistics. |
 | `ItemMesh`, `ItemLook` | The mesh of an item, with its materials, and what it shows: a model, a block, a sprite, or nothing. |
 | `ItemIcon` | The icon of an item: a layer of a texture array, and whether it is ready. |
+| `TurningItemIcon` | An icon with an angle that its creator sets, for one item at a time. |
 | `ItemVisualStatistics` | The number of looks made, and of icons ready, pending, and drawn. |
 | `ItemsRendererSettings` | The names of the configuration keys. |
 | `ItemsRendererModule` | The identifier of the module, and the rank of its pass at the insertion point of the user interface. |
@@ -376,6 +377,34 @@ In development mode, a hot reload of an item, or of the texture, the model, the
 material, or the block it shows makes its mesh and its icon again. The icon
 keeps its layer and its image until then; `Version` counts the changes.
 
+### Turning icons
+
+`CreateTurningIcon` gives a [turning
+icon](../../docs/explanation/glossary.md#turning-icon), for an item that a user
+interface puts forward, such as the selected slot of an inventory. nItems.Renderer
+knows nothing of the selection: the caller sets `Item` and `Angle`, at the
+speed it wants, and disposes the icon.
+
+- `Texture` and `Layer` are sampled as those of a still icon. Until the item is
+  drawn, after the creation or a change of `Item`, they are those of its still
+  icon, and `IsReady` is `false`.
+- The angle is in radians around the vertical axis, counterclockwise seen from
+  above. At 0, the item is seen from the same side as in its still icon.
+- The scale is the same at every angle, and keeps the item whole. A cube has the
+  size of its still icon; a model may be smaller.
+- The light stays in place while the item turns.
+- A sprite turns as an extruded sprite, lit as its image when it faces the
+  viewer. An item that shows nothing keeps its checker, which does not turn.
+- The image is drawn again in a frame where the item, its angle, or its
+  resources changed, and only then, outside the limit of
+  `itemsrenderer.iconsPerFrame`. An angle set while the user interface is built
+  shows in the next frame.
+- Each turning icon has an image and buffers of its own. Create one for each
+  item that turns at the same time, and change its `Item` rather than creating
+  another.
+
+In development mode, the item under the mouse turns in the window `Item icons`.
+
 ## Events
 
 None.
@@ -454,6 +483,8 @@ texture of the placeholder, `texture:nobara.items.renderer.placeholder`.
   `<Model>` replaces the block.
 - The icon of a model keeps the parameters `Albedo`, `Color`, and `AlphaCutoff`
   of its materials: the rest of a shader does not show in it.
+- A turning icon turns around the vertical axis only, and a sprite loses its
+  partial alphas in it.
 - Icons are drawn without antialiasing, and an item in the world is not lit.
 - The outline of an extruded sprite whose texture is filtered linearly is
   smoothed, while its sides follow the texels.
