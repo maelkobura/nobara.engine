@@ -672,7 +672,10 @@ world.Set(farmer, intent, new MovementIntent { Velocity = new Vector3(4.3f, 0, 0
   the world kept. After `CharacterController.SupportGraceSteps` steps in the
   air, 3, it leaves the grid with the velocity the grid had at its feet. A
   grid turned more than 45 degrees from the vertical, or scaled, is never a
-  support grid.
+  support grid. A character that lands on a tilted grid is put on its surface
+  at the same step, and one in the air above a tilted grid leaves it only once
+  it is out of the boxes that hold the cells along the axes of the world,
+  which rise above the cells: it would fall through them otherwise.
 - **Dynamic bodies.** The character goes through dynamic bodies, and pushes
   those its box touches, by the sphere that holds their shape: each step, an
   impulse along the way from the character to the body, of the collision
@@ -1168,7 +1171,11 @@ None.
 - A dynamic grid that moves into a character that does not stand on it does
   not push it: the character can end up inside the grid. The voxels of a grid
   turned relative to the frame of the character collide by the box that holds
-  each of their boxes in that frame.
+  each of their boxes in that frame: a character that falls onto a tilted grid
+  stops at such a box, up to about a block from the surface at 45 degrees, and
+  is put on the surface within the same step.
+  Such a box also passes the edge of a turned grid: a character that lands on
+  that part takes the grid as its support, then falls beside it.
 - A kinematic grid pushes a character along its own motion, and the character
   does not step up or slide aside to get out of the way: a grid that pushes it
   sideways into a step crushes it. A grid that a crush puts back during a step

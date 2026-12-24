@@ -258,7 +258,10 @@ the backend.
   from one grid to another, or to the terrain, by a change of frame that keeps
   its velocity in the world, and leaves a grid a few steps after it left its
   floor, with the velocity of the grid at its feet: a character that jumps on
-  a moving ship lands where it jumped.
+  a moving ship lands where it jumped. Off a tilted grid, the cells of that
+  grid collide by upright boxes that rise above them. A character that lands
+  on one is therefore put on the real surface as it takes the frame of the
+  grid, and one in the air keeps that frame until it is clear of the boxes.
 - **Dynamic bodies.** A character pushes the crates it walks into with an
   impulse, and the crates never push it: what a client predicts for its
   player then never depends on bodies it does not simulate the same way as
