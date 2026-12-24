@@ -539,12 +539,21 @@ An event that a module queues instead of emitting at once. The event bus hands
 it to its handlers after the simulation, on the loop thread. Any thread can
 queue one, jobs included. A deferred event cannot be cancelled.
 
+### Derived random
+
+A random draw whose seed is hashed from what the draw is for, such as the
+[generation seed](#generation-seed) of a dimension, a stage, and a chunk,
+rather than taken from a global generator: it does not depend on the order in
+which chunks are generated. See [the nWorld module
+sheet](../../src/nWorld/README.md#random-draws).
+
 ### Deterministic generation
 
 World generation that gives the same blocks, to the bit, for the same seed,
 whatever the processor and the order in which the chunks are generated. An
 assembly that takes part in it is marked `[assembly: DeterministicGeneration]`,
-and the analyzers then report the operations that break it. See [the analyzer
+and the analyzers then report the operations that break it. See [deterministic
+generation](deterministic-generation.md) and [the analyzer
 reference](../reference/analyzers.md#deterministic-generation-rules).
 
 ### Development build
@@ -816,6 +825,13 @@ mob. It depends on platform modules and on other game modules. See
 The time of the simulated world, as opposed to real time: the tick number of
 the context and the dimension clocks. It stops during a pause and follows the
 time scale. See [the nGame module sheet](../../src/nGame/README.md#game-time).
+
+### Generation seed
+
+A number of 64 bits from which the generation of a world draws all that is
+random. Others are derived from it by hashing: that of a stage, of a chunk, of a
+feature. A client never receives it. See [the nWorld module
+sheet](../../src/nWorld/README.md#random-draws).
 
 ### Generic representation
 
@@ -1157,6 +1173,11 @@ A [body](#body) that code moves, through velocities or a target to reach at
 the end of the next step: it pushes dynamic bodies and is never pushed, as
 an elevator or a scripted platform.
 
+### Lacunarity
+
+The factor from the frequency of an [octave](#octave) of a [noise](#noise) to
+that of the next: at 2, each octave has shapes half the size.
+
 ### Lazy reference
 
 A reference to a persistent entity by its [persistent id](#persistent-id), which
@@ -1476,6 +1497,20 @@ module sheet](../../src/nRenderer/README.md).
 The MSBuild SDK that reads the manifest of a module and generates its version
 and its references. See [the SDK page](../../tools/Nobara.Sdk/README.md).
 
+### Noise
+
+A value that varies smoothly with the position and depends only on it, on
+settings, and on a [seed](#generation-seed). World generation makes relief,
+climates, and caves from it. nWorld provides Perlin, simplex, and value noises.
+See [the nWorld module sheet](../../src/nWorld/README.md#noises).
+
+### nWorld
+
+The framework of [world generation](#deterministic-generation): functions,
+random draws, and [noises](#noise) that give the same bits on every machine. It
+generates nothing itself. See [the nWorld module
+sheet](../../src/nWorld/README.md).
+
 ### Object identifier
 
 The identifier of a defined object, derived from its type, namespace, and
@@ -1488,6 +1523,12 @@ For chunk geometry, it combines the [depth pyramid](#depth-pyramid) of the
 previous frame and the [visibility graph](#visibility-graph); [UNGP](#ungp)
 turns both on or off with `IUngp.OcclusionCulling`. See [GPU-driven chunk
 geometry](chunk-geometry.md#occlusion-culling).
+
+### Octave
+
+One of the layers added together to make a [noise](#noise). Each is finer than
+the one before, by the [lacunarity](#lacunarity), and weaker, by the
+[persistence](#persistence).
 
 ### Offline mode
 
@@ -1541,6 +1582,11 @@ nEntity module sheet](../../src/nEntity/README.md#hierarchy).
 A hold that keeps the simulation of a context from pausing until it is
 disposed, taken with `IGameTime.BlockPause`, such as by a server open to the
 network. See [the nGame module sheet](../../src/nGame/README.md).
+
+### Persistence
+
+The factor from the amplitude of an [octave](#octave) of a [noise](#noise) to
+that of the next: at 0.5, each octave counts half as much.
 
 ### Persistent component
 

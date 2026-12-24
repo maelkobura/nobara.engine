@@ -676,7 +676,9 @@ Generation code calculates with the basic operations of IEEE 754 (`+`, `-`,
 `*`, `/`, comparisons, and conversions), in `float` or `double`. IEEE 754
 defines each result to the bit, except the bits of a `NaN`, and .NET never
 fuses a multiplication and an addition by itself. The remainder `%` is allowed
-too, since its result is exact.
+too, since its result is exact. The module [nWorld](../../src/nWorld/README.md)
+provides the rest: `DeterministicMath`, random draws, and noises. The reasons
+are in [deterministic generation](../explanation/deterministic-generation.md).
 
 ### NOB701
 
@@ -884,8 +886,6 @@ correct what the other rules report.
 - The rules of deterministic generation do not follow calls into other
   assemblies: a method of an unmarked module that calls `Math.Sin` is not
   reported where generation code calls it.
-- `DeterministicMath`, which the messages of `NOB701` name, is not part of the
-  engine yet.
 - `NOB702` does not report other ways to learn the width of `Vector<T>`, such
   as `Unsafe.SizeOf<Vector<float>>()` or a span cast to `Vector<float>`, nor code that chooses its calculation
   with `IsSupported` or `IsHardwareAccelerated`: both branches must give the
