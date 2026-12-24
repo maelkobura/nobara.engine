@@ -22,6 +22,7 @@ internal sealed class GeneratorRegistry : IGeneratorRegistry
     // Sorted: what is read from it must not depend on the order of registration.
     private readonly SortedDictionary<string, GeneratorTypeRegistration> _types = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Generator> _byId = new(StringComparer.Ordinal);
+    private readonly List<StageInsertionRegistration> _insertions = [];
     private Generator[]? _generators;
 
     public IReadOnlyList<Generator> Generators => Built;
@@ -60,6 +61,20 @@ internal sealed class GeneratorRegistry : IGeneratorRegistry
         }
 
         return _types[type.Name] = new GeneratorTypeRegistration(module, type);
+    }
+
+    public StageInsertionRegistration InsertStages(ModuleContext module, Action<StageInsertions> insert)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(insert);
+        if (_generators is not null)
+        {
+            throw new InvalidOperationException($"Module '{module.Module.Id}' inserts stages after the generators were built; insert them while modules initialize.");
+        }
+
+        var registration = new StageInsertionRegistration(module, insert);
+        _insertions.Add(registration);
+        return registration;
     }
 
     /// <summary>Builds the generators, once every module has registered its types.</summary>
@@ -109,6 +124,8 @@ internal sealed class GeneratorRegistry : IGeneratorRegistry
                 CheckTargets(context, _types[content.Type].Module, generator, problems);
             }
 
+            AddStages(context, generator, problems);
+
             generators.Add(generator);
         }
 
@@ -156,6 +173,58 @@ internal sealed class GeneratorRegistry : IGeneratorRegistry
             if (biome.Parameters.Target != BiomeTarget.Empty && !targets.TryAdd(biome.Parameters.Target, biome))
             {
                 context.Logger.Warning($"'{targets[biome.Parameters.Target].Parameters.ObjectId}' and '{biome.Parameters.ObjectId}' have the same place in '{generator.ObjectId}' ({biome.Parameters.Target}): the first one hides the other.");
+            }
+        }
+    }
+
+    // The names of the stages are known here; the stages themselves are created for each dimension.
+    private void AddStages(ModuleContext context, Generator generator, List<WorldProblem> problems)
+    {
+        if (!generator.IsAvailable || _types[generator.TypeName].Type.DeclareStages is not { } declare)
+        {
+            return;
+        }
+
+        var stages = new StageList(_types[generator.TypeName].Module, generator);
+        var insertions = new List<StageInsertion>();
+        var messages = new List<string>();
+        Declare(() => declare(stages));
+        foreach (StageInsertionRegistration registration in _insertions.Where(r => r.IsActive && r.Module.IsModuleActive(r.Module.Module.Id)))
+        {
+            Declare(() => registration.Insert(new StageInsertions(registration.Module, stages, insertions)));
+        }
+
+        ImmutableArray<StageEntry> ordered = messages.Count == 0 ? StageOrder.Resolve(stages, insertions, messages) : [];
+        problems.AddRange(messages.Select(m => new WorldProblem(generator.ObjectId, m, generator.Resource.Source)));
+        if (messages.Count > 0)
+        {
+            return;
+        }
+
+        foreach (string name in generator.DisabledStages.Where(n => !ordered.Any(s => string.Equals(s.Name, n, StringComparison.Ordinal))))
+        {
+            // The stage of a module that is not there, such as a mod that was removed, needs no turning off.
+            if (context.ContextModules.Any(m => name.StartsWith(m.Id + ".", StringComparison.Ordinal) && context.IsModuleActive(m.Id)))
+            {
+                problems.Add(new WorldProblem(generator.ObjectId, $"it turns off the stage '{name}', which it does not have", generator.Resource.Source));
+            }
+            else
+            {
+                context.Logger.Warning($"'{generator.ObjectId}' turns off the stage '{name}', whose module is not active.");
+            }
+        }
+
+        generator.SetStages(ordered);
+
+        void Declare(Action action)
+        {
+            try
+            {
+                action();
+            }
+            catch (ArgumentException exception)
+            {
+                messages.Add(exception.Message);
             }
         }
     }

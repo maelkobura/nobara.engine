@@ -14,6 +14,7 @@ using Nobara.Entity;
 using Nobara.Game;
 using Nobara.Items;
 using Nobara.Items.Build;
+using Nobara.Lighting;
 using Nobara.ResourceCompiler;
 using Nobara.ResourceCompiler.Nof;
 using Nobara.Voxel;
@@ -31,7 +32,7 @@ namespace Nobara.World.Tests.Support;
 internal sealed class WorldHarness : IDisposable
 {
     public const string TerrainId = "example.terrain";
-    private const string PlayId = "example.play";
+    public const string PlayId = "example.play";
     public const string HillsType = "example.terrain.hills";
     private const string PlayState = "state:example.play.play";
 
@@ -43,6 +44,7 @@ internal sealed class WorldHarness : IDisposable
         ("nobara.items", typeof(ItemsModule), () => new ItemsModule()),
         ("nobara.blocks", typeof(BlocksModule), () => new BlocksModule()),
         ("nobara.voxel", typeof(VoxelModule), () => new VoxelModule()),
+        ("nobara.lighting", typeof(LightingModule), () => new LightingModule()),
         ("nobara.world", typeof(WorldModule), () => new WorldModule()),
     ];
 
@@ -83,10 +85,34 @@ internal sealed class WorldHarness : IDisposable
     /// <summary>Gets or sets what the error policy does when the generator module, which the content modules need, fails.</summary>
     public F.Policy TerrainPolicy { get; set; } = F.Policy.Stop;
 
+    /// <summary>Gets or sets what the error policy does when the module that does not depend on the generator module fails.</summary>
+    public F.Policy PlayPolicy { get; set; } = F.Policy.Stop;
+
+    /// <summary>Gets or sets what that module does when it initializes.</summary>
+    public Action<ModuleContext>? OnPlayInitialize { get; set; }
+
+    /// <summary>Gets or sets what happens when the initial state is entered, such as the start of a session.</summary>
+    public Action<ModuleContext>? OnEnter { get; set; }
+
+    /// <summary>Gets or sets the type of generator that the generator module registers.</summary>
+    public GeneratorType Type { get; set; } = Hills;
+
+    /// <summary>Gets or sets whether nLighting is there.</summary>
+    public bool WithLighting { get; set; }
+
+    /// <summary>Gets or sets the number of worker threads.</summary>
+    public int? WorkerCount { get; set; }
+
+    public bool DevelopmentMode { get; set; } = true;
+
+    /// <summary>Gets the defaults of configuration keys that a test changes.</summary>
+    public Dictionary<string, string> Defaults { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Gets the type of generator of the tests.</summary>
     public static GeneratorType Hills { get; } = new GeneratorType(HillsType)
         .WithBiomeParameters<HillsBiome>("hillsbiome")
-        .WithSettings<HillsSettings>("hillssettings");
+        .WithSettings<HillsSettings>("hillssettings")
+        .WithStages(HillsStages.Declare);
 
     /// <summary>Compiles the resources of a module that depends on nBlocks, nWorld, and the generator module.</summary>
     public static CompilationResult Compile(string moduleId, string nof, params CompiledModule[] dependencies)
@@ -146,7 +172,8 @@ internal sealed class WorldHarness : IDisposable
             distribution.ErrorPolicy.Modules.Add(new F.ModulePolicy { Module = id, Policy = TerrainPolicy });
         }
 
-        foreach (string id in RealModules.Select(m => m.Id).Append(PlayId).Append(TerrainId).Concat(_content.Select(c => c.Id)))
+        distribution.ErrorPolicy.Modules.Add(new F.ModulePolicy { Module = PlayId, Policy = PlayPolicy });
+        foreach (string id in RealModules.Select(m => m.Id).Where(id => WithLighting || id != "nobara.lighting").Append(PlayId).Append(TerrainId).Concat(_content.Select(c => c.Id)))
         {
             distribution.Modules.Add(new F.DistributionModule { Id = id, Version = "1.0.0", Hash = ByteString.CopyFrom(new byte[32]) });
         }
@@ -159,7 +186,8 @@ internal sealed class WorldHarness : IDisposable
             Paths = EnginePaths.At(Root),
             TimeProvider = Clock,
             FramePacing = FramePacing.Free,
-            DevelopmentMode = true,
+            DevelopmentMode = DevelopmentMode,
+            WorkerCount = WorkerCount,
             LogToConsole = false,
             LogToFile = false,
             LogSinks = [Log],
@@ -172,6 +200,33 @@ internal sealed class WorldHarness : IDisposable
         Engine engine = Load(side);
         engine.MainContext.Start();
         return engine;
+    }
+
+    public void Tick(Engine engine, int count = 1)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            Clock.Advance(TimeSpan.FromSeconds(1.0 / 30));
+            engine.MainContext.RunFrame();
+        }
+    }
+
+    /// <summary>Runs ticks until a condition holds. Chunks are generated in jobs: the limit is a time, not a number of ticks.</summary>
+    public void RunUntil(Engine engine, Func<bool> condition)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (watch.Elapsed < TimeSpan.FromSeconds(30))
+        {
+            if (condition())
+            {
+                return;
+            }
+
+            Tick(engine);
+            Thread.Sleep(0);
+        }
+
+        Assert.Fail("The condition was not met in time.");
     }
 
     public void Dispose()
@@ -218,15 +273,22 @@ internal sealed class WorldHarness : IDisposable
                 using Stream stream = type.Assembly.GetManifestResourceStream("nobara/module.pb")!;
                 using var copy = new MemoryStream();
                 stream.CopyTo(copy);
-                manifest = copy.ToArray();
+                F.ModuleManifest real = F.ModuleManifest.Parser.ParseFrom(copy.ToArray());
+                foreach (F.SettingDeclaration setting in real.Settings.Where(s => harness.Defaults.ContainsKey(s.Key)))
+                {
+                    setting.DefaultValue = harness.Defaults[setting.Key];
+                }
+
+                manifest = real.ToByteArray();
             }
             else if (module.Id == TerrainId)
             {
-                manifest = Manifest(TerrainId, "nobara.world", "nobara.blocks").ToByteArray();
+                string[] lighting = harness.WithLighting ? ["nobara.lighting"] : [];
+                manifest = Manifest(TerrainId, ["nobara.world", "nobara.blocks", .. lighting]).ToByteArray();
             }
             else if (module.Id == PlayId)
             {
-                F.ModuleManifest play = Manifest(PlayId, "nobara.world", "nobara.context");
+                F.ModuleManifest play = Manifest(PlayId, "nobara.world", "nobara.context", "nobara.voxel");
                 play.States.Add(new F.StateDeclaration { Id = PlayState });
                 manifest = play.ToByteArray();
             }
@@ -281,7 +343,7 @@ internal sealed class WorldHarness : IDisposable
             }
             else if (context.TryResolve(out IGeneratorRegistry? generators))
             {
-                harness.Registration = generators.RegisterType(context, Hills);
+                harness.Registration = generators.RegisterType(context, harness.Type);
             }
         }
     }
@@ -291,13 +353,17 @@ internal sealed class WorldHarness : IDisposable
         public void Initialize(ModuleContext context)
         {
             harness.PlayContext = context;
-            context.Resolve<IStateStack>().Register(context, PlayState, () => new EmptyState());
+            harness.OnPlayInitialize?.Invoke(context);
+            context.Resolve<IStateStack>().Register(context, PlayState, () => new EntryState(harness));
         }
     }
 
     private sealed class ContentModule : IModule;
 
-    private sealed class EmptyState : ApplicationState;
+    private sealed class EntryState(WorldHarness harness) : ApplicationState
+    {
+        public override void Enter() => harness.OnEnter?.Invoke(harness.PlayContext);
+    }
 }
 
 internal sealed class ManualClock : TimeProvider

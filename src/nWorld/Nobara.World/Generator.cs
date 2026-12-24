@@ -5,6 +5,7 @@
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using Nobara.Blocks;
+using Nobara.Core;
 using Nobara.Core.Resources;
 
 namespace Nobara.World;
@@ -121,6 +122,20 @@ public sealed class Generator
     /// </summary>
     public ImmutableArray<GeneratorBiome> Biomes { get; }
 
+    /// <summary>
+    /// Gets the stages that a chunk goes through, in order: those of the type,
+    /// and those that other modules insert, without those that the resource
+    /// turns off. Empty when the type declares none, and nothing can be generated.
+    /// </summary>
+    public ImmutableArray<GenerationStage> Stages { get; private set; } = [];
+
+    internal ImmutableArray<StageEntry> StageEntries { get; private set; } = [];
+
+    /// <summary>Gets the names of the stages that the resource turns off, sorted.</summary>
+    internal ImmutableSortedSet<string> DisabledStages => _disabledStages;
+
+    internal ModuleContext? Module => _registration?.Module;
+
     /// <summary>Tells whether the resource leaves a stage on.</summary>
     /// <param name="name">The name of the stage: <c>example.terrain.caves</c>.</param>
     /// <returns><see langword="false"/> when the resource turns the stage off.</returns>
@@ -129,4 +144,11 @@ public sealed class Generator
     /// <summary>Returns the object identifier.</summary>
     /// <returns>The object identifier.</returns>
     public override string ToString() => ObjectId;
+
+    /// <summary>Gives the generator its stages, once, before any other module sees it.</summary>
+    internal void SetStages(IEnumerable<StageEntry> stages)
+    {
+        StageEntries = [.. stages.Where(s => IsStageEnabled(s.Name))];
+        Stages = [.. StageEntries.Select(s => new GenerationStage(s.Name, s.Module.Module.Id, s.Options!))];
+    }
 }

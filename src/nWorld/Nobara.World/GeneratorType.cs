@@ -74,7 +74,11 @@ public interface IGeneratorSettings
 /// <code>
 /// var hills = new GeneratorType("example.terrain.hills")
 ///     .WithBiomeParameters&lt;HillsBiome&gt;("hillsbiome")
-///     .WithSettings&lt;HillsSettings&gt;("hillssettings");
+///     .WithSettings&lt;HillsSettings&gt;("hillssettings")
+///     .WithStages(stages =&gt; stages.Add(
+///         "example.terrain.shape",
+///         new StageOptions { Writes = [GenerationData.Blocks] },
+///         context =&gt; new HillsShape(context)));
 /// </code>
 /// </example>
 public sealed class GeneratorType
@@ -96,6 +100,8 @@ public sealed class GeneratorType
     /// <summary>Gets the type prefix of the resources that hold the settings of a generator, or <see langword="null"/>.</summary>
     public string? SettingsType { get; private init; }
 
+    internal Action<StageList>? DeclareStages { get; private init; }
+
     internal Func<ModuleResources, IReadOnlyList<IBiomeParameters>>? ReadBiomeParameters { get; private init; }
 
     internal Func<ModuleResources, IReadOnlyList<IGeneratorSettings>>? ReadSettings { get; private init; }
@@ -110,6 +116,7 @@ public sealed class GeneratorType
         ArgumentNullException.ThrowIfNull(resourceType);
         return new GeneratorType(Name)
         {
+            DeclareStages = DeclareStages,
             BiomeParametersType = resourceType,
             ReadBiomeParameters = resources => resources.GetAll<T>(resourceType),
             SettingsType = SettingsType,
@@ -127,10 +134,27 @@ public sealed class GeneratorType
         ArgumentNullException.ThrowIfNull(resourceType);
         return new GeneratorType(Name)
         {
+            DeclareStages = DeclareStages,
             BiomeParametersType = BiomeParametersType,
             ReadBiomeParameters = ReadBiomeParameters,
             SettingsType = resourceType,
             ReadSettings = resources => resources.GetAll<T>(resourceType),
+        };
+    }
+
+    /// <summary>Gets the same type, whose generators bring each chunk through stages.</summary>
+    /// <param name="declare">Declares the stages of a generator, in order. nWorld calls it once for each generator, when it starts.</param>
+    /// <returns>A new type.</returns>
+    public GeneratorType WithStages(Action<StageList> declare)
+    {
+        ArgumentNullException.ThrowIfNull(declare);
+        return new GeneratorType(Name)
+        {
+            DeclareStages = declare,
+            BiomeParametersType = BiomeParametersType,
+            ReadBiomeParameters = ReadBiomeParameters,
+            SettingsType = SettingsType,
+            ReadSettings = ReadSettings,
         };
     }
 
