@@ -36,6 +36,9 @@ internal sealed class ItemEntry(ItemType item)
 
     public Matrix4x4 IconView { get; set; }
 
+    /// <summary>Gets or sets how the item is drawn while it turns, once a turning icon shows it.</summary>
+    public TurningLook? Turning { get; set; }
+
     /// <summary>Gets the resources that the look comes from, whose versions tell a hot reload.</summary>
     public List<RenderTexture> Textures { get; } = [];
 
@@ -53,6 +56,9 @@ internal sealed class ItemVisuals : IItemVisuals, IRenderExtractor
 {
     /// <summary>The identifier of the texture of the items that no module defines.</summary>
     public const string PlaceholderTexture = "texture:nobara.items.renderer.placeholder";
+
+    // What the shader of items multiplies the linear colors of a face turned to +Z by.
+    private static readonly float s_frontShade = MathF.Pow(0.8f, 2.2f);
 
     private readonly ModuleContext _context;
     private IRenderResources _resources = null!;
@@ -112,6 +118,15 @@ internal sealed class ItemVisuals : IItemVisuals, IRenderExtractor
         return entry.Icon ?? _icons.Request(entry);
     }
 
+    public TurningItemIcon CreateTurningIcon(ItemType item)
+    {
+        ItemEntry entry = Entry(item);
+        return _icons.CreateTurning(this, entry, GetIcon(item));
+    }
+
+    /// <summary>Gets how an item is drawn while it turns; a hot reload that changes the item gives another object.</summary>
+    internal TurningLook TurningLookOf(ItemEntry entry) => entry.Turning ??= MakeTurning(entry);
+
     /// <summary>In development mode, notices at each frame the looks whose resources a hot reload changed, and makes them again.</summary>
     public void Extract(RenderExtraction extraction)
     {
@@ -126,7 +141,8 @@ internal sealed class ItemVisuals : IItemVisuals, IRenderExtractor
         }
     }
 
-    private ItemEntry Entry(ItemType item)
+    /// <summary>Gets what is known of an item, and makes its look the first time.</summary>
+    internal ItemEntry Entry(ItemType item)
     {
         ArgumentNullException.ThrowIfNull(item);
         return Started()._entries[item.Index] is { } entry ? entry : Add(item);
@@ -148,6 +164,7 @@ internal sealed class ItemVisuals : IItemVisuals, IRenderExtractor
     {
         ItemType item = entry.Mesh.Item;
         entry.IconParts.Clear();
+        entry.Turning = null;
         entry.Textures.Clear();
         entry.Materials.Clear();
         entry.Mesh.Look = ItemLook.None;
@@ -293,6 +310,27 @@ internal sealed class ItemVisuals : IItemVisuals, IRenderExtractor
         float longest = Math.Max(texture.Array.Width, texture.Array.Height);
         entry.IconView = Matrix4x4.CreateScale(texture.Array.Width / longest, texture.Array.Height / longest, 1)
             * IconFraming.Frame(ItemLook.Sprite, new Vector3(-0.5f, -0.5f, 0), new Vector3(0.5f, 0.5f, 0));
+    }
+
+    // A sprite turns with its thickness: flat, it would vanish from the side. The colors make up for the shade of
+    // its front, so that it does not darken when it starts to turn. The checker of a missing look does not turn.
+    private TurningLook MakeTurning(ItemEntry entry)
+    {
+        if (entry.Mesh.Mesh is not { } mesh)
+        {
+            return new TurningLook([.. entry.IconParts], entry.IconView, Vector3.Zero, Turns: false);
+        }
+
+        List<IconPart> parts = [.. entry.IconParts];
+        if (entry.Mesh.Look == ItemLook.Sprite)
+        {
+            var color = new Vector4(new Vector3(1 / s_frontShade), 1);
+            RenderMaterial material = _materials.Get(entry.Textures[0], MaterialMode.Cutout, color, _threshold, shaded: true);
+            parts = [new IconPart(mesh, 0, mesh.IndexCount, material)];
+        }
+
+        Matrix4x4 view = IconFraming.FrameTurning(entry.Mesh.Look, mesh.BoundsMin, mesh.BoundsMax, out Vector3 pivot);
+        return new TurningLook(parts, view, pivot, Turns: true);
     }
 
     // The mesh keeps its identity when a hot reload changes it: the objects made of it follow.

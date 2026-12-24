@@ -60,6 +60,46 @@ internal sealed class ShopModule : IModule
     public void Stop(ModuleContext context) => _registration?.Dispose();
 }
 
+/// <summary>Shows the icons of items in a window, where a click selects one, which turns.</summary>
+internal sealed class CounterWindow(IDebugUi ui, IItemVisuals visuals, IReadOnlyList<ItemType> items) : IDebugWindow, IDisposable
+{
+    private const float RadiansPerSecond = 1.5f;
+    private TurningItemIcon? _selected;
+
+    public void Select(ItemType item)
+    {
+        _selected ??= visuals.CreateTurningIcon(item);
+        _selected.Item = item;
+        _selected.Angle = 0;
+    }
+
+    public void Draw(DebugWindow window)
+    {
+        foreach (ItemType item in items)
+        {
+            nint image;
+            if (_selected?.Item == item)
+            {
+                _selected.Angle = (_selected.Angle + (RadiansPerSecond * ImGui.GetIO().DeltaTime)) % MathF.Tau;
+                image = ui.GetImage(_selected.Texture, _selected.Layer, premultiplied: true);
+            }
+            else
+            {
+                ItemIcon icon = visuals.GetIcon(item);
+                image = ui.GetImage(icon.Texture, icon.Layer, premultiplied: true);
+            }
+
+            ImGui.Image(image, new Vector2(visuals.IconSize));
+            if (ImGui.IsItemClicked())
+            {
+                Select(item);
+            }
+        }
+    }
+
+    public void Dispose() => _selected?.Dispose();
+}
+
 /// <summary>Shows the icons of items in a window, with their names.</summary>
 internal sealed class ShelfWindow(IDebugUi ui, IItemVisuals visuals, IReadOnlyList<ItemType> items) : IDebugWindow
 {

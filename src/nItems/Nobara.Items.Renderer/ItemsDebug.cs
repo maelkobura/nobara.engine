@@ -15,22 +15,36 @@ namespace Nobara.Items.Renderer;
 internal sealed class ItemsDebug : IDisposable
 {
     private readonly DebugWindow _window;
+    private readonly Content _content;
 
     /// <summary>Registers the window. Call it only when nDebug is active.</summary>
     public ItemsDebug(ModuleContext context, ItemVisuals visuals)
     {
         IDebugUi ui = context.Resolve<IDebugUi>();
-        _window = ui.AddWindow(context, new DebugWindowOptions { Title = "Item icons", Open = false, Size = new Vector2(640, 420) }, new Content(ui, visuals));
+        _window = ui.AddWindow(context, new DebugWindowOptions { Title = "Item icons", Open = false, Size = new Vector2(640, 420) }, _content = new Content(ui, visuals));
     }
 
     /// <summary>Opens or closes the window, for tests.</summary>
     internal void SetOpen(bool open) => _window.IsOpen = open;
 
-    public void Dispose() => _window.Dispose();
+    public void Dispose()
+    {
+        _window.Dispose();
+        _content.Dispose();
+    }
 
-    private sealed class Content(IDebugUi ui, ItemVisuals visuals) : IDebugWindow
+    private sealed class Content(IDebugUi ui, ItemVisuals visuals) : IDebugWindow, IDisposable
     {
         private const float Cell = 64;
+
+        // Radians per second.
+        private const float Speed = 1.5f;
+
+        // The icon under the mouse turns.
+        private TurningItemIcon? _turning;
+        private ItemType? _hovered;
+
+        public void Dispose() => _turning?.Dispose();
 
         public void Draw(DebugWindow window)
         {
@@ -65,9 +79,27 @@ internal sealed class ItemsDebug : IDisposable
             }
 
             ItemIcon icon = visuals.GetIcon(item);
-            ImGui.Image(ui.GetImage(icon.Texture, icon.Layer, premultiplied: true), size);
-            if (ImGui.IsItemHovered())
+            bool turns = item == _hovered;
+            if (turns)
             {
+                _turning!.Angle = (_turning.Angle + (Speed * ImGui.GetIO().DeltaTime)) % MathF.Tau;
+            }
+
+            ImGui.Image(turns ? ui.GetImage(_turning!.Texture, _turning.Layer, premultiplied: true) : ui.GetImage(icon.Texture, icon.Layer, premultiplied: true), size);
+            if (!ImGui.IsItemHovered())
+            {
+                _hovered = turns ? null : _hovered;
+            }
+            else
+            {
+                if (!turns)
+                {
+                    _hovered = item;
+                    _turning ??= visuals.CreateTurningIcon(item);
+                    _turning.Item = item;
+                    _turning.Angle = 0;
+                }
+
                 ItemMesh mesh = visuals.GetMesh(item);
                 ImGui.SetTooltip($"{item.ObjectId}\n{mesh.Look}, {mesh.Mesh?.IndexCount / 3 ?? 0} triangles\n{(icon.IsReady ? $"layer {icon.Layer}, drawn {icon.Version} times" : "pending")}");
             }

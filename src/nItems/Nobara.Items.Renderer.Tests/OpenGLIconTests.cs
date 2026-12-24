@@ -86,6 +86,47 @@ public sealed class OpenGLIconTests : IDisposable
         byte[] Pixel(int x, int y) => pixels[(((y * Size) + x) * 4)..(((y * Size) + x + 1) * 4)];
     }
 
+    [Theory]
+    [InlineData("stone")]
+    [InlineData("grass")]
+    [InlineData("apple")]
+    [InlineData("hammer")]
+    public void ATurningIconStartsAsTheStillOneThenShowsTheOtherSides(string item)
+    {
+        _harness.Start();
+        byte[] still = Read(_harness.ReadyIcon(item));
+        using TurningItemIcon turning = _harness.Visuals.CreateTurningIcon(_harness.Item(item));
+        var shots = new List<byte[]>();
+        foreach (float degrees in (float[])[0, 35, 90, 180])
+        {
+            turning.Angle = float.DegreesToRadians(degrees);
+            _harness.Frame();
+            Assert.True(turning.IsReady);
+            byte[] pixels = Read(turning.Texture, turning.Layer);
+            shots.Add(pixels);
+            string actual = Path.Combine(AppContext.BaseDirectory, "Actual", $"{item}-{degrees}.png");
+            Directory.CreateDirectory(Path.GetDirectoryName(actual)!);
+            File.WriteAllBytes(actual, Png.Image(Size, Size, (x, y) =>
+            {
+                int i = ((y * Size) + x) * 4;
+                return (pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]);
+            }));
+        }
+
+        // A model may be smaller, to stay whole at every angle, and a sprite loses its partial alphas: one texel of the apple.
+        if (item != "hammer")
+        {
+            Assert.InRange(Different(still, shots[0]), 0, Size * Size * 4 / 100);
+        }
+
+        Assert.True(Different(shots[0], shots[1]) > Size * Size / 50, "The item did not turn.");
+        Assert.All(shots, s => Assert.Contains(Enumerable.Range(0, Size * Size), i => s[(i * 4) + 3] == 255));
+        Assert.DoesNotContain(_harness.Log.Entries, e => e.Level >= Core.Logging.LogLevel.Error);
+
+        static int Different(byte[] a, byte[] b) =>
+            Enumerable.Range(0, a.Length / 4).Count(p => Enumerable.Range(p * 4, 4).Any(c => Math.Abs(a[c] - b[c]) > 6));
+    }
+
     [Fact]
     public void TheMeshOfAnItemIsDrawnInTheWorld()
     {
@@ -112,10 +153,12 @@ public sealed class OpenGLIconTests : IDisposable
         }
     }
 
-    private byte[] Read(ItemIcon icon)
+    private byte[] Read(ItemIcon icon) => Read(icon.Texture, icon.Layer);
+
+    private byte[] Read(Texture texture, int layer)
     {
         var pixels = new byte[Size * Size * 4];
-        _harness.Device.ReadTexture(icon.Texture, TextureRegion.Whole(icon.Texture, layer: icon.Layer), pixels);
+        _harness.Device.ReadTexture(texture, TextureRegion.Whole(texture, layer: layer), pixels);
         return pixels;
     }
 

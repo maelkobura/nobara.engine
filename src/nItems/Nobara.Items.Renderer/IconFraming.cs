@@ -29,20 +29,7 @@ internal static class IconFraming
     /// <returns>The transform to clip space, for row vectors.</returns>
     public static Matrix4x4 Frame(ItemLook look, Vector3 min, Vector3 max)
     {
-        switch (look)
-        {
-            case ItemLook.Block:
-                // The cell of the block at least, so that a slab is smaller than a cube.
-                return Frame(s_towardBlock, Vector3.Min(min, new Vector3(-0.5f)), Vector3.Max(max, new Vector3(0.5f)), Fill);
-            case ItemLook.Model:
-                return Frame(s_towardModel, min, max, Fill);
-            default:
-                return Frame(Vector3.UnitZ, min, max, 1);
-        }
-    }
-
-    private static Matrix4x4 Frame(Vector3 toward, Vector3 min, Vector3 max, float fill)
-    {
+        (Vector3 toward, float fill) = ViewOf(look, ref min, ref max);
         Vector3 right = Vector3.Normalize(Vector3.Cross(Vector3.UnitY, toward));
         Vector3 up = Vector3.Cross(toward, right);
         var low = new Vector3(float.MaxValue);
@@ -55,6 +42,59 @@ internal static class IconFraming
             high = Vector3.Max(high, seen);
         }
 
+        return Place(toward, right, up, low, high, fill);
+    }
+
+    /// <summary>
+    /// Frames an item that turns around the vertical axis through the middle of
+    /// its bounds: from the same direction, and whole at every angle with the
+    /// same scale. A cube, or a square sprite but for its thickness, has the
+    /// size of its still icon.
+    /// </summary>
+    /// <param name="look">What the item is shown as.</param>
+    /// <param name="min">The smallest corner of its bounds.</param>
+    /// <param name="max">The largest corner of its bounds.</param>
+    /// <param name="pivot">A point of the axis.</param>
+    /// <returns>The transform to clip space, for row vectors.</returns>
+    public static Matrix4x4 FrameTurning(ItemLook look, Vector3 min, Vector3 max, out Vector3 pivot)
+    {
+        (Vector3 toward, float fill) = ViewOf(look, ref min, ref max);
+        Vector3 right = Vector3.Normalize(Vector3.Cross(Vector3.UnitY, toward));
+        Vector3 up = Vector3.Cross(toward, right);
+        pivot = (min + max) / 2;
+
+        // The cylinder that the bounds sweep, seen from the side: `right` is horizontal, `up` and `toward` lean by the elevation.
+        Vector3 half = (max - min) / 2;
+        float radius = MathF.Sqrt((half.X * half.X) + (half.Z * half.Z));
+        var extent = new Vector3(radius, (half.Y * up.Y) + (radius * toward.Y), (half.Y * toward.Y) + (radius * up.Y));
+        var center = new Vector3(Vector3.Dot(pivot, right), Vector3.Dot(pivot, up), Vector3.Dot(pivot, toward));
+        return Place(toward, right, up, center - extent, center + extent, fill);
+    }
+
+    /// <summary>Gets the transform that turns an item around the vertical axis through a point.</summary>
+    /// <param name="pivot">The point.</param>
+    /// <param name="angle">The angle, in radians, counterclockwise seen from above.</param>
+    public static Matrix4x4 Turn(Vector3 pivot, float angle) => Matrix4x4.CreateRotationY(angle, pivot);
+
+    private static (Vector3 Toward, float Fill) ViewOf(ItemLook look, ref Vector3 min, ref Vector3 max)
+    {
+        switch (look)
+        {
+            case ItemLook.Block:
+                // The cell of the block at least, so that a slab is smaller than a cube.
+                min = Vector3.Min(min, new Vector3(-0.5f));
+                max = Vector3.Max(max, new Vector3(0.5f));
+                return (s_towardBlock, Fill);
+            case ItemLook.Model:
+                return (s_towardModel, Fill);
+            default:
+                return (Vector3.UnitZ, 1);
+        }
+    }
+
+    // From the bounds of what is seen, along the axes of the view, to the matrix that fills the icon with them.
+    private static Matrix4x4 Place(Vector3 toward, Vector3 right, Vector3 up, Vector3 low, Vector3 high, float fill)
+    {
         Vector3 center = (low + high) / 2;
         float scale = 2 * fill / Math.Max(Math.Max(high.X - low.X, high.Y - low.Y), 1e-6f);
 

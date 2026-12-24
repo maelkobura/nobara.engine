@@ -106,6 +106,57 @@ Another engine of user interface samples the layer in its own pass:
 - blend with the factors one and one minus the source alpha: the colors are
   multiplied by alpha.
 
+## Turn the icon of the selected item
+
+`GetIcon` gives one image that everything shares. For the item that the player
+selects, `IItemVisuals.CreateTurningIcon` gives an icon of its own, whose angle
+your module sets at each frame:
+
+```csharp
+internal sealed class CounterWindow(IDebugUi ui, IItemVisuals visuals, IReadOnlyList<ItemType> items) : IDebugWindow, IDisposable
+{
+    private const float RadiansPerSecond = 1.5f;
+    private TurningItemIcon? _selected;
+
+    public void Select(ItemType item)
+    {
+        _selected ??= visuals.CreateTurningIcon(item);
+        _selected.Item = item;
+        _selected.Angle = 0;
+    }
+
+    public void Draw(DebugWindow window)
+    {
+        foreach (ItemType item in items)
+        {
+            nint image;
+            if (_selected?.Item == item)
+            {
+                _selected.Angle = (_selected.Angle + (RadiansPerSecond * ImGui.GetIO().DeltaTime)) % MathF.Tau;
+                image = ui.GetImage(_selected.Texture, _selected.Layer, premultiplied: true);
+            }
+            else
+            {
+                ItemIcon icon = visuals.GetIcon(item);
+                image = ui.GetImage(icon.Texture, icon.Layer, premultiplied: true);
+            }
+
+            ImGui.Image(image, new Vector2(visuals.IconSize));
+            if (ImGui.IsItemClicked())
+            {
+                Select(item);
+            }
+        }
+    }
+
+    public void Dispose() => _selected?.Dispose();
+}
+```
+
+Keep one turning icon and change its `Item` when the selection changes: the
+still icon shows until the new item is drawn. Read `Texture` and `Layer` at each
+frame, and dispose the icon when your module stops, after its window.
+
 ## Choose the size of icons
 
 The distribution sets the size of icons, in pixels, in `engine.nobara`. Give
@@ -118,5 +169,5 @@ the size at which the interface shows them:
 ## Check the result
 
 Start the game in development mode, press F1, and open the window `Item icons`:
-it shows every item, and how many icons are ready. A magenta and black checker
+it shows every item, and how many icons are ready. The item under the mouse turns. A magenta and black checker
 marks an item that shows nothing; the log says why.
