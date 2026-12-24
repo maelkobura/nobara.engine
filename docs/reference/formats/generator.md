@@ -37,7 +37,12 @@ of a resource is described in [the `.nof` reference](nof.md).
 | `<Band min="…" max="…"/>` | Yes | The heights of the lowest and of the highest blocks that the generator fills, both included. | |
 | `<Fill>` | No | The block that fills everything under the band, in its default state. | Nothing. |
 | `<Selector>` | No | How the generator chooses the biome of a position. | None. |
-| `<Stage name="…" enabled="…"/>`, repeated | No | Turns one stage of the generator off, or on again in an override. | Every stage is on. |
+| `<Stage name="…" enabled="…"/>`, repeated | No | Turns one stage of the generator off, or on again in an override, including one that another module inserts. | Every stage is on. |
+
+The name of a stage is in the documentation of the module that provides it. The
+game does not load when the generator has no stage of that name, unless the
+module at the start of the name is not active: the element then only gives a
+warning, so a module can be removed.
 
 Above the band, there is only air. The band limits what is generated, not where
 a player builds.
