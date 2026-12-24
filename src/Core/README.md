@@ -61,7 +61,7 @@ manifests, resources, and schemas.
 | `WorldPosition`, `WorldTransform` | Positions and transforms with the same precision everywhere in the world, shared by the modules that place things in it, in `Nobara.Core.Mathematics`. |
 | `Logger`, `ILogSink` | Structured logging. |
 | `EnginePaths` | The data folders: config, worlds, mods, cache, logs, profiles. |
-| `[HotPath]`, `[AllocatingWork]`, `[LoopCallback]`, `[UsesOptionalDependency]` | The attributes that [the engine analyzers](../../docs/reference/analyzers.md) read. |
+| `[HotPath]`, `[AllocatingWork]`, `[LoopCallback]`, `[UsesOptionalDependency]`, `[DeterministicGeneration]` | The attributes that [the engine analyzers](../../docs/reference/analyzers.md) read. |
 
 <!-- nobara:generated:begin states -->
 States provided: none.

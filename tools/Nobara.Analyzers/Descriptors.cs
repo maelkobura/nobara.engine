@@ -18,6 +18,7 @@ internal static class Descriptors
     private const string Async = "Nobara.Async";
     private const string OptionalDependency = "Nobara.OptionalDependency";
     private const string Contracts = "Nobara.Contracts";
+    private const string Generation = "Nobara.Generation";
     private const string Help = "https://github.com/maelkobura/nobara.engine/blob/main/docs/reference/analyzers.md#";
 
     public static readonly DiagnosticDescriptor HotPathAllocation = new(
@@ -169,4 +170,54 @@ internal static class Descriptors
         isEnabledByDefault: true,
         "A contract assembly is installed as a library and never runs as a module: its module is the project next to it, which names its module class itself.",
         Help + "nob502");
+
+    public static readonly DiagnosticDescriptor GenerationInexactOperation = new(
+        "NOB701",
+        "Inexact calculation in generation code",
+        "'{0}' can give another result on another processor; use {1} instead",
+        Generation,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "Code that generates the world gives the same bits on every processor. Use the basic operations, the square root, and the exact members of Math, and DeterministicMath for the other functions.",
+        Help + "nob701");
+
+    public static readonly DiagnosticDescriptor GenerationVectorWidth = new(
+        "NOB702",
+        "SIMD result that depends on the processor in generation code",
+        "The result of '{0}' depends on {1}; use {2} instead",
+        Generation,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "Code that generates the world gives the same bits on every processor. Do not read the width of Vector<T>, and do not add the elements of a vector in an order that .NET chooses.",
+        Help + "nob702");
+
+    public static readonly DiagnosticDescriptor GenerationVaryingSource = new(
+        "NOB703",
+        "Value that changes between runs in generation code",
+        "The value of '{0}' changes between runs or machines; {1} instead",
+        Generation,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "Code that generates the world depends only on the seed, the position, and the resources. Random numbers, hash codes, new identifiers, clocks, and the environment change between runs or machines.",
+        Help + "nob703");
+
+    public static readonly DiagnosticDescriptor GenerationUnorderedEnumeration = new(
+        "NOB704",
+        "Enumeration without a fixed order in generation code",
+        "The order of the elements of '{0}' is not specified; sort them with a comparer that does not depend on the culture, or use a collection with a fixed order",
+        Generation,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "Code that generates the world does not depend on the order of a hash table. Sort the elements first, or keep them in a list, an array, or a sorted collection.",
+        Help + "nob704");
+
+    public static readonly DiagnosticDescriptor GenerationUnmarkedAssembly = new(
+        "NOB705",
+        "Generation code in an unmarked assembly",
+        "'{0}' takes part in world generation through '{1}', but its assembly is not marked [assembly: DeterministicGeneration]",
+        Generation,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "An assembly that implements a contract of world generation is marked, so that the analyzers check its code for operations that break determinism.",
+        Help + "nob705");
 }
