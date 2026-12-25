@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using Nobara.Blocks;
+using Nobara.Core;
 using Nobara.Voxel;
 using Nobara.World;
 
@@ -27,6 +28,16 @@ public static class HeightmapStages
     public const string Features = "nobara.heightmap.features";
 
     /// <summary>
+    /// The stage that fills the sea, up to its level. It exists when the
+    /// settings have a sea and the module <c>nobara.fluid.world</c> is there;
+    /// otherwise, the name is only an insertion point.
+    /// </summary>
+    public const string Sea = "nobara.heightmap.sea";
+
+    /// <summary>The stage that fills the lakes and the pockets. It exists under the same conditions as <see cref="Sea"/>, and reads the chunks around its own.</summary>
+    public const string Pools = "nobara.heightmap.pools";
+
+    /// <summary>
     /// Gets the height of the highest block of the ground in each of the 1,024
     /// columns of blocks of the chunk, X varying first, then Z, before the caves:
     /// from one block under the band, for a column without ground, to the top of
@@ -35,12 +46,30 @@ public static class HeightmapStages
     /// </summary>
     public static GenerationData<int> Heights { get; } = new("nobara.heightmap.heights", VoxelCoordinates.ChunkSize * VoxelCoordinates.ChunkSize);
 
-    internal static void Declare(StageList stages, IBlockRegistry blocks) => stages
-        .Add(Terrain, new StageOptions { Writes = [GenerationData.Blocks, Heights] }, context => new TerrainStage(context, blocks))
-        .AddInsertionPoint(InsertionPoints.Terrain)
-        .Add(Surface, new StageOptions { Reads = [Heights], Writes = [GenerationData.Blocks] }, context => new SurfaceStage(context, blocks))
-        .Add(Caves, new StageOptions { Reads = [Heights], Writes = [GenerationData.Blocks] }, context => new CaveStage(context))
-        .AddInsertionPoint(InsertionPoints.Ground)
-        .AddFeatures(Features, Heights)
-        .AddInsertionPoint(InsertionPoints.Decoration);
+    internal static void Declare(StageList stages, ModuleContext context, IBlockRegistry blocks)
+    {
+        var settings = stages.Generator.Settings as HeightmapSettings;
+        stages
+            .Add(Terrain, new StageOptions { Writes = [GenerationData.Blocks, Heights] }, context => new TerrainStage(context, blocks))
+            .AddInsertionPoint(InsertionPoints.Terrain)
+            .Add(Surface, new StageOptions { Reads = [Heights], Writes = [GenerationData.Blocks] }, context => new SurfaceStage(context, blocks))
+            .Add(Caves, new StageOptions { HorizontalRadius = CaveStage.AvoidsSea(settings) ? 1 : 0, Reads = [Heights], Writes = [GenerationData.Blocks] }, context => new CaveStage(context))
+            .AddInsertionPoint(InsertionPoints.Ground)
+            .AddFeatures(Features, Heights);
+
+        // After the features: the fluids fit the blocks that are there, and what they fill stays closed.
+        bool hasSea = settings?.Sea is not null;
+        bool hasPools = settings is { Lakes.Length: > 0 } or { Pockets.Length: > 0 };
+        if ((hasSea || hasPools) && !context.IsModuleActive(FluidStages.ModuleId))
+        {
+            context.Logger.Warning($"'{settings!.ObjectId}' has a sea, lakes, or pockets, and they stay dry: the module '{FluidStages.ModuleId}' is not there.");
+            hasSea = hasPools = false;
+        }
+
+        if (hasSea) FluidStages.AddSea(stages, context, settings!.Sea!);
+        else stages.AddInsertionPoint(Sea);
+        if (hasPools) FluidStages.AddPools(stages, context, settings!);
+        else stages.AddInsertionPoint(Pools);
+        stages.AddInsertionPoint(InsertionPoints.Decoration);
+    }
 }
