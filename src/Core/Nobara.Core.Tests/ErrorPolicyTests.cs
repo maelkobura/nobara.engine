@@ -82,6 +82,10 @@ public sealed class ErrorPolicyTests : IDisposable
         Assert.Equal(["Example Studio"], weeds.About.Authors);
         Assert.Equal(logo, weeds.ReadLogo());
         Assert.Null(weeds.ReadBanner());
+
+        // The modules of the other side are in the list of the process only.
+        Assert.DoesNotContain(screen.ContextModules, m => m.Id == "example.rules");
+        Assert.Contains(screen.ProcessModules, m => m.Id == "example.rules");
     }
 
     [Fact]

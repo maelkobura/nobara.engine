@@ -69,6 +69,18 @@ public sealed class ModuleContext
     /// </remarks>
     public IReadOnlyList<ModuleInfo> ContextModules => _context.Modules;
 
+    /// <summary>
+    /// Gets the modules that the process loaded, in load order, disabled ones
+    /// included. In a client, they are the modules of both sides, since it may
+    /// host an integrated server; in a dedicated server, those of its side.
+    /// </summary>
+    /// <remarks>
+    /// A screen that lists the modules of the game uses it, with
+    /// <see cref="ModuleInfo.About"/>. The modules of the context are in
+    /// <see cref="ContextModules"/>.
+    /// </remarks>
+    public IReadOnlyList<ModuleInfo> ProcessModules => _context.Engine.Modules;
+
     /// <summary>Gets the side of the context: <see cref="Side.Client"/> or <see cref="Side.Server"/>.</summary>
     public Side Side => _context.Side;
 
