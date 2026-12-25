@@ -14,8 +14,9 @@ namespace Nobara.World;
 /// <summary>
 /// The module of world generation: it provides the calculations that a
 /// generator is written with, and defines the resource types <c>Biome</c> and
-/// <c>Generator</c>. It publishes <see cref="IBiomeRegistry"/>, and
-/// <see cref="IGeneratorRegistry"/> on the server.
+/// <c>Generator</c>. It publishes <see cref="IBiomeRegistry"/>, and, on the
+/// server, <see cref="IGeneratorRegistry"/> and <see cref="IWorldGeneration"/>,
+/// with which it generates the chunks that nVoxel asks for.
 /// </summary>
 public sealed class WorldModule : IModule
 {
@@ -30,6 +31,7 @@ public sealed class WorldModule : IModule
 
     private BiomeRegistry? _biomes;
     private GeneratorRegistry? _generators;
+    private WorldGeneration? _generation;
 
     /// <inheritdoc/>
     public void Register(ModuleContext context)
@@ -45,7 +47,9 @@ public sealed class WorldModule : IModule
         if (context.Side == Side.Server)
         {
             _generators = new GeneratorRegistry();
+            _generation = new WorldGeneration(context);
             context.Publish<IGeneratorRegistry>(_generators);
+            context.Publish<IWorldGeneration>(_generation);
         }
     }
 
@@ -53,6 +57,8 @@ public sealed class WorldModule : IModule
     public void Initialize(ModuleContext context)
     {
         _biomes!.Build(context.Resources.GetAll<BiomeDefinition>(BiomeType), context.Resources.GetTags(BiomeType), context.Resolve<IBlockRegistry>());
+        _generation?.Initialize();
+
         context.Logger.Info($"The biome registry holds {_biomes.Biomes.Count} biomes and {_biomes.Tags.Count} tags.");
     }
 

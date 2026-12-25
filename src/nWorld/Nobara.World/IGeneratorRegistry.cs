@@ -33,6 +33,18 @@ public interface IGeneratorRegistry
     /// <exception cref="InvalidOperationException">The generators are already built.</exception>
     GeneratorTypeRegistration RegisterType(ModuleContext module, GeneratorType type);
 
+    /// <summary>
+    /// Inserts stages in the generators, whichever module provides them, such
+    /// as ores in every generator that has the insertion point
+    /// <see cref="InsertionPoints.Ground"/>.
+    /// </summary>
+    /// <param name="module">The module that provides the stages.</param>
+    /// <param name="insert">Inserts the stages of one generator. nWorld calls it once for each generator that has stages, when it starts.</param>
+    /// <returns>The registration, which withdraws the stages until nWorld starts.</returns>
+    /// <remarks>While the error policy keeps the module off, new chunks are generated without its stages.</remarks>
+    /// <exception cref="InvalidOperationException">The generators are already built.</exception>
+    StageInsertionRegistration InsertStages(ModuleContext module, Action<StageInsertions> insert);
+
     /// <summary>Gets a generator by its object identifier.</summary>
     /// <param name="objectId">The identifier: <c>generator:example.worlds.overworld</c>.</param>
     /// <returns>The generator.</returns>

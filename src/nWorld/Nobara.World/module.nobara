@@ -13,5 +13,12 @@
   <Dependencies>
     <Module id="nobara.voxel" version="^1.0" />
     <Module id="nobara.blocks" version="^1.0" />
+    <Module id="nobara.game" version="^1.0" />
+    <Module id="nobara.context" version="^1.0" />
   </Dependencies>
+
+  <Settings>
+    <Setting key="world.protoChunkLimit" scope="distribution" type="int" min="64" max="65536" default="1024" />
+    <Setting key="world.jobsPerWorker" scope="distribution" type="int" min="1" max="1024" default="32" />
+  </Settings>
 </NobaraModule>

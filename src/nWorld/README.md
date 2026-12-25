@@ -1,8 +1,9 @@
 # nWorld
 
-nWorld is the framework of world generation. It holds the calculations that a
-generator is written with, which give the same bits on every machine, and the
-resources that describe generators and biomes.
+nWorld is the framework of world generation. It brings each chunk through the
+stages that a generator module writes, and holds the calculations that they are
+written with, which give the same bits on every machine, and the resources that
+describe generators and biomes.
 
 The reasons for the design are in [deterministic
 generation](../../docs/explanation/deterministic-generation.md).
@@ -18,8 +19,12 @@ blocks from the origin.
 
 It also defines [biomes](../../docs/explanation/glossary.md#biome) and
 [generators](../../docs/explanation/glossary.md#generator) as data, so that a
-module adds or changes one of them without touching the others. It generates
-nothing itself: a generator module registers a type of generator.
+module adds or changes one of them without touching the others.
+
+A generator module registers a type of generator, made of
+[stages](../../docs/explanation/glossary.md#generation-stage). nWorld runs them in
+jobs for the chunks that nVoxel asks for, and hands over the finished chunks.
+[Write a generator](../../docs/guides/write-a-generator.md) goes through one.
 
 ## Status
 
@@ -40,17 +45,23 @@ server only: a client never generates a world nor receives its seed.
 | Module | Versions | Kind |
 | --- | --- | --- |
 | `nobara.blocks` | `^1.0` | Required |
+| `nobara.context` | `^1.0` | Required |
+| `nobara.game` | `^1.0` | Required |
 | `nobara.voxel` | `^1.0` | Required |
 <!-- nobara:generated:end -->
 
 ## Entry points
 
-The module joins no tick step.
+On the server, nWorld joins the `World` stage of the simulation tick with the
+system `nobara.world.generation`, before `nobara.voxel.loading`, and provides
+the content of chunks to nVoxel with the priority 0: a save, whose priority is
+higher, is asked first.
 
 | Service | Side | Use |
 | --- | --- | --- |
 | `IBiomeRegistry` | Both | The biomes and their tags, from the initialization of the modules that depend on nWorld. |
-| `IGeneratorRegistry` | Server | Registers a type of generator while modules initialize; gives the generators from their start. |
+| `IGeneratorRegistry` | Server | Registers a type of generator and inserts stages while modules initialize; gives the generators from their start. |
+| `IWorldGeneration` | Server | Gives a generator to a dimension and the seed to the world, before the session starts; tells how a dimension is generated during the session. |
 
 A generator uses the other types directly:
 
@@ -63,6 +74,9 @@ A generator uses the other types directly:
 | `NoiseSettings`, `NoiseAlgorithm` | The shape of a noise: algorithm, frequency, octaves, lacunarity, persistence, and amplitude. |
 | `GeneratorType`, `IBiomeParameters`, `IGeneratorSettings` | What a generator module declares. |
 | `Generator`, `GeneratorBiome`, `BiomeTarget` | What nWorld gives it, sorted by identifier. |
+| `IGenerationStage`, `StageOptions`, `StageContext`, `StageChunk` | A stage: what it declares, what it is created with, and the chunk that it generates. |
+| `GenerationData` | What stages write in each chunk: the blocks, or values that one stage leaves to the next ones. |
+| `StageList`, `StageInsertions`, `InsertionPoints` | The stages of a type, and those that other modules insert. |
 
 ### Mathematical functions
 
@@ -160,6 +174,71 @@ public void Initialize(ModuleContext context)
 whichever module defines it. Disposing the registration withdraws the type:
 `Generator.IsAvailable` becomes `false`.
 
+### Stages
+
+A type declares its stages in order with `GeneratorType.WithStages`. Each one
+says what it reads and writes, and its horizontal and vertical radii: the number
+of chunks around its own that it reads, 4 at most.
+
+- A stage writes in its own chunk only. A tree that crosses a border is drawn by
+  each chunk that it crosses, which places its own part.
+- A stage sees the chunks around, and its own through `Read` with the offset 0,
+  as the previous stage left them, however far they have advanced since. The
+  result therefore never depends on the order of the chunks.
+- Touching a value or a chunk that is not declared throws a
+  `GenerationAccessException`, in every build.
+- `StageContext.StageSeed` derives from the seed of the dimension and the name of
+  the stage: adding a stage changes the draws of no other.
+
+A module inserts stages in the generators of the others with
+`IGeneratorRegistry.InsertStages`, before or after a stage or an insertion
+point. nWorld names three points, so that a module needs to know no generator:
+
+| `InsertionPoints` | Once |
+| --- | --- |
+| `Terrain` | The mass of the terrain is there. |
+| `Ground` | The ground is finished: ores and lakes go here. |
+| `Decoration` | Everything is placed. |
+
+A generator has only the points that it declares: test `StageInsertions.Contains`
+first. Stages inserted at the same place follow the order of their names. An
+unknown place, or two stages with the same name, stop the loading of the game.
+
+### Generation of a chunk
+
+nVoxel asks for a chunk; nWorld answers `Later`, and wakes it once it is
+finished. Meanwhile, the chunk is a
+[proto-chunk](../../docs/explanation/glossary.md#proto-chunk), outside the world:
+
+1. The heights of its column are found first, from the finished chunks of the
+   column, down from the top of the band until every highest opaque block is
+   known. They are delivered with the chunk, so that a cave has no sky light
+   while nothing above it is loaded.
+2. The jobs of all the stages that the chunk needs are scheduled at once, one
+   job per chunk and per stage, each after those that it reads. The most urgent
+   chunks for nVoxel, then the closest ones, start first.
+3. The blocks are copied into the chunk of nVoxel, in the job that loads it.
+
+Only the terrain is generated. Above the band, a chunk is air, and no stage
+runs. Under it, a chunk is full of `<Fill>`. nWorld gives up the chunks that
+nVoxel no longer waits for, keeps the proto-chunks that may be read again up to
+`world.protoChunkLimit`, and frees them all after 1,800 ticks without a request,
+or at the end of the session. The chunks that are kept never decide of the result.
+
+When a stage throws, the failure is reported to the module of the stage, and
+the chunks that need it fail; a later request tries again. If the error policy
+turns off a module that inserts stages, the new chunks are generated without
+them, with a warning. If it turns off the generator module, the new chunks are
+refused.
+
+### Seeds
+
+The seed of the world is the one of `IWorldGeneration.SetWorldSeed`, or a random
+one. The seed of a dimension derives from it and from the number of the
+dimension, unless `DimensionGeneratorOptions.Seed` gives it.
+
+### Build plugin
+
 The build plugin of the module derives from `BiomeParametersPlugin` of
 `Nobara.World.Build`, which reports invalid noises and targets, and two biomes
 at the same place, with the file and the line.
@@ -170,7 +249,12 @@ None.
 
 ## Configuration
 
-None.
+| Key | Scope | Default | Effect |
+| --- | --- | --- | --- |
+| `world.protoChunkLimit` | distribution | 1024 | Proto-chunks kept at once, from 64 to 65,536. Each takes 128 KiB for its blocks, twice that while a stage that reads around rewrites them, and what its stages add. Too few of them, and chunks at the border of the area under way are generated several times. |
+| `world.jobsPerWorker` | distribution | 32 | Stage jobs under way for each worker thread from which no other chunk starts, from 1 to 1,024. The jobs that one chunk needs are scheduled together, so the count may go over. |
+
+One chunk that needs more proto-chunks than the limit is generated all the same.
 
 ## Resources
 
@@ -200,6 +284,12 @@ The schemas of other modules may import
   test that fails is a break of compatibility, not a value to update.
 - Every function may be called from any thread. A `Noise` is immutable and
   shared; a `DerivedRandom` is a mutable `struct`, local to one calculation.
+- A stage runs on several threads at once: it changes no field. What it needs is
+  prepared in its constructor, on the loop thread.
+- The radii add up from one stage to the next. With a horizontal radius of 1 in
+  two stages, one chunk alone needs a square of 5 × 5 columns at the first one.
+- `IWorldGeneration` is used on the loop thread. The generator of a dimension
+  cannot change during a session.
 - Evaluating, deriving, and drawing allocate nothing. Creating a `Noise`
   allocates: create it when the generator loads.
 - Time for one chunk of 32,768 blocks with 4 octaves, on one thread of a
@@ -213,8 +303,13 @@ The schemas of other modules may import
 
 ## Known limitations
 
-- nWorld has no generation pipeline: a type of generator is only a name and the
-  resources it reads. The names of the stages are not checked.
+- nWorld provides no generator, only what one is written with.
+- The seed and the settings of a generator are not saved with the world: the
+  game gives the same ones each time it opens it.
+- nVoxel starts at most two chunks for each worker thread in one tick, which
+  limits how fast short stages fill an area.
+- The heights of a column need its chunks from the top of the band: in a high
+  band with little ground, the first chunk of a column costs several.
 - No selector is implemented: the name and the axes of a `<Selector>` are read,
   and nothing places the biomes in the world.
 - The colors of a biome are not used in rendering.

@@ -868,10 +868,12 @@ sheet](../../src/nWorld/README.md#random-draws).
 
 ### Generation stage
 
-A step of the generation of a chunk, such as its caves, that a
-[generator](#generator) can turn off by name. Not to be confused with a
-[stage](#stage) of the simulation tick. See [the `Generator`
-resource](../reference/formats/generator.md#content).
+A step of the generation of a chunk, such as its caves. It declares what it
+reads and writes, and how far around the chunk it reads. A
+[generator](#generator) can turn it off by name, and another module can insert
+its own at an [insertion point](#insertion-point). Not to be confused with a
+[stage](#stage) of the simulation tick. See [the nWorld module
+sheet](../../src/nWorld/README.md#stages).
 
 ### Generator
 
@@ -1071,10 +1073,13 @@ module sheet](../../src/nInput/README.md#reading-actions).
 
 ### Insertion point
 
-A named place of a [render graph](#render-graph), declared by the [render
-pipeline](#render-pipeline), where other modules add [render
-passes](#render-pass): after the opaque geometry, before post-processing, or
-the user interface. See [the nRenderer module sheet](../../src/nRenderer/README.md#insertion-points).
+A named place in an order of work that one module sets, where other modules add
+their own: [render passes](#render-pass) in the [render graph](#render-graph)
+of a [render pipeline](#render-pipeline), such as after the opaque geometry
+([the nRenderer module sheet](../../src/nRenderer/README.md#insertion-points)),
+or [generation stages](#generation-stage) between those of a
+[generator](#generator), such as once the ground is made ([the nWorld module
+sheet](../../src/nWorld/README.md#stages)).
 
 ### Installed game
 
@@ -1554,8 +1559,9 @@ See [the nWorld module sheet](../../src/nWorld/README.md#noises).
 
 The framework of [world generation](#deterministic-generation): functions,
 random draws, and [noises](#noise) that give the same bits on every machine, and
-the resources of [generators](#generator) and [biomes](#biome). It generates
-nothing itself. See [the nWorld module
+the resources of [generators](#generator) and [biomes](#biome). It brings each
+chunk through the [generation stages](#generation-stage) that a generator module
+writes. See [the nWorld module
 sheet](../../src/nWorld/README.md).
 
 ### Object identifier
@@ -1790,6 +1796,13 @@ lighting](voxel-lighting.md#spreading-by-queues).
 
 A namespace that the distribution protects: a module loaded dynamically,
 such as a mod, can neither define nor override a resource in it.
+
+### Proto-chunk
+
+A chunk that goes through the [generation stages](#generation-stage) outside the
+world, where only the stages see it. It enters the world after the last stage;
+one that is only read by its neighbors never does. See [the nWorld module
+sheet](../../src/nWorld/README.md#generation-of-a-chunk).
 
 ### Provisional change
 
