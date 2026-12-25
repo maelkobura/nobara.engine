@@ -45,7 +45,7 @@ internal sealed class FluidReport
     public const int Radius = 12;
 
     /// <summary>The largest report, in bytes.</summary>
-    public const int MaximumSize = 64 + 48 + 2 + (MaximumChunks * 16) + (MaximumCells * 16);
+    public const int MaximumSize = 64 + 64 + 2 + (MaximumChunks * 16) + (MaximumCells * 16);
 
     public FluidActivity Activity { get; init; }
 
@@ -73,7 +73,7 @@ internal sealed class FluidReport
         {
             var activity = new FluidActivity(reader.ReadInt32(), reader.ReadInt64(), reader.ReadInt64());
             var backlog = new FluidBacklog(reader.ReadInt32(), reader.ReadInt64(), reader.ReadUInt64(), reader.ReadInt64(), reader.ReadInt64(), new TimeSpan(reader.ReadInt64()));
-            var balance = new FluidBalance(reader.ReadInt64(), reader.ReadInt64(), reader.ReadInt64(), reader.ReadInt64());
+            var balance = new FluidBalance(reader.ReadInt64(), reader.ReadInt64(), reader.ReadInt64(), reader.ReadInt64(), reader.ReadInt64(), reader.ReadInt64());
             (long volume, long reservoirs) = (reader.ReadInt64(), reader.ReadInt64());
             var chunks = new ReportedChunk[reader.ReadByte()];
             for (int i = 0; i < chunks.Length; i++) chunks[i] = new ReportedChunk(new ChunkCoordinate(reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32()), reader.ReadInt32());
@@ -111,6 +111,8 @@ internal sealed class FluidReport
         writer.Write(Balance.Lost);
         writer.Write(Balance.FromReservoirs);
         writer.Write(Balance.ToReservoirs);
+        writer.Write(Balance.FromReactions);
+        writer.Write(Balance.ToReactions);
         writer.Write(Volume);
         writer.Write(Reservoirs);
         writer.Write((byte)Chunks.Count);

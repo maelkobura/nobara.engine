@@ -41,4 +41,8 @@
     <Compile Include="..\..\nNetwork\Nobara.Network.Entities.Tests\Support\TestLink.cs" Link="Support\TestLink.cs" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="Samples/*.nof" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

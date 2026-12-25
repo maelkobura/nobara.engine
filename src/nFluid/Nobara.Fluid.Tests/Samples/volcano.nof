@@ -1,0 +1,49 @@
+<!--
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+-->
+<Nobara version="1.0.0" namespace="Example/Volcano">
+  <Block><Name>Obsidian</Name><Content><Shape>shape:nobara.cube</Shape></Content></Block>
+  <Block><Name>Basalt</Name><Content><Shape>shape:nobara.cube</Shape></Content></Block>
+
+  <FluidReaction>
+    <Name>LavaSourceCools</Name>
+    <Content>
+      <Fluid>fluid:example.game.lava</Fluid>
+      <WithFluid>fluid:example.game.water</WithFluid>
+      <Source>true</Source>
+      <Result block="block:example.volcano.obsidian"/>
+    </Content>
+  </FluidReaction>
+
+  <FluidReaction>
+    <Name>LavaFlowCools</Name>
+    <Content>
+      <Fluid>fluid:example.game.lava</Fluid>
+      <WithFluid>fluid:example.game.water</WithFluid>
+      <Source>false</Source>
+      <Result block="block:example.volcano.basalt"/>
+    </Content>
+  </FluidReaction>
+
+  <FluidReaction>
+    <Name>LavaFallsOnWater</Name>
+    <Content>
+      <Fluid>fluid:example.game.lava</Fluid>
+      <WithFluid>fluid:example.game.water</WithFluid>
+      <Above>true</Above>
+      <Priority>1</Priority>
+      <WithResult block="block:example.volcano.basalt"/>
+    </Content>
+  </FluidReaction>
+
+  <FluidReaction>
+    <Name>LavaBurnsWood</Name>
+    <Content>
+      <Fluid>fluid:example.game.lava</Fluid>
+      <WithTag>#example.burns</WithTag>
+      <WithResult empty="true"/>
+    </Content>
+  </FluidReaction>
+</Nobara>

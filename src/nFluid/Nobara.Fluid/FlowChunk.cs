@@ -78,6 +78,9 @@ internal sealed class FlowChunk
     /// <summary>The blocks that a fluid would enter and destroys, as packed cells without a wave; the pass hands them to <see cref="SweptBlocks"/>.</summary>
     public readonly List<uint> Swept = [];
 
+    /// <summary>The cells that reactions change, which the pass hands to <see cref="FluidReactor"/>.</summary>
+    public readonly List<ReactionHit> Hits = [];
+
     public Grid Grid = null!;
     public Chunk Chunk = null!;
 
@@ -304,6 +307,7 @@ internal sealed class FlowChunk
         if (HasDisturbed) Array.Clear(Disturbed);
         if (HasBlocked) Array.Clear(Blocked);
         Swept.Clear();
+        Hits.Clear();
         Grid = null!;
         Chunk = null!;
         HasDisturbed = false;

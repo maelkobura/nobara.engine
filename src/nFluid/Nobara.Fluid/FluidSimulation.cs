@@ -59,6 +59,7 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
     private readonly HashSet<Chunk> _levels = new(ReferenceEqualityComparer.Instance);
     private readonly DisplacedVolumes _displaced;
     private readonly SweptBlocks _swept = new();
+    private readonly FluidReactor _reactor;
     private readonly FluidCensus _census;
     private readonly Stack<FlowChunk> _pool = [];
     private readonly Stack<FluidCell[]> _copies = [];
@@ -89,6 +90,7 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
         _layer = layer;
         _capacities = capacities;
         _displaced = new DisplacedVolumes(layer);
+        _reactor = new FluidReactor(layer, capacities, fluids);
         _census = new FluidCensus(layer, fluids);
         _stepCallback = Step;
     }
@@ -112,7 +114,7 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
                 if (work.HasBlocked) waiting += Count(work.Blocked);
             }
 
-            return new FluidActivity(chunks, active + _displaced.ActiveCount + _swept.Count, waiting + _displaced.WaitingCount);
+            return new FluidActivity(chunks, active + _displaced.ActiveCount + _swept.Count + _reactor.Count, waiting + _displaced.WaitingCount);
         }
     }
 
@@ -142,6 +144,9 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
     /// <summary>Gets the number of chunks that hold storage of the simulation.</summary>
     internal int Tracked => _chunks.Count;
 
+    /// <summary>Gets the number of cells that reactions change in the next tick.</summary>
+    internal int PendingReactions => _reactor.Count;
+
     /// <summary>Gets or sets the operations allowed per tick.</summary>
     internal long Budget { get; set; }
 
@@ -166,6 +171,7 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
         });
         IVoxelBatches batches = _context.Resolve<IVoxelBatches>();
         batches.Subscribe(_context, OnBatch);
+        _reactor.Initialize(batches);
         _swept.Initialize(batches, _context.Resolve<IMultiBlockRegistry>());
         _loading.SubscribeResidency(_context, OnResidency);
         IWorldSessions sessions = _context.Resolve<IWorldSessions>();
@@ -175,8 +181,9 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
         _layer.Written = Disturb;
     }
 
-    public void Start(IReadOnlyList<Fluid> fluids)
+    public void Start(IReadOnlyList<Fluid> fluids, ReactionTable reactions)
     {
+        _reactor.Start(reactions);
         _rule = new FlowRule(fluids, _capacities, _layer);
         _volume = new VolumeRule(fluids, _rule.Viscosities, _capacities, _layer);
         if (_context.Side != Side.Server) return;
@@ -315,7 +322,7 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
         for (int i = 0; i < changes.Count; i++)
         {
             VoxelBlockChange change = changes[i];
-            if (_capacities.Differs(change.OldState, change.NewState, change.DataChanged)) Disturb(grid, chunk!, change.LocalIndex);
+            if (_capacities.Differs(change.OldState, change.NewState, change.DataChanged) || (change.OldState != change.NewState && _reactor.Table.ClassOf(change.NewState) != 0)) Disturb(grid, chunk!, change.LocalIndex);
         }
     }
 
@@ -372,11 +379,18 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
         return false;
     }
 
+    private void SubmitBlocks()
+    {
+        _reactor.Submit(_swept);
+        _swept.Submit();
+    }
+
     // One tick: what changed wakes cells, the cells whose step comes are due, and the budget goes to the nearest chunks.
     private void Step()
     {
         _lastOperations = 0;
         _lastDuration = TimeSpan.Zero;
+        Add(_reactor.Make());
         if (_running.Count == 0 && _displaced.ActiveCount == 0) return;
         long start = Stopwatch.GetTimestamp();
         if (_displaced.ActiveCount > 0)
@@ -408,7 +422,9 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
         _balance.Residue + balance.Residue,
         _balance.Lost + balance.Lost,
         _balance.FromReservoirs + balance.FromReservoirs,
-        _balance.ToReservoirs + balance.ToReservoirs);
+        _balance.ToReservoirs + balance.ToReservoirs,
+        _balance.FromReactions + balance.FromReactions,
+        _balance.ToReactions + balance.ToReactions);
 
     private void Select()
     {
@@ -487,6 +503,7 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
         MoveVolumes();
         foreach (FlowChunk work in _pass)
         {
+            if (work.Hits.Count > 0) _reactor.Collect(work);
             if (work.Swept.Count > 0) _swept.Collect(work);
             if (work.HasMoved) TellMoved(work);
             for (int i = 0; i < work.OutgoingCount; i++)
@@ -613,6 +630,7 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
             work.HoldsLevels = _rule.Scan(work, cells);
             work.IsSearched = true;
             if (_volume.HasFluids) _volume.Scan(work, cells);
+            if (_reactor.Table.IsAny) _reactor.Scan(work, cells);
             lock (_copies) _copies.Push(cells);
             work.NeedsScan = false;
             work.Operations = ScanOperations;
@@ -645,6 +663,9 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
     private void Update(FlowChunk work, int wave, int index)
     {
         FluidCell cell = _layer.Get(work.Chunk, index);
+
+        // A reaction comes before the flow, which would put a fluid in the place of the other.
+        if (_reactor.Table.IsAny && _reactor.Examine(work, index, cell)) return;
         if (!cell.IsEmpty && _capacities.Get(work.Chunk, index).IsDestroyedByFluids && (_rule.Flows(cell) || _volume.WaveOf(cell) >= 0)) Sweep(work, index);
         if (_volume.WaveOf(cell) is >= 0 and var volume)
         {
@@ -691,6 +712,7 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
             work.WakeAt(x + 1, y, z, wave);
             work.WakeAt(x, y, z + 1, wave);
             work.WakeAt(x - 1, y, z, wave);
+            if (_reactor.Table.IsAny && !next.IsEmpty && _reactor.MayReactAbove(work, write.LocalIndex, next)) work.Wake(write.LocalIndex, wave);
             if (next.IsEmpty)
             {
                 changes.HasEmptied = true;
@@ -863,6 +885,7 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
         _levels.Clear();
         _displaced.Clear();
         _swept.Clear();
+        _reactor.Clear();
         _balance = default;
     }
 
@@ -881,7 +904,7 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
     private sealed class BatchSystem(FluidSimulation owner) : ITickSystem
     {
         // A batch is a new object: this runs through a delegate, as the pass does.
-        private readonly Action _submit = owner._swept.Submit;
+        private readonly Action _submit = owner.SubmitBlocks;
 
         public void Run(in TickTime time) => _submit();
     }
