@@ -42,6 +42,9 @@ internal sealed class TrackedChunk
     /// </summary>
     public bool IsNew { get; set; }
 
+    /// <summary>Gets or sets whether a module changed what it saves with the chunk since the save holds it (<see cref="ChunkContribution.MarkChanged"/>).</summary>
+    public bool HasChangedSection { get; set; }
+
     /// <summary>Gets or sets whether the blocks of a chunk that is not <see cref="IsFromSave"/> were written, so that the save holds them. Any thread may use it.</summary>
     public bool IsWritten
     {
@@ -108,6 +111,12 @@ internal sealed class ChunkTracker(IBlockTicks ticks)
     public TrackedChunk? Find(Grid terrain, ChunkCoordinate coordinate) =>
         _grids.TryGetValue(terrain, out Dictionary<ChunkCoordinate, TrackedChunk>? chunks) ? chunks.GetValueOrDefault(coordinate) : null;
 
+    /// <summary>Counts a chunk in memory as changed, because what a module saves with it did.</summary>
+    public void MarkSectionChanged(Grid terrain, ChunkCoordinate coordinate)
+    {
+        if (Find(terrain, coordinate) is { } tracked) tracked.HasChangedSection = true;
+    }
+
     /// <summary>Adds the chunks of a terrain that changed since the save holds them, and takes their state as the one that the next save holds.</summary>
     public void TakeChanged(Grid terrain, HashSet<ChunkCoordinate> changed)
     {
@@ -143,7 +152,7 @@ internal sealed class ChunkTracker(IBlockTicks ticks)
     private bool HasChanged(TrackedChunk tracked, Grid terrain, ChunkCoordinate coordinate) => tracked.IsNew || DiffersFromSave(tracked, terrain, coordinate);
 
     private bool DiffersFromSave(TrackedChunk tracked, Grid terrain, ChunkCoordinate coordinate) =>
-        tracked.Version != tracked.Chunk!.Version || tracked.BlockData != tracked.Chunk.BlockDataVersion || tracked.Channels != tracked.Chunk.ChannelVersion || tracked.Scheduled != ticks.GetScheduledVersion(terrain, coordinate);
+        tracked.HasChangedSection || tracked.Version != tracked.Chunk!.Version || tracked.BlockData != tracked.Chunk.BlockDataVersion || tracked.Channels != tracked.Chunk.ChannelVersion || tracked.Scheduled != ticks.GetScheduledVersion(terrain, coordinate);
 
     private TrackedChunk Take(TrackedChunk tracked, Grid terrain, Chunk chunk)
     {
@@ -152,6 +161,7 @@ internal sealed class ChunkTracker(IBlockTicks ticks)
         tracked.BlockData = chunk.BlockDataVersion;
         tracked.Channels = chunk.ChannelVersion;
         tracked.Scheduled = ticks.GetScheduledVersion(terrain, chunk.Coordinate);
+        tracked.HasChangedSection = false;
         return tracked;
     }
 }

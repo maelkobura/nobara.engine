@@ -255,9 +255,10 @@ public interface ISaveParticipants
     /// <param name="name">The name of the section in the module, such as <c>light</c>.</param>
     /// <param name="contributor">The contributor.</param>
     /// <param name="options">The version of the section and the data it reads; the defaults when <see langword="null"/>.</param>
+    /// <returns>What the module tells of the chunks whose data changed without their blocks. One that only saves what can be computed again ignores it.</returns>
     /// <exception cref="ArgumentException">The module has a contributor of that name already, the name is not valid, or the version is 0.</exception>
     /// <exception cref="InvalidOperationException">The context started: register contributors while initializing.</exception>
-    void AddToChunks<TContent, TMessage>(ModuleContext module, string name, IChunkContributor<TContent, TMessage> contributor, ChunkContributorOptions? options = null)
+    ChunkContribution AddToChunks<TContent, TMessage>(ModuleContext module, string name, IChunkContributor<TContent, TMessage> contributor, ChunkContributorOptions? options = null)
         where TContent : class
         where TMessage : class, IMessage<TMessage>, new();
 
@@ -321,6 +322,9 @@ internal sealed class SaveParticipantRegistry : ISaveParticipants
 
     public IReadOnlyList<SaveParticipant> Participants => _participants;
 
+    /// <summary>Gets or sets the chunks in memory, which the modules mark.</summary>
+    public ChunkTracker? Chunks { get; set; }
+
     /// <summary>Gets or sets whether registration is over: set when nSave starts.</summary>
     public bool Closed { get; set; }
 
@@ -351,7 +355,7 @@ internal sealed class SaveParticipantRegistry : ISaveParticipants
         _settling.Add((module, handler));
     }
 
-    public void AddToChunks<TContent, TMessage>(ModuleContext module, string name, IChunkContributor<TContent, TMessage> contributor, ChunkContributorOptions? options = null)
+    public ChunkContribution AddToChunks<TContent, TMessage>(ModuleContext module, string name, IChunkContributor<TContent, TMessage> contributor, ChunkContributorOptions? options = null)
         where TContent : class
         where TMessage : class, IMessage<TMessage>, new()
     {
@@ -369,6 +373,7 @@ internal sealed class SaveParticipantRegistry : ISaveParticipants
         }
 
         _contributors.Add(new ChunkContributor<TContent, TMessage>(module, name, options, contributor));
+        return new ChunkContribution(this);
     }
 
     public void AddToGrids<TMessage>(ModuleContext module, string name, IGridContributor<TMessage> contributor, uint version = 1)

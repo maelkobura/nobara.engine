@@ -378,8 +378,8 @@ worlds](voxel-worlds.md#loading-chunks).
 ### Chunk contributor
 
 What a module registers with nSave to save data with each chunk of the terrain,
-such as its light. The data is written when the blocks are, so it fits what can
-be computed again. See [the nSave module
+such as its light. The data is written when the blocks are, or when the module
+tells that it changed. See [the nSave module
 sheet](../../src/nSave/README.md#chunk-contributors).
 
 ### Content provider

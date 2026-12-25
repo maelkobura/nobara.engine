@@ -79,6 +79,7 @@ public sealed class SaveModule : IModule
 
         IBlockTicks ticks = context.Resolve<IBlockTicks>();
         var chunks = new ChunkTracker(ticks);
+        _participants.Chunks = chunks;
         IChunkSerialization serialization = context.Resolve<IChunkSerialization>();
         IBlockRegistry blocks = context.Resolve<IBlockRegistry>();
         IOriginalStates originals = context.Resolve<IOriginalStates>();

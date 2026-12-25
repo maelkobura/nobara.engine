@@ -535,13 +535,17 @@ chunk is copied, in a job; reads it in the job that loads the chunk; and
 receives the result on the loop thread just before nVoxel announces the chunk.
 
 The section is written with the blocks, when they or the entities of the chunk
-change: a change of the data alone writes nothing. When a contributor throws, or
-returns nothing, the chunk is saved without its section. Use it for what can be
-computed again, as nLighting does for [light](../nLighting/README.md#saved-light);
-data that must not be lost belongs in the block data or a dense channel of
-nVoxel, whose changes, those [written in
+change: a change of the data alone writes nothing. That is enough for what can be
+computed again, as nLighting does for [light](../nLighting/README.md#saved-light).
+For data that must not be lost, `AddToChunks` returns a `ChunkContribution`: its
+`MarkChanged` makes the next save point write the chunk, or the cache when the
+chunk leaves memory before. When a contributor throws, or returns nothing, the
+chunk is saved without its section.
+
+Data that belongs to single blocks goes in the block data or a dense channel of
+nVoxel instead, whose changes, those [written in
 place](../nVoxel/README.md#channels-written-in-place) included, write the chunk
-again.
+again without a call.
 
 ### Identity of the world
 

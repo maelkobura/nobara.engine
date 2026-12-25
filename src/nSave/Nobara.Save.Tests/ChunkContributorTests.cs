@@ -52,6 +52,36 @@ public sealed class ChunkContributorTests
     }
 
     [Fact]
+    public void AChunkWhoseSectionChangedIsWrittenOnceLikeOneWhoseBlocksDid()
+    {
+        using (SaveGame game = Start(create: true, out Scents scents))
+        {
+            Chunk chunk = game.Load(Origin);
+            game.SetLamp(chunk, 0, 1);
+            Assert.Equal(1, game.Save().Chunks);
+            uint version = chunk.Version;
+
+            scents.Set(Origin, 5);
+            Assert.Equal(1, game.Save().Chunks);
+            Assert.Equal(0, game.Save().Chunks);
+            Assert.Equal(version, chunk.Version);
+
+            // Through the cache, when the chunk leaves memory first; one that left it is not there to change.
+            scents.Set(Origin, 6);
+            game.UnloadAll();
+            scents.Set(Origin, 7);
+            game.Load(Origin);
+            Assert.Equal([(Origin, 6, 2u)], scents.Loaded);
+            Assert.Equal(1, game.Save().Chunks);
+            Assert.Equal(0, game.Save().Chunks);
+        }
+
+        using SaveGame again = Start(create: false, out Scents back);
+        Assert.Equal(again.LampState(1), again.Load(Origin).GetState(0));
+        Assert.Equal([(Origin, 6, 2u)], back.Loaded);
+    }
+
+    [Fact]
     public void TheSectionOfAnAbsentModuleStaysAsItWas()
     {
         using (SaveGame game = Start(create: true, out Scents scents))
@@ -125,7 +155,7 @@ public sealed class ChunkContributorTests
             {
                 initialize(context);
                 added.Terrain = () => game.Terrain;
-                context.Resolve<ISaveParticipants>().AddToChunks(context, "scent", added, new ChunkContributorOptions { Version = 2 });
+                added.Contribution = context.Resolve<ISaveParticipants>().AddToChunks(context, "scent", added, new ChunkContributorOptions { Version = 2 });
             };
         });
     }
@@ -140,7 +170,15 @@ public sealed class ChunkContributorTests
 
         public Func<Grid> Terrain { get; set; } = null!;
 
+        public ChunkContribution Contribution { get; set; } = null!;
+
         public string? Fail { get; init; }
+
+        public void Set(ChunkCoordinate chunk, int value)
+        {
+            Values[chunk] = value;
+            Contribution.MarkChanged(Terrain(), chunk);
+        }
 
         public HealthRecord? Capture(Grid terrain, Chunk chunk)
         {
