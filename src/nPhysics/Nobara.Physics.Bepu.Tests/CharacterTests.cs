@@ -195,6 +195,7 @@ public sealed class CharacterTests(ITestOutputHelper output)
         Assert.Equal(0f, scene.Offset(character).Y);   // neither gravity nor motion
 
         scene.Voxels.Probe.Activate(scene.Voxels.At(16, 0, 16), Small);
+        Assert.True(scene.Voxels.TickUntil(() => !scene.State(character).IsFrozen), "The character is still frozen.");
         scene.Voxels.Tick(30);
 
         CharacterState state = scene.State(character);

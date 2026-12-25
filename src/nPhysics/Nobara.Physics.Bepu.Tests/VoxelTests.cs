@@ -232,6 +232,7 @@ public sealed class VoxelTests(ITestOutputHelper output)
         Assert.InRange(scene.Height(box), 9.999, 10.001);   // neither gravity nor motion
 
         scene.Probe.Activate(scene.At(48, 16, 48), Small);
+        Assert.True(scene.TickUntil(() => !IsFrozen(scene, box)), "The body is still frozen.");
         scene.Tick(60);
 
         Assert.False(IsFrozen(scene, box));
