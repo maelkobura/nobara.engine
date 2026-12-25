@@ -6,6 +6,7 @@ using Nobara.ResourceCompiler.Plugins;
 using BiomeContent = Nobara.World.Schemas.Biome;
 using FeatureContent = Nobara.World.Schemas.Feature;
 using GeneratorContent = Nobara.World.Schemas.Generator;
+using StructureContent = Nobara.World.Schemas.Structure;
 
 [assembly: ResourcePlugin(typeof(Nobara.World.Build.WorldPlugin))]
 
@@ -36,14 +37,17 @@ public sealed class WorldPlugin : ResourcePlugin
     /// <summary>The diagnostic of what a <c>Feature</c> places.</summary>
     public const string InvalidFeature = WorldRules.InvalidFeature;
 
-    /// <summary>The diagnostic of the <c>&lt;Placement&gt;</c> of a <c>Feature</c>.</summary>
+    /// <summary>The diagnostic of the <c>&lt;Placement&gt;</c> of a <c>Feature</c> or of a <c>Structure</c>.</summary>
     public const string InvalidPlacement = WorldRules.InvalidPlacement;
 
-    /// <summary>The diagnostic of a <c>Feature</c> that names neither a biome nor a generator, or a tag that is not valid.</summary>
+    /// <summary>The diagnostic of a <c>Feature</c> or a <c>Structure</c> that names neither a biome nor a generator, or a tag that is not valid.</summary>
     public const string MissingPlace = WorldRules.MissingPlace;
 
+    /// <summary>The diagnostic of the height or of the pieces of a <c>Structure</c>.</summary>
+    public const string InvalidStructure = WorldRules.InvalidStructure;
+
     /// <inheritdoc/>
-    public override IReadOnlyCollection<string> ResourceTypes { get; } = ["Biome", "Generator", "Feature"];
+    public override IReadOnlyCollection<string> ResourceTypes { get; } = ["Biome", "Generator", "Feature", "Structure"];
 
     /// <inheritdoc/>
     public override void Validate(ResourceContext context)
@@ -57,6 +61,10 @@ public sealed class WorldPlugin : ResourcePlugin
         else if (string.Equals(context.Message.Name, "Feature", StringComparison.Ordinal))
         {
             WorldRules.CheckFeature(context.Parse(FeatureContent.Parser), problems);
+        }
+        else if (string.Equals(context.Message.Name, "Structure", StringComparison.Ordinal))
+        {
+            WorldRules.CheckStructure(context.Parse(StructureContent.Parser), problems);
         }
         else
         {

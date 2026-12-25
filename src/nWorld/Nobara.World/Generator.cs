@@ -195,6 +195,20 @@ public sealed class Generator
     /// <summary>Tells the generator which features its stages place, once.</summary>
     internal void SetPlacedFeatures(string stage, ImmutableArray<Feature> features) => PlacedFeatures = IsStageEnabled(stage) ? features : [];
 
+    /// <summary>
+    /// Gets the structures that name this generator or one of its biomes, in
+    /// the order in which they win over each other. Those that the generator
+    /// does place are chosen by <see cref="StageList.AddStructures"/>.
+    /// </summary>
+    public ImmutableArray<Structure> Structures { get; private set; } = [];
+
+    /// <summary>Gets the structures that a stage places: they decide the blocks, so they are part of the settings.</summary>
+    internal ImmutableArray<Structure> PlacedStructures { get; private set; } = [];
+
+    internal void SetStructures(ImmutableArray<Structure> structures) => Structures = structures;
+
+    internal void SetPlacedStructures(string stage, ImmutableArray<Structure> structures) => PlacedStructures = IsStageEnabled(stage) ? structures : [];
+
     /// <summary>Gives the generator its features, once.</summary>
     internal void SetFeatures(ImmutableArray<Feature> features) => Features = features;
 

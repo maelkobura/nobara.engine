@@ -1,0 +1,39 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// The content of a .nbst file: a box of blocks that a Structure places.
+syntax = "proto3";
+
+package nobara.world;
+
+option csharp_namespace = "Nobara.World.Schemas";
+
+message StructureTemplateFile {
+  // 1.
+  uint32 format = 1;
+
+  // The blocks along each axis, from 1 to 256.
+  uint32 size_x = 2;
+  uint32 size_y = 3;
+  uint32 size_z = 4;
+
+  // The stable identifier of each block state that the file uses, such as
+  // block:example.blocks.lamp[lit=true]. The palette of a part is a position
+  // in this table.
+  repeated string block_states = 5;
+
+  // The parts of 32 x 32 x 32 blocks from the lowest corner: X varies first,
+  // then Z, then Y. The blocks of a part beyond the size are air.
+  repeated StructureTemplatePart parts = 6;
+}
+
+message StructureTemplatePart {
+  // The blocks and their data, in the binary form of the chunks of nVoxel.
+  bytes blocks = 1;
+
+  // One bit for each cell that leaves the world as it is, whatever the block
+  // says: 4,096 bytes, or empty when there is none. The cell i is the bit
+  // i % 8 of the byte i / 8, and i is x + 32 * (z + 32 * y).
+  bytes unchanged = 2;
+}

@@ -35,6 +35,7 @@ internal static class WorldRules
     public const string InvalidFeature = "NWLD010";
     public const string InvalidPlacement = "NWLD011";
     public const string MissingPlace = "NWLD012";
+    public const string InvalidStructure = "NWLD013";
 
     public static void CheckBiome(Schemas.Biome content, List<WorldRuleProblem> problems)
     {
@@ -124,6 +125,93 @@ internal static class WorldRules
 
         CheckBlocks(placement.Support, "Placement/Support", problems);
         CheckBlocks(placement.Replace, "Placement/Replace", problems);
+    }
+
+    /// <summary>Checks a structure, apart from its templates, which only the game reads.</summary>
+    public static void CheckStructure(Schemas.Structure content, List<WorldRuleProblem> problems)
+    {
+        if (content.Biome.Count == 0 && content.BiomeTag.Count == 0 && content.Generator.Count == 0)
+        {
+            problems.Add(new WorldRuleProblem(MissingPlace, "a structure needs a <Biome>, a <BiomeTag>, or a <Generator>: it is placed nowhere", string.Empty));
+        }
+
+        for (int i = 0; i < content.BiomeTag.Count; i++) CheckTag(content.BiomeTag[i], WorldModule.BiomeType, MissingPlace, $"BiomeTag[{i}]", problems);
+        if (content.HeightCase == Schemas.Structure.HeightOneofCase.None)
+        {
+            problems.Add(new WorldRuleProblem(InvalidStructure, "a structure needs a <Surface>, a <Buried>, or a <Fixed>, which decides its height", string.Empty));
+        }
+
+        if (content.Buried is { } buried && !(buried.MinDepth >= 1 && buried.MinDepth <= buried.MaxDepth && buried.MaxDepth <= 4096))
+        {
+            problems.Add(new WorldRuleProblem(InvalidStructure, "'minDepth' is from 1 to 'maxDepth', which is 4,096 at most", "Buried"));
+        }
+
+        CheckPlacement(content.Placement, problems);
+        if (content.Piece.Count == 0) problems.Add(new WorldRuleProblem(InvalidStructure, "a structure needs a <Piece>", string.Empty));
+        for (int i = 0; i < content.Piece.Count; i++) CheckPiece(content.Piece[i], $"Piece[{i}]", problems);
+    }
+
+    private static void CheckPlacement(StructurePlacement? placement, List<WorldRuleProblem> problems)
+    {
+        if (placement is null)
+        {
+            problems.Add(new WorldRuleProblem(InvalidPlacement, "a structure needs a <Placement>", string.Empty));
+            return;
+        }
+
+        if (placement.Spacing is not (>= 16 and <= 65536) || placement.Separation < 0 || placement.Separation >= placement.Spacing)
+        {
+            problems.Add(new WorldRuleProblem(InvalidPlacement, "'spacing' is from 16 to 65,536, and 'separation' from 0 to less than it", "Placement"));
+        }
+
+        if (placement.HasChance && placement.Chance is not (>= 0 and <= 1))
+        {
+            problems.Add(new WorldRuleProblem(InvalidPlacement, "the chance of a structure is from 0 to 1", "Placement@chance"));
+        }
+
+        if (placement.HasMin && placement.HasMax && placement.Min > placement.Max)
+        {
+            problems.Add(new WorldRuleProblem(InvalidPlacement, $"the placement goes from {placement.Min} to {placement.Max}, so it holds no block", "Placement"));
+        }
+
+        if (placement.Seed.Length > 0 && !IsQualifiedName(placement.Seed))
+        {
+            problems.Add(new WorldRuleProblem(InvalidName, $"'{placement.Seed}' is not the name of a draw, such as 'example.worlds.gates'", "Placement@seed"));
+        }
+    }
+
+    private static void CheckPiece(Schemas.StructurePiece piece, string path, List<WorldRuleProblem> problems)
+    {
+        const int Farthest = 2048;
+        if (Math.Abs((long)piece.X) > Farthest || Math.Abs((long)piece.Y) > Farthest || Math.Abs((long)piece.Z) > Farthest || piece.Turns is not (>= 0 and <= 3))
+        {
+            problems.Add(new WorldRuleProblem(InvalidStructure, "a piece is at 2,048 blocks from the origin at most along each axis, and has 0 to 3 quarter 'turns'", path));
+        }
+
+        if (piece.Template.Count == 0) problems.Add(new WorldRuleProblem(InvalidStructure, "a piece needs a <Template>", path));
+        for (int i = 0; i < piece.Template.Count; i++)
+        {
+            Schemas.StructureVariant variant = piece.Template[i];
+            string at = $"{path}/Template[{i}]";
+            if (variant.HasWeight && !(variant.Weight > 0 && float.IsFinite(variant.Weight)))
+            {
+                problems.Add(new WorldRuleProblem(InvalidStructure, "the weight of a template must be finite and above 0", at + "@weight"));
+            }
+
+            for (int m = 0; m < variant.Marker.Count; m++)
+            {
+                Schemas.StructureMarker marker = variant.Marker[m];
+                if (!IsQualifiedName(marker.Name))
+                {
+                    problems.Add(new WorldRuleProblem(InvalidName, $"'{marker.Name}' is not the name of a marker, such as 'example.loot.chest'", $"{at}/Marker[{m}]@name"));
+                }
+
+                if (marker.X < 0 || marker.Y < 0 || marker.Z < 0)
+                {
+                    problems.Add(new WorldRuleProblem(InvalidStructure, "the cell of a marker is counted from 0", $"{at}/Marker[{m}]"));
+                }
+            }
+        }
     }
 
     public static void CheckTarget(Schemas.BiomeTarget content, string path, List<WorldRuleProblem> problems)

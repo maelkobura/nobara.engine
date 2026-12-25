@@ -77,19 +77,7 @@ internal sealed class FeatureRegistry
 
             // On the surface, nothing grows over a hole that a stage dug after the heights were found.
             if (content.Placement.Place == Schemas.FeaturePlace.Surface) support ??= [.. Enumerable.Range(0, blocks.StateCount).Select(s => s != 0)];
-            bool[] places = new bool[biomes.Biomes.Count];
-            foreach (string id in content.Biome) places[biomes.Get(id).Index] = true;
-            foreach (string id in content.BiomeTag)
-            {
-                if (!biomes.TryGetTag(id, out BiomeTag? tag))
-                {
-                    context.Logger.Warning($"'{resource.ObjectId}' names the tag of biomes '{id}', which has no member.");
-                    continue;
-                }
-
-                foreach (Biome biome in tag.Members) places[biome.Index] = true;
-                tags[tag.Id] = [.. tag.Members.Select(b => b.ObjectId)];
-            }
+            bool[] places = BiomeFilter.Read(context, resource, content.Biome, content.BiomeTag, biomes, tags);
 
             if (CreateShape(resource, content, registration, settings.GetValueOrDefault(resource.ObjectId)) is not { } shape) continue;
             features.Add(new Feature(resource, content, registration, settings.GetValueOrDefault(resource.ObjectId), shape)

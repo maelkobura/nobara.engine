@@ -101,6 +101,43 @@ public sealed class StageList
         return Add(name, new StageOptions { HorizontalRadius = horizontal, VerticalRadius = vertical, Reads = reads, Writes = [GenerationData.Blocks] }, context => new FeatureStage(context, features, heights, _isMultiBlock));
     }
 
+    /// <summary>
+    /// Adds the stage that places the <see cref="World.Generator.Structures"/>
+    /// of the generator. Put it once the ground is finished and before the
+    /// features, which stay away from the structures. It has no radius: a
+    /// structure is decided from the seed, and each chunk places its part.
+    /// </summary>
+    /// <param name="name">The name of the stage, as for <see cref="Add"/>.</param>
+    /// <param name="ground">
+    /// Creates, for a dimension, what tells where the ground is without
+    /// generating it. A height that comes from the draws of another stage
+    /// derives its seed as that stage does, from
+    /// <see cref="DimensionGeneration.Seed"/> and its name. Without it, the
+    /// structures on the ground or under it are left out, with a warning.
+    /// </param>
+    /// <returns>The list.</returns>
+    /// <exception cref="ArgumentException">The name is not that of the module or is already used, or a stage already places the structures.</exception>
+    public StageList AddStructures(string name, Func<StageContext, IGroundHeight>? ground = null)
+    {
+        if (Structures is { } existing) throw new ArgumentException($"The stage '{existing.Stage}' already places the structures.", nameof(name));
+        Structure[] structures = [.. Generator.Structures.Where(s => ground is not null || !s.NeedsGround)];
+        foreach (Structure structure in Generator.Structures.Except(structures))
+        {
+            _module.Logger.Warning($"'{structure}' needs the height of the ground, and '{Generator}' does not tell where it is: the structure is not placed.");
+        }
+
+        Structures = (name, [.. structures]);
+        return Add(name, new StageOptions { Writes = [GenerationData.Blocks] }, context =>
+        {
+            var planner = new StructurePlanner(context, structures, ground?.Invoke(context), context.Dimension.StartedStructures());
+            context.Dimension.Structures = planner;
+            return new StructureStage(planner);
+        });
+    }
+
+    /// <summary>Gets the stage of the structures and those that it places, or <see langword="null"/> without such a stage.</summary>
+    internal (string Stage, ImmutableArray<Structure> Placed)? Structures { get; private set; }
+
     /// <summary>Gets the stage of the features and those that it places, or <see langword="null"/> without such a stage.</summary>
     internal (string Stage, ImmutableArray<Feature> Placed)? Features { get; private set; }
 
