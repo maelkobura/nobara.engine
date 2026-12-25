@@ -23,6 +23,18 @@ public readonly record struct FluidActivity(int Chunks, long ActiveCells, long W
 public readonly record struct FluidBacklog(int Chunks, long Cells, ulong OldestTicks, long Budget, long LastTickOperations, TimeSpan LastTickDuration);
 
 /// <summary>
+/// The volume that the simulation took out of the cells or brought in since the
+/// world was opened, for the fluids whose mode is <see cref="FluidMode.Volume"/>.
+/// All the rest stays in the cells, to the unit.
+/// </summary>
+/// <param name="Residue">What went away because too little of it was left alone in a cell.</param>
+/// <param name="Lost">What blocks pushed out of their cells and that found no room around (<see cref="FluidChanges.Displaced"/>).</param>
+/// <param name="FromReservoirs">What reservoirs gave.</param>
+/// <param name="ToReservoirs">What reservoirs took.</param>
+[method: HotPath]
+public readonly record struct FluidBalance(long Residue, long Lost, long FromReservoirs, long ToReservoirs);
+
+/// <summary>
 /// The simulation of the fluids of the terrain, on the server. Resolve it with
 /// <c>context.Resolve&lt;IFluidSimulation&gt;()</c>.
 /// </summary>
