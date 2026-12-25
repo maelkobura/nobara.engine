@@ -74,6 +74,8 @@ internal sealed class FluidHarness : IDisposable
 
     public ModuleContext Context { get; private set; } = null!;
 
+    public IFluidLayer Layer => Context.Resolve<IFluidLayer>();
+
     public IFluidRegistry Fluids => Context.Resolve<IFluidRegistry>();
 
     public IVoxelWorlds Worlds => Context.Resolve<IVoxelWorlds>();
