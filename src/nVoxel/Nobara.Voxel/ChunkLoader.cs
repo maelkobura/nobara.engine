@@ -131,7 +131,8 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
     private readonly List<ChunkEntry> _candidates = [];
     private readonly List<ChunkProviderHandle> _providers = [];
     private readonly List<ChunkResidencySubscription> _subscriptions = [];
-    private readonly List<LoadingRegistration> _tickets = [];
+    // A set: a module may hold thousands of tickets of one chunk, and removes them one by one.
+    private readonly HashSet<LoadingRegistration> _tickets = [];
     private readonly List<AreaTicket> _areas = [];
     private AreaTicketList? _areaView;
     private readonly Dictionary<string, long> _ticketsByOwner = new(StringComparer.Ordinal);
