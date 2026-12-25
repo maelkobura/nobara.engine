@@ -45,6 +45,29 @@ public sealed class GeneratedContentTests
     }
 
     [Fact]
+    public void AMassClosedByTheBlocksOfAnotherChunkSleepsFromTheStart()
+    {
+        // The two chunks are the same: stone is on the other side of each border.
+        using FluidWorld world = Load((harness, states, cells) =>
+        {
+            Array.Fill(states, harness.State("stone"));
+            foreach (int index in new[] { Index(31, 5, 5), Index(12, 0, 12) })
+            {
+                states[index] = 0;
+                cells[index] = new FluidCell(harness.Fluid("water"), FluidCell.Full, isSource: true);
+            }
+        });
+        foreach (ChunkCoordinate beside in new ChunkCoordinate[] { new(1, 4, 0), new(0, 3, 0) }) world.Hold(TicketLevel.Active, beside);
+        for (int i = 0; i < 10; i++)
+        {
+            Assert.Equal(0, world.Simulation.Activity.ActiveCells);
+            world.Harness.Tick();
+        }
+
+        Assert.False(world.Get(31, 133, 5).IsEmpty);
+    }
+
+    [Fact]
     public void AnUnstableCellRuns()
     {
         using FluidWorld world = Load((harness, _, cells) => cells[Index(5, 5, 5)] = new FluidCell(harness.Fluid("water"), FluidCell.Full, isSource: true));
@@ -65,7 +88,7 @@ public sealed class GeneratedContentTests
 
     private sealed class Provider(IFluidLayer layer, uint[] states, FluidCell[] cells) : IChunkContentProvider
     {
-        public ChunkOffer Offer(in ChunkRequest request) => request.IsTerrain && request.Chunk == Made ? ChunkOffer.Accepted : ChunkOffer.Declined;
+        public ChunkOffer Offer(in ChunkRequest request) => request.IsTerrain && request.Chunk is { X: 0 or 1, Y: 3 or 4, Z: 0 } ? ChunkOffer.Accepted : ChunkOffer.Declined;
 
         [HotPath]
         public void Produce(in ChunkRequest request, ChunkContent content)
