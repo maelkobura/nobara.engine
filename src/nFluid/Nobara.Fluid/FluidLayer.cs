@@ -38,8 +38,11 @@ internal sealed class FluidLayer : IFluidLayer, ITickSystem
         _channel = new DenseChannelDefinition(ChannelName, DenseChannelBits.Sixteen) { IsReplicated = true, Identities = fluids };
     }
 
+    /// <summary>Gets or sets what hears each cell that changes, except those that the simulation writes.</summary>
+    internal Action<Grid, Chunk, int>? Written { [HotPath] get; set; }
+
     /// <summary>Gets the writer of the channel, for the work that nFluid does in jobs.</summary>
-    internal DenseChannelWriter Writer => _writer;
+    internal DenseChannelWriter Writer { [HotPath] get => _writer; }
 
     public void Initialize(ModuleContext context)
     {
@@ -256,16 +259,25 @@ internal sealed class FluidLayer : IFluidLayer, ITickSystem
         if (_writer.Set(chunk, index, cell.Raw)) Mark(grid, chunk, index).HasEmptied |= cell.IsEmpty;
     }
 
+    /// <summary>Tells whether a chunk may hold fluid: <see langword="false"/> when every cell is empty.</summary>
+    [HotPath]
+    internal bool HasFluid(Chunk chunk) => chunk.HasChannel(_channel);
+
+    /// <summary>Gets what is noted of a chunk in this tick, for the simulation, which writes the channel by itself and marks the cells there.</summary>
+    [HotPath]
+    internal ChunkChanges Track(Grid grid, Chunk chunk) => _changes.TryGetValue(chunk, out ChunkChanges? changes) ? changes : TakeChanges(grid, chunk);
+
     [HotPath]
     private ChunkChanges Mark(Grid grid, Chunk chunk, int index)
     {
-        if (!_changes.TryGetValue(chunk, out ChunkChanges? changes)) changes = Track(grid, chunk);
+        ChunkChanges changes = Track(grid, chunk);
         changes.Cells[index >> 6] |= 1UL << (index & 63);
+        Written?.Invoke(grid, chunk, index);
         return changes;
     }
 
     [AllocatingWork("The marks of a chunk are kept in a pool, which grows to the number of chunks that change in a tick.")]
-    private ChunkChanges Track(Grid grid, Chunk chunk)
+    private ChunkChanges TakeChanges(Grid grid, Chunk chunk)
     {
         if (!_pool.TryPop(out ChunkChanges? changes)) changes = new ChunkChanges();
         changes.Grid = grid;
@@ -311,28 +323,28 @@ internal sealed class FluidLayer : IFluidLayer, ITickSystem
         changes.Clear();
     }
 
-    /// <summary>What changed in a chunk since the last time it was told.</summary>
-    private sealed class ChunkChanges
-    {
-        public readonly ulong[] Cells = new ulong[Chunk.Volume / 64];
-        public readonly List<DisplacedFluid> Displaced = [];
-        public Grid? Grid;
-        public bool HasEmptied;
-
-        [HotPath]
-        public void Reset()
-        {
-            Array.Clear(Cells);
-            Displaced.Clear();
-            Grid = null;
-            HasEmptied = false;
-        }
-    }
-
     private sealed class Subscription(FluidChangesHandler handler) : IDisposable
     {
         public FluidChangesHandler? Handler { [HotPath] get; private set; } = handler;
 
         public void Dispose() => Handler = null;
+    }
+}
+
+/// <summary>What changed in a chunk since the last time it was told.</summary>
+internal sealed class ChunkChanges
+{
+    public readonly ulong[] Cells = new ulong[Chunk.Volume / 64];
+    public readonly List<DisplacedFluid> Displaced = [];
+    public Grid? Grid;
+    public bool HasEmptied;
+
+    [HotPath]
+    public void Reset()
+    {
+        Array.Clear(Cells);
+        Displaced.Clear();
+        Grid = null;
+        HasEmptied = false;
     }
 }

@@ -20,7 +20,7 @@ internal sealed record FluidRuleProblem(string Code, string Message, string Path
 internal static class FluidRules
 {
     public const string InvalidColor = "NFLD001";
-    public const string DistanceWithoutLevels = "NFLD002";
+    public const string LevelsOnly = "NFLD002";
     public const string OutOfRange = "NFLD003";
 
     public const int DefaultViscosity = 5;
@@ -32,7 +32,12 @@ internal static class FluidRules
     {
         if (content.HasFlowDistance && content.Mode != Schemas.FluidMode.Levels)
         {
-            problems.Add(new FluidRuleProblem(DistanceWithoutLevels, "only a fluid whose mode is 'Levels' has a flow distance", "FlowDistance"));
+            problems.Add(new FluidRuleProblem(LevelsOnly, "only a fluid whose mode is 'Levels' has a flow distance", "FlowDistance"));
+        }
+
+        if (content.HasFormsSources && content.Mode != Schemas.FluidMode.Levels)
+        {
+            problems.Add(new FluidRuleProblem(LevelsOnly, "only a fluid whose mode is 'Levels' forms sources", "FormsSources"));
         }
 
         CheckRange(content.HasViscosity, content.Viscosity, 1, 1200, "Viscosity", problems);

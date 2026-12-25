@@ -19,6 +19,7 @@ public sealed class FluidTests
     [InlineData("<Mode>Gas</Mode>", "NRC309")]
     [InlineData("<Mode>Levels</Mode><Viscosity>0</Viscosity>", "NRC310")]
     [InlineData("<Mode>Volume</Mode><FlowDistance>3</FlowDistance>", "NFLD002")]
+    [InlineData("<Mode>Volume</Mode><FormsSources>true</FormsSources>", "NFLD002")]
     [InlineData("<Mode>Levels</Mode><Density>0</Density>", "NFLD003")]
     [InlineData("<Mode>Levels</Mode><Appearance color=\"blue\"/>", "NFLD001")]
     [InlineData("<Mode>Levels</Mode><Appearance><Fog color=\"#12345\"/></Appearance>", "NFLD001")]
@@ -52,6 +53,7 @@ public sealed class FluidTests
         Assert.Equal((FluidMode.Volume, 5, 0, 1000f), (oil.Mode, oil.Viscosity, oil.FlowDistance, oil.Density));
         Assert.Equal((FluidColor.White, null, null), (oil.Color, oil.Fog, oil.Texture));
         Assert.Equal(7, harness.Fluid("water").FlowDistance);
+        Assert.Equal((true, false), (harness.Fluid("water").FormsSources, oil.FormsSources));
         Assert.False(harness.Fluids.TryGet("fluid:example.game.acid", out _));
         Assert.Throws<KeyNotFoundException>(() => harness.Fluids.Get("fluid:example.game.acid"));
     }

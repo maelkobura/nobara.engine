@@ -14,8 +14,9 @@ namespace Nobara.Fluid;
 /// <summary>
 /// The module of the fluids: it defines the resource type <c>Fluid</c>, and
 /// holds the fluid of each cell beside its block. It publishes
-/// <see cref="IFluidRegistry"/> and <see cref="IFluidLayer"/>, which only a
-/// server writes.
+/// <see cref="IFluidRegistry"/>, <see cref="IFluidLayer"/>, which only a
+/// server writes, and <see cref="IFluidSimulation"/>, which moves the fluids
+/// there.
 /// </summary>
 public sealed class FluidModule : IModule
 {
@@ -28,6 +29,12 @@ public sealed class FluidModule : IModule
     private FluidRegistry? _fluids;
     private CapacityTable? _capacities;
     private FluidLayer? _layer;
+    private FluidSimulation? _simulation;
+    private IDisposable? _inspection;
+    private IDisposable? _debug;
+
+    /// <summary>Gets what asks the server about its simulation; <see langword="null"/> without nNetwork.</summary>
+    internal IDisposable? Inspection => _inspection;
 
     /// <inheritdoc/>
     public void Register(ModuleContext context)
@@ -35,10 +42,12 @@ public sealed class FluidModule : IModule
         _fluids = new FluidRegistry(context.Logger);
         _capacities = new CapacityTable(context);
         _layer = new FluidLayer(_fluids, _capacities, context.Side == Side.Server);
+        _simulation = new FluidSimulation(context, _layer, _capacities);
         context.Resources.RegisterDecoder(FluidType, FluidDefinition.Decode);
         context.Resources.RegisterReloadHandler(FluidType, KeepFluids);
         context.Publish<IFluidRegistry>(_fluids);
         context.Publish<IFluidLayer>(_layer);
+        context.Publish<IFluidSimulation>(_simulation);
     }
 
     /// <inheritdoc/>
@@ -46,13 +55,54 @@ public sealed class FluidModule : IModule
     {
         _fluids!.Build(context.Resources.GetAll<FluidDefinition>(FluidType));
         _layer!.Initialize(context);
+        _simulation!.Initialize();
+        if (context.IsModuleActive(FluidInspection.NetworkModuleId)) _inspection = Inspect(context, _simulation);
+        if (context.IsModuleActive(FluidDebugWindow.DebugModuleId)) _debug = AddDebugWindow(context, _inspection, _fluids, context.IsModuleActive(FluidDebugWindow.RendererModuleId));
         context.Logger.Info($"The fluid registry holds {_fluids.Fluids.Count} fluids.");
     }
 
     /// <inheritdoc/>
     /// <remarks>The capacities are computed here: nVoxel froze the shapes when it started.</remarks>
-    public void Start(ModuleContext context) =>
+    public void Start(ModuleContext context)
+    {
         _capacities!.Build(context, context.Resolve<IBlockRegistry>(), context.Resolve<IShapeRegistry>());
+        _simulation!.Start(_fluids!.Fluids);
+    }
+
+    /// <inheritdoc/>
+    public void Release(ModuleContext context)
+    {
+        _debug?.Dispose();
+        _inspection?.Dispose();
+    }
+
+    /// <inheritdoc/>
+    public void OnDependencyDisabled(ModuleContext context, ModuleInfo dependency)
+    {
+        if (dependency.Id is FluidDebugWindow.DebugModuleId or FluidInspection.NetworkModuleId)
+        {
+            _debug?.Dispose();
+            _debug = null;
+        }
+        else if (dependency.Id == FluidDebugWindow.RendererModuleId && _debug is not null)
+        {
+            DropDrawing(_debug);
+        }
+
+        if (dependency.Id == FluidInspection.NetworkModuleId)
+        {
+            _inspection?.Dispose();
+            _inspection = null;
+        }
+    }
+
+    // Methods of their own, so that the types of the optional dependencies load only when they run.
+    private static IDisposable? Inspect(ModuleContext context, FluidSimulation simulation) => FluidInspection.Create(context, simulation);
+
+    private static IDisposable? AddDebugWindow(ModuleContext context, IDisposable? inspection, FluidRegistry fluids, bool hasRenderer) =>
+        FluidDebugWindow.Add(context, inspection as FluidInspection, fluids, hasRenderer);
+
+    private static void DropDrawing(IDisposable window) => (window as FluidDebugWindow)?.DropDrawing();
 
     // The cells of an open world hold the indices of its fluids.
     private static void KeepFluids(ResourceReload reload)

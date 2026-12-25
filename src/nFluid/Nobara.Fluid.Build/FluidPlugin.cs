@@ -17,8 +17,8 @@ public sealed class FluidPlugin : ResourcePlugin
     /// <summary>The diagnostic of a color that is not one.</summary>
     public const string InvalidColor = FluidRules.InvalidColor;
 
-    /// <summary>The diagnostic of a flow distance in a fluid whose mode is not <c>Levels</c>.</summary>
-    public const string DistanceWithoutLevels = FluidRules.DistanceWithoutLevels;
+    /// <summary>The diagnostic of a flow distance, or of the forming of sources, in a fluid whose mode is not <c>Levels</c>.</summary>
+    public const string DistanceWithoutLevels = FluidRules.LevelsOnly;
 
     /// <summary>The diagnostic of a density or a fog distance that is not above 0.</summary>
     public const string OutOfRange = FluidRules.OutOfRange;
