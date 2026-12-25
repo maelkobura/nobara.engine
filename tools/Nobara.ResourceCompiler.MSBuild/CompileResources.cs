@@ -76,6 +76,21 @@ public sealed class CompileResources : Microsoft.Build.Utilities.Task
         WriteIfChanged(modulePath, ManifestCompiler.Compile(manifest).ToByteArray());
         embedded.Add((CompiledModule.ManifestResource, modulePath));
 
+        // The images are copied, so that what is embedded is what was checked.
+        foreach ((string resource, string file, byte[]? image) in new[]
+        {
+            (CompiledModule.LogoResource, "logo.png", AboutImages.ReadLogo(manifest, diagnostics)),
+            (CompiledModule.BannerResource, "banner.png", AboutImages.ReadBanner(manifest, diagnostics)),
+        })
+        {
+            if (image is not null)
+            {
+                string path = Path.Combine(output, file);
+                WriteIfChanged(path, image);
+                embedded.Add((resource, path));
+            }
+        }
+
         byte[]? schemas = null;
         if (SchemaFile.Length > 0 && File.Exists(SchemaFile))
         {

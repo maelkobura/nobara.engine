@@ -59,6 +59,38 @@ public sealed class ReadModuleManifest : Microsoft.Build.Utilities.Task
     [Output]
     public string OptionalModules { get; private set; } = string.Empty;
 
+    /// <summary>Gets the display name of the module, or an empty string.</summary>
+    [Output]
+    public string Title { get; private set; } = string.Empty;
+
+    /// <summary>Gets the description of the module, or an empty string.</summary>
+    [Output]
+    public string Description { get; private set; } = string.Empty;
+
+    /// <summary>Gets the names of the authors of the module.</summary>
+    [Output]
+    public string[] Authors { get; private set; } = [];
+
+    /// <summary>Gets the license of the module, an SPDX expression, or an empty string.</summary>
+    [Output]
+    public string License { get; private set; } = string.Empty;
+
+    /// <summary>Gets the address of the website of the module, or an empty string.</summary>
+    [Output]
+    public string Website { get; private set; } = string.Empty;
+
+    /// <summary>Gets the address of the source code of the module, or an empty string.</summary>
+    [Output]
+    public string Source { get; private set; } = string.Empty;
+
+    /// <summary>Gets the full path of the logo of the module, or an empty string. The file is not checked here.</summary>
+    [Output]
+    public string Logo { get; private set; } = string.Empty;
+
+    /// <summary>Gets the full path of the banner of the module, or an empty string. The file is not checked here.</summary>
+    [Output]
+    public string Banner { get; private set; } = string.Empty;
+
     /// <inheritdoc/>
     public override bool Execute()
     {
@@ -95,8 +127,26 @@ public sealed class ReadModuleManifest : Microsoft.Build.Utilities.Task
 
         Id = manifest.Id;
         Version = manifest.Version.Text;
+        Present(manifest.About);
         Resolve(manifest);
         return true;
+    }
+
+    private void Present(ModuleAbout? about)
+    {
+        if (about is null)
+        {
+            return;
+        }
+
+        Title = about.Name ?? string.Empty;
+        Description = about.Description ?? string.Empty;
+        Authors = about.Authors.ToArray();
+        License = about.License ?? string.Empty;
+        Website = about.Website ?? string.Empty;
+        Source = about.Source ?? string.Empty;
+        Logo = about.Logo?.FullPath ?? string.Empty;
+        Banner = about.Banner?.FullPath ?? string.Empty;
     }
 
     private void Resolve(ModuleManifest manifest)

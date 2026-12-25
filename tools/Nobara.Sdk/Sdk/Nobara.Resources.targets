@@ -97,7 +97,7 @@
   <Target Name="NobaraCompileResources"
           Condition="'$(NobaraProjectKind)' == 'Module'"
           DependsOnTargets="ResolveAssemblyReferences;NobaraCompileSchemaSet;NobaraResolvePlugins;_NobaraModuleReferences"
-          Inputs="@(NobaraResourceFile);@(NobaraResourceInput);$(NobaraModuleFile);@(_NobaraSchemaSetInput);@(_NobaraModuleReferencePath);@(NobaraPlugin);$(NobaraCompilerTaskAssembly);$(MSBuildThisFileFullPath)"
+          Inputs="@(NobaraResourceFile);@(NobaraResourceInput);$(NobaraModuleFile);@(NobaraAboutImage);@(_NobaraSchemaSetInput);@(_NobaraModuleReferencePath);@(NobaraPlugin);$(NobaraCompilerTaskAssembly);$(MSBuildThisFileFullPath)"
           Outputs="$(NobaraIntermediateDirectory)resources.stamp">
     <CompileResources ModuleFile="$(NobaraModuleFile)"
                       ResourcesDirectory="$(NobaraResourcesDirectory)"
