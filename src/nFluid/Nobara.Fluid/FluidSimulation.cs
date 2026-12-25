@@ -55,6 +55,7 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
     // The chunks that hold a fluid of the mode Levels, or held one: elsewhere, a volume that moves concerns no other fluid.
     private readonly HashSet<Chunk> _levels = new(ReferenceEqualityComparer.Instance);
     private readonly DisplacedVolumes _displaced;
+    private readonly FluidCensus _census;
     private readonly Stack<FlowChunk> _pool = [];
     private readonly Stack<FluidCell[]> _copies = [];
     private readonly List<(Grid Grid, ChunkCoordinate Chunk)> _points = [];
@@ -78,12 +79,13 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
     private long _peakOperations;
     private TimeSpan _peakDuration;
 
-    public FluidSimulation(ModuleContext context, FluidLayer layer, CapacityTable capacities)
+    public FluidSimulation(ModuleContext context, FluidLayer layer, CapacityTable capacities, IFluidRegistry fluids)
     {
         _context = context;
         _layer = layer;
         _capacities = capacities;
         _displaced = new DisplacedVolumes(layer);
+        _census = new FluidCensus(layer, fluids);
         _stepCallback = Step;
     }
 
@@ -191,10 +193,11 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
     }
 
     /// <summary>Tells what the simulation does, and what the cells around a place hold; for the debug window.</summary>
-    /// <param name="grid">The terrain where to look at cells, or <see langword="null"/> for none.</param>
+    /// <param name="grid">The terrain whose fluid is counted, or <see langword="null"/> for none.</param>
     /// <param name="center">The cell from which the nearest ones are taken.</param>
+    /// <param name="withCells">Whether the report holds these cells.</param>
     /// <returns>The report.</returns>
-    public FluidReport Report(Grid? grid, BlockCoordinate center)
+    public FluidReport Report(Grid? grid, BlockCoordinate center, bool withCells = true)
     {
         ReportedChunk[] chunks =
         [
@@ -205,14 +208,15 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
                 .Take(FluidReport.MaximumChunks),
         ];
         var cells = new List<ReportedCell>();
-        if (grid is not null)
+        if (withCells && grid is not null)
         {
             for (int distance = 0; distance <= FluidReport.Radius; distance++) ReportShell(grid, center, distance, cells);
         }
 
         FluidBacklog backlog = Backlog with { LastTickOperations = _peakOperations, LastTickDuration = _peakDuration };
         (_peakOperations, _peakDuration) = (0, TimeSpan.Zero);
-        return new FluidReport { Activity = Activity, Backlog = backlog, Chunks = chunks, Cells = cells };
+        (long volume, long reservoirs) = grid is null ? default : _census.Count(grid);
+        return new FluidReport { Activity = Activity, Backlog = backlog, Balance = Balance, Volume = volume, Reservoirs = reservoirs, Chunks = chunks, Cells = cells };
     }
 
     // The cells at a distance along the farthest axis: the faces of a cube.

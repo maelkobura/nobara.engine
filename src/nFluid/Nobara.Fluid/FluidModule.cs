@@ -42,7 +42,7 @@ public sealed class FluidModule : IModule
         _fluids = new FluidRegistry(context.Logger);
         _capacities = new CapacityTable(context);
         _layer = new FluidLayer(_fluids, _capacities, context.Side == Side.Server);
-        _simulation = new FluidSimulation(context, _layer, _capacities);
+        _simulation = new FluidSimulation(context, _layer, _capacities, _fluids);
         context.Resources.RegisterDecoder(FluidType, FluidDefinition.Decode);
         context.Resources.RegisterReloadHandler(FluidType, KeepFluids);
         context.Publish<IFluidRegistry>(_fluids);

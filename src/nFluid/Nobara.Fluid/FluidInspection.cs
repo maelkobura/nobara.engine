@@ -49,9 +49,9 @@ internal sealed class FluidInspection : IDisposable
             if (!context.DevelopmentMode) return;
             Grid? grid = null;
             BlockCoordinate center = default;
-            if (payload is [not 0] && network.Areas.TryGet(sender, out InterestArea? area) && worlds.TryGetTerrain(area.Dimension, out grid)) center = VoxelCoordinates.ToBlock(area.Position);
+            if (network.Areas.TryGet(sender, out InterestArea? area) && worlds.TryGetTerrain(area.Dimension, out grid)) center = VoxelCoordinates.ToBlock(area.Position);
             using LoopAccessScope scope = access.Enter();
-            network.Send(sender, _report, simulation.Report(grid, center).ToBytes());
+            network.Send(sender, _report, simulation.Report(grid, center, withCells: payload is [not 0]).ToBytes());
         });
     }
 

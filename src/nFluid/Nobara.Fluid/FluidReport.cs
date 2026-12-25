@@ -45,12 +45,20 @@ internal sealed class FluidReport
     public const int Radius = 12;
 
     /// <summary>The largest report, in bytes.</summary>
-    public const int MaximumSize = 64 + 2 + (MaximumChunks * 16) + (MaximumCells * 16);
+    public const int MaximumSize = 64 + 48 + 2 + (MaximumChunks * 16) + (MaximumCells * 16);
 
     public FluidActivity Activity { get; init; }
 
     /// <summary>Gets how late the simulation is; its last tick is the busiest one since the previous report.</summary>
     public FluidBacklog Backlog { get; init; }
+
+    public FluidBalance Balance { get; init; }
+
+    /// <summary>Gets the volume in the chunks in memory around the player, for the fluids whose mode is <see cref="FluidMode.Volume"/>, reservoirs apart.</summary>
+    public long Volume { get; init; }
+
+    /// <summary>Gets the number of cells of reservoirs in these chunks.</summary>
+    public long Reservoirs { get; init; }
 
     public IReadOnlyList<ReportedChunk> Chunks { get; init; } = [];
 
@@ -65,6 +73,8 @@ internal sealed class FluidReport
         {
             var activity = new FluidActivity(reader.ReadInt32(), reader.ReadInt64(), reader.ReadInt64());
             var backlog = new FluidBacklog(reader.ReadInt32(), reader.ReadInt64(), reader.ReadUInt64(), reader.ReadInt64(), reader.ReadInt64(), new TimeSpan(reader.ReadInt64()));
+            var balance = new FluidBalance(reader.ReadInt64(), reader.ReadInt64(), reader.ReadInt64(), reader.ReadInt64());
+            (long volume, long reservoirs) = (reader.ReadInt64(), reader.ReadInt64());
             var chunks = new ReportedChunk[reader.ReadByte()];
             for (int i = 0; i < chunks.Length; i++) chunks[i] = new ReportedChunk(new ChunkCoordinate(reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32()), reader.ReadInt32());
             var cells = new List<ReportedCell>();
@@ -75,7 +85,7 @@ internal sealed class FluidReport
                 cells.Add(new ReportedCell(position, cell, reader.ReadByte(), (FlowState)reader.ReadByte()));
             }
 
-            return new FluidReport { Activity = activity, Backlog = backlog, Chunks = chunks, Cells = cells };
+            return new FluidReport { Activity = activity, Backlog = backlog, Balance = balance, Volume = volume, Reservoirs = reservoirs, Chunks = chunks, Cells = cells };
         }
         catch (EndOfStreamException)
         {
@@ -97,6 +107,12 @@ internal sealed class FluidReport
         writer.Write(Backlog.Budget);
         writer.Write(Backlog.LastTickOperations);
         writer.Write(Backlog.LastTickDuration.Ticks);
+        writer.Write(Balance.Residue);
+        writer.Write(Balance.Lost);
+        writer.Write(Balance.FromReservoirs);
+        writer.Write(Balance.ToReservoirs);
+        writer.Write(Volume);
+        writer.Write(Reservoirs);
         writer.Write((byte)Chunks.Count);
         foreach (ReportedChunk chunk in Chunks)
         {
