@@ -29,6 +29,10 @@ message Fluid {
 
   // What a renderer shows of the fluid.
   Appearance appearance = 5;
+
+  // For the mode Levels, whether a cell between two sources becomes a source;
+  // true when absent.
+  optional bool forms_sources = 6;
 }
 
 enum FluidMode {

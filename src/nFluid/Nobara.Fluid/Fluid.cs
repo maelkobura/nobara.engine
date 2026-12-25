@@ -68,6 +68,7 @@ public sealed class Fluid
         Mode = content.Mode == Schemas.FluidMode.Volume ? FluidMode.Volume : FluidMode.Levels;
         Viscosity = content.HasViscosity ? content.Viscosity : FluidRules.DefaultViscosity;
         FlowDistance = Mode != FluidMode.Levels ? 0 : content.HasFlowDistance ? content.FlowDistance : FluidRules.DefaultFlowDistance;
+        FormsSources = Mode == FluidMode.Levels && (!content.HasFormsSources || content.FormsSources);
         Density = content.HasDensity ? content.Density : FluidRules.DefaultDensity;
         if (content.Appearance is not { } appearance)
         {
@@ -118,6 +119,12 @@ public sealed class Fluid
 
     /// <summary>Gets the number of blocks that the fluid runs from its source on flat ground; 0 in the mode <see cref="FluidMode.Volume"/>.</summary>
     public int FlowDistance { [HotPath] get; }
+
+    /// <summary>
+    /// Gets whether a cell between two sources becomes a source, above a floor
+    /// or another source; <see langword="false"/> in the mode <see cref="FluidMode.Volume"/>.
+    /// </summary>
+    public bool FormsSources { [HotPath] get; }
 
     /// <summary>Gets the mass of a cubic meter, in kilograms.</summary>
     public float Density { [HotPath] get; }
