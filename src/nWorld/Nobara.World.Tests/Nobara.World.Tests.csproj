@@ -25,6 +25,11 @@
     <PackageReference Include="Grpc.Tools" Version="2.80.0" PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers; buildtransitive" />
   </ItemGroup>
 
+  <!-- A server and its client, linked in memory. -->
+  <ItemGroup>
+    <Compile Include="..\..\nNetwork\Nobara.Network.Voxel.Tests\Support\LinkTransport.cs" Link="Support\LinkTransport.cs" />
+  </ItemGroup>
+
   <!-- The resource types of a generator module, which import the schemas of nWorld. -->
   <ItemGroup>
     <Protobuf Include="Schemas/*.proto" ProtoRoot="Schemas" GrpcServices="None" AdditionalImportDirs="../../../tools/Nobara.ResourceCompiler/Protos;../Nobara.World/Schemas" />
@@ -38,6 +43,9 @@
     <ProjectReference Include="..\Nobara.World\Nobara.World.csproj" />
     <ProjectReference Include="..\Nobara.World.Build\Nobara.World.Build.csproj" />
     <ProjectReference Include="..\..\nLighting\Nobara.Lighting\Nobara.Lighting.csproj" />
+    <ProjectReference Include="..\..\nNetwork\Nobara.Network\Nobara.Network.csproj" />
+    <ProjectReference Include="..\..\nNetwork\Nobara.Network.Entities\Nobara.Network.Entities.csproj" />
+    <ProjectReference Include="..\..\nNetwork\Nobara.Network.Voxel\Nobara.Network.Voxel.csproj" />
     <ProjectReference Include="..\..\nSave\Nobara.Save.Tests\Nobara.Save.Tests.csproj" />
     <ProjectReference Include="..\..\nBlocks\Nobara.Blocks.Build\Nobara.Blocks.Build.csproj" />
     <ProjectReference Include="..\..\nItems\Nobara.Items.Build\Nobara.Items.Build.csproj" />

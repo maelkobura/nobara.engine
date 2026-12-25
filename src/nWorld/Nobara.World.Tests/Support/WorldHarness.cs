@@ -10,11 +10,16 @@ using Nobara.Context;
 using Nobara.Core;
 using Nobara.Core.Loading;
 using Nobara.Core.Logging;
+using Nobara.Core.Mathematics;
 using Nobara.Entity;
 using Nobara.Game;
 using Nobara.Items;
 using Nobara.Items.Build;
 using Nobara.Lighting;
+using Nobara.Network;
+using Nobara.Network.Entities;
+using Nobara.Network.Voxel;
+using Nobara.Network.Voxel.Tests.Support;
 using Nobara.ResourceCompiler;
 using Nobara.ResourceCompiler.Nof;
 using Nobara.Save;
@@ -48,6 +53,9 @@ internal sealed class WorldHarness : IDisposable
         ("nobara.voxel", typeof(VoxelModule), () => new VoxelModule()),
         ("nobara.lighting", typeof(LightingModule), () => new LightingModule()),
         (SaveId, typeof(SaveModule), () => new SaveModule()),
+        ("nobara.network", typeof(NetworkModule), () => new NetworkModule()),
+        ("nobara.network.entities", typeof(NetworkEntitiesModule), () => new NetworkEntitiesModule()),
+        ("nobara.network.voxel", typeof(NetworkVoxelModule), () => new NetworkVoxelModule()),
         ("nobara.world", typeof(WorldModule), () => new WorldModule()),
     ];
 
@@ -108,6 +116,9 @@ internal sealed class WorldHarness : IDisposable
 
     /// <summary>Gets or sets where nSave keeps the worlds; without it, nSave is not there.</summary>
     public IStorageBackend? Backend { get; set; }
+
+    /// <summary>Gets or sets what links a server and its clients; without it, the network modules are not there.</summary>
+    public LinkHub? Hub { get; set; }
 
     /// <summary>Gets or sets the number of worker threads.</summary>
     public int? WorkerCount { get; set; }
@@ -182,7 +193,7 @@ internal sealed class WorldHarness : IDisposable
         }
 
         distribution.ErrorPolicy.Modules.Add(new F.ModulePolicy { Module = PlayId, Policy = PlayPolicy });
-        foreach (string id in RealModules.Select(m => m.Id).Where(id => (WithLighting || id != "nobara.lighting") && (Backend is not null || id != SaveId)).Append(PlayId).Append(TerrainId).Concat(_content.Select(c => c.Id)))
+        foreach (string id in RealModules.Select(m => m.Id).Where(id => (WithLighting || id != "nobara.lighting") && (Backend is not null || id != SaveId) && (Hub is not null || !id.StartsWith("nobara.network", StringComparison.Ordinal))).Append(PlayId).Append(TerrainId).Concat(_content.Select(c => c.Id)))
         {
             distribution.Modules.Add(new F.DistributionModule { Id = id, Version = "1.0.0", Hash = ByteString.CopyFrom(new byte[32]) });
         }
@@ -298,7 +309,8 @@ internal sealed class WorldHarness : IDisposable
             else if (module.Id == PlayId)
             {
                 string[] save = harness.Backend is null ? [] : [SaveId];
-                F.ModuleManifest play = Manifest(PlayId, ["nobara.world", "nobara.context", "nobara.voxel", .. save]);
+                string[] network = harness.Hub is null ? [] : ["nobara.network", "nobara.network.voxel"];
+                F.ModuleManifest play = Manifest(PlayId, ["nobara.world", "nobara.context", "nobara.voxel", .. save, .. network]);
                 if (harness.Backend is not null) play.BackendOf = SaveId;
                 play.States.Add(new F.StateDeclaration { Id = PlayState });
                 manifest = play.ToByteArray();
@@ -367,12 +379,24 @@ internal sealed class WorldHarness : IDisposable
         {
             harness.PlayContext = context;
             if (harness.Backend is { } backend) context.Resolve<IStorageBackends>().Register(context, backend);
+            if (harness.Hub is { } hub)
+            {
+                context.Resolve<INetworkTransports>().Register(context, new LinkTransport(hub));
+                if (context.Side == Side.Server) context.Resolve<INetwork>().Players.SetWorldEntryProvider(context, new Entry());
+            }
+
             harness.OnPlayInitialize?.Invoke(context);
             context.Resolve<IStateStack>().Register(context, PlayState, () => new EntryState(harness));
         }
     }
 
     private sealed class ContentModule : IModule;
+
+    private sealed class Entry : IWorldEntryProvider
+    {
+        public ValueTask<WorldEntry> GetEntryAsync(NetworkConnection connection, PlayerIdentity player, CancellationToken cancellation) =>
+            ValueTask.FromResult(new WorldEntry(DimensionId.Default, WorldPosition.FromBlocks(16, 16, 16)));
+    }
 
     private sealed class EntryState(WorldHarness harness) : ApplicationState
     {

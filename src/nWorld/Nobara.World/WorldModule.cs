@@ -64,6 +64,7 @@ public sealed class WorldModule : IModule
         _biomes!.Build(context.Resources.GetAll<BiomeDefinition>(BiomeType), context.Resources.GetTags(BiomeType), context.Resolve<IBlockRegistry>());
         _maps!.Initialize();
         if (context.IsModuleActive(SavedGeneration.SaveModuleId)) SavedBiomes.Add(context, _maps);
+        if (context.IsModuleActive(SentBiomes.ChunksModuleId)) BiomeAttachment.Add(context, _biomes, _maps);
         _generation?.Initialize();
         if (_generation is not null && context.IsModuleActive(SavedGeneration.SaveModuleId)) _generation.Follow(SavedGeneration.Follow(context, _generation.OnWorldOpened));
 
