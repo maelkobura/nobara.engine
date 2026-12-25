@@ -97,6 +97,42 @@ public sealed class JointAndShapeTests : IDisposable
     }
 
     [Fact]
+    public void ABoxIsSampledFromTheProviderThatDescribesPointsOnly()
+    {
+        using Engine engine = _harness.Start();
+        PhysicsProbe probe = _harness.Probe;
+        var water = new MediumSample(1000, 2, Vector3.UnitX);
+        var pond = new Medium(y => y < 10, water);
+        using MediumProviderHandle handle = probe.Physics.AddMediumProvider(probe.Context, pond);
+
+        // Dry and wholly immersed: three points. A surface in the box: six more, and a hundredth of its height.
+        Assert.False(probe.Physics.TrySampleMediumBox(DimensionId.Default, WorldPosition.FromBlocks(0, 12, 0), new Vector3(1), out _));
+        Assert.Equal(3, pond.Asked);
+        Assert.True(probe.Physics.TrySampleMediumBox(DimensionId.Default, WorldPosition.FromBlocks(0, 5, 0), new Vector3(1), out MediumBoxSample sample));
+        Assert.Equal(new MediumBoxSample(1, water), sample);
+        Assert.Equal(6, pond.Asked);
+        Assert.True(probe.Physics.TrySampleMediumBox(DimensionId.Default, WorldPosition.FromBlocks(0, 10.4, 0), new Vector3(1), out sample));
+        Assert.Equal(0.3f, sample.Fraction, 0.01f);
+        Assert.Equal(water.Density, sample.Medium.Density, 0.01f);
+        Assert.Equal(water.Drag, sample.Medium.Drag, 0.001f);
+        Assert.Equal(1f, sample.Medium.Current.X, 0.001f);
+        Assert.Equal(15, pond.Asked);
+    }
+
+    [Fact]
+    public void ABoxIsAnsweredByTheFirstProviderWithAUsableMedium()
+    {
+        using Engine engine = _harness.Start();
+        PhysicsProbe probe = _harness.Probe;
+        using MediumProviderHandle broken = probe.Physics.AddMediumProvider(probe.Context, new Medium(_ => true, new MediumSample(float.NaN, 1, Vector3.Zero)));
+        using MediumProviderHandle vacuum = probe.Physics.AddMediumProvider(probe.Context, new Medium(_ => true, default));
+        using MediumProviderHandle oil = probe.Physics.AddMediumProvider(probe.Context, new Medium(_ => true, new MediumSample(900, -1, new Vector3(float.NaN))));
+
+        Assert.True(probe.Physics.TrySampleMediumBox(DimensionId.Default, WorldPosition.FromBlocks(0, 5, 0), new Vector3(1), out MediumBoxSample sample));
+        Assert.Equal(new MediumBoxSample(1, new MediumSample(900, 0, Vector3.Zero)), sample);
+    }
+
+    [Fact]
     public void AllocatesNothingPerTickOnceStable()
     {
         using Engine engine = _harness.Start();
@@ -146,8 +182,11 @@ public sealed class JointAndShapeTests : IDisposable
 
     private sealed class Medium(Func<float, bool> covers, MediumSample sample) : IMediumProvider
     {
+        public int Asked { get; private set; }
+
         public bool TrySample(DimensionId dimension, in WorldPosition position, out MediumSample result)
         {
+            Asked++;
             result = sample;
             return covers((position.ChunkY * 32) + position.Local.Y);
         }
