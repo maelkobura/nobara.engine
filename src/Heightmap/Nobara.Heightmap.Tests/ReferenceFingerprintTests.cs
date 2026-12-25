@@ -1,0 +1,43 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+using Nobara.Heightmap.Tests.Support;
+
+namespace Nobara.Heightmap.Tests;
+
+/// <summary>
+/// The world of <c>Samples/worlds.nof</c> has the bits written in
+/// <c>fingerprints.txt</c>, on every machine. A change of a fingerprint is a
+/// change of every world generated afterward: explain it in the pull request.
+/// </summary>
+public sealed class ReferenceFingerprintTests
+{
+    // A billion blocks from the origin.
+    private const int Far = 31_250_000;
+
+    private static readonly (int X, int Z)[] Places = [(-1, -1), (Far, Far), (-Far, Far), (Far, -Far), (-Far, -Far)];
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(20260101)]
+    [InlineData(ulong.MaxValue)]
+    public void TheWorldIsTheOneOfReference(ulong seed)
+    {
+        string[] expected = [.. File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "fingerprints.txt")).Where(l => l.StartsWith($"{seed} ", StringComparison.Ordinal))];
+        using var world = new HeightmapWorld(seed);
+
+        string[] actual = [.. Places.Select(p => $"{seed} {p.X} {p.Z} {world.LoadArea(p.X, p.Z, 2).Fingerprint()}")];
+
+        Assert.True(expected.SequenceEqual(actual), "The fingerprints are now:" + Environment.NewLine + string.Join(Environment.NewLine, actual));
+    }
+
+    [Fact]
+    public void NeitherTheWorkersNorTheOrderChangeTheWorld()
+    {
+        using var one = new HeightmapWorld(workers: 1);
+        using var many = new HeightmapWorld(workers: 6);
+
+        Assert.Equal(one.LoadArea(0, 0, 3).Fingerprint(), many.LoadArea(0, 0, 3, reverse: true).Fingerprint());
+    }
+}

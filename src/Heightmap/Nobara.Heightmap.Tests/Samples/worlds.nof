@@ -1,0 +1,87 @@
+<!--
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+-->
+<Nobara version="1.0.0" namespace="Example/Worlds">
+  <Block><Name>Bedrock</Name><Content><Shape>shape:nobara.cube</Shape></Content></Block>
+  <Block><Name>Stone</Name><Content><Shape>shape:nobara.cube</Shape></Content></Block>
+  <Block><Name>Dirt</Name><Content><Shape>shape:nobara.cube</Shape></Content></Block>
+  <Block><Name>Grass</Name><Content><Shape>shape:nobara.cube</Shape></Content></Block>
+  <Block><Name>Sand</Name><Content><Shape>shape:nobara.cube</Shape></Content></Block>
+  <Block><Name>Sandstone</Name><Content><Shape>shape:nobara.cube</Shape></Content></Block>
+  <Block><Name>Snow</Name><Content><Shape>shape:nobara.cube</Shape></Content></Block>
+
+  <Biome><Name>Plains</Name><Content><Tints grass="#79C05A"/></Content></Biome>
+  <Biome><Name>Desert</Name><Content><Climate temperature="1" humidity="0"/></Content></Biome>
+  <Biome><Name>Mountains</Name><Content><Climate temperature="0.2" humidity="0.5"/></Content></Biome>
+
+  <Generator>
+    <Name>Overworld</Name>
+    <Content>
+      <Type>nobara.heightmap.terrain</Type>
+      <Band min="-64" max="159"/>
+      <Fill>block:example.worlds.bedrock</Fill>
+      <Selector>
+        <Axis name="temperature"><Noise><Frequency>0.004</Frequency><Octaves>2</Octaves></Noise></Axis>
+        <Axis name="humidity"><Noise><Frequency>0.004</Frequency><Octaves>2</Octaves></Noise></Axis>
+      </Selector>
+    </Content>
+  </Generator>
+
+  <HeightmapSettings>
+    <Name>Overworld</Name>
+    <Content>
+      <Generator>generator:example.worlds.overworld</Generator>
+      <BlendRadius>24</BlendRadius>
+      <Caves threshold="0.08"/>
+    </Content>
+  </HeightmapSettings>
+
+  <HeightmapBiome>
+    <Name>Plains</Name>
+    <Content>
+      <Biome>biome:example.worlds.plains</Biome>
+      <Generator>generator:example.worlds.overworld</Generator>
+      <Target><Axis name="temperature" value="0"/><Axis name="humidity" value="0.3"/></Target>
+      <BaseHeight>32</BaseHeight>
+      <Noise><Frequency>0.01</Frequency><Octaves>4</Octaves><Amplitude>12</Amplitude></Noise>
+      <Layers>
+        <Layer block="block:example.worlds.grass" depth="1"/>
+        <Layer block="block:example.worlds.dirt" depth="4"/>
+        <Layer block="block:example.worlds.stone"/>
+      </Layers>
+    </Content>
+  </HeightmapBiome>
+
+  <HeightmapBiome>
+    <Name>Desert</Name>
+    <Content>
+      <Biome>biome:example.worlds.desert</Biome>
+      <Generator>generator:example.worlds.overworld</Generator>
+      <Target><Axis name="temperature" value="0.4"/><Axis name="humidity" value="-0.3"/></Target>
+      <BaseHeight>28</BaseHeight>
+      <Noise><Frequency>0.02</Frequency><Octaves>2</Octaves><Amplitude>6</Amplitude></Noise>
+      <Layers>
+        <Layer block="block:example.worlds.sand" depth="5"/>
+        <Layer block="block:example.worlds.sandstone" depth="40"/>
+        <Layer block="block:example.worlds.stone"/>
+      </Layers>
+    </Content>
+  </HeightmapBiome>
+
+  <HeightmapBiome>
+    <Name>Mountains</Name>
+    <Content>
+      <Biome>biome:example.worlds.mountains</Biome>
+      <Generator>generator:example.worlds.overworld</Generator>
+      <Target><Axis name="temperature" value="-0.4"/><Axis name="humidity" value="-0.1"/></Target>
+      <BaseHeight>90</BaseHeight>
+      <Noise><Frequency>0.008</Frequency><Octaves>5</Octaves><Amplitude>48</Amplitude></Noise>
+      <Layers>
+        <Layer block="block:example.worlds.snow" depth="2"/>
+        <Layer block="block:example.worlds.stone"/>
+      </Layers>
+    </Content>
+  </HeightmapBiome>
+</Nobara>

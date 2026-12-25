@@ -7,6 +7,7 @@
   <Folder Name="/src/Heightmap/">
     <Project Path="src/Heightmap/Nobara.Heightmap/Nobara.Heightmap.csproj" />
     <Project Path="src/Heightmap/Nobara.Heightmap.Build/Nobara.Heightmap.Build.csproj" />
+    <Project Path="src/Heightmap/Nobara.Heightmap.Tests/Nobara.Heightmap.Tests.csproj" />
   </Folder>
   <Folder Name="/src/Motion/">
     <Project Path="src/Motion/Nobara.Motion/Nobara.Motion.csproj" />
