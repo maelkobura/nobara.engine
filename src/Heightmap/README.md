@@ -55,12 +55,14 @@ The generator needs a `<Selector>` and at least one
 | `nobara.heightmap.surface` | Places the other layers, from the height down. |
 | `nobara.heightmap.caves` | Carves the caves. |
 | `InsertionPoints.Ground` | |
+| `nobara.heightmap.features` | Places the [features](../../docs/explanation/glossary.md#feature): trees, ores, boulders, plants. |
 | `InsertionPoints.Decoration` | |
 
 nWorld chooses the biomes before the first stage, and finds the highest blocks of
 the columns after the last one: neither is a stage of this module.
 
-No stage reads the chunks around its own, so a chunk is generated alone.
+Only the stage of the features reads the chunks around its own, as far as the largest
+feature needs. In a world without features, a chunk is generated alone.
 
 ### Height of the ground
 
@@ -94,8 +96,16 @@ both close to 0, which go on from chunk to chunk. They exist only when the
 generator has a `<Caves>`, narrow over 8 blocks before their limits, and never
 carve the lowest layer of blocks of the band.
 
+### Features
+
+The [`Feature`](../../docs/reference/formats/feature.md) resources of any module grow in
+the biomes of the generator, without any code: see [Add a
+feature](../../docs/guides/add-a-feature.md). They come after the caves. On the surface,
+one is placed over the height of the column, and not where a cave has opened the ground.
+
 ### Changing the generator from another module
 
+- **Add a feature**: write a `Feature` that names a biome or the generator.
 - **Insert a stage** at one of the points above, with
   `IGeneratorRegistry.InsertStages`: see [Write a
   generator](../../docs/guides/write-a-generator.md).
@@ -141,6 +151,9 @@ None. The settings of a generator are resources.
   | `nobara.heightmap.surface` | 21 µs |
   | `nobara.heightmap.caves` | 470 µs |
 
+  With the five features of the tests, loading an area of 8 × 8 columns of chunks takes
+  0.2 ms more for each chunk, part of it for the chunks around the area.
+
 ## Known limitations
 
 - A column has one height: there is no overhang and no floating island, except
@@ -149,4 +162,4 @@ None. The settings of a generator are resources.
 - The cover of the caves counts straight up: a tunnel may still open on the side of
   a cliff.
 - The borders of the layers follow the cells of 4 × 4 blocks of the biomes.
-- There are no features, structures, oceans, or rivers.
+- There are no structures, oceans, or rivers.

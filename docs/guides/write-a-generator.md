@@ -236,6 +236,15 @@ public static void Insert(ModuleContext context, IBlockRegistry blocks) =>
 Stages inserted at one place follow the order of their names, so the result does
 not depend on the order in which the modules load.
 
+## Let modules add features
+
+Trees, ores, and plants seldom need a stage of their own. A generator that calls
+`StageList.AddFeatures`, once its ground is finished, places the
+[`Feature`](../reference/formats/feature.md) resources of every module. It gives the
+height of the highest block of each column, from the
+[data](../../src/nWorld/README.md#stages) that an earlier stage wrote; without it, only
+the features underground are placed. See [Add a feature](add-a-feature.md).
+
 ## Give the world biomes
 
 A `<Selector>` in the `Generator` resource chooses a

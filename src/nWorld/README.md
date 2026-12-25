@@ -69,7 +69,7 @@ higher, is asked first.
 | --- | --- | --- |
 | `IBiomeRegistry` | Both | The biomes and their tags, from the initialization of the modules that depend on nWorld. |
 | `IBiomeMaps` | Both | The biome of a block, the [biomes of a chunk](#biomes-of-the-chunks), and their changes. On the server, changes them. |
-| `IGeneratorRegistry` | Server | Registers a type of generator or a biome selector and inserts stages while modules initialize; gives the generators from their start. |
+| `IGeneratorRegistry` | Server | Registers a type of generator, a type of feature, or a biome selector, and inserts stages while modules initialize; gives the generators from their start. |
 | `IWorldGeneration` | Server | Gives a generator to a dimension and the seed to the world, before the session starts; tells how a dimension is generated during the session, and when the settings of a saved world changed. |
 
 A generator uses the other types directly:
@@ -87,6 +87,8 @@ A generator uses the other types directly:
 | `GenerationData` | What stages write in each chunk: the blocks, the biomes, or values that one stage leaves to the next ones. |
 | `BiomeSampler` | The biome and the axes of the selector at any position, from the seed alone. |
 | `BiomeBlend` | The weights of the biomes around a column of blocks, for a terrain without cliffs at their borders. |
+| `Feature`, `FeatureType`, `IFeatureSettings` | A feature, and what a module declares to add a type of its own. |
+| `IFeatureShape`, `FeatureExtent`, `FeatureCanvas` | The shape of a feature: how far it goes, and where it places its blocks. |
 | `IBiomeSelector` | A way to choose the biomes, which a module registers. |
 | `StageList`, `StageInsertions`, `InsertionPoints` | The stages of a type, and those that other modules insert. |
 
@@ -210,11 +212,47 @@ point. nWorld names three points, so that a module needs to know no generator:
 | --- | --- |
 | `Terrain` | The mass of the terrain is there. |
 | `Ground` | The ground is finished: ores and lakes go here. |
-| `Decoration` | Everything is placed. |
+| `Decoration` | Everything is placed, features included. |
 
 A generator has only the points that it declares: test `StageInsertions.Contains`
 first. Stages inserted at the same place follow the order of their names. An
 unknown place, or two stages with the same name, stop the loading of the game.
+
+### Features
+
+A generator declares one stage for its
+[features](../../docs/explanation/glossary.md#feature), with `StageList.AddFeatures`.
+It gives the heights of the ground, which the features of the surface need:
+
+```csharp
+stages.AddFeatures("example.terrain.features", heights);
+```
+
+Any module then adds trees, ores, or plants to the biomes of any other with a
+[`Feature`](../../docs/reference/formats/feature.md) resource, and new shapes with
+`IGeneratorRegistry.RegisterFeatureType`: see [Add a
+feature](../../docs/guides/add-a-feature.md).
+
+A chunk places its own part of each feature and waits for no other chunk to do so:
+
+1. It goes through the places drawn in the chunks around, as far as the
+   [extent](../../docs/explanation/glossary.md#feature-extent) of each feature. Their
+   draws come from the identifier of the feature and from the chunk where it starts, so
+   every chunk finds the same ones.
+2. It checks the whole feature, with the parts that fall in other chunks, against the
+   blocks that the previous stage left. All the chunks that the feature crosses thus
+   accept it or refuse it together.
+3. It places the blocks that it holds. The [order of the
+   features](../../docs/reference/formats/feature.md#features-that-meet) decides where
+   two of them meet.
+
+The radii of the stage follow the extents of the features that are there: 0 without any,
+1 while none goes farther than 16 blocks
+on the sides, or 8 for those placed whole or not at all. The order comes from the resources only, never
+from the chunk.
+
+When a shape throws, the failure is that of the module of its type. If the error policy
+turns this module off, the new chunks are generated without its features, with a warning.
 
 ### Biomes of the chunks
 
@@ -311,7 +349,8 @@ the save holds before it builds the dimensions:
   seed of the world, which is kept too;
 - the **generation settings** are in the section `nobara.world/generation` of the
   dimension: the band, the names of the stages that run, and the compiled content
-  of the generator, of its settings, and of its biomes with their parameters.
+  of the generator, of its settings, of its biomes with their parameters, and of its
+  features with their settings and the members of the tags that they name.
 
 The settings have a
 [fingerprint](../../docs/explanation/glossary.md#settings-fingerprint),
@@ -359,6 +398,7 @@ One chunk that needs more proto-chunks than the limit is generated all the same.
 | --- | --- | --- |
 | [`Biome`](../../docs/reference/formats/biome.md) | `biome:` | Colors, climate, tags, and free properties. |
 | [`Generator`](../../docs/reference/formats/generator.md) | `generator:` | Type, band, selector, and stages. |
+| [`Feature`](../../docs/reference/formats/feature.md) | `feature:` | Shape, placement, and biomes of a tree, an ore, or a plant. |
 
 The schemas of other modules may import
 [`<Noise>`](../../docs/reference/formats/noise.md) and
@@ -368,8 +408,8 @@ The schemas of other modules may import
 
 - The assembly is marked `[assembly: DeterministicGeneration]`: the [rules of
   deterministic generation](../../docs/reference/analyzers.md#deterministic-generation-rules)
-  apply to all its code. An assembly that implements `IBiomeParameters` or
-  `IGeneratorSettings` follows them too.
+  apply to all its code. An assembly that implements `IBiomeParameters`,
+  `IGeneratorSettings`, or `IFeatureShape` follows them too.
 - The registries never change after they are built, so any thread may read them.
   An open world keeps its generation settings: a reload in development mode is
   refused with a warning.
@@ -383,6 +423,8 @@ The schemas of other modules may import
   shared; a `DerivedRandom` is a mutable `struct`, local to one calculation.
 - A stage runs on several threads at once: it changes no field. What it needs is
   prepared in its constructor, on the loop thread.
+- The shape of a feature runs on several threads at once, and several times for one
+  feature: it depends on its draws and its settings only.
 - A selector runs on several threads at once, and depends on the values of the
   axes only.
 - `IBiomeMaps` is read on the loop thread, or in a job that declares
@@ -411,6 +453,9 @@ The schemas of other modules may import
   [Heightmap](../Heightmap/README.md) is one.
 - Without nSave, the seed and the settings are lost with the session: the game
   gives the same ones each time.
+- Features are blocks: none places an entity, or data in a block.
+- A feature is refused when a part of it that it needs has no room. It is not moved to
+  a better place.
 - When a module that inserts stages is turned off during a session, the chunks
   made without them are saved, and the fingerprint stays the one of the start of
   the session. The next session compares its own settings with that one.

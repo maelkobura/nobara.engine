@@ -136,6 +136,12 @@ the surface therefore needs a `max` on the depth, or it competes with the biomes
 of the caves. A biome without a `<Target>` is never chosen by the selectors of
 nWorld.
 
+## Features of a generator
+
+A `Generator` does not list its [features](../../explanation/glossary.md#feature) either.
+A [`Feature`](feature.md) names the biomes or the generators where it grows, whatever the
+module that defines it.
+
 ## Order
 
 Generators, biomes, and axes are sorted by identifier or by name before a

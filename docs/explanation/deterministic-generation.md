@@ -66,6 +66,25 @@ The generator that draws from a seed is SplitMix64 too. It holds 8 bytes, so
 one can be created for every feature of every chunk. Its quality is enough for
 this use, in which a seed serves for a few draws.
 
+## Things that cross a border
+
+A tree that starts near the border of a chunk has leaves in the next one. The simplest
+way is to write them there, but that chunk may be generated already, or be under way on
+another thread: the result would depend on the order. nWorld never writes in another
+chunk. Each one looks for the [features](glossary.md#feature) that start around it, with
+the same draws as its neighbors, and places its own part.
+
+Two chunks must then agree on more than the draws. Both decide whether the tree has room
+from the blocks that the previous stage left, and both check the whole tree, not only
+their part. A tree refused on one side is refused on the other.
+
+This is also why no feature sees another one. If a tree needed that no other tree be
+near, a chunk would need to know whether that one is there, which may depend on a third,
+farther away, and so on without an end. Where two features meet, an order that the
+resources fix decides, block by block. Only the blocks of several cells need more: the
+second of two is refused if the first one alone would have room, even when a third takes
+that room. Some places stay empty, and the distance to look at stays bounded.
+
 ## Noises far from the origin
 
 A [noise](glossary.md#noise) divides space into cells, draws a random gradient
