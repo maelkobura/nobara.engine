@@ -367,7 +367,7 @@ internal sealed class FlowRule
     }
 
     [HotPath]
-    private static BlockCoordinate ToGrid(FlowChunk work, int x, int y, int z)
+    internal static BlockCoordinate ToGrid(FlowChunk work, int x, int y, int z)
     {
         ChunkCoordinate chunk = work.Chunk.Coordinate;
         return new BlockCoordinate((chunk.X * 32) + x, (chunk.Y * 32) + y, (chunk.Z * 32) + z);
