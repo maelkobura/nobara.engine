@@ -17,6 +17,25 @@ namespace Nobara.Network.Voxel;
 /// </summary>
 public interface INetworkChunks
 {
+    /// <summary>The most bytes of one attachment of a chunk (<see cref="AddAttachment"/>).</summary>
+    const int MaxAttachmentSize = 32 * 1024;
+
+    /// <summary>
+    /// Adds data that a module sends with each chunk of the terrains: with the
+    /// blocks when a client receives the chunk, or alone when the data
+    /// changes later. Call it on both sides, while the module initializes: a
+    /// server refuses a client that does not have the same attachments.
+    /// </summary>
+    /// <typeparam name="TContent">The content for one chunk.</typeparam>
+    /// <param name="module">The module that adds it, which the faults of the handler are charged to.</param>
+    /// <param name="name">The name of the attachment in the module, such as <c>biomes</c>.</param>
+    /// <param name="handler">Writes, reads, and takes the contents.</param>
+    /// <returns>The attachment, which a server gives the content of each chunk to.</returns>
+    /// <exception cref="ArgumentException">The module has an attachment of that name already.</exception>
+    /// <exception cref="InvalidOperationException">The context started: add attachments while initializing.</exception>
+    ChunkAttachment<TContent> AddAttachment<TContent>(ModuleContext module, string name, IChunkAttachmentHandler<TContent> handler)
+        where TContent : class;
+
     /// <summary>Gets, on a server, what it sent to one client so far.</summary>
     /// <param name="connection">The connection of the client.</param>
     /// <param name="statistics">Receives the measurements, or the default when the method returns <see langword="false"/>.</param>
@@ -135,7 +154,9 @@ public readonly record struct BlockRequestStatistics(long Sent, long Received, l
 /// <param name="SimulationAreaTime">The simulated time from the creation of the area, or from its last move to another dimension, until every chunk of the simulation extent was sent; <see langword="null"/> until then.</param>
 /// <param name="ViewLimit">The cap on the view radius of the area (<see cref="InterestArea.ViewLimit"/>), or <see langword="null"/> without one.</param>
 /// <param name="Diffs">What it sent of the changes of the chunks it holds.</param>
-public readonly record struct ChunkStreamStatistics(long ChunksSent, long BytesSent, long RawBytes, int PendingChunks, TimeSpan? SimulationAreaTime, int? ViewLimit, DiffStreamStatistics Diffs = default);
+/// <param name="AttachmentsSent">The attachments sent alone, because their data changed in a chunk the client held (<see cref="ChunkAttachment{TContent}.Set"/>).</param>
+/// <param name="AttachmentBytes">The bytes of the messages that carried them.</param>
+public readonly record struct ChunkStreamStatistics(long ChunksSent, long BytesSent, long RawBytes, int PendingChunks, TimeSpan? SimulationAreaTime, int? ViewLimit, DiffStreamStatistics Diffs = default, long AttachmentsSent = 0, long AttachmentBytes = 0);
 
 /// <summary>What a server sent to one client of the changes of the chunks it holds, since the client entered the world.</summary>
 /// <param name="ListDiffs">The differences sent as a list of cells.</param>
@@ -156,7 +177,9 @@ public readonly record struct DiffStreamStatistics(long ListDiffs, long FullDiff
 /// <param name="RejectedRecords">The records refused: a malformed fragment or header, or a chunk that does not read, which is then left empty.</param>
 /// <param name="SimulationAreaLoadTime">The time from the receipt of the area, or from its last move to another dimension, until the server had sent the simulation extent and every chunk of it was loaded, and meshed with nVoxel.Renderer; <see langword="null"/> until then.</param>
 /// <param name="Diffs">What it received of the changes of its chunks.</param>
-public readonly record struct ChunkReceiveStatistics(long ChunksReceived, long BytesReceived, long RejectedRecords, TimeSpan? SimulationAreaLoadTime, DiffReceiveStatistics Diffs = default);
+/// <param name="AttachmentsReceived">The attachments received alone.</param>
+/// <param name="AttachmentsRejected">The attachments whose bytes do not read, with a chunk or alone.</param>
+public readonly record struct ChunkReceiveStatistics(long ChunksReceived, long BytesReceived, long RejectedRecords, TimeSpan? SimulationAreaLoadTime, DiffReceiveStatistics Diffs = default, long AttachmentsReceived = 0, long AttachmentsRejected = 0);
 
 /// <summary>What a client received of the changes of its chunks, since its connection entered the world.</summary>
 /// <param name="DiffsReceived">The differences received whole, with a valid header.</param>
@@ -171,6 +194,9 @@ public readonly record struct DiffReceiveStatistics(long DiffsReceived, long Byt
 internal sealed class NetworkChunks : INetworkChunks
 {
     private readonly List<DisplaySubscription> _subscriptions = [];
+
+    /// <summary>Gets the attachments that modules add to the chunks.</summary>
+    public ChunkAttachmentRegistry Attachments { get; } = new();
 
     /// <summary>Gets or sets the streamer of a server, once the extension initialized.</summary>
     public ChunkStreamer? Streamer { get; set; }
@@ -226,6 +252,10 @@ internal sealed class NetworkChunks : INetworkChunks
         statistics = default;
         return false;
     }
+
+    /// <inheritdoc/>
+    public ChunkAttachment<TContent> AddAttachment<TContent>(ModuleContext module, string name, IChunkAttachmentHandler<TContent> handler)
+        where TContent : class => Attachments.Add(module, name, handler);
 
     /// <inheritdoc/>
     public IDisposable SubscribeDisplayEvents(ModuleContext module, Action<ChunkDisplayEvent> handler)

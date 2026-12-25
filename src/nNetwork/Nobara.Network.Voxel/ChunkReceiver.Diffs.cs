@@ -49,6 +49,7 @@ internal sealed partial class ChunkReceiver
     private long _versionMismatches;
     private long _diffsRejected;
     private long _resends;
+    private ulong _lastStamp;
 
     /// <summary>Gets the number of chunks with a difference waiting for their record to land; internal for the tests.</summary>
     internal int WaitingDiffs
@@ -66,7 +67,8 @@ internal sealed partial class ChunkReceiver
     }
 
     /// <summary>Takes a record the server sent for a chunk: its version is the one the next difference continues from, and the differences waiting for an older record are obsolete.</summary>
-    private void Hold(ChunkCoordinate chunk, uint version)
+    /// <returns>What names the record until its chunk lands.</returns>
+    private ulong Hold(ChunkCoordinate chunk, uint version)
     {
         if (!_held.TryGetValue(chunk, out HeldChunk? held))
         {
@@ -76,9 +78,10 @@ internal sealed partial class ChunkReceiver
 
         DropQueue(held);
         held.Version = version;
-        held.RecordVersion = version;
+        held.Stamp = ++_lastStamp;
         held.Landed = false;
         held.Broken = false;
+        return held.Stamp;
     }
 
     /// <summary>Forgets what a client holds of a chunk.</summary>
@@ -110,6 +113,7 @@ internal sealed partial class ChunkReceiver
         }
 
         held.Queue.Clear();
+        held.Attachments.Clear();
     }
 
     /// <summary>Stops applying differences to a chunk whose record did not read, until another record comes.</summary>
@@ -127,6 +131,7 @@ internal sealed partial class ChunkReceiver
     {
         if (slot.Landing is { } landing)
         {
+            landing.Clear();
             _landings.Return(landing);
         }
 
@@ -141,8 +146,10 @@ internal sealed partial class ChunkReceiver
     private sealed class Landing
     {
         private readonly ChunkReceiver _receiver;
+        private object?[] _contents = [];
+        private Grid? _terrain;
         private ChunkCoordinate _chunk;
-        private uint _version;
+        private ulong _stamp;
 
         public Landing(ChunkReceiver receiver)
         {
@@ -153,27 +160,46 @@ internal sealed partial class ChunkReceiver
         /// <summary>Gets the callback, made once.</summary>
         public Action Callback { get; }
 
-        public Landing Set(ChunkCoordinate chunk, uint version)
+        public Landing Set(Grid terrain, ChunkCoordinate chunk, ulong stamp)
         {
+            _terrain = terrain;
             _chunk = chunk;
-            _version = version;
+            _stamp = stamp;
             return this;
+        }
+
+        /// <summary>Gets where the job that reads the record puts the contents of its attachments.</summary>
+        [HotPath]
+        public object?[] Prepare(int count)
+        {
+            if (_contents.Length != count) Array.Resize(ref _contents, count);
+            return _contents;
+        }
+
+        public void Clear()
+        {
+            Array.Clear(_contents);
+            _terrain = null;
         }
 
         private void Run()
         {
-            _receiver.OnLanded(_chunk, _version);
+            _receiver.OnLanded(_terrain!, _chunk, _stamp, _contents);
+            Clear();
             _receiver._landings.Return(this);
         }
     }
 
-    /// <summary>Called on the loop thread when a chunk took the content of a record: the differences that waited for it apply.</summary>
-    private void OnLanded(ChunkCoordinate chunk, uint version)
+    /// <summary>Called on the loop thread when a chunk took the content of a record: its attachments load, then the differences that waited for it apply.</summary>
+    private void OnLanded(Grid terrain, ChunkCoordinate chunk, ulong stamp, object?[] contents)
     {
-        if (_held.TryGetValue(chunk, out HeldChunk? held) && !held.Landed && !held.Broken && held.RecordVersion == version)
+        for (int i = 0; i < contents.Length; i++) LoadAttachment(_attachments.Attachments[i], terrain, chunk, contents[i]);
+        if (_held.TryGetValue(chunk, out HeldChunk? held) && !held.Landed && !held.Broken && held.Stamp == stamp)
         {
             held.Landed = true;
             _landed.Add(chunk);
+            foreach ((ChunkAttachment attachment, object? content) in held.Attachments) LoadAttachment(attachment, terrain, chunk, content);
+            held.Attachments.Clear();
         }
     }
 
@@ -688,8 +714,8 @@ internal sealed partial class ChunkReceiver
         /// <summary>The version the next difference continues from.</summary>
         public uint Version;
 
-        /// <summary>The version of the last record the client kept for the chunk.</summary>
-        public uint RecordVersion;
+        /// <summary>What names the last record the client kept for the chunk: two may have the same version.</summary>
+        public ulong Stamp;
 
         /// <summary>Whether the chunk in memory holds that record.</summary>
         public bool Landed;
@@ -698,6 +724,9 @@ internal sealed partial class ChunkReceiver
         public bool Broken;
 
         public readonly List<ParsedDiff> Queue = [];
+
+        /// <summary>The attachments that came alone, waiting for the record to land.</summary>
+        public readonly List<(ChunkAttachment Attachment, object? Content)> Attachments = [];
     }
 
     private readonly record struct ParsedCell(int Index, uint State);

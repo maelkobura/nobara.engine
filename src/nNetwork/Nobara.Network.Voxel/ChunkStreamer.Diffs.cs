@@ -537,7 +537,7 @@ internal sealed partial class ChunkStreamer
         if (plan.IsFull)
         {
             CacheEntry entry = plan.Entry!;
-            if (!entry.IsReady || !_innerWriter.TryWriteCompressed(plan.Chunk, plan.After, entry.Data.AsSpan(0, entry.Length), entry.RawLength, default, out _))
+            if (!entry.IsReady || !_innerWriter.TryWriteCompressed(plan.Chunk, plan.After, entry.Data.AsSpan(0, entry.Length), entry.RawLength, default, out _, entry.AttachmentsLength))
             {
                 return false;
             }

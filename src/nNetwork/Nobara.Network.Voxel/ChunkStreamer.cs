@@ -105,8 +105,10 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
     /// <param name="context">The module context of the extension.</param>
     /// <param name="network">The network of the context.</param>
     /// <param name="wire">The message types of the extension.</param>
-    public ChunkStreamer(ModuleContext context, INetwork network, ChunkWire wire)
+    /// <param name="attachments">What modules add to the chunks.</param>
+    public ChunkStreamer(ModuleContext context, INetwork network, ChunkWire wire, ChunkAttachmentRegistry attachments)
     {
+        _attachments = attachments;
         _context = context;
         _network = network;
         _wire = wire;
@@ -176,7 +178,7 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
             return false;
         }
 
-        statistics = new ChunkStreamStatistics(stream.ChunksSent, stream.BytesSent, stream.RawBytes, stream.Pending.Count, stream.SimulationTime, stream.Area.ViewLimit, stream.DiffStatistics);
+        statistics = new ChunkStreamStatistics(stream.ChunksSent, stream.BytesSent, stream.RawBytes, stream.Pending.Count, stream.SimulationTime, stream.Area.ViewLimit, stream.DiffStatistics, stream.AttachmentsSent, stream.AttachmentBytes);
         return true;
     }
 
@@ -196,6 +198,7 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         PlanDiffs();
         if (_ordered.Count == 0)
         {
+            _changedAttachments.Clear();
             return;
         }
 
@@ -221,6 +224,9 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         }
 
         SendDiffs();
+
+        // To the clients that hold their chunk: the records of this tick carry them already.
+        SendAttachments();
         for (int i = 0; i < _selections.Count; i++)
         {
             Send(_selections[i]);
@@ -262,6 +268,7 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         EncodeSlot slot = _slots[index];
         slot.Buffer.Clear();
         _serialization.Write(entry.Grid!, entry.Chunk!, slot.Buffer, _writeOptions);
+        slot.AttachmentsLength = _attachments.Write(entry.Grid!, entry.Chunk!.Coordinate, slot.Buffer, slot.Faults);
         ReadOnlySpan<byte> serialized = slot.Buffer.WrittenSpan;
         int room = ChunkWire.MaxCompressedLength(serialized.Length);
         if (slot.Compressed.Length < room)
@@ -453,12 +460,17 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
             slot.Compressed.AsSpan(0, slot.Length).CopyTo(entry.Data);
             entry.Length = slot.Length;
             entry.RawLength = slot.RawLength;
+            entry.AttachmentsLength = slot.AttachmentsLength;
             entry.IsReady = true;
             entry.Grid = null;
             entry.Chunk = null;
         }
 
         EncodedChunks += _encodes.Count;
+        for (int i = 0; i < _encodes.Count; i++)
+        {
+            if (_slots[i].Faults.Count != 0) Report(_slots[i].Faults);
+        }
     }
 
     /// <summary>Writes the record of a chosen chunk, with the heights of its column when the client lacks them, and sends its fragments.</summary>
@@ -486,7 +498,7 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         var coordinate = new ChunkCoordinate(cell.X, cell.Y, cell.Z);
         stream.Sent[cell] = entry.Version;
         stream.SimulationDirty = true;
-        if (!_writer.TryWriteCompressed(coordinate, entry.Version, entry.Data.AsSpan(0, entry.Length), entry.RawLength, heights, out string? reason))
+        if (!_writer.TryWriteCompressed(coordinate, entry.Version, entry.Data.AsSpan(0, entry.Length), entry.RawLength, heights, out string? reason, entry.AttachmentsLength))
         {
             // No client would accept it: it is given up, so that the area does not wait for it.
             _logger.Warning(reason!);
@@ -753,6 +765,7 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
 
     private void OnResidency(ChunkResidencyChange change)
     {
+        if (change.Kind == ChunkResidencyKind.Unloading && change.Grid.IsTerrain) ForgetAttachments(change.Grid, change.Chunk);
         if (change.Kind == ChunkResidencyKind.Unloading && _cache.Remove(new CacheKey(change.Grid, change.Chunk), out CacheEntry? entry))
         {
             _entries.Return(entry);
@@ -814,6 +827,7 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
 
         _cache.Clear();
         ClearDiffs();
+        ClearAttachments();
     }
 
     /// <summary>The key of a chunk in the cache: its grid and its coordinate.</summary>
@@ -838,6 +852,7 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         public byte[] Data = [];
         public int Length;
         public int RawLength;
+        public int AttachmentsLength;
         public uint Version;
 
         /// <summary>The version of the channels written in place, which no difference follows: the record is encoded again when it moves, and nobody is sent the chunk again for it.</summary>
@@ -852,6 +867,7 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         {
             Length = 0;
             RawLength = 0;
+            AttachmentsLength = 0;
             Version = 0;
             ChannelVersion = 0;
             IsReady = false;
@@ -920,6 +936,10 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         public byte[] Compressed = [];
         public int Length;
         public int RawLength;
+        public int AttachmentsLength;
+
+        /// <summary>The attachments the job left out, reported on the loop thread.</summary>
+        public readonly List<(ChunkAttachment Attachment, Exception Exception)> Faults = [];
     }
 
     /// <summary>What the server knows of one client: its area, its tickets, its cells, its tokens, and its measurements.</summary>
@@ -980,6 +1000,10 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         public long RawBytes { get; set; }
 
         public DiffStreamStatistics DiffStatistics { get; set; }
+
+        public long AttachmentsSent { get; set; }
+
+        public long AttachmentBytes { get; set; }
 
         /// <summary>The replicated grids the client holds.</summary>
         public Dictionary<Grid, HeldGrid> Grids { get; } = [];
