@@ -1,0 +1,78 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// The resource types of the generator nobara.heightmap.terrain: what it reads in
+// each biome, and its settings. The plugin Nobara.Heightmap.Build checks what
+// this schema cannot declare, and nobara.heightmap checks it again when it
+// loads the resources, overrides applied.
+syntax = "proto3";
+
+package nobara.heightmap;
+
+import "nobara/options.proto";
+import "nobara/world/biome_target.proto";
+import "nobara/world/noise.proto";
+
+option csharp_namespace = "Nobara.Heightmap.Schemas";
+
+message HeightmapBiome {
+  option (nobara.resource_type) = "heightmapbiome";
+
+  string biome = 1 [(nobara.ref) = "biome", (nobara.required) = true];
+  string generator = 2 [(nobara.ref) = "generator", (nobara.required) = true];
+
+  // Where the biome is on the axes of the selector of the generator.
+  nobara.world.BiomeTarget target = 3;
+
+  // The height of the ground, in blocks, before the noise.
+  int32 base_height = 4 [(nobara.required) = true];
+
+  // What is added to the base height; flat ground when absent.
+  nobara.world.Noise noise = 5;
+
+  Layers layers = 6 [(nobara.required) = true];
+}
+
+// From the surface down.
+message Layers {
+  repeated Layer layer = 1 [(nobara.required) = true];
+}
+
+// <Layer block="block:example.blocks.dirt" depth="4"/>
+message Layer {
+  string block = 1 [(nobara.ref) = "block", (nobara.required) = true];
+
+  // The number of blocks. Every layer has one, except the last, which fills the rest.
+  optional int32 depth = 2 [(nobara.min) = 1, (nobara.max) = 65536];
+}
+
+message HeightmapSettings {
+  option (nobara.resource_type) = "heightmapsettings";
+
+  string generator = 1 [(nobara.ref) = "generator", (nobara.required) = true];
+
+  // How far a biome weighs on the height of the ground around it, in blocks; 16 when absent.
+  optional int32 blend_radius = 2 [(nobara.min) = 4, (nobara.max) = 64];
+
+  // The caves; none when absent.
+  Caves caves = 3;
+}
+
+// <Caves threshold="0.08" min="-48" max="60" cover="6"><Noise>...</Noise></Caves>
+message Caves {
+  // The shape of the two noises whose zeros meet along the tunnels: Perlin,
+  // a frequency of 0.015, and 2 octaves when absent.
+  nobara.world.Noise noise = 1;
+
+  // How far from 0 both noises may be together inside a tunnel; 0.08 when absent.
+  optional double threshold = 2;
+
+  // The lowest and the highest blocks carved; no limit but the band when absent.
+  optional int32 min = 3;
+  optional int32 max = 4;
+
+  // The number of blocks kept under the surface; 0 when absent, which lets
+  // the tunnels open on it.
+  optional int32 cover = 5 [(nobara.min) = 0, (nobara.max) = 65536];
+}

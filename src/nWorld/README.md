@@ -408,6 +408,7 @@ The schemas of other modules may import
 ## Known limitations
 
 - nWorld provides no generator, only what one is written with.
+  [Heightmap](../Heightmap/README.md) is one.
 - Without nSave, the seed and the settings are lost with the session: the game
   gives the same ones each time.
 - When a module that inserts stages is turned off during a session, the chunks
