@@ -245,6 +245,7 @@ internal sealed class LightingHarness : IDisposable
                     manifest.Settings.Add(Setting(VoxelSettings.ReducedTickInterval, F.SettingDeclaration.Types.Type.Int, "4"));
                     manifest.Settings.Add(Setting(VoxelSettings.UnloadDelay, F.SettingDeclaration.Types.Type.Int, "0"));
                     manifest.Settings.Add(Setting(VoxelSettings.ChunksPerTick, F.SettingDeclaration.Types.Type.Int, "64"));
+                    manifest.Settings.Add(Setting(VoxelSettings.UnloadsPerTick, F.SettingDeclaration.Types.Type.Int, "512"));
                     manifest.Settings.Add(Setting(VoxelSettings.FreezeInactiveDimensions, F.SettingDeclaration.Types.Type.Bool, "true"));
                     break;
                 case LightingModule.Id:

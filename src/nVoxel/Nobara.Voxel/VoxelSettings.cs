@@ -25,11 +25,14 @@ public static class VoxelSettings
     /// <summary>The number of ticks between two block-tick passes of a chunk held at reduced frequency; a <c>distribution</c> key.</summary>
     public const string ReducedTickInterval = "voxel.reducedTickInterval";
 
-    /// <summary>The number of ticks a chunk without a ticket stays loaded; a <c>distribution</c> key.</summary>
+    /// <summary>The number of ticks a chunk without a ticket stays loaded, at least; a <c>distribution</c> key.</summary>
     public const string UnloadDelay = "voxel.unloadDelay";
 
     /// <summary>The number of chunks that enter the world in one tick at most, produced by a provider or of air because none took them; a <c>distribution</c> key.</summary>
     public const string ChunksPerTick = "voxel.chunksPerTick";
+
+    /// <summary>The number of chunks that leave memory in one tick at most, once no ticket held them for <see cref="UnloadDelay"/>; a <c>distribution</c> key.</summary>
+    public const string UnloadsPerTick = "voxel.unloadsPerTick";
 
     /// <summary>Whether nVoxel freezes the clock of a dimension that has no active chunk; a <c>distribution</c> key.</summary>
     public const string FreezeInactiveDimensions = "voxel.freezeInactiveDimensions";

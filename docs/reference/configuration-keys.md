@@ -78,6 +78,7 @@ player is described in [the core page](../../src/Core/README.md#configuration-ke
 | `voxel.simulationHeight` | distribution | [nVoxel](../../src/nVoxel/README.md#configuration) |
 | `voxel.simulationRadius` | distribution | [nVoxel](../../src/nVoxel/README.md#configuration) |
 | `voxel.unloadDelay` | distribution | [nVoxel](../../src/nVoxel/README.md#configuration) |
+| `voxel.unloadsPerTick` | distribution | [nVoxel](../../src/nVoxel/README.md#configuration) |
 | `voxel.viewHeight` | user | [nVoxel](../../src/nVoxel/README.md#configuration) |
 | `voxel.viewRadius` | user | [nVoxel](../../src/nVoxel/README.md#configuration) |
 | `world.jobsPerWorker` | distribution | [nWorld](../../src/nWorld/README.md#configuration) |

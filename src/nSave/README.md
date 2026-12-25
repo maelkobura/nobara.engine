@@ -684,8 +684,9 @@ None.
   being persistent before they were destroyed until the world closes.
 - A persistent entity that walks into a chunk that is not loaded stays in memory
   until that chunk loads and unloads again.
-- The frame that follows the unloading of chunks goes through every persistent
-  entity of the dimension once, to find those that leave.
+- Each frame that follows the unloading of chunks goes through every persistent
+  entity of the dimension once, to find those that leave: several frames in a row
+  when many chunks leave at once, over several ticks (`voxel.unloadsPerTick`).
 - A module that keeps the entity of a player who left keeps their data in memory
   too: what it holds is saved at each point, and leaves with the world.
 - A grid that loads its chunks through tickets is not saved; the log says so once.

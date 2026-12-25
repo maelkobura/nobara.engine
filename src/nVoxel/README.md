@@ -446,7 +446,8 @@ Chunk loading runs at the `World` stage, in the system
 `nobara.voxel.loading`, before the batches: it collects the results of the
 providers, which then apply in the order of batches as technical batches of
 cause `generation`, at most `voxel.chunksPerTick` of them; unloads the chunks
-that no ticket held for `voxel.unloadDelay` ticks; and asks the providers for
+that no ticket held for `voxel.unloadDelay` ticks, at most
+`voxel.unloadsPerTick` of them; and asks the providers for
 the next chunks, at most two per worker under way (a result that applies at
 the tick no longer counts, one that waits for a later tick does),
 nearest chunks of the highest level first, and, between chunks of the same
@@ -564,6 +565,7 @@ nVoxel:
 | `voxel.simulationHeight` | distribution | int | `2` | 1 to 16 | both |
 | `voxel.simulationRadius` | distribution | int | `4` | 1 to 32 | both |
 | `voxel.unloadDelay` | distribution | int | `300` | 0 to 72000 | both |
+| `voxel.unloadsPerTick` | distribution | int | `512` | 1 to 65536 | both |
 | `voxel.viewHeight` | user | int | `4` | 1 to 16 | both |
 | `voxel.viewRadius` | user | int | `8` | 2 to 32 | both |
 <!-- nobara:generated:end -->
@@ -575,7 +577,8 @@ nVoxel:
 | `voxel.randomTicksPerChunk` | The cells drawn at random in each active chunk at each tick; a drawn cell whose type subscribes to `RandomTick` receives it. 0 turns random ticks off. |
 | `voxel.reducedTickInterval` | A chunk held at `ReducedActive` ticks once every this many ticks. |
 | `voxel.chunksPerTick` | The number of chunks that providers produced, or that are of air because none took them, that enter the world in one tick at most, in all the grids; the others wait for the next tick, the nearest of the highest level first. Lower it when the handlers of a game make a chunk that loads expensive; raise it when chunks of air fill a large area. Two productions per worker at most are under way, so with 32 workers or fewer the default bounds only the chunks of air. Read when a session starts. |
-| `voxel.unloadDelay` | The ticks a chunk stays in memory once no ticket holds it. |
+| `voxel.unloadDelay` | The ticks a chunk stays in memory once no ticket holds it, at least: more when many chunks leave at once (`voxel.unloadsPerTick`). |
+| `voxel.unloadsPerTick` | The number of chunks that leave memory in one tick at most, in all the grids; the others stay for a later tick, in no particular order, and a ticket may still take them back. It spreads the work when many players leave at once. Lower it when the handlers of a game make a chunk that unloads expensive. Keep it above the number of chunks that load in a tick, or the chunks in memory grow while players move. Read when a session starts. |
 | `voxel.freezeInactiveDimensions` | When `true`, nVoxel freezes the clock of a dimension that has no active chunk during a session, and unfreezes it when a chunk becomes active again. A dimension frozen by another module stays frozen. A context without authority over game time, such as a client connected to a server, freezes nothing: its server sends the freezes. |
 | `voxel.chunkLimit` | The number of chunks in memory that the context aims to stay under, in all its grids, given by `IChunkLoading.ChunkLimit`. nVoxel refuses no chunk beyond it: the modules that place tickets for players hold fewer as `LoadedChunks` and `PendingChunks` approach it. |
 
