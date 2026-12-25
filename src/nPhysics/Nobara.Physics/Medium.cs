@@ -127,9 +127,11 @@ public sealed class MediumProviderHandle : IDisposable
 {
     private Action<MediumProviderHandle>? _remove;
 
-    internal MediumProviderHandle(IMediumProvider provider, Action<MediumProviderHandle> remove) => (Provider, _remove) = (provider, remove);
+    internal MediumProviderHandle(ModuleContext module, IMediumProvider provider, Action<MediumProviderHandle> remove) => (Module, Provider, _remove) = (module, provider, remove);
 
     internal IMediumProvider Provider { get; }
+
+    internal ModuleContext Module { get; }
 
     /// <summary>Removes the provider.</summary>
     public void Dispose()

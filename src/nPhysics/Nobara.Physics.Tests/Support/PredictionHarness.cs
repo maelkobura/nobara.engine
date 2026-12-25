@@ -48,12 +48,13 @@ internal sealed class PredictionPair : IDisposable
     /// <param name="spawn">Where the player enters the world.</param>
     /// <param name="clientRules">Whether the client links its inputs to the rules; without, the server alone applies them, and the client does not predict.</param>
     /// <param name="leaps">Whether the rules are <see cref="LeapRules"/>, which give the whole velocity, instead of <see cref="WalkRules"/>.</param>
-    public PredictionPair(WorldPosition? spawn = null, bool clientRules = true, bool leaps = false)
+    /// <param name="swims">Whether they are <see cref="SwimRules"/>.</param>
+    public PredictionPair(WorldPosition? spawn = null, bool clientRules = true, bool leaps = false, bool swims = false)
     {
-        Server = new PredictionEngine(Side.Server, _hub) { Spawn = spawn ?? WorldPosition.FromBlocks(8, 0, 8), Leaps = leaps };
+        Server = new PredictionEngine(Side.Server, _hub) { Spawn = spawn ?? WorldPosition.FromBlocks(8, 0, 8), Leaps = leaps, Swims = swims };
         Server.Start();
         Server.Network.Listen("link", "server");
-        Client = new PredictionEngine(Side.Client, _hub) { LinksRules = clientRules, Leaps = leaps };
+        Client = new PredictionEngine(Side.Client, _hub) { LinksRules = clientRules, Leaps = leaps, Swims = swims };
         Client.Start();
         Client.Network.Connect("server", "link");
         Client.Game.Sessions.Start();
@@ -178,6 +179,9 @@ internal sealed class PredictionEngine(Side side, LinkHub hub) : IDisposable
 
     /// <summary>Gets or sets whether the rules of the player are <see cref="LeapRules"/> instead of <see cref="WalkRules"/>.</summary>
     public bool Leaps { get; set; }
+
+    /// <summary>Gets or sets whether the rules of the player are <see cref="SwimRules"/>.</summary>
+    public bool Swims { get; set; }
 
     public Engine Engine { get; private set; } = null!;
 
@@ -492,7 +496,7 @@ internal sealed class PredictionGame(PredictionEngine engine) : IModule
         Assert.True(Worlds.TryGetComponent(out ComponentType<MovementIntent> intent));
         IntentComponent = intent;
         var leaps = new LeapRules(Physics, intent, state);
-        IInputRules<Walk> played = engine.Leaps ? leaps : new WalkRules(Physics, Worlds, intent);
+        IInputRules<Walk> played = engine.Leaps ? leaps : engine.Swims ? new SwimRules(Physics, intent, state) : new WalkRules(Physics, Worlds, intent);
         // The systems of the game also write the input and the input before, and the server replicates the entities it makes.
         ComponentType<PreviousWalk> previous = Worlds.RegisterComponent<PreviousWalk>(context, "example.game.previous_walk");
         JobData[] touched;

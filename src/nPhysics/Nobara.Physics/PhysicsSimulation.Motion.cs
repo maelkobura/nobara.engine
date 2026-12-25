@@ -173,13 +173,18 @@ internal sealed partial class PhysicsSimulation
         state.IsFrozen = false;
         state.Support = next?.Entity ?? EntityId.Null;
         state.Velocity = motion.Velocity;
-        if (next is not null)
+        if (next is null)
         {
-            // The rules read it at the tick replayed next, along the axes the grid had on the server.
+            ImmerseCharacter(ref record, body, ref state);
+        }
+        else
+        {
+            // The rules read it at the tick replayed next, along the axes the grid had on the server; the medium, where the grid had it.
             BeginLead(lead);
             try
             {
                 state.Velocity = Vector3.Transform(motion.Velocity, LaidAxes(Quaternion.Normalize(PoseOf(next).Rotation)));
+                ImmerseCharacter(ref record, body, ref state);
             }
             finally
             {

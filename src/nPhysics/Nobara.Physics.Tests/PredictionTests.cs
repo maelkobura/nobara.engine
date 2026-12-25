@@ -569,6 +569,10 @@ public sealed class PredictionTests(ITestOutputHelper output)
 
                 w.WriteUInt32(1);
                 w.WriteUInt32(1);
+                for (int i = 0; i < 4; i++)
+                {
+                    w.WriteSingle(1);
+                }
             }),
             Message((ref BitWriter w) =>
             {

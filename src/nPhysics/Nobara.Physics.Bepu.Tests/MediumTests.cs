@@ -4,12 +4,14 @@
 
 using System.Numerics;
 using Nobara.Core.Mathematics;
+using Nobara.Entity;
+using Nobara.Game;
 using Nobara.Physics.Bepu.Tests.Support;
 using Nobara.Voxel;
 
 namespace Nobara.Physics.Bepu.Tests;
 
-/// <summary>Dynamic bodies in a medium: they float, sink, drift, fall asleep, and wake when the medium changes.</summary>
+/// <summary>Dynamic bodies and characters in a medium: they float, sink, and drift; bodies fall asleep, and wake when the medium changes.</summary>
 [Collection(Serial.Name)]
 public sealed class MediumTests
 {
@@ -143,6 +145,94 @@ public sealed class MediumTests
     }
 
     [Fact]
+    public void ABodyHeldWhileTheMediumGoesFallsOnceItIsDynamicAgain()
+    {
+        using var scene = new BepuScene();
+        MediumProviderHandle water = Fill(scene, new Basin(Surface));
+        BodyHandle crate = Floating(scene);
+
+        scene.Physics.SetKind(crate, BodyKind.Kinematic);
+        scene.Tick(2);
+        water.Dispose();
+        scene.Tick(2);
+        scene.Physics.SetKind(crate, BodyKind.Dynamic);
+        scene.Tick(30);
+
+        Assert.True(scene.Height(crate) < Surface - 4, $"The crate is at {scene.Height(crate)}.");
+    }
+
+    [Fact]
+    public void ASurfaceThatDropsAsABodyFallsAsleepWakesIt()
+    {
+        using var scene = new BepuScene();
+        var basin = new Basin(Surface);
+        Fill(scene, basin);
+        BodyHandle crate = scene.Add(WorldPosition.FromBlocks(16, Surface, 16), scene.Physics.CreateBox(new Vector3(1, 0.5f, 1)), mass: 250);
+        for (int i = 0; i < 200 && !scene.State(crate).IsAsleep; i++)
+        {
+            scene.Tick();
+        }
+
+        Assert.True(scene.State(crate).IsAsleep);
+        basin.Surface = -100;   // before the first step that finds it asleep
+        scene.Tick(40);
+
+        Assert.True(scene.Height(crate) < Surface - 4, $"The crate is at {scene.Height(crate)}.");
+    }
+
+    [Fact]
+    public void ARaftAcrossTheBorderOfTwoRegionsCarriesACrateOfTheOther()
+    {
+        using var scene = new BepuScene(harness => harness.ActiveArea = null);
+        scene.Probe.Activate(WorldPosition.FromBlocks(16, 16, 16), new ChunkArea(1, 1));
+        scene.Probe.Activate(WorldPosition.FromBlocks(112, 16, 16), new ChunkArea(1, 1));   // the border is at x = 64
+        Fill(scene, new Basin(Surface));
+        BodyHandle raft = scene.Add(WorldPosition.FromBlocks(63, 16, 16), scene.Physics.CreateBox(new Vector3(8, 0.5f, 8)), mass: 32 * 400);
+        BodyHandle crate = scene.Add(WorldPosition.FromBlocks(65, 17, 16), scene.Physics.CreateBox(Vector3.One), mass: 100);
+
+        scene.Tick(300);
+
+        Assert.Equal(2, scene.Physics.Worlds.Count);
+        Assert.True(scene.Physics.Statistics.Ghosts > 0);
+        Assert.Equal(16.05, scene.Height(raft), 0.1);   // two fifths of its height in the water, a little deeper under the crate
+        Assert.Equal(scene.Height(raft) + 0.75, scene.Height(crate), 0.1);
+    }
+
+    [Fact]
+    public void ACharacterOnAGridReadsItsImmersionThere()
+    {
+        using var scene = new CharacterScene(new ChunkArea(1, 1));
+        Grid grid = scene.Platform(scene.Voxels.At(16, 4, 16), Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI / 6));
+        scene.Physics.AddMediumProvider(scene.Voxels.Probe.Context, new Basin(5.9) { Water = new MediumSample(1000, 2, new Vector3(0, 0, 1.2f)) });
+        EntityId character = scene.AddCharacter(grid.Transform.TransformPoint(new Vector3(0.5f, 1.2f, 0.5f)));
+        scene.Voxels.Tick(20);
+
+        CharacterState state = scene.State(character);
+        Assert.Equal(grid.Entity, state.Support);
+        Assert.Equal(0.5f, state.Immersion, 0.01f);   // 0.9 block over the platform, at y = 5
+        Assert.False(state.IsHeadImmersed);
+
+        // The rate of the drag is 2 × 50 / 80 = 1.25 per second, against a grip of 5: a fifth of the current, along the axes of the world.
+        Assert.Equal(0f, scene.Velocity(character).X, 0.01f);
+        Assert.Equal(0.24f, scene.Velocity(character).Z, 0.01f);
+    }
+
+    [Fact]
+    public void AFrozenCharacterReadsTheMediumThatChanges()
+    {
+        using var scene = new CharacterScene(new ChunkArea(1, 0));   // the chunks under y = 0 are not loaded: the character is frozen
+        var basin = new Basin(6);
+        scene.Physics.AddMediumProvider(scene.Voxels.Probe.Context, basin);
+        EntityId character = scene.AddCharacter(scene.Voxels.At(16.5, 0, 16.5));
+        scene.Voxels.Tick(2);
+        Assert.Equal((true, 1f), (scene.State(character).IsFrozen, scene.State(character).Immersion));
+
+        basin.Surface = -10;
+        scene.Voxels.Tick();
+        Assert.Equal((true, 0f), (scene.State(character).IsFrozen, scene.State(character).Immersion));
+    }
+
+    [Fact]
     public void ASleepingBodyAsksForItsMediumNowAndThenOnly()
     {
         using var scene = new BepuScene();
@@ -238,6 +328,174 @@ public sealed class MediumTests
         }
 
         Assert.Equal(0, allocated);
+    }
+
+    [Fact]
+    public void ACharacterThatFallsInSlowsDownAndFloatsWithItsHeadOut()
+    {
+        using var scene = new CharacterScene(new ChunkArea(1, 1));
+        scene.Physics.AddMediumProvider(scene.Voxels.Probe.Context, new Basin(6));
+        EntityId character = scene.AddCharacter(scene.Voxels.At(16.5, 9, 16.5));
+        Assert.Equal((0f, 0f, false), Immersion(scene, character));
+
+        bool under = false;
+        float fastest = 0;
+        for (int i = 0; i < 300; i++)
+        {
+            scene.Voxels.Tick();
+            under |= scene.State(character).IsHeadImmersed;
+            fastest = MathF.Min(fastest, scene.Velocity(character).Y);
+        }
+
+        // It displaces its 80 kilograms at 0.8 of its height; its head is at 0.9.
+        Assert.True(under, "The character did not dive.");
+        Assert.InRange(fastest, -8.5f, -7f);   // a fall of 3 blocks, then the water
+        CharacterState state = scene.State(character);
+        Assert.Equal(0.8f, state.Immersion, 0.02f);
+        Assert.Equal(6 - (0.8f * 1.8f), scene.Offset(character).Y, 0.04f);
+        Assert.Equal((1000f, false, false), (state.MediumDensity, state.IsHeadImmersed, state.IsGrounded));
+    }
+
+    [Fact]
+    public void AHeavyCharacterWalksOnTheBottomSlowerThanInTheAir()
+    {
+        using var scene = new CharacterScene(new ChunkArea(1, 1));
+        var basin = new Basin(6);
+        scene.Physics.AddMediumProvider(scene.Voxels.Probe.Context, basin);
+        CharacterBody diver = CharacterBody.Default;
+        diver.Mass = 200;
+        EntityId character = scene.Voxels.Probe.CreateEntity(WorldTransform.At(scene.Voxels.At(12.5, 0, 16.5)));
+        scene.Physics.AddCharacter(DimensionId.Default, character, diver);
+        scene.Voxels.Tick(2);
+        Assert.True(scene.State(character).IsGrounded);
+        Assert.True(scene.State(character).IsHeadImmersed);
+
+        // The rate of the drag is 2 × 100 / 200 = 1 per second, against a grip of 5: a sixth of the way to the current.
+        scene.Walk(character, new Vector3(3, 0, 0));
+        scene.Voxels.Tick(5);
+        Assert.Equal(2.5f, scene.Velocity(character).X, 0.01f);
+        basin.Water = new MediumSample(1000, 2, new Vector3(0, 0, 1.2f));
+        scene.Walk(character, Vector3.Zero);
+        scene.Voxels.Tick(5);
+        Assert.Equal(0.2f, scene.Velocity(character).Z, 0.01f);
+
+        scene.Walk(character, Vector3.Zero, jumpSpeed: 5);
+        scene.Voxels.Tick(2);
+        Assert.False(scene.State(character).IsGrounded);
+        Assert.InRange(scene.Velocity(character).Y, 4f, 4.7f);
+    }
+
+    [Fact]
+    public void ACharacterInACurrentDriftsAndSteersTowardWhereItWantsToGo()
+    {
+        using var scene = new CharacterScene(new ChunkArea(1, 1));
+        scene.Physics.AddMediumProvider(scene.Voxels.Probe.Context, new Basin(6) { Water = new MediumSample(1000, 2, new Vector3(1, 0, 0)) });
+        EntityId character = scene.AddCharacter(scene.Voxels.At(12.5, 4.5, 16.5));
+        scene.Voxels.Tick(90);
+        Assert.Equal(1f, scene.Velocity(character).X, 0.05f);
+
+        // It steers at 2 blocks per square second against a drag of 2 per second at rest: about 1 block per second across.
+        scene.Walk(character, new Vector3(1, 0, 3));
+        scene.Voxels.Tick(60);
+        Assert.InRange(scene.Velocity(character).Z, 0.7f, 1.2f);
+    }
+
+    [Fact]
+    public void AWholeVelocityFeelsNoMediumAndReadsItsImmersion()
+    {
+        Vector3 dry = Driven(water: false, out CharacterState free);
+        Vector3 wet = Driven(water: true, out CharacterState immersed);
+
+        Assert.Equal(dry, wet);
+        Assert.Equal((0f, false), (free.Immersion, free.IsHeadImmersed));
+        Assert.Equal((1f, true), (immersed.Immersion, immersed.IsHeadImmersed));
+
+        static Vector3 Driven(bool water, out CharacterState state)
+        {
+            using var scene = new CharacterScene(new ChunkArea(1, 1));
+            if (water)
+            {
+                scene.Physics.AddMediumProvider(scene.Voxels.Probe.Context, new Basin(6) { Water = new MediumSample(1000, 2, new Vector3(3, 0, 0)) });
+            }
+
+            EntityId character = scene.AddCharacter(scene.Voxels.At(12.5, 2, 16.5));
+            scene.Drive(character, new Vector3(0.7f, 0.3f, -0.4f));
+            scene.Voxels.Tick(30);
+            state = scene.State(character);
+            return scene.Offset(character);
+        }
+    }
+
+    [Fact]
+    public void ACharacterOutOfTheMediumMovesAsWithoutAProvider()
+    {
+        Vector3[] without = Path(basin: null);
+        Vector3[] beside = Path(new Basin(-20));
+
+        Assert.Equal(without, beside);   // to the bit
+
+        static Vector3[] Path(Basin? basin)
+        {
+            using var scene = new CharacterScene(new ChunkArea(1, 1));
+            if (basin is not null)
+            {
+                scene.Physics.AddMediumProvider(scene.Voxels.Probe.Context, basin);
+            }
+
+            EntityId character = scene.AddCharacter(scene.Voxels.At(12.3, 1, 16.7));
+            var path = new Vector3[120];
+            for (int i = 0; i < path.Length; i++)
+            {
+                scene.Walk(character, new Vector3(1.3f * ((i / 20) - 2), 0, 0.7f), jumpSpeed: i % 40 < 3 ? 6 : 0);
+                scene.Voxels.Tick();
+                path[i] = scene.Transform(character).Position.Local + scene.Velocity(character);
+            }
+
+            return path;
+        }
+    }
+
+    [Theory]
+    [InlineData(-1f, 0f, 0f, 0f)]
+    [InlineData(0f, float.NaN, 0f, 0f)]
+    [InlineData(0f, 0f, -1f, 0f)]
+    [InlineData(0f, 0f, 0f, float.PositiveInfinity)]
+    public void ACharacterRefusesValuesOfAMediumOutOfTheirRange(float volume, float drag, float grip, float head)
+    {
+        using var scene = new BepuScene();
+        CharacterBody body = CharacterBody.Default;
+        (body.Volume, body.DragScale, body.Grip, body.HeadHeight) = (volume, drag, grip, head);
+        EntityId entity = scene.Probe.CreateEntity(WorldTransform.At(WorldPosition.FromBlocks(16, 16, 16)));
+
+        Assert.Throws<ArgumentException>(() => scene.Physics.AddCharacter(DimensionId.Default, entity, body));
+    }
+
+    [Fact]
+    public void ACharacterInTheMediumAllocatesNothing()
+    {
+        using var scene = new CharacterScene(new ChunkArea(1, 1));
+        scene.Physics.AddMediumProvider(scene.Voxels.Probe.Context, new Basin(6) { Water = new MediumSample(1000, 2, new Vector3(0.1f, 0, 0)) });
+        for (int i = 0; i < 20; i++)
+        {
+            scene.Walk(scene.AddCharacter(scene.Voxels.At(6.5 + i, i % 5, 16.5)), new Vector3(0, 0, i % 2 == 0 ? 1 : -1));
+        }
+
+        scene.Voxels.Tick(30);
+        long allocated = -1;
+        for (int round = 0; round < 10 && allocated != 0; round++)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            scene.Voxels.Tick(10);
+            allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+
+        Assert.Equal(0, allocated);
+    }
+
+    private static (float Share, float Density, bool Head) Immersion(CharacterScene scene, EntityId character)
+    {
+        CharacterState state = scene.State(character);
+        return (state.Immersion, state.MediumDensity, state.IsHeadImmersed);
     }
 
     private static MediumProviderHandle Fill(BepuScene scene, Basin basin) => scene.Physics.AddMediumProvider(scene.Probe.Context, basin);

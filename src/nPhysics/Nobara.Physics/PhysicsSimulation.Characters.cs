@@ -94,7 +94,9 @@ internal sealed partial class PhysicsSimulation
         record.Support = null;
         record.Velocity = world.Has(entity, _velocityComponent) ? world.Read(entity, _velocityComponent).Linear : Vector3.Zero;   // a character back from a ragdoll goes on with its velocity
         world.Add(entity, _characterComponent, character);
-        world.Add(entity, _characterStateComponent, new CharacterState { Slot = slot, Velocity = record.Velocity });
+        var state = new CharacterState { Slot = slot, Velocity = record.Velocity };
+        ImmerseCharacter(ref record, Sanitize(character), ref state);
+        world.Add(entity, _characterStateComponent, state);
         if (!world.Has(entity, _intentComponent))
         {
             world.Add(entity, _intentComponent, default);
@@ -224,6 +226,7 @@ internal sealed partial class PhysicsSimulation
         if (TouchesInactive(record.Dimension, frame.ToWorld(feet + new Vector3(0, body.Size.Y / 2, 0)), MathF.Max(half.X, MathF.Max(half.Z, body.Size.Y / 2)) + reachHorizontal + MathF.Abs(v.Y * delta) + FreezeMargin))
         {
             state.IsFrozen = true;
+            ImmerseCharacter(ref record, body, ref state);
             world.Set(entity, _characterStateComponent, state);
             return;   // it keeps its place and its velocity until the chunks are active
         }
@@ -233,7 +236,9 @@ internal sealed partial class PhysicsSimulation
         bool jumped = false;
         if (!full)
         {
-            v = Steer(v, intent, body, Quaternion.Conjugate(frame.Rotation), wasGrounded, delta, out jumped);
+            v = record.Medium.Fraction > 0
+                ? SteerInMedium(v, intent, body, record, frame, feet, wasGrounded, delta, out jumped)
+                : Steer(v, intent, body, Quaternion.Conjugate(frame.Rotation), _gravity * body.GravityScale, wasGrounded, delta, out jumped);
         }
 
         float impact = -v.Y;
@@ -327,6 +332,7 @@ internal sealed partial class PhysicsSimulation
         world.Set(entity, _velocityComponent, new BodyVelocity { Linear = velocity, Angular = angular });
         state.IsGrounded = grounded;
         state.Ground = ground;
+        ImmerseCharacter(ref record, body, ref state);
         world.Set(entity, _characterStateComponent, state);
         if (replay)
         {
@@ -349,12 +355,12 @@ internal sealed partial class PhysicsSimulation
         Push(record.Dimension, frame, feet, half, body, velocity);
     }
 
-    /// <summary>Makes the velocity of a step from a wanted horizontal velocity and a jump: at once on the ground, little by little in the air, then the gravity.</summary>
+    /// <summary>Makes the velocity of a step from a wanted horizontal velocity and a jump: at once on the ground, little by little in the air, then what pulls it, the gravity.</summary>
     /// <returns>The velocity of the step, in the frame of the character.</returns>
     [HotPath]
-    private Vector3 Steer(Vector3 v, in MovementIntent intent, in CharacterBody body, Quaternion inverse, bool wasGrounded, float delta, out bool jumped)
+    private static Vector3 Steer(Vector3 v, in MovementIntent intent, in CharacterBody body, Quaternion inverse, Vector3 pull, bool wasGrounded, float delta, out bool jumped)
     {
-        Vector3 gravity = Vector3.Transform(_gravity * body.GravityScale, inverse);
+        Vector3 gravity = Vector3.Transform(pull, inverse);
         Vector3 wanted = Wanted(intent.Velocity, inverse);
         jumped = false;
         if (wasGrounded)
@@ -1137,6 +1143,10 @@ internal sealed partial class PhysicsSimulation
         body.GravityScale = body.GravityScale >= 0 && float.IsFinite(body.GravityScale) ? body.GravityScale : fallback.GravityScale;
         body.AirAcceleration = body.AirAcceleration >= 0 && float.IsFinite(body.AirAcceleration) ? body.AirAcceleration : fallback.AirAcceleration;
         body.Mass = body.Mass > 0 && float.IsFinite(body.Mass) ? body.Mass : fallback.Mass;
+        body.Volume = body.Volume >= 0 && float.IsFinite(body.Volume) ? body.Volume : fallback.Volume;
+        body.DragScale = body.DragScale >= 0 && float.IsFinite(body.DragScale) ? body.DragScale : fallback.DragScale;
+        body.Grip = body.Grip >= 0 && float.IsFinite(body.Grip) ? body.Grip : fallback.Grip;
+        body.HeadHeight = body.HeadHeight >= 0 && float.IsFinite(body.HeadHeight) ? body.HeadHeight : fallback.HeadHeight;
         return body;
     }
 
@@ -1152,6 +1162,12 @@ internal sealed partial class PhysicsSimulation
             || !(body.AirAcceleration >= 0) || !float.IsFinite(body.AirAcceleration))
         {
             throw new ArgumentException("The step height, the gravity scale, and the air acceleration of a character are finite and from 0.", nameof(body));
+        }
+
+        if (!(body.Volume >= 0) || !float.IsFinite(body.Volume) || !(body.DragScale >= 0) || !float.IsFinite(body.DragScale)
+            || !(body.Grip >= 0) || !float.IsFinite(body.Grip) || !(body.HeadHeight >= 0) || !float.IsFinite(body.HeadHeight))
+        {
+            throw new ArgumentException("The volume, the drag scale, the grip, and the head height of a character are finite and from 0.", nameof(body));
         }
 
         if (!(body.Mass > 0) || !float.IsFinite(body.Mass))
@@ -1282,5 +1298,8 @@ internal sealed partial class PhysicsSimulation
 
         /// <summary>The velocity relative to the frame of the character, along its axes.</summary>
         public Vector3 Velocity;
+
+        /// <summary>The medium the character was in after its last step, which its next step meets.</summary>
+        public MediumBoxSample Medium;
     }
 }
