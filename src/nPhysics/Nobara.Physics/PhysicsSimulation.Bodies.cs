@@ -817,6 +817,11 @@ internal sealed partial class PhysicsSimulation
         /// <summary>The first ghost of the body, plus one; 0 when it has none.</summary>
         public int FirstGhost;
 
+        /// <summary>What the medium does to the body where it is, whether it changed its acceleration, and whether it was taken at the pose the body sleeps in.</summary>
+        public MediumLoad Medium;
+        public bool InMedium;
+        public bool MediumAtRest;
+
         /// <summary>The chunks of voxels the body holds in its world, while it is dynamic.</summary>
         public VoxelFootprint Voxels;
     }
