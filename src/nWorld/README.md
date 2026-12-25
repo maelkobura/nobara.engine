@@ -53,8 +53,11 @@ server only: a client never generates a world nor receives its seed.
 | `nobara.context` | `^1.0` | Required |
 | `nobara.game` | `^1.0` | Required |
 | `nobara.voxel` | `^1.0` | Required |
+| `nobara.debug` | `^1.0` | Optional |
+| `nobara.graphics` | `^1.0` | Optional |
 | `nobara.network` | `^1.0` | Optional |
 | `nobara.network.voxel` | `^1.0` | Optional |
+| `nobara.renderer` | `^1.0` | Optional |
 | `nobara.save` | `^1.0` | Optional |
 <!-- nobara:generated:end -->
 
@@ -288,6 +291,12 @@ StructureLocation? ruin = await structures.FindNearestAsync(dimension, "structur
 
 The search runs in a job, up to 32,768 blocks away, or 128 times the `spacing` if that is less. Its task completes out of the loop
 thread.
+
+`IStructures.Export` makes a template of a box of the world. With nDebug and nNetwork, a
+client has the window "Structure export": it selects two corners, nRenderer draws the box, and
+the server writes the file in `exports/structures/` of its data folder. Only a server in
+development mode answers. See [Export and place a
+structure](../../docs/guides/export-a-structure.md).
 
 With nSave, the section `nobara.world/structures` of the dimension keeps the structures of
 which a chunk entered the world, with their pieces. A change in the resources moves none of
@@ -525,6 +534,8 @@ The schemas of other modules may import
   before.
 - The save holds one list of started structures for each dimension, written whole when it changes:
   a small `spacing` in a large world makes it long.
+- An export reads the whole box in one tick, 4,194,304 blocks at most. It leaves out the dense
+  channels, such as the fluids, and the scheduled ticks.
 - A structure places blocks, block data, and markers. It places no entity and no fluid.
 - A feature is refused when a part of it that it needs has no room. It is not moved to
   a better place.
