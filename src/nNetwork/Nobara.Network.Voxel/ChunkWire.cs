@@ -21,7 +21,9 @@ namespace Nobara.Network.Voxel;
 /// (<c>Chunk.Version</c> of the server), which the differences that follow
 /// continue from; the length of the
 /// serialized chunk before compression; the length of the compressed chunk;
-/// the length of the compressed heights, 0 when the record carries none, each
+/// the length of the compressed heights, 0 when the record carries none; the
+/// number of bytes of the serialized chunk, at its end, that are the attachments
+/// that other modules add to it (<see cref="ChunkAttachmentRegistry"/>), each
 /// an unsigned variable-length integer; then the LZ4 block of the chunk, and
 /// the LZ4 block of the heights: <see cref="HeightCount"/> little-endian
 /// 32-bit integers, X first.
@@ -42,6 +44,12 @@ internal sealed class ChunkWire
 
     /// <summary>The byte message type of the fragments of chunk differences, from server to client.</summary>
     public const string DiffName = "networkvoxel.diff";
+
+    /// <summary>The byte message type of an attachment of a chunk that changed without its blocks, from server to client.</summary>
+    public const string AttachmentName = "networkvoxel.attachment";
+
+    /// <summary>The longest message of an attachment: the coordinate of the chunk and the index of the attachment, four variable-length integers of 32 bits, whether it has a content, one byte, then its bytes.</summary>
+    public const int MaxAttachmentMessage = (4 * 5) + 1 + INetworkChunks.MaxAttachmentSize;
 
     /// <summary>The message type with which a client asks for a chunk again, whole.</summary>
     public const string ResendName = "networkvoxel.resend";
@@ -86,8 +94,8 @@ internal sealed class ChunkWire
     /// <summary>The length of the heights of a column before compression.</summary>
     public const int HeightBytes = HeightCount * sizeof(int);
 
-    /// <summary>The longest header of a record: seven variable-length integers of 32 bits.</summary>
-    public const int MaxHeaderSize = 7 * 5;
+    /// <summary>The longest header of a record: eight variable-length integers of 32 bits.</summary>
+    public const int MaxHeaderSize = 8 * 5;
 
     /// <summary>Declares the message types of the extension.</summary>
     /// <param name="network">The network of the context.</param>
@@ -95,6 +103,7 @@ internal sealed class ChunkWire
     {
         Chunk = network.DeclareBytes(ChunkName, NetworkChannel.Chunks, MessageDirection.ServerToClient, 1 + FragmentSize, MessageRate.Unlimited);
         Diff = network.DeclareBytes(DiffName, NetworkChannel.Chunks, MessageDirection.ServerToClient, 1 + FragmentSize, MessageRate.Unlimited);
+        Attachment = network.DeclareBytes(AttachmentName, NetworkChannel.Chunks, MessageDirection.ServerToClient, MaxAttachmentMessage, MessageRate.Unlimited);
         Resend = network.Declare<ChunkResendMessage>(ResendName, NetworkChannel.Messages, MessageDirection.ClientToServer);
         Unload = network.Declare<ChunkUnloadMessage>(UnloadName, NetworkChannel.Chunks, MessageDirection.ServerToClient);
         Area = network.Declare<AreaMessage>(AreaName, NetworkChannel.Chunks, MessageDirection.ServerToClient);
@@ -116,6 +125,9 @@ internal sealed class ChunkWire
 
     /// <summary>Gets the type of the fragments of chunk differences.</summary>
     public ByteMessageType Diff { [HotPath] get; }
+
+    /// <summary>Gets the type of an attachment of a chunk that changed without its blocks.</summary>
+    public ByteMessageType Attachment { [HotPath] get; }
 
     /// <summary>Gets the type with which a client asks for a chunk again, whole.</summary>
     public MessageType<ChunkResendMessage> Resend { [HotPath] get; }
@@ -179,6 +191,7 @@ internal sealed class ChunkWire
         uint rawLength = reader.ReadVarUInt32();
         uint chunkLength = reader.ReadVarUInt32();
         uint heightsLength = reader.ReadVarUInt32();
+        uint attachmentsLength = reader.ReadVarUInt32();
         if (reader.HasError)
         {
             reason = "the header of the record is truncated or malformed";
@@ -188,6 +201,12 @@ internal sealed class ChunkWire
         if (rawLength == 0 || rawLength > MaxRawLength)
         {
             reason = "the length of the serialized chunk is out of bounds";
+            return false;
+        }
+
+        if (attachmentsLength >= rawLength)
+        {
+            reason = "the length of the attachments leaves no byte to the serialized chunk";
             return false;
         }
 
@@ -210,7 +229,7 @@ internal sealed class ChunkWire
             return false;
         }
 
-        header = new ChunkRecordHeader(new ChunkCoordinate(x, y, z), version, (int)rawLength, headerLength, (int)chunkLength, (int)heightsLength);
+        header = new ChunkRecordHeader(new ChunkCoordinate(x, y, z), version, (int)rawLength, headerLength, (int)chunkLength, (int)heightsLength, (int)attachmentsLength);
         reason = null;
         return true;
     }
@@ -301,7 +320,8 @@ internal readonly struct ChunkRecordHeader
     /// <param name="chunkOffset">Where the compressed chunk starts in the record: the length of the header.</param>
     /// <param name="chunkLength">The length of the compressed chunk.</param>
     /// <param name="heightsLength">The length of the compressed heights; 0 when the record carries none.</param>
-    public ChunkRecordHeader(ChunkCoordinate chunk, uint version, int rawLength, int chunkOffset, int chunkLength, int heightsLength)
+    /// <param name="attachmentsLength">The length of the attachments at the end of the serialized chunk, before compression.</param>
+    public ChunkRecordHeader(ChunkCoordinate chunk, uint version, int rawLength, int chunkOffset, int chunkLength, int heightsLength, int attachmentsLength)
     {
         Chunk = chunk;
         Version = version;
@@ -309,6 +329,7 @@ internal readonly struct ChunkRecordHeader
         ChunkOffset = chunkOffset;
         ChunkLength = chunkLength;
         HeightsLength = heightsLength;
+        AttachmentsLength = attachmentsLength;
     }
 
     /// <summary>Gets the coordinate of the chunk in its grid.</summary>
@@ -317,8 +338,11 @@ internal readonly struct ChunkRecordHeader
     /// <summary>Gets the version of the chunk on the server, which the differences after the record continue from.</summary>
     public uint Version { get; }
 
-    /// <summary>Gets the length of the serialized chunk, before compression.</summary>
+    /// <summary>Gets the length of the serialized chunk and of the attachments after it, before compression.</summary>
     public int RawLength { get; }
+
+    /// <summary>Gets the length of the attachments after the serialized chunk, before compression.</summary>
+    public int AttachmentsLength { get; }
 
     /// <summary>Gets where the compressed chunk starts in the record: the length of the header.</summary>
     public int ChunkOffset { get; }
@@ -368,10 +392,11 @@ internal sealed class ChunkRecordWriter : IDisposable
     /// <param name="serialized">The serialized chunk, at least one byte.</param>
     /// <param name="heights">The heights of the column of the chunk, <see cref="ChunkWire.HeightCount"/> values; empty for none.</param>
     /// <param name="reason">Receives why no record was written, or <see langword="null"/>.</param>
+    /// <param name="attachmentsLength">The number of bytes at the end of <paramref name="serialized"/> that are the attachments of the chunk.</param>
     /// <returns><see langword="false"/> when the record would exceed what a client accepts; the last record is then forgotten.</returns>
     /// <exception cref="ArgumentException"><paramref name="serialized"/> is empty, or <paramref name="heights"/> is neither empty nor a column.</exception>
     [HotPath]
-    public bool TryWrite(ChunkCoordinate chunk, uint version, ReadOnlySpan<byte> serialized, ReadOnlySpan<int> heights, out string? reason)
+    public bool TryWrite(ChunkCoordinate chunk, uint version, ReadOnlySpan<byte> serialized, ReadOnlySpan<int> heights, out string? reason, int attachmentsLength = 0)
     {
         if (serialized.IsEmpty)
         {
@@ -385,7 +410,7 @@ internal sealed class ChunkRecordWriter : IDisposable
 
         Reserve(ChunkWire.MaxCompressedLength(serialized.Length));
         int compressed = ChunkWire.Compress(serialized, _buffer.AsSpan(ChunkWire.MaxHeaderSize));
-        return Finish(chunk, version, serialized.Length, compressed, heights, out reason);
+        return Finish(chunk, version, serialized.Length, attachmentsLength, compressed, heights, out reason);
     }
 
     /// <summary>Writes the record of a chunk whose serialization is compressed already, such as by <see cref="ChunkWire.Compress"/> into a cache.</summary>
@@ -395,10 +420,11 @@ internal sealed class ChunkRecordWriter : IDisposable
     /// <param name="rawLength">The length of the serialized chunk before compression.</param>
     /// <param name="heights">The heights of the column of the chunk, <see cref="ChunkWire.HeightCount"/> values; empty for none.</param>
     /// <param name="reason">Receives why no record was written, or <see langword="null"/>.</param>
+    /// <param name="attachmentsLength">The number of bytes at the end of the serialized chunk that are its attachments.</param>
     /// <returns><see langword="false"/> when the record would exceed what a client accepts; the last record is then forgotten.</returns>
     /// <exception cref="ArgumentException"><paramref name="compressed"/> is empty, <paramref name="rawLength"/> is not positive, or <paramref name="heights"/> is neither empty nor a column.</exception>
     [HotPath]
-    public bool TryWriteCompressed(ChunkCoordinate chunk, uint version, ReadOnlySpan<byte> compressed, int rawLength, ReadOnlySpan<int> heights, out string? reason)
+    public bool TryWriteCompressed(ChunkCoordinate chunk, uint version, ReadOnlySpan<byte> compressed, int rawLength, ReadOnlySpan<int> heights, out string? reason, int attachmentsLength = 0)
     {
         if (compressed.IsEmpty || rawLength <= 0)
         {
@@ -412,7 +438,7 @@ internal sealed class ChunkRecordWriter : IDisposable
 
         Reserve(compressed.Length);
         compressed.CopyTo(_buffer.AsSpan(ChunkWire.MaxHeaderSize));
-        return Finish(chunk, version, rawLength, compressed.Length, heights, out reason);
+        return Finish(chunk, version, rawLength, attachmentsLength, compressed.Length, heights, out reason);
     }
 
     /// <summary>Gets one message of the last record written: its flag, then its share of the record.</summary>
@@ -487,7 +513,7 @@ internal sealed class ChunkRecordWriter : IDisposable
 
     /// <summary>Compresses the heights after the chunk, then writes the header right before the chunk.</summary>
     [HotPath]
-    private bool Finish(ChunkCoordinate chunk, uint version, int rawLength, int chunkLength, ReadOnlySpan<int> heights, out string? reason)
+    private bool Finish(ChunkCoordinate chunk, uint version, int rawLength, int attachmentsLength, int chunkLength, ReadOnlySpan<int> heights, out string? reason)
     {
         int heightsLength = 0;
         if (!heights.IsEmpty)
@@ -510,6 +536,7 @@ internal sealed class ChunkRecordWriter : IDisposable
         writer.WriteVarUInt32((uint)rawLength);
         writer.WriteVarUInt32((uint)chunkLength);
         writer.WriteVarUInt32((uint)heightsLength);
+        writer.WriteVarUInt32((uint)attachmentsLength);
         int headerLength = writer.BytesWritten;
         int length = headerLength + chunkLength + heightsLength;
         if (length > ChunkWire.MaxRecordSize)

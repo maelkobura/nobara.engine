@@ -186,10 +186,19 @@ public sealed class ChunkWireTests
     }
 
     [Fact]
+    public void A_header_whose_attachments_leave_no_chunk_is_refused()
+    {
+        byte[] record = Record(0, 0, 0, 100, 10, 0, new byte[10], attachmentsLength: 100);
+
+        Assert.False(ChunkWire.TryReadHeader(record, out _, out string? reason));
+        Assert.Contains("attachments", reason);
+    }
+
+    [Fact]
     public void A_header_with_an_overlong_integer_is_refused()
     {
         // Six groups for a 32-bit integer.
-        byte[] record = [0x80, 0x80, 0x80, 0x80, 0x80, 0x01, 0, 0, 1, 1, 0, 0];
+        byte[] record = [0x80, 0x80, 0x80, 0x80, 0x80, 0x01, 0, 0, 1, 1, 0, 0, 0];
 
         Assert.False(ChunkWire.TryReadHeader(record, out _, out string? reason));
         Assert.Contains("malformed", reason);
@@ -381,7 +390,7 @@ public sealed class ChunkWireTests
     }
 
     /// <summary>Writes a record by hand, whatever its lengths announce.</summary>
-    private static byte[] Record(int x, int y, int z, uint rawLength, uint chunkLength, uint heightsLength, ReadOnlySpan<byte> body)
+    private static byte[] Record(int x, int y, int z, uint rawLength, uint chunkLength, uint heightsLength, ReadOnlySpan<byte> body, uint attachmentsLength = 0)
     {
         byte[] header = new byte[ChunkWire.MaxHeaderSize];
         var writer = new BitWriter(header);
@@ -392,6 +401,7 @@ public sealed class ChunkWireTests
         writer.WriteVarUInt32(rawLength);
         writer.WriteVarUInt32(chunkLength);
         writer.WriteVarUInt32(heightsLength);
+        writer.WriteVarUInt32(attachmentsLength);
         return [.. writer.WrittenSpan, .. body];
     }
 
