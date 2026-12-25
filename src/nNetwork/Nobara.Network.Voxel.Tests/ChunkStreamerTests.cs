@@ -258,25 +258,27 @@ public sealed class ChunkStreamerTests
     [Fact]
     public void A_view_that_shrinks_frees_its_chunks_without_a_margin()
     {
+        var smaller = new AreaExtent(View.Radius - 1, View.Height);
         using var pair = new StreamPair(ShortDelay);
         pair.Connect();
         pair.Settle();
         IChunkLoading loading = pair.Server.World.Loading;
 
-        pair.Area.LimitView(View.Radius - 1);
+        // Not LimitView: on a server with little load, the reducer of views lifts the caps.
+        pair.Area.SetView(smaller);
         PassDelay(pair);
 
-        Assert.Equal(new AreaExtent(View.Radius - 1, View.Height).Count, loading.LoadedChunks);
+        Assert.Equal(smaller.Count, loading.LoadedChunks);
 
         // After a move, the chunks of the margin are held; a smaller view still holds no more.
-        pair.Area.LimitView(null);
+        pair.Area.SetView(View);
         pair.Settle();
         pair.Area.Move(Blocks(1, 0));
         pair.Settle();
         PassDelay(pair);
         int before = loading.LoadedChunks;
         Assert.True(before > View.Count);
-        pair.Area.LimitView(View.Radius - 1);
+        pair.Area.SetView(smaller);
         PassDelay(pair);
         Assert.True(loading.LoadedChunks < before);
         Assert.All(Cells(Cell(new ChunkCoordinate(0, 0, 0)), new AreaExtent(View.Radius + 2, View.Height)), c =>
