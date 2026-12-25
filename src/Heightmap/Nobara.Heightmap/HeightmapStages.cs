@@ -20,6 +20,9 @@ public static class HeightmapStages
     /// <summary>The stage that places the other layers, from <see cref="Heights"/> down, where the last layer is still there.</summary>
     public const string Surface = "nobara.heightmap.surface";
 
+    /// <summary>The stage that carves the caves. To replace it, turn it off in the <c>Generator</c> and insert another one after it.</summary>
+    public const string Caves = "nobara.heightmap.caves";
+
     /// <summary>
     /// Gets the height of the highest block of the ground in each of the 1,024
     /// columns of blocks of the chunk, X varying first, then Z, before the caves:
@@ -33,6 +36,7 @@ public static class HeightmapStages
         .Add(Terrain, new StageOptions { Writes = [GenerationData.Blocks, Heights] }, context => new TerrainStage(context, blocks))
         .AddInsertionPoint(InsertionPoints.Terrain)
         .Add(Surface, new StageOptions { Reads = [Heights], Writes = [GenerationData.Blocks] }, context => new SurfaceStage(context, blocks))
+        .Add(Caves, new StageOptions { Reads = [Heights], Writes = [GenerationData.Blocks] }, context => new CaveStage(context))
         .AddInsertionPoint(InsertionPoints.Ground)
         .AddInsertionPoint(InsertionPoints.Decoration);
 }
