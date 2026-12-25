@@ -12,9 +12,10 @@ up to the [capacity](../../docs/explanation/glossary.md#capacity) that its block
 leaves. A module reads, fills, and drains it, and hears what changed. The layer
 is saved with the chunks, and sent to the clients with them.
 
-On the server, nFluid moves the fluids of the terrain whose mode is `Levels`:
-they fall, run toward the nearest drop, and dry up without their source.
-[Fluids](../../docs/explanation/fluids.md) explains the rule and its cost.
+On the server, nFluid moves the fluids of the terrain. Those of the mode `Levels`
+fall, run toward the nearest drop, and dry up without their source. Those of the
+mode `Volume` fall and level, and keep every unit.
+[Fluids](../../docs/explanation/fluids.md) explains both rules and their cost.
 
 ## Status
 
@@ -55,7 +56,7 @@ tick.
 | --- | --- | --- |
 | `IFluidRegistry` | Both | The fluids and their tags, from the initialization of the modules that depend on nFluid. |
 | `IFluidLayer` | Both | What the cells hold. Writes and notifications on the server only. |
-| `IFluidSimulation` | Both | The active cells, the delay on the budget, and the directions of a flow. The first two are zero on a client. |
+| `IFluidSimulation` | Both | The active cells, the delay on the budget, the balance of the volumes, and the directions of a flow. All but the last are zero on a client. |
 
 | Type | Use |
 | --- | --- |
@@ -64,6 +65,7 @@ tick.
 | `FluidCapacity` | What a block leaves: the largest amount, and the openings of each face. |
 | `FluidWrite` | A cell and its content, for writes in a batch. |
 | `FluidActivity`, `FluidBacklog` | The cells that the simulation follows, and how late it is on its budget. |
+| `FluidBalance` | The volume that left the cells or entered them: residue, volume lost to blocks, and what reservoirs gave and took. |
 | `FluidChanges`, `DisplacedFluid` | The cells of a chunk that changed during a tick, and the volumes that blocks pushed out. |
 
 ### Reading and writing
@@ -130,15 +132,24 @@ int faces = simulation.GetDirections(terrain, position);             // a bit pe
 - Only the terrain is simulated. The fluid of another grid stays where it is.
 - A chunk runs its fluids when a ticket makes it active, and at the
   `voxel.reducedTickInterval` when it is active at a reduced rate.
-- A cell of a fluid that runs is computed from its neighbors: an amount written
+- A cell of the mode `Levels` is computed from its neighbors: an amount written
   there without a source goes away at the next step.
+- A volume that is written stays, and moves on. The sum of the cells changes only by
+  `IFluidSimulation.Balance` and by the writes of the modules.
+- `Fill` with less than 8 units on dry ground leaves [residue](../../docs/explanation/glossary.md#residue),
+  which goes away at the next step. Pour larger amounts.
+- Mark a cell with `FluidCell.WithReservoir` and write it to make a
+  [reservoir](../../docs/explanation/fluids.md#reservoirs) or to end it.
+- `GetDirections` is for the mode `Levels`: it gives 0 for a volume.
 - The changes of a flow are told by `IFluidLayer.Subscribe`, as the others are.
 
 ### Debug window
 
 With nDebug and nNetwork, a client has the window "Fluids": the active cells, the
 cells that wait for a chunk, the operations and the time of the busiest tick, the
-delay, and the most active chunks. With nRenderer, it draws the amounts and the
+delay, and the most active chunks. It also shows the volume in the chunks in memory of the
+dimension of the player, the residue removed, the volume lost to blocks, and the cells of
+reservoirs with what they gave and took. With nRenderer, it draws the amounts and the
 directions of the 2,048 nearest cells, up to 12 blocks around the player. The
 server computes these values and sends them only while the window is open, and only
 in [development mode](../../docs/explanation/glossary.md#development-mode).
@@ -146,9 +157,11 @@ in [development mode](../../docs/explanation/glossary.md#development-mode).
 ### Blocks and fluids
 
 - A block placed in a fluid keeps what fits beside it. The rest leaves the cell:
-  for a fluid whose mode is `Volume`, it is listed in `FluidChanges.Displaced`,
-  and is lost unless a module puts it elsewhere. For the mode `Levels`, and for
-  a reservoir, it is not told.
+  for a fluid whose mode is `Volume`, the simulation puts it [in the cells
+  around](../../docs/explanation/fluids.md#a-block-placed-in-a-volume). What finds
+  no room is listed in `FluidChanges.Displaced`, and is lost unless a module puts it
+  elsewhere. In a grid that is not the terrain, all of it is listed. For the mode
+  `Levels`, and for a reservoir, it is not told.
 - A block that breaks leaves its fluid in the cell.
 - A block that changes state, such as a door, follows the same rules.
 - A split or a merge of grids moves the fluid with the cells, those without a
@@ -224,18 +237,32 @@ fluid is not told.
   | Sources poured on flat ground and from 20 blocks high | 32 ms | 18 ms |
   | The same flows, without their sources | 22 ms | 13 ms |
   | Blocks changed among flows, directions computed again | 38 ms | 22 ms |
+  | Volumes poured on flat ground from 10 blocks high | 20 ms | 13 ms |
+  | Columns of 40 blocks of volume that fall and spread | 21 ms | 16 ms |
+
+  A cave of 10,000 cells into which a volume is poured for 4,000 ticks comes to rest
+  1,210 ticks later. A tick takes 0.8 ms on average, 14 ms at most, without a limit on
+  the budget.
 
   A tick that uses the whole default budget takes 5 ms with one worker, 2 to 3 ms
   with every one. The look at a chunk that loads with fluid takes 0.05 ms, and counts for
   256 operations.
-- A chunk without active cells costs nothing. One where a fluid runs takes 80
-  KiB on the server and the room of its writes, from a pool, until it is at rest. A
-  flow allocates nothing once warm.
+- A chunk without active cells costs nothing. One where a fluid runs takes 80 KiB on
+  the server, 12 KiB more in a context with a fluid of the mode `Volume`, and the room
+  of its writes. They come from a pool, until the chunk is at rest. A flow allocates
+  nothing once warm.
 
 ## Known limitations
 
-- Fluids of the mode `Volume` do not move. No fluid reacts, destroys a block, or acts
-  on an entity, and nothing draws them, apart from the debug window.
+- No fluid reacts, destroys a block, or acts on an entity, and nothing draws them,
+  apart from the debug window.
+- A volume has no pressure: it does not rise in the other branch of a U-shaped tube.
+- A volume crosses a face that is open anywhere, whatever its height: a slab at the
+  bottom of its cell does not hold back a shallow pool.
+- A volume between two reservoirs at different levels runs without end.
+- A volume that a block pushed out and that waits for a chunk to load is not saved.
+- A pool of a volume may keep a slope of one unit per block, and more through blocks
+  that leave little room.
 - The fluids of a grid that is not the terrain do not move.
 - When a terrain keeps its chunks, a flow does not enter a chunk that does not exist:
   it waits at its edge.

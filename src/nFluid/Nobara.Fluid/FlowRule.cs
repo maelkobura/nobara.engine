@@ -58,7 +58,7 @@ internal sealed class FlowRule
         _capacities = capacities;
         _layer = layer;
         Fluid[] levels = [.. fluids.Where(f => f.Mode == FluidMode.Levels)];
-        Viscosities = [.. levels.Select(f => f.Viscosity).Distinct().Order()];
+        Viscosities = [.. fluids.Select(f => f.Viscosity).Distinct().Order()];
 
         // Between two fluids that reach a cell with the same level, the denser one wins, then the first identifier.
         Fluid[] ranked = [.. levels.OrderByDescending(f => f.Density).ThenBy(f => f.ObjectId, StringComparer.Ordinal)];
@@ -70,7 +70,7 @@ internal sealed class FlowRule
         }
     }
 
-    /// <summary>Gets the viscosities of the fluids that flow, the most fluid first: one wave each.</summary>
+    /// <summary>Gets the viscosities of the fluids of both modes, the most fluid first: one wave each.</summary>
     public int[] Viscosities { get; }
 
     /// <summary>Gets the farthest drop that a fluid of the context looks for.</summary>
@@ -167,21 +167,23 @@ internal sealed class FlowRule
     }
 
     /// <summary>Wakes the cells of a chunk that may flow, and those of the chunks around that touch its fluid: it has just come into memory.</summary>
+    /// <param name="work">The chunk.</param>
+    /// <param name="cells">What it holds.</param>
+    /// <returns>Whether the chunk holds a fluid of the mode.</returns>
     /// <remarks>A mass of sources, whose cells are fixed, wakes none of its own.</remarks>
     [HotPath]
-    public void Scan(FlowChunk work, Span<FluidCell> cells)
+    public bool Scan(FlowChunk work, ReadOnlySpan<FluidCell> cells)
     {
-        if (_layer.Copy(work.Chunk, cells))
+        bool holdsLevels = false;
+        for (int index = 0; index < cells.Length; index++)
         {
-            for (int index = 0; index < cells.Length; index++)
-            {
-                FluidCell cell = cells[index];
-                if (cell.IsEmpty || !Flows(cell)) continue;
-                (int x, int y, int z) = (index & 31, index >> 10, (index >> 5) & 31);
-                if (!IsFixed(cell)) work.Wake(index, 0);
-                WakeFree(work, cells, x, y - 1, z);
-                for (int d = 0; d < 4; d++) WakeFree(work, cells, x + StepX[d], y, z + StepZ[d]);
-            }
+            FluidCell cell = cells[index];
+            if (cell.IsEmpty || !Flows(cell)) continue;
+            holdsLevels = true;
+            (int x, int y, int z) = (index & 31, index >> 10, (index >> 5) & 31);
+            if (!IsFixed(cell)) work.Wake(index, 0);
+            WakeFree(work, cells, x, y - 1, z);
+            for (int d = 0; d < 4; d++) WakeFree(work, cells, x + StepX[d], y, z + StepZ[d]);
         }
 
         // The fluid of the chunks beside and above enters this one. The flows on the other side of a face may also come from what this chunk held before.
@@ -197,6 +199,8 @@ internal sealed class FlowRule
                 WakeAcross(work, i, -1, j, 0, 0, 0);
             }
         }
+
+        return holdsLevels;
     }
 
     /// <summary>Gets the directions in which the fluid of a cell of the chunk runs, a bit per <see cref="BlockFace"/>.</summary>
@@ -367,7 +371,7 @@ internal sealed class FlowRule
     }
 
     [HotPath]
-    private static BlockCoordinate ToGrid(FlowChunk work, int x, int y, int z)
+    internal static BlockCoordinate ToGrid(FlowChunk work, int x, int y, int z)
     {
         ChunkCoordinate chunk = work.Chunk.Coordinate;
         return new BlockCoordinate((chunk.X * 32) + x, (chunk.Y * 32) + y, (chunk.Z * 32) + z);

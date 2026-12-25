@@ -60,10 +60,19 @@ internal sealed class FlowChunk
 
     public readonly FlowWave[] Waves;
 
+    /// <summary>The cells of the mode <see cref="FluidMode.Volume"/> to update in this pass; empty in a context without such a fluid, as the two sets below.</summary>
+    public readonly ulong[] Volume = [];
+
+    /// <summary>The cells of the chunk that <see cref="VolumeRule"/> wrote in this pass.</summary>
+    public readonly ulong[] Moved = [];
+
+    /// <summary>Those among them that got their first fluid or lost their last.</summary>
+    public readonly ulong[] Turned = [];
+
     /// <summary>The cells to write, in the first <see cref="WriteCount"/> elements.</summary>
     public DenseChannelWrite[] Writes = [];
 
-    /// <summary>The cells to wake in the chunks around, packed by <see cref="Pack"/>, in the first <see cref="OutgoingCount"/> elements.</summary>
+    /// <summary>The cells to wake, or that were written, in the chunks around, packed by <see cref="Pack"/>, in the first <see cref="OutgoingCount"/> elements.</summary>
     public uint[] Outgoing = [];
 
     public Grid Grid = null!;
@@ -77,6 +86,27 @@ internal sealed class FlowChunk
     public bool NeedsScan;
     public bool HasStaleDirections;
     public bool IsRunning;
+    public bool HasMoved;
+    public bool HasTurned;
+
+    /// <summary>Whether a cell of <see cref="Moved"/> lost its last fluid.</summary>
+    public bool HasEmptied;
+
+    /// <summary>Whether the chunk holds a fluid of the mode <see cref="FluidMode.Levels"/>, or held one since it was last searched.</summary>
+    public bool HoldsLevels;
+
+    /// <summary>Whether this pass searched the chunk.</summary>
+    public bool IsSearched;
+
+    /// <summary>The number of cells of <see cref="Volume"/>.</summary>
+    public int VolumeCount;
+
+    /// <summary>The passes that updated cells of <see cref="Volume"/>.</summary>
+    public int Rounds;
+
+    /// <summary>The volume that this pass took out of the cells or brought in.</summary>
+    public FluidBalance Balance;
+
     public int WriteCount;
     public int OutgoingCount;
 
@@ -92,10 +122,18 @@ internal sealed class FlowChunk
     /// <summary>The squared distance to the nearest player, in chunks.</summary>
     public long Priority;
 
-    public FlowChunk(int waves)
+    // Marks beside a wave in a packed cell.
+    private const int WrittenMark = 1 << 11;
+    private const int TurnedMark = 1 << 10;
+
+    public FlowChunk(int waves, bool hasVolumes = false)
     {
         Waves = new FlowWave[waves];
         for (int i = 0; i < waves; i++) Waves[i] = new FlowWave();
+        if (!hasVolumes) return;
+        Volume = new ulong[Chunk.Volume / 64];
+        Moved = new ulong[Chunk.Volume / 64];
+        Turned = new ulong[Chunk.Volume / 64];
     }
 
     /// <summary>Gets the number of cells to update now.</summary>
@@ -166,6 +204,42 @@ internal sealed class FlowChunk
         Outgoing[OutgoingCount++] = Pack(near, index, wave);
     }
 
+    /// <summary>Tells whether a cell of <see cref="Outgoing"/> was written, rather than woken, and whether it got its first fluid.</summary>
+    [HotPath]
+    public static bool IsWritten(int wave, out bool turned)
+    {
+        turned = (wave & TurnedMark) != 0;
+        return (wave & WrittenMark) != 0;
+    }
+
+    /// <summary>Adds a cell to those of <see cref="Volume"/>.</summary>
+    [HotPath]
+    public void AddVolume(int index)
+    {
+        Volume[index >> 6] |= 1UL << (index & 63);
+        VolumeCount++;
+    }
+
+    /// <summary>Notes a cell that <see cref="VolumeRule"/> wrote, in the chunk or in one around: it is told at the end of the pass.</summary>
+    [HotPath]
+    public void Note(int near, int index, bool turned, bool emptied)
+    {
+        if (near != Center)
+        {
+            if (OutgoingCount == Outgoing.Length) Grow();
+            Outgoing[OutgoingCount++] = Pack(near, index, WrittenMark | (turned ? TurnedMark : 0));
+            return;
+        }
+
+        ulong bit = 1UL << (index & 63);
+        Moved[index >> 6] |= bit;
+        HasMoved = true;
+        HasEmptied |= emptied;
+        if (!turned) return;
+        Turned[index >> 6] |= bit;
+        HasTurned = true;
+    }
+
     [HotPath]
     public void Block(int index)
     {
@@ -229,9 +303,12 @@ internal sealed class FlowChunk
         NeedsScan = false;
         HasStaleDirections = true;
         IsRunning = false;
+        HoldsLevels = false;
+        IsSearched = false;
         Changes = null;
         WriteCount = 0;
         OutgoingCount = 0;
+        Rounds = 0;
         LateSince = 0;
     }
 

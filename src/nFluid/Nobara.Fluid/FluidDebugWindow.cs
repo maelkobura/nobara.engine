@@ -18,7 +18,7 @@ namespace Nobara.Fluid;
 /// <summary>
 /// The only place where nFluid uses nDebug, nRenderer, and nGraphics, its
 /// optional dependencies: the "Fluids" tool window, which shows the cells that
-/// the server simulates, its budget, and its delay, and, when nRenderer is
+/// the server simulates, its budget, its delay, and its volumes, and, when nRenderer is
 /// present, the drawing of the amounts and of the directions around the player.
 /// </summary>
 [UsesOptionalDependency(DebugModuleId)]
@@ -135,6 +135,10 @@ internal sealed class FluidDebugWindow : IDisposable
         Text($"Waiting for a chunk to load: {activity.WaitingCells:N0} cells");
         Text($"Budget: {backlog.LastTickOperations:N0} of {backlog.Budget:N0} operations in the busiest of the last ticks, {backlog.LastTickDuration.TotalMilliseconds:F2} ms");
         Text($"Late: {backlog.Cells:N0} cells in {backlog.Chunks:N0} chunks, oldest {backlog.OldestTicks:N0} ticks");
+        ImGui.Separator();
+        Text($"Volume in memory: {report.Volume / (double)FluidCell.Full:N1} blocks");
+        Text($"Residue removed: {report.Balance.Residue / (double)FluidCell.Full:N1} blocks. Lost to blocks placed: {report.Balance.Lost / (double)FluidCell.Full:N1}");
+        Text($"Reservoirs: {report.Reservoirs:N0} cells, {report.Balance.FromReservoirs / (double)FluidCell.Full:N1} blocks given, {report.Balance.ToReservoirs / (double)FluidCell.Full:N1} taken");
         if (report.Chunks.Count > 0 && ImGui.CollapsingHeader("Most active chunks", ImGuiTreeNodeFlags.DefaultOpen))
         {
             foreach (ReportedChunk chunk in report.Chunks) Text($"{chunk.Chunk.X} {chunk.Chunk.Y} {chunk.Chunk.Z}: {chunk.ActiveCells:N0} cells");

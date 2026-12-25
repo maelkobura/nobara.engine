@@ -2029,7 +2029,13 @@ has a single holder.
 ### Reservoir
 
 Cells of [fluid](#fluid) that give without emptying, such as an ocean, each marked
-in the [fluid layer](#fluid-layer).
+in the [fluid layer](#fluid-layer). See [fluids](fluids.md#reservoirs).
+
+### Residue
+
+An amount of a [fluid](#fluid) of the mode `Volume` too small to stay alone in a cell:
+under 8 units out of 255. nFluid removes it, and counts it. See
+[fluids](fluids.md#residue).
 
 ### Resource
 

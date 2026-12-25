@@ -37,12 +37,25 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
         return order != 0 ? order : a.Grid.Handle.Index.CompareTo(b.Grid.Handle.Index);
     };
 
+    private static readonly Comparison<FlowChunk> ByRound = static (a, b) =>
+    {
+        int order = a.Chunk.Coordinate.Y.CompareTo(b.Chunk.Coordinate.Y);
+        if (order == 0) order = VolumeRule.ColorOf(a.Chunk.Coordinate).CompareTo(VolumeRule.ColorOf(b.Chunk.Coordinate));
+        return order != 0 ? order : ByPriority(a, b);
+    };
+
     private readonly ModuleContext _context;
     private readonly FluidLayer _layer;
     private readonly CapacityTable _capacities;
     private readonly Dictionary<Chunk, FlowChunk> _chunks = new(ReferenceEqualityComparer.Instance);
     private readonly List<FlowChunk> _running = [];
     private readonly List<FlowChunk> _pass = [];
+    private readonly List<FlowChunk> _volumes = [];
+
+    // The chunks that hold a fluid of the mode Levels, or held one: elsewhere, a volume that moves concerns no other fluid.
+    private readonly HashSet<Chunk> _levels = new(ReferenceEqualityComparer.Instance);
+    private readonly DisplacedVolumes _displaced;
+    private readonly FluidCensus _census;
     private readonly Stack<FlowChunk> _pool = [];
     private readonly Stack<FluidCell[]> _copies = [];
     private readonly List<(Grid Grid, ChunkCoordinate Chunk)> _points = [];
@@ -54,6 +67,8 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
     private IGameTime _time = null!;
     private LoopAccess _eventAccess = null!;
     private FlowRule _rule = null!;
+    private VolumeRule _volume = null!;
+    private FluidBalance _balance;
     private FlowChunk? _looked;
     private ulong _reducedInterval = 1;
     private ulong _tick;
@@ -64,11 +79,13 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
     private long _peakOperations;
     private TimeSpan _peakDuration;
 
-    public FluidSimulation(ModuleContext context, FluidLayer layer, CapacityTable capacities)
+    public FluidSimulation(ModuleContext context, FluidLayer layer, CapacityTable capacities, IFluidRegistry fluids)
     {
         _context = context;
         _layer = layer;
         _capacities = capacities;
+        _displaced = new DisplacedVolumes(layer);
+        _census = new FluidCensus(layer, fluids);
         _stepCallback = Step;
     }
 
@@ -91,7 +108,7 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
                 if (work.HasBlocked) waiting += Count(work.Blocked);
             }
 
-            return new FluidActivity(chunks, active, waiting);
+            return new FluidActivity(chunks, active + _displaced.ActiveCount, waiting + _displaced.WaitingCount);
         }
     }
 
@@ -116,6 +133,8 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
         }
     }
 
+    public FluidBalance Balance => _balance;
+
     /// <summary>Gets the number of chunks that hold storage of the simulation.</summary>
     internal int Tracked => _chunks.Count;
 
@@ -139,6 +158,7 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
         _loading.SubscribeResidency(_context, OnResidency);
         IWorldSessions sessions = _context.Resolve<IWorldSessions>();
         sessions.SubscribeEnded(_context, _ => Clear());
+        _layer.Displacing = Displace;
         sessions.RegisterWorldStateCounter(_context, "chunks with active fluids", () => _chunks.Count);
         _layer.Written = Disturb;
     }
@@ -146,6 +166,7 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
     public void Start(IReadOnlyList<Fluid> fluids)
     {
         _rule = new FlowRule(fluids, _capacities, _layer);
+        _volume = new VolumeRule(fluids, _rule.Viscosities, _capacities, _layer);
         if (_context.Side != Side.Server) return;
         Budget = _context.Settings.GetInt(FluidSettings.OperationsPerTick);
         _reducedInterval = (ulong)_context.Settings.GetInt(VoxelSettings.ReducedTickInterval);
@@ -172,10 +193,11 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
     }
 
     /// <summary>Tells what the simulation does, and what the cells around a place hold; for the debug window.</summary>
-    /// <param name="grid">The terrain where to look at cells, or <see langword="null"/> for none.</param>
+    /// <param name="grid">The terrain whose fluid is counted, or <see langword="null"/> for none.</param>
     /// <param name="center">The cell from which the nearest ones are taken.</param>
+    /// <param name="withCells">Whether the report holds these cells.</param>
     /// <returns>The report.</returns>
-    public FluidReport Report(Grid? grid, BlockCoordinate center)
+    public FluidReport Report(Grid? grid, BlockCoordinate center, bool withCells = true)
     {
         ReportedChunk[] chunks =
         [
@@ -186,14 +208,15 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
                 .Take(FluidReport.MaximumChunks),
         ];
         var cells = new List<ReportedCell>();
-        if (grid is not null)
+        if (withCells && grid is not null)
         {
             for (int distance = 0; distance <= FluidReport.Radius; distance++) ReportShell(grid, center, distance, cells);
         }
 
         FluidBacklog backlog = Backlog with { LastTickOperations = _peakOperations, LastTickDuration = _peakDuration };
         (_peakOperations, _peakDuration) = (0, TimeSpan.Zero);
-        return new FluidReport { Activity = Activity, Backlog = backlog, Chunks = chunks, Cells = cells };
+        (long volume, long reservoirs) = grid is null ? default : _census.Count(grid);
+        return new FluidReport { Activity = Activity, Backlog = backlog, Balance = Balance, Volume = volume, Reservoirs = reservoirs, Chunks = chunks, Cells = cells };
     }
 
     // The cells at a distance along the farthest axis: the faces of a cube.
@@ -238,6 +261,22 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
         work.Disturbed[index >> 6] |= 1UL << (index & 63);
         work.HasDisturbed = true;
         Resume(work);
+        if (!work.HoldsLevels && _rule.Flows(_layer.Get(chunk, index))) KeepLevels(work);
+    }
+
+    [AllocatingWork("The chunks that hold a fluid of the mode Levels are kept in a set, which grows to their number.")]
+    private void KeepLevels(FlowChunk work)
+    {
+        work.HoldsLevels = true;
+        _levels.Add(work.Chunk);
+    }
+
+    // A volume that a block pushed out of its cell in the terrain finds room at the next pass; the fluid of the other grids does not move.
+    private bool Displace(Grid grid, Chunk chunk, DisplacedFluid volume)
+    {
+        if (!grid.IsTerrain) return false;
+        _displaced.Add(grid, chunk, volume);
+        return true;
     }
 
     [HotPath]
@@ -279,12 +318,17 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
             if (work.HasDisturbed) Spread(work);
             Drop(work);
         }
+
+        if (change.Kind != ChunkResidencyKind.Unloading) return;
+        _levels.Remove(chunk!);
+        Add(new FluidBalance(0, _displaced.Forget(chunk!), 0, 0));
     }
 
     // The chunk is searched for flows in the next pass, and the cells that waited for it wake.
     private void Load(Grid grid, Chunk chunk)
     {
         bool touchesFluid = false;
+        _displaced.Resume();
         ChunkCoordinate at = chunk.Coordinate;
         for (int near = 0; near < 27; near++)
         {
@@ -301,6 +345,7 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
         if (!touchesFluid) return;
         FlowChunk loaded = GetWork(grid, chunk);
         loaded.NeedsScan = true;
+        KeepLevels(loaded);
         Resume(loaded);
     }
 
@@ -320,8 +365,13 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
     {
         _lastOperations = 0;
         _lastDuration = TimeSpan.Zero;
-        if (_running.Count == 0) return;
+        if (_running.Count == 0 && _displaced.ActiveCount == 0) return;
         long start = Stopwatch.GetTimestamp();
+        if (_displaced.ActiveCount > 0)
+        {
+            (FluidBalance balance, _lastOperations) = _displaced.Place(Budget);
+            Add(balance);
+        }
 
         // Spreading wakes chunks around, at the end of the list, which have nothing to spread.
         for (int i = 0; i < _running.Count; i++)
@@ -340,6 +390,13 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
         _lastDuration = Stopwatch.GetElapsedTime(start);
         if (_lastOperations >= _peakOperations) (_peakOperations, _peakDuration) = (_lastOperations, _lastDuration);
     }
+
+    [HotPath]
+    private void Add(FluidBalance balance) => _balance = new FluidBalance(
+        _balance.Residue + balance.Residue,
+        _balance.Lost + balance.Lost,
+        _balance.FromReservoirs + balance.FromReservoirs,
+        _balance.ToReservoirs + balance.ToReservoirs);
 
     private void Select()
     {
@@ -370,7 +427,7 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
         }
 
         _pass.Sort(ByPriority);
-        long left = Budget;
+        long left = Budget - _lastOperations;
         int count = 0;
         for (; count < _pass.Count && left > 0; count++)
         {
@@ -399,7 +456,7 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
         _ => true,
     };
 
-    // The writes of the pass, a chunk per job, then what crosses the faces.
+    // The writes of the pass, a chunk per job, then the volumes, which see them, then what crosses the faces.
     private void Write()
     {
         int written = 0;
@@ -407,17 +464,34 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
         {
             FlowChunk work = _pass[i];
             _lastOperations += work.Operations;
+            if (work.IsSearched && !work.HoldsLevels) _levels.Remove(work.Chunk);
+            work.IsSearched = false;
             work.Changes = work.WriteCount > 0 ? _layer.Track(work.Grid, work.Chunk) : null;
             if (work.WriteCount > 0) written++;
+            if (work.WriteCount > 0 && !work.HoldsLevels) KeepLevels(work);
         }
 
         if (written > 0) _context.Jobs.ScheduleFor(new WriteJob(this), _pass.Count, 1, new JobAccess([], [_worlds.ChunkAccess])).Complete();
+        MoveVolumes();
         foreach (FlowChunk work in _pass)
         {
+            if (work.HasMoved) TellMoved(work);
             for (int i = 0; i < work.OutgoingCount; i++)
             {
                 (int near, int index, int wave) = FlowChunk.Unpack(work.Outgoing[i]);
-                FlowChunk target = GetWork(work.Grid, work.Near[near]!);
+                Chunk chunk = work.Near[near]!;
+                if (FlowChunk.IsWritten(wave, out bool turned))
+                {
+                    _layer.Track(work.Grid, chunk).Cells[index >> 6] |= 1UL << (index & 63);
+                    if (!turned || !HasLevelsAround(work.Grid, chunk.Coordinate)) continue;
+                    FlowChunk next = GetWork(work.Grid, chunk);
+                    next.Disturbed[index >> 6] |= 1UL << (index & 63);
+                    next.HasDisturbed = true;
+                    Resume(next);
+                    continue;
+                }
+
+                FlowChunk target = GetWork(work.Grid, chunk);
                 target.Wake(index, wave);
                 Resume(target);
             }
@@ -427,6 +501,70 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
             work.Changes = null;
             if (work.DueCount == 0) work.LateSince = 0;
         }
+    }
+
+    /// <summary>
+    /// Updates the volumes, in place: the layers of chunks from the lowest up,
+    /// and in each the chunks of a color together. A job writes its chunk, the
+    /// four beside it, and the one below, which no other job of the round uses.
+    /// </summary>
+    private void MoveVolumes()
+    {
+        if (!_volume.HasFluids) return;
+        _volumes.Clear();
+        foreach (FlowChunk work in _pass)
+        {
+            if (work.VolumeCount > 0) _volumes.Add(work);
+        }
+
+        _volumes.Sort(ByRound);
+        for (int start = 0; start < _volumes.Count;)
+        {
+            ChunkCoordinate first = _volumes[start].Chunk.Coordinate;
+            int end = start + 1;
+            while (end < _volumes.Count && _volumes[end].Chunk.Coordinate is var next && next.Y == first.Y && VolumeRule.ColorOf(next) == VolumeRule.ColorOf(first)) end++;
+            if (end - start == 1) _volume.Update(_volumes[start]);
+            else _context.Jobs.ScheduleFor(new VolumeJob(this, start), end - start, 1, new JobAccess([], [_worlds.ChunkAccess])).Complete();
+            start = end;
+        }
+
+        foreach (FlowChunk work in _volumes)
+        {
+            Add(work.Balance);
+            work.Balance = default;
+        }
+    }
+
+    // Tells the layer which cells of the chunk the volumes changed, and wakes the levels that see them come or go.
+    private void TellMoved(FlowChunk work)
+    {
+        ChunkChanges changes = _layer.Track(work.Grid, work.Chunk);
+        for (int i = 0; i < work.Moved.Length; i++) changes.Cells[i] |= work.Moved[i];
+        changes.HasEmptied |= work.HasEmptied;
+        Array.Clear(work.Moved);
+        work.HasMoved = false;
+        work.HasEmptied = false;
+        if (!work.HasTurned) return;
+        if (HasLevelsAround(work.Grid, work.Chunk.Coordinate))
+        {
+            for (int i = 0; i < work.Turned.Length; i++) work.Disturbed[i] |= work.Turned[i];
+            work.HasDisturbed = true;
+        }
+
+        Array.Clear(work.Turned);
+        work.HasTurned = false;
+    }
+
+    private bool HasLevelsAround(Grid grid, ChunkCoordinate at)
+    {
+        if (_levels.Count == 0) return false;
+        for (int near = 0; near < 27; near++)
+        {
+            (int dx, int dy, int dz) = Offset(near);
+            if (grid.Storage.TryGetChunk(new ChunkCoordinate(at.X + dx, at.Y + dy, at.Z + dz), out Chunk? chunk) && _levels.Contains(chunk!)) return true;
+        }
+
+        return false;
     }
 
     // A chunk without work leaves the list, and gives its storage back unless cells wait there for another chunk.
@@ -458,7 +596,10 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
         if (work.NeedsScan)
         {
             FluidCell[] cells = TakeCopy();
-            _rule.Scan(work, cells);
+            if (!_layer.Copy(work.Chunk, cells)) Array.Clear(cells);
+            work.HoldsLevels = _rule.Scan(work, cells);
+            work.IsSearched = true;
+            if (_volume.HasFluids) _volume.Scan(work, cells);
             lock (_copies) _copies.Push(cells);
             work.NeedsScan = false;
             work.Operations = ScanOperations;
@@ -491,6 +632,14 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
     private void Update(FlowChunk work, int wave, int index)
     {
         FluidCell cell = _layer.Get(work.Chunk, index);
+        if (_volume.WaveOf(cell) is >= 0 and var volume)
+        {
+            // Its turn comes after the levels are written, with the cells around it.
+            if (volume > wave) work.Wake(index, volume);
+            else work.AddVolume(index);
+            return;
+        }
+
         if (_rule.Evaluate(work, index, cell, out FluidCell next) == FlowResult.Unknown)
         {
             work.Block(index);
@@ -524,7 +673,12 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
             work.WakeAt(x + 1, y, z, wave);
             work.WakeAt(x, y, z + 1, wave);
             work.WakeAt(x - 1, y, z, wave);
-            changes.HasEmptied |= next.IsEmpty;
+            if (next.IsEmpty)
+            {
+                changes.HasEmptied = true;
+                if (_volume.HasFluids) _volume.WakeAbove(work, x, y + 1, z, wave);
+            }
+
             if (!next.IsSource) continue;
 
             // A source stays, and stops the other fluids: what sees it wakes.
@@ -649,9 +803,10 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
     [AllocatingWork("The active cells of a chunk are kept in a pool, which grows to the number of chunks where fluids run.")]
     private FlowChunk TakeWork(Grid grid, Chunk chunk)
     {
-        if (!_pool.TryPop(out FlowChunk? work)) work = new FlowChunk(_rule.Viscosities.Length);
+        if (!_pool.TryPop(out FlowChunk? work)) work = new FlowChunk(_rule.Viscosities.Length, _volume.HasFluids);
         work.Grid = grid;
         work.Chunk = chunk;
+        work.HoldsLevels = _levels.Contains(chunk);
         _chunks.Add(chunk, work);
         return work;
     }
@@ -687,6 +842,9 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
         _chunks.Clear();
         _running.Clear();
         _pass.Clear();
+        _levels.Clear();
+        _displaced.Clear();
+        _balance = default;
     }
 
     [AllocatingWork("The copies of the chunks that load are kept in a pool, which grows to the number of workers.")]
@@ -704,6 +862,12 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
     {
         [HotPath]
         public void Execute(int index) => owner.Compute(owner._pass[index]);
+    }
+
+    private readonly struct VolumeJob(FluidSimulation owner, int start) : IJobFor
+    {
+        [HotPath]
+        public void Execute(int index) => owner._volume.Update(owner._volumes[start + index]);
     }
 
     private readonly struct WriteJob(FluidSimulation owner) : IJobFor
