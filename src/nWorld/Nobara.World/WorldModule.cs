@@ -14,8 +14,8 @@ namespace Nobara.World;
 /// <summary>
 /// The module of world generation: it provides the calculations that a
 /// generator is written with, and defines the resource types <c>Biome</c> and
-/// <c>Generator</c>. It publishes <see cref="IBiomeRegistry"/>, and, on the
-/// server, <see cref="IGeneratorRegistry"/> and <see cref="IWorldGeneration"/>,
+/// <c>Generator</c>. It publishes <see cref="IBiomeRegistry"/> and
+/// <see cref="IBiomeMaps"/>, and, on the server, <see cref="IGeneratorRegistry"/> and <see cref="IWorldGeneration"/>,
 /// with which it generates the chunks that nVoxel asks for.
 /// </summary>
 public sealed class WorldModule : IModule
@@ -30,6 +30,7 @@ public sealed class WorldModule : IModule
     public const string GeneratorType = "generator";
 
     private BiomeRegistry? _biomes;
+    private BiomeMaps? _maps;
     private GeneratorRegistry? _generators;
     private WorldGeneration? _generation;
 
@@ -42,6 +43,8 @@ public sealed class WorldModule : IModule
         context.Resources.RegisterReloadHandler(BiomeType, KeepSettings);
         context.Resources.RegisterReloadHandler(GeneratorType, KeepSettings);
         context.Publish<IBiomeRegistry>(_biomes);
+        _maps = new BiomeMaps(context, _biomes);
+        context.Publish<IBiomeMaps>(_maps);
 
         // A client never generates: a call that needs a generator fails there instead of giving another world.
         if (context.Side == Side.Server)
@@ -57,6 +60,7 @@ public sealed class WorldModule : IModule
     public void Initialize(ModuleContext context)
     {
         _biomes!.Build(context.Resources.GetAll<BiomeDefinition>(BiomeType), context.Resources.GetTags(BiomeType), context.Resolve<IBlockRegistry>());
+        _maps!.Initialize();
         _generation?.Initialize();
         if (_generation is not null && context.IsModuleActive(SavedGeneration.SaveModuleId)) _generation.Follow(SavedGeneration.Follow(context, _generation.OnWorldOpened));
 
