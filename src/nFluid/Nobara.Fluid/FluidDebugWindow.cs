@@ -139,6 +139,7 @@ internal sealed class FluidDebugWindow : IDisposable
         Text($"Volume in memory: {report.Volume / (double)FluidCell.Full:N1} blocks");
         Text($"Residue removed: {report.Balance.Residue / (double)FluidCell.Full:N1} blocks. Lost to blocks placed: {report.Balance.Lost / (double)FluidCell.Full:N1}");
         Text($"Reservoirs: {report.Reservoirs:N0} cells, {report.Balance.FromReservoirs / (double)FluidCell.Full:N1} blocks given, {report.Balance.ToReservoirs / (double)FluidCell.Full:N1} taken");
+        Text($"Reactions: {report.Balance.ToReactions / (double)FluidCell.Full:N1} blocks of volume taken, {report.Balance.FromReactions / (double)FluidCell.Full:N1} made");
         if (report.Chunks.Count > 0 && ImGui.CollapsingHeader("Most active chunks", ImGuiTreeNodeFlags.DefaultOpen))
         {
             foreach (ReportedChunk chunk in report.Chunks) Text($"{chunk.Chunk.X} {chunk.Chunk.Y} {chunk.Chunk.Z}: {chunk.ActiveCells:N0} cells");

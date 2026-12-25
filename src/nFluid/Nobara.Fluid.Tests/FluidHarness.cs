@@ -29,6 +29,10 @@ namespace Nobara.Fluid.Tests;
 internal sealed class FluidHarness : IDisposable
 {
     public const string GameId = "example.game";
+
+    /// <summary>The identifier of the module that a test adds beside the game, with resources of its own.</summary>
+    public const string AddonId = "example.volcano";
+
     public const string Water = "<Fluid><Name>Water</Name><Content><Mode>Levels</Mode></Content></Fluid>";
     public const string Oil = "<Fluid><Name>Oil</Name><Content><Mode>Volume</Mode></Content></Fluid>";
 
@@ -61,9 +65,11 @@ internal sealed class FluidHarness : IDisposable
     private readonly ManualClock _clock = new();
     private readonly byte[] _resources;
     private readonly LinkHub? _hub;
+    private readonly byte[]? _addon;
+    private readonly Action<ModuleContext>? _initialize;
     private Engine? _engine;
 
-    private FluidHarness(byte[] resources, LinkHub? hub) => (_resources, _hub) = (resources, hub);
+    private FluidHarness(byte[] resources, LinkHub? hub, byte[]? addon, Action<ModuleContext>? initialize) => (_resources, _hub, _addon, _initialize) = (resources, hub, addon, initialize);
 
     /// <summary>Gets the free part of a tank, from 0 to 1: data of its block.</summary>
     public static BlockDataType<float> Room { get; } = new(
@@ -93,11 +99,18 @@ internal sealed class FluidHarness : IDisposable
     /// <summary>Gets the modules of the engine, with nNetwork when a hub links it to another one.</summary>
     private IEnumerable<(string Id, Type Type, Func<IModule> Create)> Loaded => _hub is null ? RealModules : [NetworkedModule, .. RealModules];
 
-    public static FluidHarness Start(string fluids = Water + Oil, bool developmentMode = true, Side side = Side.Server, int? budget = null, int? workers = null, LinkHub? hub = null)
+    public static FluidHarness Start(string fluids = Water + Oil, bool developmentMode = true, Side side = Side.Server, int? budget = null, int? workers = null, LinkHub? hub = null, string? addon = null, Action<ModuleContext>? initialize = null)
     {
-        CompilationResult result = Compile($"<Nobara version=\"1.0.0\" namespace=\"Example/Game\">{Blocks}{fluids}</Nobara>");
-        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
-        var harness = new FluidHarness(result.Bundle!.ToByteArray(), hub);
+        CompiledModule game = CompileGame(fluids);
+        byte[]? added = null;
+        if (addon is not null)
+        {
+            CompilationResult result = Compile(addon, AddonId, game);
+            Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+            added = result.Bundle!.ToByteArray();
+        }
+
+        var harness = new FluidHarness(game.Resources.ToByteArray(), hub, added, initialize);
         try
         {
             harness.Load(developmentMode, side, budget, workers);
@@ -111,7 +124,15 @@ internal sealed class FluidHarness : IDisposable
         return harness;
     }
 
-    public static CompilationResult Compile(string nof)
+    /// <summary>Compiles the module of the game: its blocks, and resources that the test gives.</summary>
+    public static CompiledModule CompileGame(string resources)
+    {
+        CompilationResult result = Compile($"<Nobara version=\"1.0.0\" namespace=\"Example/Game\">{Blocks}{resources}</Nobara>");
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        return new CompiledModule(new F.ModuleManifest { Format = 1, Id = GameId, Version = "1.0.0" }, null, result.Bundle!);
+    }
+
+    public static CompilationResult Compile(string nof, string id = GameId, params CompiledModule[] dependencies)
     {
         string root = Path.Combine(Path.GetTempPath(), "nobara-fluid-tests", "nof-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -120,10 +141,10 @@ internal sealed class FluidHarness : IDisposable
             File.WriteAllText(Path.Combine(root, "game.nof"), nof);
             var compiler = new ResourceCompiler.ResourceCompiler(new ResourceCompilerOptions
             {
-                ModuleId = GameId,
+                ModuleId = id,
                 ResourcesDirectory = root,
-                Dependencies = [.. new[] { typeof(ItemsModule), typeof(BlocksModule), typeof(FluidModule) }.Select(t => CompiledModule.FromAssembly(t.Assembly.Location)!)],
-                Plugins = [new ItemPlugin(), new BlockPlugin(), new FluidPlugin()],
+                Dependencies = [.. new[] { typeof(ItemsModule), typeof(BlocksModule), typeof(FluidModule) }.Select(t => CompiledModule.FromAssembly(t.Assembly.Location)!), .. dependencies],
+                Plugins = [new ItemPlugin(), new BlockPlugin(), new FluidPlugin(), new FluidReactionPlugin()],
             });
             return compiler.Compile(Directory.EnumerateFiles(root, "*.nof"));
         }
@@ -177,7 +198,7 @@ internal sealed class FluidHarness : IDisposable
         distribution.Loop.Phases.Add(new F.Phase { Name = "Input" });
         distribution.Loop.Phases.Add(new F.Phase { Name = "Simulation", Fixed = true });
         distribution.Loop.Phases.Add(new F.Phase { Name = "PostSimulation" });
-        foreach (string id in Loaded.Select(m => m.Id).Append(GameId))
+        foreach (string id in Loaded.Select(m => m.Id).Append(GameId).Concat(_addon is null ? [] : [AddonId]))
         {
             distribution.Modules.Add(new F.DistributionModule { Id = id, Version = "1.0.0", Hash = ByteString.CopyFrom(new byte[32]) });
         }
@@ -215,20 +236,24 @@ internal sealed class FluidHarness : IDisposable
                 return new ModuleImage(module.Id, "memory:" + module.Id, copy.ToArray());
             }
 
-            var game = new F.ModuleManifest { Format = 1, Id = GameId, Version = "1.0.0", Level = F.Level.Game, Side = F.Side.Both };
+            var game = new F.ModuleManifest { Format = 1, Id = module.Id, Version = "1.0.0", Level = F.Level.Game, Side = F.Side.Both };
             foreach (string dependency in harness.Loaded.Select(m => m.Id)) game.Dependencies.Add(new F.Dependency { Id = dependency, Range = "^1.0" });
-            game.States.Add(new F.StateDeclaration { Id = PlayState });
+            if (module.Id == GameId) game.States.Add(new F.StateDeclaration { Id = PlayState });
+            else game.Dependencies.Add(new F.Dependency { Id = GameId, Range = "^1.0" });
             return new ModuleImage(module.Id, "memory:" + module.Id, game.ToByteArray());
         }
 
         public LoadedModule Load(ModuleImage image)
         {
+            if (image.Id == AddonId) return new LoadedModule(null, () => new AddonModule(), name => name == "nobara/resources.pb" ? new MemoryStream(harness._addon!) : null);
             (string Id, Type Type, Func<IModule> Create) real = harness.Loaded.FirstOrDefault(m => m.Id == image.Id);
             return real.Type is not null
                 ? new LoadedModule(real.Type.Assembly, () => image.Id == FluidModule.ModuleId ? harness.Module = (FluidModule)real.Create() : real.Create())
                 : new LoadedModule(null, () => new GameTestModule(harness), name => name == "nobara/resources.pb" ? new MemoryStream(harness._resources) : null);
         }
     }
+
+    private sealed class AddonModule : IModule;
 
     private sealed class GameTestModule(FluidHarness harness) : IModule
     {
@@ -247,6 +272,7 @@ internal sealed class FluidHarness : IDisposable
             shapes.Register(context, new TankShape());
             context.Resolve<IChunkSerialization>().Declare(context, Room);
             context.Resolve<IStateStack>().Register(context, PlayState, () => new Play(context.Resolve<IWorldSessions>()));
+            harness._initialize?.Invoke(context);
         }
     }
 

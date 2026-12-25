@@ -63,6 +63,9 @@ The fluid registry accepts [tags](nof.md#tags): `#example.drinkable`, or
 `#fluid:example.drinkable` in full. Values for other modules are [free
 properties](nof.md#free-properties), which a module reads from `Fluid.Resource`.
 
+What a fluid does where it touches another one, or a block, is a resource of its own: see
+[`FluidReaction`](fluid-reaction.md).
+
 The properties by which a block refuses fluids, or is destroyed by them, belong to
 the block: see [the nFluid module
 sheet](../../../src/nFluid/README.md#capacity).

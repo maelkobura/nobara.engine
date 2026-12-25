@@ -75,6 +75,12 @@ internal sealed class FlowChunk
     /// <summary>The cells to wake, or that were written, in the chunks around, packed by <see cref="Pack"/>, in the first <see cref="OutgoingCount"/> elements.</summary>
     public uint[] Outgoing = [];
 
+    /// <summary>The blocks that a fluid would enter and destroys, as packed cells without a wave; the pass hands them to <see cref="SweptBlocks"/>.</summary>
+    public readonly List<uint> Swept = [];
+
+    /// <summary>The cells that reactions change, which the pass hands to <see cref="FluidReactor"/>.</summary>
+    public readonly List<ReactionHit> Hits = [];
+
     public Grid Grid = null!;
     public Chunk Chunk = null!;
 
@@ -240,6 +246,10 @@ internal sealed class FlowChunk
         HasTurned = true;
     }
 
+    /// <summary>Notes a block that a fluid would enter, and which it destroys first, from coordinates in the chunk that may lead to the next one.</summary>
+    [HotPath]
+    public void Sweep(int x, int y, int z) => Swept.Add(Pack(NearIndex(x, y, z), LocalIndex(x, y, z), 0));
+
     [HotPath]
     public void Block(int index)
     {
@@ -296,6 +306,8 @@ internal sealed class FlowChunk
         Array.Clear(Near);
         if (HasDisturbed) Array.Clear(Disturbed);
         if (HasBlocked) Array.Clear(Blocked);
+        Swept.Clear();
+        Hits.Clear();
         Grid = null!;
         Chunk = null!;
         HasDisturbed = false;

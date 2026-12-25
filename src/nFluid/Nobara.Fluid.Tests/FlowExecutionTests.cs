@@ -268,10 +268,16 @@ public sealed class FlowExecutionTests
         Assert.Equal(0, world.Simulation.Tracked);
     }
 
-    [Fact]
-    public void AFlowAllocatesNothingOnceWarm()
+    [Theory]
+    [InlineData("")]
+    [InlineData(FluidWorld.Lava + """
+        <FluidReaction><Name>Cools</Name><Content><Fluid>fluid:example.game.lava</Fluid><WithFluid>fluid:example.game.water</WithFluid><Result empty="true"/></Content></FluidReaction>
+        <FluidReaction><Name>Soaks</Name><Content><Fluid>fluid:example.game.water</Fluid><WithBlock>block:example.game.sponge</WithBlock><WithResult empty="true"/></Content></FluidReaction>
+        """)]
+    public void AFlowAllocatesNothingOnceWarm(string reactions)
     {
-        using var world = new FluidWorld(developmentMode: false);
+        // The reactions of the second case are looked for, and none happens.
+        using var world = new FluidWorld(FluidHarness.Water + reactions, developmentMode: false);
         FluidCell water = new(world.Harness.Fluid("water"), 255, isSource: true);
 
         // A chunk that empties gives its memory back, and takes it again: a source walled in stays in each.

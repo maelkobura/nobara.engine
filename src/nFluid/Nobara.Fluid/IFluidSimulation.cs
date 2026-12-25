@@ -31,8 +31,10 @@ public readonly record struct FluidBacklog(int Chunks, long Cells, ulong OldestT
 /// <param name="Lost">What blocks pushed out of their cells and that found no room around (<see cref="FluidChanges.Displaced"/>).</param>
 /// <param name="FromReservoirs">What reservoirs gave.</param>
 /// <param name="ToReservoirs">What reservoirs took.</param>
+/// <param name="FromReactions">What reactions made.</param>
+/// <param name="ToReactions">What reactions turned into something else.</param>
 [method: HotPath]
-public readonly record struct FluidBalance(long Residue, long Lost, long FromReservoirs, long ToReservoirs);
+public readonly record struct FluidBalance(long Residue, long Lost, long FromReservoirs, long ToReservoirs, long FromReactions = 0, long ToReactions = 0);
 
 /// <summary>
 /// The simulation of the fluids of the terrain, on the server. Resolve it with

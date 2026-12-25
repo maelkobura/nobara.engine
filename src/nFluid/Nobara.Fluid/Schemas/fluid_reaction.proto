@@ -1,0 +1,55 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+syntax = "proto3";
+
+package nobara.fluid;
+
+import "nobara/options.proto";
+
+option csharp_namespace = "Nobara.Fluid.Schemas";
+
+// What happens where a fluid touches another fluid or a block.
+message FluidReaction {
+  option (nobara.resource_type) = "fluidreaction";
+
+  // The fluid to which the conditions and <Result> apply.
+  string fluid = 1 [(nobara.ref) = "fluid", (nobara.required) = true];
+
+  // What it touches: one of the three. The tag is one of the block registry.
+  string with_fluid = 2 [(nobara.ref) = "fluid"];
+  string with_block = 3 [(nobara.ref) = "block"];
+  string with_tag = 4;
+
+  // Whether the cell of the fluid is a source; both when absent.
+  optional bool source = 5;
+
+  // Whether the cell of the fluid is right above the other one; any side when absent.
+  optional bool above = 6;
+
+  // Among the reactions of a contact, the highest one happens; 0 when absent.
+  optional int32 priority = 7;
+
+  // What the cell of the fluid becomes; unchanged when absent.
+  ReactionResult result = 8;
+
+  // What the cell of the other fluid, or the block, becomes; unchanged when absent.
+  ReactionResult with_result = 9;
+}
+
+// <Result block="block:example.world.obsidian"/>
+// <Result fluid="fluid:example.world.steam"/>
+// <Result empty="true"/>
+message ReactionResult {
+  // A block, in its default state.
+  string block = 1 [(nobara.ref) = "block"];
+
+  string fluid = 2 [(nobara.ref) = "fluid"];
+
+  // With a fluid of the mode Levels, whether the cell becomes a source.
+  optional bool source = 3;
+
+  // Neither a block nor a fluid.
+  optional bool empty = 4;
+}

@@ -28,6 +28,8 @@ internal sealed class FluidLayer : IFluidLayer, ITickSystem
     private readonly Stack<ChunkChanges> _pool = [];
     private Dictionary<Chunk, ChunkChanges> _changes = new(ReferenceEqualityComparer.Instance);
     private Dictionary<Chunk, ChunkChanges> _told = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<(Chunk Chunk, int Index)> _consumed = [];
+    private long _consumedVolume;
     private DenseChannelWriter _writer = null!;
 
     public FluidLayer(FluidRegistry fluids, CapacityTable capacities, bool isServer)
@@ -236,7 +238,8 @@ internal sealed class FluidLayer : IFluidLayer, ITickSystem
         foreach (ReplacedChannelCell change in replaced.Cells)
         {
             FluidCell before = FluidCell.FromRaw(change.Value);
-            FluidCell after = left ? FluidCell.Empty : before.WithAmount(Math.Min(before.Amount, _capacities.Get(replaced.Chunk, change.LocalIndex).Amount));
+            bool isConsumed = _consumed.Count > 0 && _consumed.Remove((replaced.Chunk, change.LocalIndex));
+            FluidCell after = left || isConsumed ? FluidCell.Empty : before.WithAmount(Math.Min(before.Amount, _capacities.Get(replaced.Chunk, change.LocalIndex).Amount));
             _writer.Set(replaced.Chunk, change.LocalIndex, after.Raw);
 
             // A block that arrives with its fluid, by a split or a merge, is a change of this grid even when all of it fits.
@@ -244,6 +247,12 @@ internal sealed class FluidLayer : IFluidLayer, ITickSystem
             ChunkChanges changes = Mark(replaced.Grid, replaced.Chunk, change.LocalIndex);
             changes.HasEmptied |= after.IsEmpty;
             if (left || before.IsReservoir || before.Amount == after.Amount || _fluids.Get(before) is not { Mode: FluidMode.Volume } fluid) continue;
+            if (isConsumed)
+            {
+                _consumedVolume += before.Amount;
+                continue;
+            }
+
             Displace(replaced.Grid, replaced.Chunk, changes, new DisplacedFluid(change.LocalIndex, fluid, before.Amount - after.Amount));
         }
     }
@@ -261,6 +270,18 @@ internal sealed class FluidLayer : IFluidLayer, ITickSystem
         if (Displacing?.Invoke(grid, chunk, volume) != true) changes.Displaced.Add(volume);
     }
 
+    /// <summary>Notes that the block that comes into a cell is made of the fluid there: the fluid goes, and is not pushed out.</summary>
+    internal void Consume(Chunk chunk, int index) => _consumed.Add((chunk, index));
+
+    /// <summary>Forgets the cells of <see cref="Consume"/>, whose blocks are there now.</summary>
+    /// <returns>The volume that these blocks took, for the fluids of the mode <see cref="FluidMode.Volume"/>.</returns>
+    internal long EndConsuming()
+    {
+        _consumed.Clear();
+        (long volume, _consumedVolume) = (_consumedVolume, 0);
+        return volume;
+    }
+
     /// <summary>Tells a volume that found no room, with the changes of the tick.</summary>
     internal void TellLost(Grid grid, Chunk chunk, DisplacedFluid volume) => Track(grid, chunk).Displaced.Add(volume);
 
@@ -269,6 +290,10 @@ internal sealed class FluidLayer : IFluidLayer, ITickSystem
     {
         if (_writer.Set(chunk, index, cell.Raw)) Mark(grid, chunk, index).HasEmptied |= cell.IsEmpty;
     }
+
+    /// <summary>Gets the position in its grid of a cell of a chunk.</summary>
+    [HotPath]
+    internal static BlockCoordinate ToGrid(Chunk chunk, int index) => VoxelCoordinates.ToBlock(chunk.Coordinate, new LocalBlockCoordinate(index & 31, index >> 10, (index >> 5) & 31));
 
     /// <summary>Tells whether a chunk may hold fluid: <see langword="false"/> when every cell is empty.</summary>
     [HotPath]
