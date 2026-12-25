@@ -42,20 +42,20 @@ public sealed class ChunkPassOnTests : IDisposable
     public void AProviderThatDeclinesInItsJobLeavesTheChunkToTheNextOneWithItsHeightsAndItsCallback()
     {
         using Engine engine = Start(out Probe probe, out Grid terrain);
-        int applied = 0;
+        var produced = new List<bool>();
         _save.Produced = content =>
         {
             content.States.Fill(1);
             content.Version = 99;
             content.SetColumnHeights(Flat(500), keepNewer: true);
-            content.Applied = () => applied++;
+            content.Applied = () => produced.Add(content.IsProduced);
             content.Decline();
         };
         _generator.Produced = content => content.States[..1024].Fill(_generator.Stone);
 
         using ChunkTicket ticket = Load(engine, probe, terrain, Origin);
 
-        Assert.Equal(1, applied);
+        Assert.Equal([true], produced);
         Assert.Equal(Stone(probe), terrain.GetBlock(new BlockCoordinate(0, 0, 0)));
         Assert.Equal(0u, terrain.GetBlock(new BlockCoordinate(0, 1, 0)));
         Assert.True(terrain.Storage.TryGetChunk(Origin, out Chunk? chunk));
@@ -68,18 +68,18 @@ public sealed class ChunkPassOnTests : IDisposable
     public void AChunkThatEveryProviderDeclinesIsAirAndKeepsTheHeights()
     {
         using Engine engine = Start(out Probe probe, out Grid terrain);
-        int applied = 0;
+        var produced = new List<bool>();
         _save.Produced = content =>
         {
             content.SetColumnHeights(Flat(500));
-            content.Applied = () => applied++;
+            content.Applied = () => produced.Add(content.IsProduced);
             content.Decline();
         };
         _generator.Produced = static content => content.Decline();
 
         using ChunkTicket ticket = Load(engine, probe, terrain, Origin);
 
-        Assert.Equal(1, applied);
+        Assert.Equal([false], produced);
         Assert.Equal(0u, terrain.GetBlock(new BlockCoordinate(0, 0, 0)));
         Assert.Equal(500, Height(probe, terrain));
     }

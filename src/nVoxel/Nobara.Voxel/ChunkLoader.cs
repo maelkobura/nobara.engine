@@ -528,6 +528,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         if (content.Version is { } version) chunk.SetVersion(version);
         if (content.TickList.Count > 0 || entry.Scheduled is { Count: > 0 } || entry.Held is not null) _ticks?.Restore(entry, chunk, content.TickList);
         if (content.HasColumnHeights) _heightMaps.SetKnown(entry.Grid, chunk.Coordinate, content.ColumnHeights, content.HeightsUse);
+        _heightMaps.SetGenerated(entry.Grid, chunk.Coordinate, content.RestoredColumnHeights, content.GeneratedColumnHeights);
         slot.DeclinedApplied?.Invoke();
         content.Applied?.Invoke();
     }
@@ -1345,6 +1346,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
                 if (provider.ContentProvider is { } contentProvider) contentProvider.Produce(_slot.Request, content);
                 else provider.Provider!.Produce(_slot.Request, content.States);
                 if (content.IsDeclined || content.Refusal is not null) return;
+                content.IsProduced = true;
 
                 // Nothing here reads the world: the loop thread is left with copying the result.
                 _slot.Prepared.Prepare(content.States, _heightMaps.Opacity);

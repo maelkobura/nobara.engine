@@ -135,25 +135,113 @@ public sealed class WaitingChunkTests : IDisposable
     }
 
     [Fact]
-    public void GeneratedHeightsOnlyFillWhatTheHeightsOfASaveDoNotKnow()
+    public void GeneratedHeightsCountBesideThoseOfASaveWhateverTheSaveKnowsUnderThem()
     {
-        var content = new ChunkContent();
+        using Engine engine = Start(out Probe probe, out Grid terrain);
         int[] saved = Flat(int.MinValue);
         saved[7] = 300;
         saved[8] = 12;
-        content.SetColumnHeights(saved, keepNewer: true);
-        content.Decline();
+        using ChunkTicket cave = Load(engine, probe, terrain, new ChunkCoordinate(0, -3, 0), content =>
+        {
+            content.SetColumnHeights(saved, keepNewer: true);
+            content.SetGeneratedColumnHeights(Flat(60));
+        });
 
-        content.SetGeneratedColumnHeights(Flat(60));
+        // Built above the ground, built under it before it was made, and never seen.
+        Assert.Equal((300, 60, 60), (Height(7), Height(8), Height(9)));
+        int[] generated = new int[1024];
+        Assert.True(probe.HeightMaps.CopyGeneratedColumn(terrain, 0, 0, generated));
+        Assert.Equal((60, 60, 60), (generated[7], generated[8], generated[9]));
+        Assert.False(probe.HeightMaps.CopyGeneratedColumn(terrain, 5, 0, generated));
+        Assert.Throws<ArgumentException>(() => probe.HeightMaps.CopyGeneratedColumn(terrain, 0, 0, new int[3]));
+        Assert.Throws<ArgumentException>(() => new ChunkContent().SetGeneratedColumnHeights([1, 2]));
+        Assert.Throws<ArgumentException>(() => new ChunkContent().RestoreGeneratedColumnHeights([1, 2]));
 
-        Assert.Equal(300, content.ColumnHeights[7]);
-        Assert.Equal(12, content.ColumnHeights[8]);
-        Assert.Equal(60, content.ColumnHeights[9]);
+        int Height(int x) => probe.HeightMaps.TryGetHeight(terrain, x, 0, out int height) ? height : int.MinValue;
+    }
 
-        content.Clear();
-        content.SetGeneratedColumnHeights(Flat(-5));
-        Assert.Equal(-5, content.ColumnHeights[7]);
-        Assert.Throws<ArgumentException>(() => content.SetGeneratedColumnHeights([1, 2]));
+    [Fact]
+    public void WhenWhatWasBuiltAboveTheGroundGoesTheGroundIsStillThere()
+    {
+        using Engine engine = Start(out Probe probe, out Grid terrain);
+        uint stone = Stone(probe);
+        using ChunkTicket sky = Load(engine, probe, terrain, new ChunkCoordinate(0, 9, 0), content =>
+        {
+            content.States[..1024].Fill(stone);
+            content.SetColumnHeights(Flat(288), keepNewer: true);
+        });
+        using ChunkTicket cave = Load(engine, probe, terrain, new ChunkCoordinate(0, -3, 0), static content => content.SetGeneratedColumnHeights(Flat(60)));
+        Assert.True(probe.HeightMaps.TryGetHeight(terrain, 5, 5, out int height));
+        Assert.Equal(288, height);
+
+        probe.Batches.Break(terrain, BlockActor.OfCommand("test"), BlockCause.Command, [new BlockCoordinate(5, 288, 5)]);
+        _harness.Tick(engine, 2);
+
+        Assert.True(probe.HeightMaps.TryGetHeight(terrain, 5, 5, out height));
+        Assert.Equal(60, height);
+    }
+
+    [Fact]
+    public void AChunkMadeByOtherSettingsDecidesTheHeightsThatAreInIt()
+    {
+        using Engine engine = Start(out Probe probe, out Grid terrain);
+        using ChunkTicket below = Load(engine, probe, terrain, new ChunkCoordinate(0, -3, 0), static content =>
+        {
+            content.SetColumnHeights(Flat(60), keepNewer: true);
+            content.RestoreGeneratedColumnHeights(Flat(60));
+        });
+
+        // Not in the chunk that holds the height: it stays.
+        uint stone = Stone(probe);
+        using ChunkTicket other = Load(engine, probe, terrain, new ChunkCoordinate(0, 0, 0), content =>
+        {
+            content.States.Slice(10 * 1024, 1024).Fill(stone);
+            content.SetGeneratedColumnHeights(Flat(10));
+        });
+        Assert.True(probe.HeightMaps.TryGetHeight(terrain, 5, 5, out int height));
+        Assert.Equal(60, height);
+
+        using ChunkTicket surface = Load(engine, probe, terrain, new ChunkCoordinate(0, 1, 0), static content => content.SetGeneratedColumnHeights(Flat(10)));
+        Assert.True(probe.HeightMaps.TryGetHeight(terrain, 5, 5, out height));
+        Assert.Equal(10, height);
+    }
+
+    [Fact]
+    public void ABlockPlacedUnderAGroundThatWasNeverMadeDoesNotOpenItToTheSky()
+    {
+        using Engine engine = Start(out Probe probe, out Grid terrain);
+        uint stone = Stone(probe);
+
+        // Such as a chunk of a save, where a batch made it: the column knows no ground.
+        using ChunkTicket placed = Load(engine, probe, terrain, new ChunkCoordinate(0, -2, 0), content => content.States[(24 * 1024) + (5 * 32) + 5] = stone);
+        Assert.True(probe.HeightMaps.TryGetHeight(terrain, 5, 5, out int height));
+        Assert.Equal(-40, height);
+
+        using ChunkTicket cave = Load(engine, probe, terrain, new ChunkCoordinate(0, -3, 0), static content => content.SetGeneratedColumnHeights(Flat(60)));
+        Assert.True(probe.HeightMaps.TryGetHeight(terrain, 5, 5, out height));
+        Assert.Equal(60, height);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ASavedChunkWithoutItsGroundOpensTheColumnToTheSky(bool groundFirst)
+    {
+        using Engine engine = Start(out Probe probe, out Grid terrain);
+        uint stone = Stone(probe);
+        ChunkTicket[] tickets = [Ground(groundFirst), Ground(!groundFirst)];
+        Assert.False(probe.HeightMaps.TryGetHeight(terrain, 5, 5, out _));
+        Assert.True(probe.HeightMaps.TryGetHeight(terrain, 6, 5, out int height));
+        Assert.Equal(60, height);
+        foreach (ChunkTicket ticket in tickets) ticket.Dispose();
+
+        ChunkTicket Ground(bool ground) => ground
+            ? Load(engine, probe, terrain, new ChunkCoordinate(0, 1, 0), content =>
+            {
+                content.States.Slice(28 * 1024, 1024).Fill(stone);
+                content.States[(28 * 1024) + (5 * 32) + 5] = 0;
+            })
+            : Load(engine, probe, terrain, new ChunkCoordinate(0, -3, 0), static content => content.SetGeneratedColumnHeights(Flat(60)));
     }
 
     [Fact]
