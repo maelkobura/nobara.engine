@@ -4,6 +4,7 @@
 
 using Nobara.ResourceCompiler.Plugins;
 using BiomeContent = Nobara.World.Schemas.Biome;
+using FeatureContent = Nobara.World.Schemas.Feature;
 using GeneratorContent = Nobara.World.Schemas.Generator;
 
 [assembly: ResourcePlugin(typeof(Nobara.World.Build.WorldPlugin))]
@@ -11,8 +12,8 @@ using GeneratorContent = Nobara.World.Schemas.Generator;
 namespace Nobara.World.Build;
 
 /// <summary>
-/// The resource plugin of the types <c>Biome</c> and <c>Generator</c>: the
-/// rules that their schemas cannot declare.
+/// The resource plugin of the types <c>Biome</c>, <c>Generator</c>, and
+/// <c>Feature</c>: the rules that their schemas cannot declare.
 /// </summary>
 /// <remarks>nWorld applies the same rules again when it loads the resources, overrides applied.</remarks>
 public sealed class WorldPlugin : ResourcePlugin
@@ -32,8 +33,17 @@ public sealed class WorldPlugin : ResourcePlugin
     /// <summary>The diagnostic of an axis of a <c>&lt;Selector&gt;</c>.</summary>
     public const string InvalidSelector = WorldRules.InvalidSelector;
 
+    /// <summary>The diagnostic of what a <c>Feature</c> places.</summary>
+    public const string InvalidFeature = WorldRules.InvalidFeature;
+
+    /// <summary>The diagnostic of the <c>&lt;Placement&gt;</c> of a <c>Feature</c>.</summary>
+    public const string InvalidPlacement = WorldRules.InvalidPlacement;
+
+    /// <summary>The diagnostic of a <c>Feature</c> that names neither a biome nor a generator, or a tag that is not valid.</summary>
+    public const string MissingPlace = WorldRules.MissingPlace;
+
     /// <inheritdoc/>
-    public override IReadOnlyCollection<string> ResourceTypes { get; } = ["Biome", "Generator"];
+    public override IReadOnlyCollection<string> ResourceTypes { get; } = ["Biome", "Generator", "Feature"];
 
     /// <inheritdoc/>
     public override void Validate(ResourceContext context)
@@ -43,6 +53,10 @@ public sealed class WorldPlugin : ResourcePlugin
         if (string.Equals(context.Message.Name, "Biome", StringComparison.Ordinal))
         {
             WorldRules.CheckBiome(context.Parse(BiomeContent.Parser), problems);
+        }
+        else if (string.Equals(context.Message.Name, "Feature", StringComparison.Ordinal))
+        {
+            WorldRules.CheckFeature(context.Parse(FeatureContent.Parser), problems);
         }
         else
         {

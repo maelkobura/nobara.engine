@@ -32,6 +32,9 @@ internal static class WorldRules
     public const string InvalidTarget = "NWLD007";
     public const string SameTarget = "NWLD008";
     public const string UnknownAxis = "NWLD009";
+    public const string InvalidFeature = "NWLD010";
+    public const string InvalidPlacement = "NWLD011";
+    public const string MissingPlace = "NWLD012";
 
     public static void CheckBiome(Schemas.Biome content, List<WorldRuleProblem> problems)
     {
@@ -94,6 +97,35 @@ internal static class WorldRules
         }
     }
 
+    public static void CheckFeature(Schemas.Feature content, List<WorldRuleProblem> problems)
+    {
+        CheckShape(content, problems);
+        if (content.Biome.Count == 0 && content.BiomeTag.Count == 0 && content.Generator.Count == 0)
+        {
+            problems.Add(new WorldRuleProblem(MissingPlace, "a feature needs a <Biome>, a <BiomeTag>, or a <Generator>: it is placed nowhere", string.Empty));
+        }
+
+        for (int i = 0; i < content.BiomeTag.Count; i++) CheckTag(content.BiomeTag[i], WorldModule.BiomeType, MissingPlace, $"BiomeTag[{i}]", problems);
+        if (content.Placement is not { } placement)
+        {
+            problems.Add(new WorldRuleProblem(InvalidPlacement, "a feature needs a <Placement>", string.Empty));
+            return;
+        }
+
+        if (placement.Count is not (>= 0 and <= 256))
+        {
+            problems.Add(new WorldRuleProblem(InvalidPlacement, "the count of a feature is from 0 to 256", "Placement@count"));
+        }
+
+        if (placement.HasMin && placement.HasMax && placement.Min > placement.Max)
+        {
+            problems.Add(new WorldRuleProblem(InvalidPlacement, $"the placement goes from {placement.Min} to {placement.Max}, so it holds no block", "Placement"));
+        }
+
+        CheckBlocks(placement.Support, "Placement/Support", problems);
+        CheckBlocks(placement.Replace, "Placement/Replace", problems);
+    }
+
     public static void CheckTarget(Schemas.BiomeTarget content, string path, List<WorldRuleProblem> problems)
     {
         if (content.Axis.Count == 0)
@@ -140,6 +172,71 @@ internal static class WorldRules
     /// <summary>Tells whether a text is a single name in lowercase.</summary>
     public static bool IsSimpleName(string name) =>
         name.Length > 0 && name.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '_');
+
+    private static void CheckShape(Schemas.Feature content, List<WorldRuleProblem> problems)
+    {
+        switch (content.ShapeCase)
+        {
+            case Schemas.Feature.ShapeOneofCase.None:
+                problems.Add(new WorldRuleProblem(InvalidFeature, "a feature needs a <Tree>, a <Vein>, a <Boulder>, a <Plant>, or a <Custom>", string.Empty));
+                break;
+            case Schemas.Feature.ShapeOneofCase.Tree when content.Tree is var tree:
+                if (tree.MinHeight < 1 || tree.MaxHeight > 24 || tree.MinHeight > tree.MaxHeight || (tree.HasRadius && tree.Radius is not (>= 1 and <= 8)))
+                {
+                    problems.Add(new WorldRuleProblem(InvalidFeature, $"a trunk of {tree.MinHeight} to {tree.MaxHeight} logs is not possible: 'minHeight' is from 1 to 'maxHeight', which is 24 at most, and 'radius' from 1 to 8", "Tree"));
+                }
+
+                break;
+            case Schemas.Feature.ShapeOneofCase.Vein:
+                if (content.Vein.Size is not (>= 1 and <= 512))
+                {
+                    problems.Add(new WorldRuleProblem(InvalidFeature, "the size of a vein is from 1 to 512", "Vein@size"));
+                }
+
+                if (content.Placement is { Replace.Count: 0 })
+                {
+                    problems.Add(new WorldRuleProblem(InvalidFeature, "a vein needs a <Replace>, the rock where it is: without one, it would only fill the air", "Vein"));
+                }
+
+                break;
+            case Schemas.Feature.ShapeOneofCase.Boulder when content.Boulder is var boulder:
+                if (!(boulder.MinRadius >= 0.5 && boulder.MinRadius <= boulder.MaxRadius && boulder.MaxRadius <= 16))
+                {
+                    problems.Add(new WorldRuleProblem(InvalidFeature, "'minRadius' is from 0.5 to 'maxRadius', which is 16 at most", "Boulder"));
+                }
+
+                break;
+            case Schemas.Feature.ShapeOneofCase.Custom when !IsQualifiedName(content.Custom.Type):
+                problems.Add(new WorldRuleProblem(InvalidName, $"'{content.Custom.Type}' is not the name of a type of feature, such as 'example.terrain.crystal'", "Custom@type"));
+                break;
+        }
+    }
+
+    private static void CheckBlocks(IReadOnlyList<FeatureBlocks> filters, string path, List<WorldRuleProblem> problems)
+    {
+        for (int i = 0; i < filters.Count; i++)
+        {
+            string at = $"{path}[{i}]";
+            if (filters[i].Block.Length > 0 == filters[i].Tag.Length > 0)
+            {
+                problems.Add(new WorldRuleProblem(InvalidPlacement, "name either a 'block' or a 'tag'", at));
+            }
+            else if (filters[i].Tag.Length > 0)
+            {
+                CheckTag(filters[i].Tag, "block", InvalidPlacement, at + "@tag", problems);
+            }
+        }
+    }
+
+    // Whether the tag has members is known when the game loads: any module may add some.
+    private static void CheckTag(string tag, string registry, string code, string path, List<WorldRuleProblem> problems)
+    {
+        string name = tag.StartsWith($"#{registry}:", StringComparison.Ordinal) ? tag[(registry.Length + 2)..] : tag.StartsWith('#') ? tag[1..] : string.Empty;
+        if (!IsQualifiedName(name))
+        {
+            problems.Add(new WorldRuleProblem(code, $"'{tag}' is not a tag, such as '#example.cold'", path));
+        }
+    }
 
     private static void CheckSelector(BiomeSelector selector, List<WorldRuleProblem> problems)
     {

@@ -1,0 +1,115 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// The resource type Feature: something that generation places many times, such
+// as feature:example.worlds.oak: a tree, a vein of ore, a boulder, a plant. The
+// plugin Nobara.World.Build checks what this schema cannot declare, and
+// nobara.world checks it again when it loads the features, overrides applied.
+syntax = "proto3";
+
+package nobara.world;
+
+import "nobara/options.proto";
+
+option csharp_namespace = "Nobara.World.Schemas";
+
+message Feature {
+  option (nobara.resource_type) = "feature";
+
+  // What is placed.
+  oneof shape {
+    FeatureTree tree = 1;
+    FeatureVein vein = 2;
+    FeatureBoulder boulder = 3;
+    FeaturePlant plant = 4;
+    FeatureCustom custom = 5;
+  }
+
+  // How often, and at which places.
+  FeaturePlacement placement = 6 [(nobara.required) = true];
+
+  // Where: in these biomes, in those of these tags (#example.cold), and
+  // everywhere in these generators. At least one of the three.
+  repeated string biome = 7 [(nobara.ref) = "biome"];
+  repeated string biome_tag = 8;
+  repeated string generator = 9 [(nobara.ref) = "generator"];
+
+  // Where two features meet, the one with the highest priority wins; 0 when absent.
+  int32 priority = 10;
+}
+
+// <Tree log="block:example.blocks.log" leaves="block:example.blocks.leaves" minHeight="4" maxHeight="6" radius="2"/>
+message FeatureTree {
+  string log = 1 [(nobara.ref) = "block", (nobara.required) = true];
+
+  // No leaves when absent.
+  string leaves = 2 [(nobara.ref) = "block"];
+
+  // The logs of the trunk.
+  int32 min_height = 3 [(nobara.required) = true, (nobara.min) = 1, (nobara.max) = 24];
+  int32 max_height = 4 [(nobara.required) = true, (nobara.min) = 1, (nobara.max) = 24];
+
+  // The radius of the ball of leaves around the top of the trunk; 2 when absent.
+  optional int32 radius = 5 [(nobara.min) = 1, (nobara.max) = 8];
+}
+
+// <Vein block="block:example.blocks.iron_ore" size="12"/>
+message FeatureVein {
+  string block = 1 [(nobara.ref) = "block", (nobara.required) = true];
+
+  // The number of blocks, on average, in rock without a hole.
+  int32 size = 2 [(nobara.required) = true, (nobara.min) = 1, (nobara.max) = 512];
+}
+
+// <Boulder block="block:example.blocks.stone" minRadius="1" maxRadius="2.5"/>
+message FeatureBoulder {
+  string block = 1 [(nobara.ref) = "block", (nobara.required) = true];
+
+  // In blocks, drawn for each of the three axes.
+  double min_radius = 2 [(nobara.required) = true, (nobara.min) = 0.5, (nobara.max) = 16];
+  double max_radius = 3 [(nobara.required) = true, (nobara.min) = 0.5, (nobara.max) = 16];
+}
+
+// <Plant block="block:example.blocks.fern"/>
+message FeaturePlant {
+  // A block of any footprint.
+  string block = 1 [(nobara.ref) = "block", (nobara.required) = true];
+}
+
+// <Custom type="example.terrain.crystal"/>
+message FeatureCustom {
+  // The type of feature, registered in code.
+  string type = 1 [(nobara.required) = true];
+}
+
+enum FeaturePlace {
+  FEATURE_PLACE_SURFACE = 0;
+  FEATURE_PLACE_UNDERGROUND = 1;
+}
+
+// <Placement place="Underground" count="6" min="-60" max="20">
+message FeaturePlacement {
+  // On the ground when absent.
+  FeaturePlace place = 1;
+
+  // The number of attempts, on average: 0.05 makes one in 20. In each area of
+  // 32 x 32 blocks on the surface, in each cube of 32 blocks underground.
+  double count = 2 [(nobara.required) = true, (nobara.min) = 0, (nobara.max) = 256];
+
+  // The lowest and the highest place; no limit but the band when absent.
+  optional int32 min = 3;
+  optional int32 max = 4;
+
+  // What must be under the feature.
+  repeated FeatureBlocks support = 5;
+
+  // What the feature may take the place of: only the air when absent.
+  repeated FeatureBlocks replace = 6;
+}
+
+// <Support block="block:example.blocks.grass"/> or <Support tag="#example.soil"/>
+message FeatureBlocks {
+  string block = 1 [(nobara.ref) = "block"];
+  string tag = 2;
+}
