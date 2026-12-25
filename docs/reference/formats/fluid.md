@@ -43,7 +43,8 @@ described in [the `.nof` reference](nof.md).
 - `Levels`: levels that run down from [sources](../../explanation/glossary.md#source),
   which never empty. The fluid that a block pushes out is lost. [Fluids](../../explanation/fluids.md)
   explains how it runs.
-- `Volume`: a volume that moves, and is neither made nor lost. Nothing moves it yet.
+- `Volume`: a volume that falls and levels, and is neither made nor lost, apart from
+  [residue](../../explanation/glossary.md#residue). See [volumes](../../explanation/fluids.md#volumes).
 
 The mode does not change what a cell holds: a fluid and an amount from 0 to 255,
 whatever the mode.
