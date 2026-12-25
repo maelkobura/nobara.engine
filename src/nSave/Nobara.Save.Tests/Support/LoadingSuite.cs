@@ -6,6 +6,7 @@ using System.Buffers.Binary;
 using Nobara.Blocks;
 using Nobara.Context;
 using Nobara.Core;
+using Nobara.Core.Logging;
 using Nobara.Core.Mathematics;
 using Nobara.Entity;
 using Nobara.Game;
@@ -256,35 +257,171 @@ public abstract class LoadingSuite
     }
 
     [Fact]
-    public void AChunkAbsentFromTheSaveComesFromTheNextProvider()
+    public void AChunkThatAGeneratorMadeIsSavedOnceAndNeverMadeAgain()
     {
-        Generator generator = null!;
-        Action<SaveGame> configure = game => OnInitialize(game, context =>
-        {
-            generator = new Generator();
-            context.Resolve<IChunkLoading>().AddProvider(context, generator);
-        });
+        var generator = new Generator();
+        Action<SaveGame> configure = WithGenerator(generator);
         using (SaveGame game = Start(create: true, configure: configure))
         {
             generator.State = game.LampState(9);
-            Assert.Equal(game.LampState(9), game.Load(Origin).GetState(100));
+            game.Load([Origin, Next, Far]);
             Change(game, Resident(game, Origin), 1);
 
-            // A pig in a chunk that nobody changed: the save holds the pig, and the generator still makes the blocks.
-            game.Load(Next);
+            // A pig in a chunk that nobody changed since it was made.
             game.SpawnPig(WorldPosition.FromBlocks(33, 1, 1), 6);
+            Assert.Equal(3, game.Save().Chunks);
+            Assert.Equal(0, game.Save().Chunks);
             game.UnloadAll();
-            Assert.True(game.Save().Succeeded);
+            Assert.Equal(0, game.Save().Chunks);
         }
 
+        // Another generator: only what was never made follows it.
         using (SaveGame game = Start(create: false, configure: configure))
         {
             generator.State = game.LampState(10);
-            Assert.Equal(game.LampState(1), game.Load(Origin).GetState(0));
-            Assert.Equal(game.LampState(9), Resident(game, Origin).GetState(100));
+            generator.Reset();
+            game.Load([Origin, Next, Far]);
+            game.Tick();
+            Assert.Equal(game.LampState(1), Resident(game, Origin).GetState(0));
+            foreach (ChunkCoordinate chunk in new[] { Origin, Next, Far }) Assert.Equal(game.LampState(9), Resident(game, chunk).GetState(100));
+            Assert.Equal([(1UL, 6)], game.LivingPigs());
             Assert.Equal(0, generator.Produced);
-            game.Load([new ChunkCoordinate(0, 5, 0)]);
+            Assert.Equal(game.LampState(10), game.Load(new ChunkCoordinate(0, 5, 0)).GetState(0));
             Assert.Equal(1, generator.Produced);
+        }
+    }
+
+    [Fact]
+    public void AChunkThatAGeneratorMadeKeepsTheEntitiesThatTheSaveHadThere()
+    {
+        // A world saved before its generator came: the save holds the pig, and no blocks.
+        using (SaveGame game = Start(create: true))
+        {
+            game.SpawnPig(WorldPosition.FromBlocks(1, 1, 1), 6);
+            Assert.True(game.Save().Succeeded);
+        }
+
+        var generator = new Generator();
+        using (SaveGame game = Start(create: false, configure: WithGenerator(generator)))
+        {
+            generator.State = game.LampState(9);
+            game.Load(Origin);
+            Assert.Equal(1, game.Save().Chunks);
+            AssertSaved(game, 9, [(1UL, 6)]);
+            game.World.Destroy(game.Find(1));
+            Assert.Equal(1, game.Save().Chunks);
+            AssertSaved(game, 9, []);
+        }
+    }
+
+    [Fact]
+    public void AChunkThatChangesWhileItIsWrittenAsItWasMadeIsSavedAsItChanged()
+    {
+        var generator = new Generator();
+        var gated = new GatedBackend(Backend);
+        using SaveGame game = Start(create: true, backend: gated, configure: WithGenerator(generator));
+        generator.State = game.LampState(9);
+        gated.Close();
+        Chunk chunk = game.Load(Origin);
+        game.Load(Next);
+
+        // Its first copy waits for the medium.
+        game.Tick(3);
+        Change(game, chunk, 1);
+        Task<SavePointResult> point = game.Saves.RequestPoint();
+        game.Tick(2);
+        Change(game, chunk, 2);
+        gated.Open();
+        Assert.True(game.Wait(point).Succeeded);
+        AssertSaved(game, 1, []);
+
+        game.UnloadAll();
+        Assert.Equal(game.LampState(2), game.Load(Origin).GetState(0));
+        Assert.Equal(game.LampState(9), Resident(game, Origin).GetState(1));
+        Assert.Equal(1, game.Save().Chunks);
+        AssertSaved(game, 2, []);
+        Assert.Equal(2, generator.Produced);
+    }
+
+    [Fact]
+    public void AChunkThatAGeneratorMadeAndThatTheMediumRefusesIsWrittenByTheNextPoint()
+    {
+        var generator = new Generator();
+        var gated = new GatedBackend(Backend);
+        using SaveGame game = Start(create: true, backend: gated, configure: WithGenerator(generator));
+        generator.State = game.LampState(9);
+        gated.FailWrites = StorageFailure.OutOfSpace;
+        game.Load(Origin);
+        game.Harness.TickUntil(game.Engine, () => game.Harness.Log.Entries.Any(e => e.ToString().Contains("It stays in memory", StringComparison.Ordinal)));
+        Assert.False(game.Save().Succeeded);
+
+        gated.FailWrites = StorageFailure.None;
+        Assert.True(game.Save().Succeeded);
+        AssertSaved(game, 9, []);
+        game.UnloadAll();
+        Assert.Equal(game.LampState(9), game.Load(Origin).GetState(0));
+        Assert.Equal(1, generator.Produced);
+    }
+
+    [Fact]
+    public void ACrashLosesTheChunksMadeSinceTheLastPointAndTheGeneratorMakesThemAgain()
+    {
+        var generator = new Generator();
+        using (SaveGame game = Start(create: true, configure: WithGenerator(generator)))
+        {
+            generator.State = game.LampState(9);
+            game.Load([Origin, Next]);
+
+            // Out of memory, one is read from the cache.
+            game.UnloadAll();
+            Assert.Equal(game.LampState(9), game.Load(Origin).GetState(0));
+            Assert.Equal(2, generator.Produced);
+        }
+
+        using (SaveGame game = Start(create: false, configure: WithGenerator(generator)))
+        {
+            Assert.Equal(game.LampState(9), game.Load(Origin).GetState(0));
+            Assert.Equal(3, generator.Produced);
+        }
+    }
+
+    [Fact]
+    public void WithoutTheGeneratorOfItsDimensionAWorldGivesItsChunksAndRefusesTheOthers()
+    {
+        var made = new SavedGenerator("generator:example.save.hills", 12);
+        var generator = new Generator();
+        using (SaveGame game = Start(create: true, configure: WithGenerator(generator, made)))
+        {
+            Assert.True(game.Saves.TryGetGenerator(DimensionId.Default, out SavedGenerator current));
+            Assert.Equal(made, current);
+
+            // Recorded without a request: the game asked for no point.
+            game.Harness.TickUntil(game.Engine, () => game.Saves.LastPoint is { Succeeded: true });
+            Assert.Throws<ArgumentException>(() => game.Saves.SetGenerator(new DimensionId(40), made));
+            Assert.ThrowsAny<ArgumentException>(() => game.Saves.SetGenerator(DimensionId.Default, default));
+        }
+
+        using (SaveGame game = Start(create: false, configure: WithGenerator(generator, made)))
+        {
+            generator.State = game.LampState(9);
+            game.Load(Origin);
+            Assert.Null(game.Saves.LastPoint);
+            Assert.True(game.Save().Succeeded);
+        }
+
+        using (SaveGame game = Start(create: false))
+        {
+            Assert.Equal(game.LampState(9), game.Load(Origin).GetState(0));
+            using ChunkTicket ticket = game.Context.Resolve<IChunkLoading>().AddTicket(game.Context, game.Terrain, Next, TicketLevel.Loaded);
+            game.Harness.TickUntil(game.Engine, () => game.Context.Resolve<IChunkLoading>().GetStatus(game.Terrain, Next).State == ChunkLoadState.Failed);
+            Assert.Contains(game.Harness.Log.Entries, e => e.Level == LogLevel.Error && e.ToString().Contains(made.Id, StringComparison.Ordinal));
+            Assert.Contains(game.Harness.Log.Entries, e => e.Level == LogLevel.Warning && e.ToString().Contains(made.Id, StringComparison.Ordinal));
+            Assert.True(game.Save().Succeeded);
+            using var reader = new SavedWorldReader(game);
+            Assert.Equal((made.Id, made.Seed), (reader.Dimension!.Generator, reader.Dimension.Seed));
+            game.EndSession();
+            Assert.False(game.Saves.TryGetGenerator(DimensionId.Default, out _));
+            Assert.Throws<InvalidOperationException>(() => game.Saves.SetGenerator(DimensionId.Default, made));
         }
     }
 
@@ -739,6 +876,13 @@ public abstract class LoadingSuite
         };
     }
 
+    private static Action<SaveGame> WithGenerator(Generator generator, SavedGenerator? recorded = null) => game => OnInitialize(game, context =>
+    {
+        context.Resolve<IChunkLoading>().AddProvider(context, generator);
+        IWorldSaves saves = context.Resolve<IWorldSaves>();
+        if (recorded is { } made) saves.SubscribeOpened(context, _ => saves.SetGenerator(DimensionId.Default, made));
+    });
+
     private static void Change(SaveGame game, Chunk chunk, int level) => chunk.SetState(0, game.LampState(level));
 
     private static Chunk Resident(SaveGame game, ChunkCoordinate coordinate)
@@ -771,6 +915,8 @@ public abstract class LoadingSuite
         public uint State { get; set; }
 
         public int Produced => Volatile.Read(ref _produced);
+
+        public void Reset() => Volatile.Write(ref _produced, 0);
 
         public bool Accepts(in ChunkRequest request) => request.IsTerrain;
 

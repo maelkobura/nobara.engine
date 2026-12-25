@@ -317,8 +317,12 @@ chunks above are not loaded. A known height is forgotten once its block is
 removed. Heights older than the blocks in memory, such as those of a save,
 are given with `keepNewer: true`: they serve only a column without a chunk
 in memory. The heights that a generator works out go through
-`SetGeneratedColumnHeights`: they serve a column that no content gave heights
-yet, and only fill what a save that declined the chunk did not know.
+`SetGeneratedColumnHeights`: the map keeps them beside the others, so the
+ground counts under what was built above it, and a place that was dug stays
+dug, whatever chunk of the column is generated later. Only the chunk that holds
+the ground tells that it was dug: a block known lower proves nothing. A save keeps them too
+(`IHeightMaps.CopyGeneratedColumn`, `RestoreGeneratedColumnHeights`), and so
+tells a column dug through from one that was never generated.
 `IHeightMaps.IsOpaque` tells the generator which states count.
 A provider that must act on a chunk only once it holds its content, such as
 the network applying the later changes of a server to it, sets
@@ -330,7 +334,8 @@ looked, such as a save, accepts, then answers from its job:
 
 - `ChunkContent.Decline` passes the chunk on to the next provider. The
   blocks are dropped; the heights of the column and `Applied` are kept, and go
-  with the chunk whichever provider makes it.
+  with the chunk whichever provider makes it. `IsProduced` then tells whether
+  one did, or whether the chunk is empty because nobody makes it.
 - `ChunkContent.Refuse` tells that the chunk exists and cannot be read: no
   other provider makes it, the reason is logged, and the chunk is `Failed`
   until no ticket holds it and a new ticket does. An exception does the same,
@@ -779,10 +784,6 @@ smooth light from a light that varies across the chunk.
 
 nVoxel:
 
-- A save does not tell a place of the height map that was never known from one
-  that was dug to the bottom of the chunks in memory. `SetGeneratedColumnHeights`
-  fills both: after such a shaft is saved, a chunk generated later in its column
-  gives it back the height of the ground, and it gets no sky light.
 - Model shapes use a full unit-block collision fallback; a renderer supplies the visual mesh separately.
 - nVoxel serializes chunks (`IChunkSerialization`) but keeps none: until a module saves them, an unloaded chunk loses its changes, its scheduled ticks, and its block data; its column of the height map is released once none of its chunks is in memory, with the heights known from a content.
 - Each context has its own providers; nVoxel has no provider of its own that reads a save or the network.

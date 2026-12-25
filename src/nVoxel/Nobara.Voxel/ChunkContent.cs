@@ -26,6 +26,12 @@ public sealed class ChunkContent
     private readonly List<BlockDataValue> _blockData = [];
     private readonly List<ScheduledTickValue> _ticks = [];
     private readonly int[] _heights = new int[VoxelCoordinates.ChunkSize * VoxelCoordinates.ChunkSize];
+
+    // Created by the first content that carries them: a client never has any.
+    private int[] _generatedHeights = [];
+    private int[] _restoredHeights = [];
+    private bool _hasGeneratedHeights;
+    private bool _hasRestoredHeights;
     private ulong[]? _natural;
     private bool _hasNatural;
     private ulong[]? _originals;
@@ -61,6 +67,14 @@ public sealed class ChunkContent
     /// <summary>Gets whether the provider passed the chunk on to the next provider (<see cref="Decline"/>).</summary>
     public bool IsDeclined { [HotPath] get; private set; }
 
+    /// <summary>
+    /// Gets whether a provider made the chunk. <see langword="false"/> while
+    /// none has, and still once the content is applied
+    /// (<see cref="Applied"/>) when every provider passed the chunk on: it is
+    /// then empty because nobody makes it, not because it was made of air.
+    /// </summary>
+    public bool IsProduced { [HotPath] get; [HotPath] internal set; }
+
     /// <summary>Gets why the provider refused the chunk (<see cref="Refuse"/>), or <see langword="null"/>.</summary>
     public string? Refusal { [HotPath] get; private set; }
 
@@ -81,6 +95,12 @@ public sealed class ChunkContent
 
     /// <summary>Gets the numbers of the original states, four per word, or <see langword="null"/>.</summary>
     internal ulong[]? Originals => _hasOriginals ? _originals : null;
+
+    /// <summary>Gets the heights of <see cref="SetGeneratedColumnHeights"/>, empty without any.</summary>
+    internal ReadOnlySpan<int> GeneratedColumnHeights => _hasGeneratedHeights ? _generatedHeights : default;
+
+    /// <summary>Gets the heights of <see cref="RestoreGeneratedColumnHeights"/>, empty without any.</summary>
+    internal ReadOnlySpan<int> RestoredColumnHeights => _hasRestoredHeights ? _restoredHeights : default;
 
     /// <summary>Gets which columns the heights serve.</summary>
     internal ColumnHeightsUse HeightsUse { get; private set; }
@@ -113,8 +133,11 @@ public sealed class ChunkContent
     {
         Applied = null;
         IsDeclined = false;
+        IsProduced = false;
         Refusal = null;
         HasColumnHeights = false;
+        _hasGeneratedHeights = false;
+        _hasRestoredHeights = false;
         HeightsUse = ColumnHeightsUse.Always;
         Empty();
     }
@@ -261,28 +284,41 @@ public sealed class ChunkContent
 
     /// <summary>
     /// Gives the heights of the column of the chunk as the generation of the
-    /// world makes them, before anyone builds or digs. They serve a column
-    /// that no content gave heights yet, even when a chunk of it is in memory,
-    /// such as one far above the ground; they never replace the heights of a
-    /// save or of a server.
+    /// world makes them, before anyone builds or digs. The map keeps them
+    /// beside the other heights known from elsewhere: a block built far above
+    /// the ground does not hide that the ground is there, and once the ground
+    /// is dug, no later call gives it back.
     /// </summary>
     /// <param name="heights">The 32 × 32 heights, X first, <see cref="int.MinValue"/> where the column has no opaque block.</param>
     /// <remarks>
-    /// When a provider that declined the chunk left heights, they stay, and
-    /// only the places where it knew none take those of the generation.
+    /// The first content that gives them to a column decides, whether the
+    /// column has a chunk in memory or not. Those of a later chunk only
+    /// replace the heights that are in that chunk, which its blocks decide.
+    /// The ground is taken as dug where the chunk that holds it is in memory
+    /// without its block, and once such a chunk loads. A lower height known
+    /// in the column proves nothing: the ground was perhaps never made.
     /// </remarks>
     [HotPath]
     public void SetGeneratedColumnHeights(ReadOnlySpan<int> heights)
     {
         if (heights.Length != _heights.Length) throw new ArgumentException("A column has 32 × 32 heights.", nameof(heights));
-        for (int i = 0; i < _heights.Length; i++)
-        {
-            if (!HasColumnHeights || _heights[i] == int.MinValue) _heights[i] = heights[i];
-        }
+        if (_generatedHeights.Length == 0) Array.Resize(ref _generatedHeights, _heights.Length);
+        heights.CopyTo(_generatedHeights);
+        _hasGeneratedHeights = true;
+    }
 
-        // Those that a save completes are still those of the save: a chunk in memory knows better.
-        if (!HasColumnHeights) HeightsUse = ColumnHeightsUse.NoKnownHeights;
-        HasColumnHeights = true;
+    /// <summary>
+    /// Gives back the generated heights of the column of the chunk, as
+    /// <see cref="IHeightMaps.CopyGeneratedColumn"/> gave them to a save. A
+    /// column that has some in memory keeps them: they are newer.
+    /// </summary>
+    /// <param name="heights">The 32 × 32 heights, X first, <see cref="int.MinValue"/> where the generation made no opaque block, or where it was dug.</param>
+    public void RestoreGeneratedColumnHeights(ReadOnlySpan<int> heights)
+    {
+        if (heights.Length != _heights.Length) throw new ArgumentException("A column has 32 × 32 heights.", nameof(heights));
+        if (_restoredHeights.Length == 0) Array.Resize(ref _restoredHeights, _heights.Length);
+        heights.CopyTo(_restoredHeights);
+        _hasRestoredHeights = true;
     }
 
     /// <summary>Gets the words of a channel, all at its default, creating them at the first value.</summary>
@@ -350,9 +386,6 @@ public sealed class ChunkContent
 
         /// <summary>A column without a chunk in memory.</summary>
         NoChunkInMemory,
-
-        /// <summary>A column that no content gave heights yet.</summary>
-        NoKnownHeights,
     }
 
     internal readonly record struct ChannelValues(DenseChannelDefinition Definition, ulong[] Words);

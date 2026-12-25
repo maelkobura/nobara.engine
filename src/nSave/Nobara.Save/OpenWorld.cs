@@ -98,6 +98,33 @@ internal sealed partial class OpenWorld
     /// <summary>Gets the ticks that the world has run since it was created.</summary>
     public ulong GameTime => _firstGameTime + (_services.Time.Tick - _firstTick);
 
+    /// <summary>Gets the generator recorded for a dimension.</summary>
+    public bool TryGetGenerator(DimensionId id, out SavedGenerator generator)
+    {
+        generator = DimensionOf(id) is { Record.Generator.Length: > 0 } dimension ? new SavedGenerator(dimension.Record.Generator, dimension.Record.Seed) : default;
+        return generator.Id is not null;
+    }
+
+    /// <summary>Records the generator that makes a dimension in this session.</summary>
+    /// <returns>Whether the dimension had none.</returns>
+    public bool SetGenerator(DimensionId id, SavedGenerator generator)
+    {
+        DimensionCapture dimension = DimensionOf(id) ?? throw new ArgumentException($"nVoxel does not know the {id}.", nameof(id));
+        bool isFirst = dimension.Record.Generator.Length == 0;
+        (dimension.Record.Generator, dimension.Record.Seed) = (generator.Id, generator.Seed);
+        dimension.HasGenerator = true;
+        return isFirst;
+    }
+
+    /// <summary>Tells which dimensions were made by a generator that no module runs in this session.</summary>
+    public void WarnOfAbsentGenerators()
+    {
+        foreach (DimensionCapture dimension in _dimensions)
+        {
+            if (dimension.LacksGenerator) _services.Context.Logger.Warning($"The {dimension.Id} of world '{Info.Name}' was made by '{dimension.Record.Generator}', which no module runs here: the chunks that the save holds load, and the others are refused until the generator is back.");
+        }
+    }
+
     /// <summary>
     /// Copies what changed since the last capture, while nothing else runs:
     /// the loop thread calls it between two ticks, shares the copy with the
@@ -170,8 +197,9 @@ internal sealed partial class OpenWorld
             {
                 _services.Context.Logger.Error($"The record '{item.Key}' of world '{Info.Name}' is lost: its batch failed, and cannot be read ({item.Error?.Message}). The save keeps the one of the last point.", item.Error);
 
-                // A grid in memory still has the chunk: the next point writes it again.
-                (item as GridChunkItem)?.Forget();
+                // What is still in memory is written again by the next point.
+                if (item is GridChunkItem gridChunk) gridChunk.Forget();
+                (item as ChunkItem)?.Forget();
             }
             else if (item.Postponed != StorageFailure.None)
             {
@@ -292,8 +320,16 @@ internal sealed partial class OpenWorld
     // The heights of a column whose blocks changed. The chunks of a column are saved at different times, so the heights are not theirs.
     private void AddColumn(DimensionId dimension, Grid terrain, ChunkCoordinate chunk, List<CapturedItem> items)
     {
+        if (CopyColumn(dimension, terrain, chunk) is { } column) items.Add(column);
+    }
+
+    private ColumnItem? CopyColumn(DimensionId dimension, Grid terrain, ChunkCoordinate chunk)
+    {
         int[] heights = new int[ChunkRecords.ColumnHeightCount];
-        if (_services.Heights.CopyColumn(terrain, chunk.X, chunk.Z, heights)) items.Add(new ColumnItem(dimension, chunk.X, chunk.Z, heights));
+        if (!_services.Heights.CopyColumn(terrain, chunk.X, chunk.Z, heights)) return null;
+        int[] generated = new int[ChunkRecords.ColumnHeightCount];
+        if (!_services.Heights.CopyGeneratedColumn(terrain, chunk.X, chunk.Z, generated)) generated = [];
+        return new ColumnItem(dimension, chunk.X, chunk.Z, heights, generated);
     }
 
     // The persistent entities in some chunks, in the order of their identifiers: a chunk record holds every one, changed or not.
@@ -456,6 +492,12 @@ internal sealed partial class OpenWorld
         public DimensionId Id { get; } = id;
 
         public DimensionRecord Record { get; } = record;
+
+        /// <summary>Gets or sets whether a module makes the terrain in this session with the generator recorded.</summary>
+        public bool HasGenerator { get; set; }
+
+        /// <summary>Gets whether the generator recorded is gone. Known before the first chunk is read, and unchanged since.</summary>
+        public bool LacksGenerator => !HasGenerator && Record.Generator.Length > 0;
 
         /// <summary>Gets or sets the terrain of the dimension, once looked up.</summary>
         public Grid? Terrain { get; set; }

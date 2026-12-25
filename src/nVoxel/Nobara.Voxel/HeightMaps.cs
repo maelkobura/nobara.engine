@@ -43,6 +43,21 @@ public interface IHeightMaps
     bool CopyColumn(Grid grid, int chunkX, int chunkZ, Span<int> heights);
 
     /// <summary>
+    /// Copies the heights that the generation of the world gave to a column
+    /// of chunks (<see cref="ChunkContent.SetGeneratedColumnHeights"/>), less
+    /// those of the blocks that were dug since. A save keeps them with those
+    /// of <see cref="CopyColumn"/>, which do not tell a column dug through
+    /// from one that was never generated.
+    /// </summary>
+    /// <param name="grid">The grid, without bounds.</param>
+    /// <param name="chunkX">The coordinate of the column along X, in chunks.</param>
+    /// <param name="chunkZ">The coordinate of the column along Z, in chunks.</param>
+    /// <param name="heights">Receives the 32 × 32 heights, X first, <see cref="int.MinValue"/> where the generation made no opaque block, or where it was dug.</param>
+    /// <returns><see langword="false"/> when no generation gave heights to the column, which are then unknown; <paramref name="heights"/> is left alone.</returns>
+    /// <exception cref="ArgumentException"><paramref name="heights"/> does not hold 1,024 values.</exception>
+    bool CopyGeneratedColumn(Grid grid, int chunkX, int chunkZ, Span<int> heights);
+
+    /// <summary>
     /// Tells whether a block counts in the height map, by its state alone, for
     /// a generator that works out the heights of a column before its chunks
     /// are in memory. A state whose shape depends on block data is read as a
@@ -151,6 +166,16 @@ internal sealed class HeightMaps : IHeightMaps, IVoxelChangeObserver
         return true;
     }
 
+    public bool CopyGeneratedColumn(Grid grid, int chunkX, int chunkZ, Span<int> heights)
+    {
+        ArgumentNullException.ThrowIfNull(grid);
+        if (heights.Length != ColumnSize) throw new ArgumentException("A column has 32 × 32 heights.", nameof(heights));
+        if (!_maps.TryGetValue(grid, out Dictionary<(int X, int Z), Column>? columns)) return false;
+        if (!columns.TryGetValue((chunkX, chunkZ), out Column? column) || column.Generated is not { } generated) return false;
+        generated.CopyTo(heights);
+        return true;
+    }
+
     /// <summary>Keeps heights known from elsewhere, such as from a server, for a column: the map gives the highest of these and of the blocks in memory.</summary>
     /// <param name="grid">The grid.</param>
     /// <param name="chunk">A chunk of the column, about to count as in memory.</param>
@@ -165,6 +190,40 @@ internal sealed class HeightMaps : IHeightMaps, IVoxelChangeObserver
         heights.CopyTo(column.Known ??= new int[ColumnSize]);
     }
 
+    /// <summary>Keeps the heights that the generation gave to a column, those of a save first, then those that come with a chunk just generated.</summary>
+    /// <param name="grid">The grid.</param>
+    /// <param name="chunk">The chunk of the column that brings them, about to count as in memory.</param>
+    /// <param name="restored">The heights that a save kept, or nothing.</param>
+    /// <param name="fresh">The heights of the generation of the chunk, or nothing.</param>
+    internal void SetGenerated(Grid grid, ChunkCoordinate chunk, ReadOnlySpan<int> restored, ReadOnlySpan<int> fresh)
+    {
+        if (grid.Bounds is not null || (restored.IsEmpty && fresh.IsEmpty)) return;
+        Column column = GetColumn(grid, chunk);
+        if (column.Generated is null && !restored.IsEmpty) column.Generated = restored.ToArray();
+        if (fresh.IsEmpty) return;
+        if (column.Generated is not { } generated)
+        {
+            generated = new int[ColumnSize];
+            for (int at = 0; at < generated.Length; at++)
+            {
+                generated[at] = fresh[at];
+
+                // A lower block in the column proves nothing: only the chunk that holds the ground tells that it was dug.
+                if (fresh[at] != Unknown && grid.Storage.TryGetChunk(new ChunkCoordinate(chunk.X, fresh[at] >> 5, chunk.Z), out Chunk? ground) && !IsOpaque(ground!, IndexIn(at, fresh[at]))) generated[at] = Unknown;
+            }
+
+            column.Generated = generated;
+            return;
+        }
+
+        // Other settings may have given the heights before: in this chunk, just made, only its blocks count.
+        for (int at = 0; at < generated.Length; at++)
+        {
+            if (generated[at] >> 5 == chunk.Y) generated[at] = fresh[at];
+            if (column.Known is { } known && known[at] >> 5 == chunk.Y) known[at] = Unknown;
+        }
+    }
+
     /// <summary>Counts a chunk that entered memory in the map of its column.</summary>
     /// <param name="grid">The grid.</param>
     /// <param name="chunk">The chunk, with its blocks.</param>
@@ -174,6 +233,15 @@ internal sealed class HeightMaps : IHeightMaps, IVoxelChangeObserver
         if (grid.Bounds is not null) return;
         Column column = GetColumn(grid, chunk.Coordinate);
         column.Resident++;
+        if (column.Generated is { } generated)
+        {
+            // A save may hold a chunk that was dug, or made by hand, before the generation gave heights.
+            for (int at = 0; at < generated.Length; at++)
+            {
+                if (generated[at] >> 5 == chunk.Coordinate.Y && !IsOpaque(chunk, IndexIn(at, generated[at]))) generated[at] = Unknown;
+            }
+        }
+
         int baseY = chunk.Coordinate.Y * VoxelCoordinates.ChunkSize;
         if (prepared is { HasTops: true })
         {
@@ -233,10 +301,14 @@ internal sealed class HeightMaps : IHeightMaps, IVoxelChangeObserver
             {
                 // The block that gave a height known from elsewhere is gone: what is below and not in memory is not known.
                 if (column.Known is { } known && y == known[at]) known[at] = Unknown;
+                if (column.Generated is { } generated && y == generated[at]) generated[at] = Unknown;
                 if (y == column.Heights[at]) column.Heights[at] = Scan(grid, chunk.Coordinate, x, z, y - 1);
             }
         }
     }
+
+    // The cell, in its chunk, of a height of a column.
+    private static int IndexIn(int at, int height) => at | ((height & 31) << 10);
 
     private bool IsOpaque(Chunk chunk, int localIndex)
     {
@@ -309,8 +381,11 @@ internal sealed class HeightMaps : IHeightMaps, IVoxelChangeObserver
         // The heights known from elsewhere, such as a server.
         public int[]? Known;
 
+        // The heights that the generation made, less what was dug; null while no generation gave any.
+        public int[]? Generated;
+
         public int Resident;
 
-        public int Get(int at) => Known is null ? Heights[at] : Math.Max(Heights[at], Known[at]);
+        public int Get(int at) => Math.Max(Heights[at], Math.Max(Known is null ? Unknown : Known[at], Generated is null ? Unknown : Generated[at]));
     }
 }

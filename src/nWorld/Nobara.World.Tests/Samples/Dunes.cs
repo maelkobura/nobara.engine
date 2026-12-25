@@ -149,4 +149,8 @@ public static class DuneWorld
         if (typedSeed is { } seed) generation.SetWorldSeed(seed);
         sessions.Start();
     }
+
+    public static void Warn(ModuleContext context) =>
+        context.Resolve<IWorldGeneration>().SubscribeSettingsChanged(context, change =>
+            context.Logger.Warning($"The {change.Dimension} is no longer generated as before. Changed: {string.Join(", ", change.Resources.Concat(change.Stages))}."));
 }

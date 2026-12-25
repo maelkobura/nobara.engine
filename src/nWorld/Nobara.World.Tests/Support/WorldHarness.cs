@@ -17,6 +17,7 @@ using Nobara.Items.Build;
 using Nobara.Lighting;
 using Nobara.ResourceCompiler;
 using Nobara.ResourceCompiler.Nof;
+using Nobara.Save;
 using Nobara.Voxel;
 using Nobara.World.Build;
 using Nobara.World.Tests.Schemas;
@@ -34,6 +35,7 @@ internal sealed class WorldHarness : IDisposable
     public const string TerrainId = "example.terrain";
     public const string PlayId = "example.play";
     public const string HillsType = "example.terrain.hills";
+    private const string SaveId = "nobara.save";
     private const string PlayState = "state:example.play.play";
 
     private static readonly (string Id, Type Type, Func<IModule> Create)[] RealModules =
@@ -45,6 +47,7 @@ internal sealed class WorldHarness : IDisposable
         ("nobara.blocks", typeof(BlocksModule), () => new BlocksModule()),
         ("nobara.voxel", typeof(VoxelModule), () => new VoxelModule()),
         ("nobara.lighting", typeof(LightingModule), () => new LightingModule()),
+        (SaveId, typeof(SaveModule), () => new SaveModule()),
         ("nobara.world", typeof(WorldModule), () => new WorldModule()),
     ];
 
@@ -102,6 +105,9 @@ internal sealed class WorldHarness : IDisposable
 
     /// <summary>Gets or sets whether nLighting is there.</summary>
     public bool WithLighting { get; set; }
+
+    /// <summary>Gets or sets where nSave keeps the worlds; without it, nSave is not there.</summary>
+    public IStorageBackend? Backend { get; set; }
 
     /// <summary>Gets or sets the number of worker threads.</summary>
     public int? WorkerCount { get; set; }
@@ -176,7 +182,7 @@ internal sealed class WorldHarness : IDisposable
         }
 
         distribution.ErrorPolicy.Modules.Add(new F.ModulePolicy { Module = PlayId, Policy = PlayPolicy });
-        foreach (string id in RealModules.Select(m => m.Id).Where(id => WithLighting || id != "nobara.lighting").Append(PlayId).Append(TerrainId).Concat(_content.Select(c => c.Id)))
+        foreach (string id in RealModules.Select(m => m.Id).Where(id => (WithLighting || id != "nobara.lighting") && (Backend is not null || id != SaveId)).Append(PlayId).Append(TerrainId).Concat(_content.Select(c => c.Id)))
         {
             distribution.Modules.Add(new F.DistributionModule { Id = id, Version = "1.0.0", Hash = ByteString.CopyFrom(new byte[32]) });
         }
@@ -246,7 +252,7 @@ internal sealed class WorldHarness : IDisposable
     {
         FileDescriptorSet set = FileDescriptorSet.Parser.ParseFrom(CompiledModule.FromAssembly(typeof(WorldModule).Assembly.Location)!.Schemas);
         FileDescriptor schema = HillsReflection.Descriptor;
-        foreach (FileDescriptorProto file in set.File.Where(f => f.Name is "biome.proto" or "generator.proto").ToList())
+        foreach (FileDescriptorProto file in set.File.Where(f => f.Name is "biome.proto" or "generator.proto" or "generation.proto").ToList())
         {
             set.File.Remove(file);
         }
@@ -291,7 +297,9 @@ internal sealed class WorldHarness : IDisposable
             }
             else if (module.Id == PlayId)
             {
-                F.ModuleManifest play = Manifest(PlayId, "nobara.world", "nobara.context", "nobara.voxel");
+                string[] save = harness.Backend is null ? [] : [SaveId];
+                F.ModuleManifest play = Manifest(PlayId, ["nobara.world", "nobara.context", "nobara.voxel", .. save]);
+                if (harness.Backend is not null) play.BackendOf = SaveId;
                 play.States.Add(new F.StateDeclaration { Id = PlayState });
                 manifest = play.ToByteArray();
             }
@@ -358,6 +366,7 @@ internal sealed class WorldHarness : IDisposable
         public void Initialize(ModuleContext context)
         {
             harness.PlayContext = context;
+            if (harness.Backend is { } backend) context.Resolve<IStorageBackends>().Register(context, backend);
             harness.OnPlayInitialize?.Invoke(context);
             context.Resolve<IStateStack>().Register(context, PlayState, () => new EntryState(harness));
         }

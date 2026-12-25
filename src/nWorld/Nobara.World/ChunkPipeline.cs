@@ -117,6 +117,9 @@ internal sealed class ChunkPipeline
 
     public int MaxChunkY { get; }
 
+    /// <summary>Gets the names of the stages that modules provide, in order.</summary>
+    public IEnumerable<string> StageNames => Stages.Where(s => s.Module is not null).Select(s => s.Name);
+
     /// <summary>Gets the stages, the one that finishes the chunk last.</summary>
     public PipelineStage[] Stages { get; }
 

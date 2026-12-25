@@ -73,8 +73,8 @@ in the grid, and in a region, the chunk shifted right by 3, as for the terrain.
 | Field | Content |
 | --- | --- |
 | `format_version` | The version of the format. |
-| `generator` | The object identifier of the generator of the terrain; empty without one. nSave does not fill it yet, and keeps the one it read. |
-| `seed` | The seed of the generator. |
+| `generator` | The object identifier of the generator of the terrain; empty without one. |
+| `seed` | The seed of the dimension, given to the generator. |
 | `time` | The clock of the dimension, in ticks. |
 
 ### `ChunkRecord`
@@ -82,13 +82,14 @@ in the grid, and in a region, the chunk shifted right by 3, as for the terrain.
 | Field | Content |
 | --- | --- |
 | `format_version` | The version of the format. |
-| `voxel` | The chunk as nVoxel serializes it: palette, block states, natural flags, dense channels, block data, scheduled ticks. Empty when only the entities of the chunk were ever saved: its blocks come from the generator. |
+| `voxel` | The chunk as nVoxel serializes it: palette, block states, natural flags, dense channels, block data, scheduled ticks. Empty when only the entities of the chunk were ever saved: its blocks are still to be made by the generator. |
 | `block_states` | The stable identifier of each block state that the palette uses: the palette of `voxel` holds positions in this list, not runtime indices. |
 | `sections` | What modules attach to the chunk, as `Section` messages without `format_version`. |
 | `entities` | The persistent entities whose position is in the chunk, as `EntityRecord` messages. |
 
-A chunk that nothing changed since the generator made it has no record. The
-entity of a player is in their `PlayerRecord`, not in a chunk.
+A chunk that a generator made has a record, whether something changed in it or
+not. A chunk that nobody made has none until something changes in it. The entity
+of a player is in their `PlayerRecord`, not in a chunk.
 
 Reading a chunk maps each identifier of `block_states` to the runtime index
 of the state in this context. An identifier that the context lacks is kept with
@@ -103,12 +104,14 @@ properties, if any, end with `]`.
 | --- | --- |
 | `format_version` | The version of the format. |
 | `heights` | The highest opaque block of each of the 1,024 columns of blocks of the column of chunks, X first, `-2147483648` where none is known. |
+| `generated_heights` | The highest opaque block that the generator gave each of them, in the same order, `-2147483648` where it gave none, or where that block was dug since. Empty when no chunk of the column was ever generated: its ground is not known. |
 
-The chunks of a column are saved at different times, and those that nothing
-changed are not saved: the heights of the column are therefore in a record of
-their own, written when the blocks of one of its chunks changed. A chunk that
+The chunks of a column are saved at different times, and some of them never: the
+heights of the column are therefore in a record of their own, written when one of
+its chunks was generated or changed. The generated heights are apart so that what
+was dug is told from what is not known yet. A chunk that
 loads receives them, so that the column knows its high chunks before they are in
-memory. A record without exactly 1,024 heights is left out: heights come from
+memory. A record with another number of heights is left out: heights come from
 blocks.
 
 ### `GridRecord`

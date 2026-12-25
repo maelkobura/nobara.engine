@@ -36,6 +36,12 @@ internal sealed class TrackedChunk
     /// </summary>
     public bool IsFromSave { get; init; }
 
+    /// <summary>
+    /// Gets or sets whether a generator just made the chunk, and nothing of
+    /// it was handed to the save yet: it counts as changed until then.
+    /// </summary>
+    public bool IsNew { get; set; }
+
     /// <summary>Gets or sets whether the blocks of a chunk that is not <see cref="IsFromSave"/> were written, so that the save holds them. Any thread may use it.</summary>
     public bool IsWritten
     {
@@ -50,8 +56,8 @@ internal sealed class TrackedChunk
 /// <summary>
 /// The chunks of the terrains in memory, and the state in which the save
 /// holds each: the one it had when it loaded, then the one of the last
-/// capture. A chunk that a generator made and that nothing changed is never
-/// saved: the generator makes it again.
+/// capture. A chunk that a generator just made is saved once, changed or not:
+/// the generator is not asked for it again.
 /// </summary>
 internal sealed class ChunkTracker(IBlockTicks ticks)
 {
@@ -110,8 +116,18 @@ internal sealed class ChunkTracker(IBlockTicks ticks)
         {
             if (!HasChanged(tracked, terrain, coordinate)) continue;
             Take(tracked, terrain, tracked.Chunk!);
+            tracked.IsNew = false;
             changed.Add(coordinate);
         }
+    }
+
+    /// <summary>Takes a chunk that a generator just made for the save, as it was made.</summary>
+    /// <returns><see langword="null"/> when it left memory, or changed since: the next save writes it as any chunk that changed.</returns>
+    public TrackedChunk? TakeNew(Grid terrain, ChunkCoordinate coordinate)
+    {
+        if (Find(terrain, coordinate) is not { IsNew: true } tracked || DiffersFromSave(tracked, terrain, coordinate)) return null;
+        tracked.IsNew = false;
+        return tracked;
     }
 
     /// <summary>Adds the chunks of a terrain that are in memory to a set.</summary>
@@ -124,7 +140,9 @@ internal sealed class ChunkTracker(IBlockTicks ticks)
     public bool IsAnyLoaded(Grid terrain, ChunkBox box) =>
         _grids.TryGetValue(terrain, out Dictionary<ChunkCoordinate, TrackedChunk>? chunks) && GridRecords.Meets(box, chunks.Keys, chunks.Count, chunks.ContainsKey);
 
-    private bool HasChanged(TrackedChunk tracked, Grid terrain, ChunkCoordinate coordinate) =>
+    private bool HasChanged(TrackedChunk tracked, Grid terrain, ChunkCoordinate coordinate) => tracked.IsNew || DiffersFromSave(tracked, terrain, coordinate);
+
+    private bool DiffersFromSave(TrackedChunk tracked, Grid terrain, ChunkCoordinate coordinate) =>
         tracked.Version != tracked.Chunk!.Version || tracked.BlockData != tracked.Chunk.BlockDataVersion || tracked.Channels != tracked.Chunk.ChannelVersion || tracked.Scheduled != ticks.GetScheduledVersion(terrain, coordinate);
 
     private TrackedChunk Take(TrackedChunk tracked, Grid terrain, Chunk chunk)

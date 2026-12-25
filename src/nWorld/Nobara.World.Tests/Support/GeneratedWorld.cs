@@ -9,7 +9,9 @@ using Nobara.Context;
 using Nobara.Core;
 using Nobara.Core.Mathematics;
 using Nobara.Game;
+using Nobara.ResourceCompiler;
 using Nobara.ResourceCompiler.Nof;
+using Nobara.Save;
 using Nobara.Voxel;
 
 namespace Nobara.World.Tests.Support;
@@ -32,12 +34,15 @@ internal sealed class GeneratedWorld : IDisposable
         Harness.OnEnter = context =>
         {
             Generation = context.Resolve<IWorldGeneration>();
+            Generation.SubscribeSettingsChanged(context, Changes.Add);
             if (WorldSeed is { } seed) Generation.SetWorldSeed(seed);
-            _ = Generation.SetGenerator(context, DimensionId.Default, context.Resolve<IGeneratorRegistry>().Get(GeneratorId), Options);
+            if (HasGenerator) _ = Generation.SetGenerator(context, DimensionId.Default, context.Resolve<IGeneratorRegistry>().Get(GeneratorId), Options);
+            if (World is { } world && Harness.Backend!.WorldExists(world)) Saves.OpenInNextSession(world);
+            else if (World is not null) Saves.CreateInNextSession(World);
             Sessions.Start();
         };
         configure?.Invoke(this);
-        Engine = Harness.With(Worlds(Band, TypeName)).Start();
+        Engine = Harness.With([Worlds(Band, TypeName), .. Mods]).Start();
         Harness.RunUntil(Engine, () => Sessions.State == SessionState.Active);
     }
 
@@ -53,6 +58,20 @@ internal sealed class GeneratedWorld : IDisposable
 
     /// <summary>Gets or sets the type of the generator.</summary>
     public string TypeName { get; set; } = WorldHarness.HillsType;
+
+    /// <summary>Gets or sets whether the game gives the dimension its generator.</summary>
+    public bool HasGenerator { get; set; } = true;
+
+    /// <summary>Gets or sets the saved world of the session, created when the backend of the harness does not have it.</summary>
+    public string? World { get; set; }
+
+    /// <summary>Gets the modules that load after the one of the generator.</summary>
+    public List<CompiledModule> Mods { get; } = [];
+
+    /// <summary>Gets the changes of settings that nWorld told.</summary>
+    public List<GenerationSettingsChange> Changes { get; } = [];
+
+    public IWorldSaves Saves => Context.Resolve<IWorldSaves>();
 
     public GenerationSeed? WorldSeed { get; set; } = Seed;
 
@@ -119,6 +138,15 @@ internal sealed class GeneratedWorld : IDisposable
         foreach (ChunkCoordinate chunk in chunks) Hold(chunk);
         RunUntil(() => chunks.All(c => Loading.GetStatus(Terrain, c).IsLoaded));
         return chunks.ToDictionary(c => c, Fingerprint);
+    }
+
+    /// <summary>Commits a save point.</summary>
+    public SavePointResult Save()
+    {
+        Task<SavePointResult> point = Saves.RequestPoint();
+        RunUntil(() => point.IsCompleted);
+        Assert.True(point.Result.Succeeded, point.Result.Message);
+        return point.Result;
     }
 
     public uint[] States(ChunkCoordinate chunk)

@@ -30,6 +30,7 @@ internal sealed class WorldSaves : IWorldSaves
     // The identifiers of a session that keeps no world.
     private PersistentIds _unsaved = new();
     private readonly Queue<Duplication> _duplications = [];
+    private readonly List<WorldOpenedSubscription> _opened = [];
     private CaptureServices? _services;
     private IGameTime _time = null!;
     private IWorldSessions _sessions = null!;
@@ -60,6 +61,8 @@ internal sealed class WorldSaves : IWorldSaves
     }
 
     public SavedWorld? Current => _world?.Info;
+
+    public bool IsOpening => _opening is not null;
 
     public ulong GameTime => _world?.GameTime ?? 0;
 
@@ -144,6 +147,30 @@ internal sealed class WorldSaves : IWorldSaves
 
     public void CreateInNextSession(string name) => Choose(name, create: true);
 
+    public WorldOpenedSubscription SubscribeOpened(ModuleContext module, Action<SavedWorld> handler)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(handler);
+        var subscription = new WorldOpenedSubscription(module, handler);
+        _opened.Add(subscription);
+        return subscription;
+    }
+
+    public bool TryGetGenerator(DimensionId dimension, out SavedGenerator generator)
+    {
+        generator = default;
+        return _world?.TryGetGenerator(dimension, out generator) == true;
+    }
+
+    public void SetGenerator(DimensionId dimension, SavedGenerator generator)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(generator.Id, nameof(generator));
+        if (_world is null) throw new InvalidOperationException("No world is open: a generator is recorded in the world that the session opened.");
+
+        // The chunks made from now on depend on the seed: a crash before the first point of the game must not lose it.
+        if (_world.SetGenerator(dimension, generator)) _ = RequestPoint();
+    }
+
     public Task<SavePointResult> RequestPoint()
     {
         if (_world is null) throw new InvalidOperationException("No world is open: a save point saves the world that the session opened.");
@@ -227,6 +254,22 @@ internal sealed class WorldSaves : IWorldSaves
             if (_services.Modules.Contains(module.Id)) continue;
             _context.Logger.Warning($"World '{_world.Info.Name}' was saved with module '{module.Id}' {module.Version}, which is absent: its data stays in the save, unused, until the module is back.");
         }
+
+        _opened.RemoveAll(static s => !s.IsActive);
+        foreach (WorldOpenedSubscription subscription in _opened.ToArray())
+        {
+            if (!subscription.IsActive || !_context.IsModuleActive(subscription.Module.Module.Id)) continue;
+            try
+            {
+                subscription.Handler(_world.Info);
+            }
+            catch (Exception exception) when (exception is not (OutOfMemoryException or EngineStopException))
+            {
+                subscription.Module.ReportFault(exception);
+            }
+        }
+
+        _world.WarnOfAbsentGenerators();
     }
 
     // The modules that depend on nSave have ended before it: what they left is what is saved.

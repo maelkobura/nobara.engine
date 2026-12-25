@@ -57,7 +57,7 @@ message ChunkRecord {
   // The chunk as the voxel module serializes it: palette, indices, natural
   // flags, dense channels, block data, scheduled ticks. Each value of its
   // palette is a position in block_states. Empty when the save holds only
-  // the entities of the chunk, whose blocks nobody changed.
+  // the entities of the chunk, whose blocks nobody made nor changed.
   bytes voxel = 2;
 
   // The stable identifier of each block state the palette uses, such as
@@ -83,6 +83,12 @@ message ColumnRecord {
   // The highest opaque block of each of the 1,024 columns of blocks, X first,
   // -2147483648 where none is known.
   repeated sint32 heights = 2;
+
+  // The heights that the generation gave to the column, in the same order,
+  // less those of the blocks dug since: -2147483648 where the generation made
+  // no opaque block, or where it was dug. Empty when the generation of the
+  // column gave none yet: its ground is then unknown.
+  repeated sint32 generated_heights = 3;
 }
 
 // A grid other than the terrain: group "dimensions/<number>", slot

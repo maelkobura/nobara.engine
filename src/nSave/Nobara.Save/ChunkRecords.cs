@@ -78,10 +78,13 @@ internal sealed class ChunkRecords
     {
         ArgumentNullException.ThrowIfNull(record);
         ArgumentNullException.ThrowIfNull(content);
-        if (record.Heights.Count != ColumnHeightCount) return false;
+        if (record.Heights.Count != ColumnHeightCount || record.GeneratedHeights.Count is not (0 or ColumnHeightCount)) return false;
         Span<int> heights = stackalloc int[ColumnHeightCount];
         for (int i = 0; i < heights.Length; i++) heights[i] = record.Heights[i];
         content.SetColumnHeights(heights, keepNewer: true);
+        if (record.GeneratedHeights.Count == 0) return true;
+        for (int i = 0; i < heights.Length; i++) heights[i] = record.GeneratedHeights[i];
+        content.RestoreGeneratedColumnHeights(heights);
         return true;
     }
 }

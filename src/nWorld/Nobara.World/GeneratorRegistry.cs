@@ -126,6 +126,8 @@ internal sealed class GeneratorRegistry : IGeneratorRegistry
 
             AddStages(context, generator, problems);
 
+            // Copied now: a resource reloaded later does not change a generator.
+            if (generator is { IsAvailable: true, Module: { } owner }) generator.SetResources(SettingsRecords.Collect(generator, owner.Resources.Find));
             generators.Add(generator);
         }
 
