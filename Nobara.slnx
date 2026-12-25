@@ -44,6 +44,11 @@
     <Project Path="src/nEvent/Nobara.Event.Contracts/Nobara.Event.Contracts.csproj" />
     <Project Path="src/nEvent/Nobara.Event.Tests/Nobara.Event.Tests.csproj" />
   </Folder>
+  <Folder Name="/src/nFluid/">
+    <Project Path="src/nFluid/Nobara.Fluid/Nobara.Fluid.csproj" />
+    <Project Path="src/nFluid/Nobara.Fluid.Build/Nobara.Fluid.Build.csproj" />
+    <Project Path="src/nFluid/Nobara.Fluid.Tests/Nobara.Fluid.Tests.csproj" />
+  </Folder>
   <Folder Name="/src/nFrames/">
     <Project Path="src/nFrames/Nobara.Frames/Nobara.Frames.csproj" />
     <Project Path="src/nFrames/Nobara.Frames.Contracts/Nobara.Frames.Contracts.csproj" />
