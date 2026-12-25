@@ -353,6 +353,14 @@ interest:
   it moves, are placed again when its extents change or it moves to another
   dimension, and are released when the client leaves. Clients in the same
   place share the chunks their tickets hold.
+- A chunk in memory that leaves the view as the client moves, but that the
+  margin (`network.areaMargin`) keeps in the area, is held by a ticket of its
+  own, until the view takes it back or its cell leaves the area. A player who
+  walks back and forth over the edge of a chunk makes the server unload and
+  produce none of the chunks it has in memory. A player who has not moved
+  costs no more than the view; one who stops keeps the chunks they left in
+  the margin, at most those of the view grown by the margin. A view that
+  shrinks holds nothing more: it shrinks to free chunks.
 - It sends `networkvoxel.area` when the area is created, each time it is
   resized or moves to another dimension, and once every chunk of the
   simulation extent around the center was sent, with `SimulationSent` set.
@@ -1863,8 +1871,10 @@ None.
   module of the client holds with its own ticket, beyond the area or in
   another dimension, stays loading until the server sends it, or until the
   connection closes.
-- The tickets of a client hold its view, not the margin: a chunk kept by the
-  margin may leave the memory of the server while the client still holds it.
+- The margin holds only chunks in memory that a move of the client took out
+  of its view. A chunk that was still to load then may not be sent until the
+  view takes it back; such a chunk, or one that a smaller view leaves out,
+  may leave the memory of the server while the client still holds it.
 - Areas of interest place no loading ticket on chunks and filter no entity:
   the extensions that stream chunks and replicate entities do it. nNetwork
   never caps a view by itself; a module calls `LimitView`, as nNetwork.Voxel

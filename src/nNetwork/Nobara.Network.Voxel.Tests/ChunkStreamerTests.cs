@@ -155,6 +155,134 @@ public sealed class ChunkStreamerTests
         Assert.Equal(received.Held.Count, pair.Statistics(pair.Client).ChunksSent - received.Unloads.Count);
     }
 
+    [Theory]
+    [InlineData(1, 0)]
+    [InlineData(0, 1)]
+    public void Going_back_and_forth_over_the_edge_of_a_chunk_unloads_and_loads_nothing_on_the_server(int x, int y)
+    {
+        using var pair = new StreamPair(ShortDelay);
+        pair.Connect();
+        pair.Settle();
+        IChunkLoading loading = pair.Server.World.Loading;
+        InterestArea area = pair.Area;
+        AreaCell start = area.Center;
+        var changes = new List<ChunkResidencyChange>();
+        using ChunkResidencySubscription subscription = loading.SubscribeResidency(pair.Server.World.Context, changes.Add);
+
+        // The first step loads the chunks that enter the view, and nothing else.
+        area.Move(Blocks(x, y));
+        pair.Settle();
+        PassDelay(pair);
+        HashSet<ChunkCoordinate> entered = Cells(new AreaCell(start.X + x, start.Y + y, start.Z), View);
+        entered.ExceptWith(Cells(start, View));
+        Assert.All(changes, c => Assert.Equal(ChunkResidencyKind.Loaded, c.Kind));
+        Assert.Equal(entered, changes.Select(c => c.Chunk).ToHashSet());
+        Assert.Equal(entered.Count, changes.Count);
+
+        changes.Clear();
+        for (int i = 0; i < 3; i++)
+        {
+            area.Move(Blocks(0, 0));
+            PassDelay(pair);
+            area.Move(Blocks(x, y));
+            PassDelay(pair);
+        }
+
+        Assert.Empty(changes);
+
+        // Every chunk the client holds is in memory on the server.
+        Assert.Equal(area.CellCount, loading.LoadedChunks);
+        Assert.All(pair.Client.World.Received.Held, c => Assert.True(loading.GetStatus(pair.Server.World.Terrain, c).IsLoaded));
+    }
+
+    [Fact]
+    public void Releases_the_chunks_of_the_margin_when_their_cells_leave_and_when_the_client_leaves()
+    {
+        using var pair = new StreamPair(ShortDelay);
+        StreamEngine client = pair.Connect();
+        pair.Settle();
+        IChunkLoading loading = pair.Server.World.Loading;
+        InterestArea area = pair.Area;
+
+        // A client that does not move holds its view, without the margin.
+        PassDelay(pair);
+        Assert.Equal(View.Count, loading.LoadedChunks);
+
+        area.Move(Blocks(1, 0));
+        pair.Settle();
+        PassDelay(pair);
+        Assert.True(area.CellCount > View.Count);
+        Assert.Equal(area.CellCount, loading.LoadedChunks);
+
+        // Walking on, the margin follows: what leaves the area leaves memory.
+        area.Move(Blocks(2, 0));
+        pair.Settle();
+        area.Move(Blocks(3, 0));
+        pair.Settle();
+        PassDelay(pair);
+        Assert.All(Cells(Cell(new ChunkCoordinate(0, 0, 0)), new AreaExtent(View.Radius + 3, View.Height)), c =>
+            Assert.True(area.Contains(Cell(c)) || !loading.GetStatus(pair.Server.World.Terrain, c).IsLoaded, $"{c} is still in memory."));
+
+        // Far away, nothing of the old place stays.
+        area.Move(Blocks(100, 0));
+        pair.Settle();
+        PassDelay(pair);
+        Assert.Equal(View.Count, loading.LoadedChunks);
+
+        area.Move(Blocks(101, 0));
+        pair.Settle();
+        client.Network.Disconnect(client.Network.Connections[0]);
+        pair.RunUntil(() => loading.LoadedChunks == 0, "the unloading of every chunk");
+    }
+
+    [Fact]
+    public void Releases_the_chunks_of_the_margin_when_the_area_moves_to_another_dimension()
+    {
+        var other = new DimensionId(1);
+        using var pair = new StreamPair(ShortDelay, w => w.Worlds.AddDimension(other));
+        pair.Connect();
+        pair.Settle();
+        IChunkLoading loading = pair.Server.World.Loading;
+        pair.Area.Move(Blocks(1, 0));
+        pair.Settle();
+        Assert.True(pair.Area.CellCount > View.Count);
+
+        pair.Area.MoveTo(other, Blocks(0, 0));
+        pair.Settle();
+        PassDelay(pair);
+
+        // Only the view of the other dimension is left.
+        Assert.Equal(View.Count, loading.LoadedChunks);
+    }
+
+    [Fact]
+    public void A_view_that_shrinks_frees_its_chunks_without_a_margin()
+    {
+        using var pair = new StreamPair(ShortDelay);
+        pair.Connect();
+        pair.Settle();
+        IChunkLoading loading = pair.Server.World.Loading;
+
+        pair.Area.LimitView(View.Radius - 1);
+        PassDelay(pair);
+
+        Assert.Equal(new AreaExtent(View.Radius - 1, View.Height).Count, loading.LoadedChunks);
+
+        // After a move, the chunks of the margin are held; a smaller view still holds no more.
+        pair.Area.LimitView(null);
+        pair.Settle();
+        pair.Area.Move(Blocks(1, 0));
+        pair.Settle();
+        PassDelay(pair);
+        int before = loading.LoadedChunks;
+        Assert.True(before > View.Count);
+        pair.Area.LimitView(View.Radius - 1);
+        PassDelay(pair);
+        Assert.True(loading.LoadedChunks < before);
+        Assert.All(Cells(Cell(new ChunkCoordinate(0, 0, 0)), new AreaExtent(View.Radius + 2, View.Height)), c =>
+            Assert.True(pair.Area.Contains(Cell(c)) || !loading.GetStatus(pair.Server.World.Terrain, c).IsLoaded, $"{c} is still in memory."));
+    }
+
     [Fact]
     public void Keeps_to_the_rate_of_a_client_over_several_seconds()
     {
@@ -345,6 +473,18 @@ public sealed class ChunkStreamerTests
     /// <summary>Holds the chunks around the entry loaded before a client comes, so that the order of the records depends on the streamer only.</summary>
     private static void Preload(World world) => world.Sessions.SubscribeStarted(world.Context, _ =>
         world.Loading.AddAreaTicket(world.Context, world.Terrain, WorldPosition.FromBlocks(16, 16, 16), new ChunkArea(6, 2), TicketLevel.Loaded));
+
+    /// <summary>Unloads the chunks of the server a few ticks after their last ticket.</summary>
+    private static void ShortDelay(StreamEngine server) => server.Setting(VoxelSettings.UnloadDelay, "3");
+
+    /// <summary>Runs long enough for the chunks that no ticket holds to be unloaded, under <see cref="ShortDelay"/>.</summary>
+    private static void PassDelay(StreamPair pair)
+    {
+        for (int i = 0; i < 10; i++)
+        {
+            pair.Frame();
+        }
+    }
 
     /// <summary>The position of the entry moved by whole cells along X and Y.</summary>
     private static WorldPosition Blocks(int cellsX, int cellsY) => WorldPosition.FromBlocks(16 + (32 * cellsX), 16 + (32 * cellsY), 16);

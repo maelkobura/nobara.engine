@@ -30,6 +30,14 @@ namespace Nobara.Network.Voxel;
 /// the client forget its chunk.
 /// </para>
 /// <para>
+/// A chunk in memory that leaves the view as the client moves, but stays in
+/// the area by its margin, is held by a ticket of its own until the view
+/// takes it back or its cell leaves: a client that goes back and forth over
+/// the edge of a chunk makes the server unload and produce none of the chunks
+/// it has in memory. A view that shrinks holds nothing more, since it shrinks
+/// to free chunks.
+/// </para>
+/// <para>
 /// Each tick, in the system <see cref="SystemName"/>, each client receives
 /// tokens at its rate, up to a quarter of a second of it, and at least
 /// <see cref="MinimumBurst"/>. A client with tokens left takes its waiting
@@ -80,6 +88,7 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
     private readonly IInterestAreas _areas;
     private readonly IVoxelWorlds _worlds;
     private readonly IChunkLoading _loading;
+    private readonly IWorldSessions _sessions;
     private readonly IChunkSerialization _serialization;
     private readonly IHeightMaps _heightMaps;
     private readonly Logger _logger;
@@ -138,8 +147,8 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         _subscriptions.Add(network.Subscribe(context, wire.Resend, OnResendRequested));
         _subscriptions.Add(context.Resolve<IVoxelBatches>().Subscribe(context, OnBatch));
         _subscriptions.Add(_loading.SubscribeResidency(context, OnResidency));
-        IWorldSessions sessions = context.Resolve<IWorldSessions>();
-        _subscriptions.Add(sessions.SubscribeEnding(context, _ => Clear()));
+        _sessions = context.Resolve<IWorldSessions>();
+        _subscriptions.Add(_sessions.SubscribeEnding(context, _ => Clear()));
         IEntityWorlds entityWorlds = context.Resolve<IEntityWorlds>();
         _subscriptions.Add(context.Resolve<ITickSchedule>().AddSystem(context, SystemName, TickStages.Late, this, new TickSystemOptions
         {
@@ -676,7 +685,9 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
                 else
                 {
                     stream.Simulation?.Move(area.Position);
+                    KeepMargin(stream);
                     stream.View?.Move(area.Position);
+                    ReleaseViewed(stream);
                 }
 
                 stream.Reorder = true;
@@ -698,6 +709,7 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
                 }
 
                 PlaceTickets(stream);
+                ReleaseViewed(stream);
                 stream.AreaDirty = true;
                 stream.Reorder = true;
                 stream.SimulationDirty = true;
@@ -727,6 +739,11 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
             }
 
             return;
+        }
+
+        if (stream.Margin.Remove(cell, out ChunkTicket? ticket))
+        {
+            ticket.Dispose();
         }
 
         if (!stream.Sent.Remove(cell))
@@ -776,8 +793,79 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         stream.View ??= _loading.AddAreaTicket(_context, terrain, area.Position, Area(area.EffectiveView), TicketLevel.Loaded);
     }
 
+    /// <summary>
+    /// Holds the chunks in memory that the view ticket of a client is about to
+    /// leave but that stay in its area by the margin. Call it once the area
+    /// moved, before the view ticket does.
+    /// </summary>
+    private void KeepMargin(ClientStream stream)
+    {
+        // While the session ends, a module may still move an area, but no ticket can be placed.
+        if (stream.View is not { IsActive: true } ticket || _sessions.State == SessionState.Ending)
+        {
+            return;
+        }
+
+        InterestArea area = stream.Area;
+        AreaExtent view = area.EffectiveView;
+        AreaCell center = area.Center;
+        ChunkCoordinate from = ticket.Center;
+        ChunkArea held = ticket.Area;
+        for (int dx = -held.Radius; dx <= held.Radius; dx++)
+        {
+            for (int dz = -held.Radius; dz <= held.Radius; dz++)
+            {
+                if (!held.Contains(dx, 0, dz))
+                {
+                    continue;
+                }
+
+                for (int dy = -held.Height; dy <= held.Height; dy++)
+                {
+                    // Near the ends of the coordinates, a cell that wraps around is not in the area.
+                    var cell = new AreaCell(unchecked(from.X + dx), unchecked(from.Y + dy), unchecked(from.Z + dz));
+                    if (view.Contains((long)cell.X - center.X, (long)cell.Y - center.Y, (long)cell.Z - center.Z)
+                        || !area.Contains(cell)
+                        || stream.Margin.ContainsKey(cell))
+                    {
+                        continue;
+                    }
+
+                    // A chunk still to load is left to the view: the margin asks for no chunk.
+                    var chunk = new ChunkCoordinate(cell.X, cell.Y, cell.Z);
+                    if (_loading.GetStatus(ticket.Grid, chunk).IsLoaded)
+                    {
+                        stream.Margin.Add(cell, _loading.AddTicket(_context, ticket.Grid, chunk, TicketLevel.Loaded));
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>Releases the tickets of the margin of a client whose chunks its view ticket holds again.</summary>
+    private static void ReleaseViewed(ClientStream stream)
+    {
+        AreaExtent view = stream.Area.EffectiveView;
+        AreaCell center = stream.Area.Center;
+        foreach ((AreaCell cell, ChunkTicket ticket) in stream.Margin)
+        {
+            if (view.Contains((long)cell.X - center.X, (long)cell.Y - center.Y, (long)cell.Z - center.Z))
+            {
+                // Removing an entry does not disturb the enumeration of a dictionary.
+                stream.Margin.Remove(cell);
+                ticket.Dispose();
+            }
+        }
+    }
+
     private static void DisposeTickets(ClientStream stream)
     {
+        foreach (ChunkTicket ticket in stream.Margin.Values)
+        {
+            ticket.Dispose();
+        }
+
+        stream.Margin.Clear();
         stream.Simulation?.Dispose();
         stream.View?.Dispose();
         stream.Simulation = null;
@@ -952,6 +1040,9 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         public AreaTicket? Simulation { get; set; }
 
         public AreaTicket? View { get; set; }
+
+        /// <summary>The tickets of the chunks that left the view as the client moved, but that the margin keeps in the area.</summary>
+        public Dictionary<AreaCell, ChunkTicket> Margin { get; } = [];
 
         public AreaCell OrderCenter { get; set; }
 
