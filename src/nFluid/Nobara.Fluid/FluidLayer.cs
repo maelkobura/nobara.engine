@@ -112,6 +112,24 @@ internal sealed class FluidLayer : IFluidLayer, ITickSystem
     }
 
     [HotPath]
+    public FluidCapacity GetCapacity(uint blockState) => _capacities.Get(blockState);
+
+    [HotPath]
+    public void SetContent(ChunkContent content, ReadOnlySpan<FluidCell> cells)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        if (cells.Length != Chunk.Volume) throw new ArgumentException("A chunk has one cell per block.", nameof(cells));
+        ReadOnlySpan<uint> states = content.States;
+        for (int index = cells.IndexOfAnyExcept(FluidCell.Empty); (uint)index < (uint)cells.Length; index++)
+        {
+            FluidCell cell = cells[index];
+            if (cell.IsEmpty) continue;
+            cell = cell.WithAmount(Math.Min(cell.Amount, _capacities.Get(states[index]).Amount));
+            if (!cell.IsEmpty) content.SetChannel(_channel, index, cell.Raw);
+        }
+    }
+
+    [HotPath]
     public bool Set(Grid grid, BlockCoordinate position, FluidCell cell)
     {
         if (!TryLocate(grid, position, create: !cell.IsEmpty, out Chunk? chunk, out int index) || cell.Amount > _capacities.Get(chunk!, index).Amount) return false;
