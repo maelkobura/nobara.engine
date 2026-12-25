@@ -82,8 +82,8 @@ public sealed class ChunkContent
     /// <summary>Gets the numbers of the original states, four per word, or <see langword="null"/>.</summary>
     internal ulong[]? Originals => _hasOriginals ? _originals : null;
 
-    /// <summary>Gets whether the heights only serve a column that no chunk gave heights yet.</summary>
-    internal bool KeepsNewerHeights { get; private set; }
+    /// <summary>Gets which columns the heights serve.</summary>
+    internal ColumnHeightsUse HeightsUse { get; private set; }
 
     internal ReadOnlySpan<ulong> NaturalSpan => _hasNatural ? _natural : default;
 
@@ -115,7 +115,7 @@ public sealed class ChunkContent
         IsDeclined = false;
         Refusal = null;
         HasColumnHeights = false;
-        KeepsNewerHeights = false;
+        HeightsUse = ColumnHeightsUse.Always;
         Empty();
     }
 
@@ -256,7 +256,33 @@ public sealed class ChunkContent
         if (heights.Length != _heights.Length) throw new ArgumentException("A column has 32 × 32 heights.", nameof(heights));
         heights.CopyTo(_heights);
         HasColumnHeights = true;
-        KeepsNewerHeights = keepNewer;
+        HeightsUse = keepNewer ? ColumnHeightsUse.NoChunkInMemory : ColumnHeightsUse.Always;
+    }
+
+    /// <summary>
+    /// Gives the heights of the column of the chunk as the generation of the
+    /// world makes them, before anyone builds or digs. They serve a column
+    /// that no content gave heights yet, even when a chunk of it is in memory,
+    /// such as one far above the ground; they never replace the heights of a
+    /// save or of a server.
+    /// </summary>
+    /// <param name="heights">The 32 × 32 heights, X first, <see cref="int.MinValue"/> where the column has no opaque block.</param>
+    /// <remarks>
+    /// When a provider that declined the chunk left heights, they stay, and
+    /// only the places where it knew none take those of the generation.
+    /// </remarks>
+    [HotPath]
+    public void SetGeneratedColumnHeights(ReadOnlySpan<int> heights)
+    {
+        if (heights.Length != _heights.Length) throw new ArgumentException("A column has 32 × 32 heights.", nameof(heights));
+        for (int i = 0; i < _heights.Length; i++)
+        {
+            if (!HasColumnHeights || _heights[i] == int.MinValue) _heights[i] = heights[i];
+        }
+
+        // Those that a save completes are still those of the save: a chunk in memory knows better.
+        if (!HasColumnHeights) HeightsUse = ColumnHeightsUse.NoKnownHeights;
+        HasColumnHeights = true;
     }
 
     /// <summary>Gets the words of a channel, all at its default, creating them at the first value.</summary>
@@ -314,6 +340,19 @@ public sealed class ChunkContent
     private static void RequireCell(int localIndex)
     {
         if ((uint)localIndex >= Chunk.Volume) throw new ArgumentOutOfRangeException(nameof(localIndex));
+    }
+
+    /// <summary>The columns that the heights of a content serve.</summary>
+    internal enum ColumnHeightsUse
+    {
+        /// <summary>Every column: the heights are the latest.</summary>
+        Always,
+
+        /// <summary>A column without a chunk in memory.</summary>
+        NoChunkInMemory,
+
+        /// <summary>A column that no content gave heights yet.</summary>
+        NoKnownHeights,
     }
 
     internal readonly record struct ChannelValues(DenseChannelDefinition Definition, ulong[] Words);

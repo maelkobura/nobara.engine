@@ -41,6 +41,17 @@ public interface IHeightMaps
     /// <returns><see langword="false"/> when the grid has bounds or nVoxel keeps no map for the column; <paramref name="heights"/> is then left alone.</returns>
     /// <exception cref="ArgumentException"><paramref name="heights"/> does not hold 1,024 values.</exception>
     bool CopyColumn(Grid grid, int chunkX, int chunkZ, Span<int> heights);
+
+    /// <summary>
+    /// Tells whether a block counts in the height map, by its state alone, for
+    /// a generator that works out the heights of a column before its chunks
+    /// are in memory. A state whose shape depends on block data is read as a
+    /// block without data.
+    /// </summary>
+    /// <param name="state">The index of the state.</param>
+    /// <returns><see langword="true"/> when the block stops the sky.</returns>
+    /// <remarks>The answers are known once nVoxel has started, and never change afterward: any thread may ask.</remarks>
+    bool IsOpaque(uint state);
 }
 
 /// <summary>The height maps of the grids without bounds, and the opacity of each state for them.</summary>
@@ -86,9 +97,14 @@ internal sealed class HeightMaps : IHeightMaps, IVoxelChangeObserver
                 continue;
             }
 
-            FaceMask faces = shapes.Get(state, BlockDataView.Empty).Opacity;
-            _opaque[state] = faces[BlockFace.Up] || faces[BlockFace.Down] ? Opaque : Clear;
+            _opaque[state] = StopsSky(state, BlockDataView.Empty) ? Opaque : Clear;
         }
+    }
+
+    public bool IsOpaque(uint state)
+    {
+        byte opaque = state < (uint)_opaque.Length ? _opaque[state] : Clear;
+        return opaque == Instance ? StopsSky(state, BlockDataView.Empty) : opaque == Opaque;
     }
 
     public bool TryGetHeight(Grid grid, int x, int z, out int height)
@@ -139,12 +155,13 @@ internal sealed class HeightMaps : IHeightMaps, IVoxelChangeObserver
     /// <param name="grid">The grid.</param>
     /// <param name="chunk">A chunk of the column, about to count as in memory.</param>
     /// <param name="heights">The heights.</param>
-    /// <param name="keepNewer">Whether a column with a chunk in memory keeps what it knows.</param>
-    internal void SetKnown(Grid grid, ChunkCoordinate chunk, ReadOnlySpan<int> heights, bool keepNewer)
+    /// <param name="use">The columns that take them.</param>
+    internal void SetKnown(Grid grid, ChunkCoordinate chunk, ReadOnlySpan<int> heights, ChunkContent.ColumnHeightsUse use)
     {
         if (grid.Bounds is not null) return;
         Column column = GetColumn(grid, chunk);
-        if (keepNewer && (column.Resident > 0 || column.Known is not null)) return;
+        if (use != ChunkContent.ColumnHeightsUse.Always && column.Known is not null) return;
+        if (use == ChunkContent.ColumnHeightsUse.NoChunkInMemory && column.Resident > 0) return;
         heights.CopyTo(column.Known ??= new int[ColumnSize]);
     }
 
@@ -225,8 +242,12 @@ internal sealed class HeightMaps : IHeightMaps, IVoxelChangeObserver
     {
         uint state = chunk.GetState(localIndex);
         byte opaque = state < (uint)_opaque.Length ? _opaque[state] : Clear;
-        if (opaque != Instance) return opaque == Opaque;
-        FaceMask faces = _shapes.Get(state, new BlockDataView(chunk, localIndex)).Opacity;
+        return opaque == Instance ? StopsSky(state, new BlockDataView(chunk, localIndex)) : opaque == Opaque;
+    }
+
+    private bool StopsSky(uint state, in BlockDataView data)
+    {
+        FaceMask faces = _shapes.Get(state, data).Opacity;
         return faces[BlockFace.Up] || faces[BlockFace.Down];
     }
 
