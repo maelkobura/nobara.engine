@@ -82,14 +82,14 @@ internal sealed class FluidHarness : IDisposable
 
     public IVoxelBatches Batches => Context.Resolve<IVoxelBatches>();
 
-    public static FluidHarness Start(string fluids = Water + Oil, bool developmentMode = true, Side side = Side.Server)
+    public static FluidHarness Start(string fluids = Water + Oil, bool developmentMode = true, Side side = Side.Server, int? budget = null, int? workers = null)
     {
         CompilationResult result = Compile($"<Nobara version=\"1.0.0\" namespace=\"Example/Game\">{Blocks}{fluids}</Nobara>");
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
         var harness = new FluidHarness(result.Bundle!.ToByteArray());
         try
         {
-            harness.Load(developmentMode, side);
+            harness.Load(developmentMode, side, budget, workers);
         }
         catch
         {
@@ -151,7 +151,7 @@ internal sealed class FluidHarness : IDisposable
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
     }
 
-    private void Load(bool developmentMode, Side side)
+    private void Load(bool developmentMode, Side side, int? budget, int? workers)
     {
         var distribution = new F.DistributionManifest
         {
@@ -171,6 +171,8 @@ internal sealed class FluidHarness : IDisposable
             distribution.Modules.Add(new F.DistributionModule { Id = id, Version = "1.0.0", Hash = ByteString.CopyFrom(new byte[32]) });
         }
 
+        if (budget is { } operations) distribution.Settings.Add(new F.SettingValue { Operation = F.SettingValue.Types.Operation.Set, Key = FluidSettings.OperationsPerTick, Value = operations.ToString(System.Globalization.CultureInfo.InvariantCulture) });
+        distribution.Settings.Add(new F.SettingValue { Operation = F.SettingValue.Types.Operation.Set, Key = VoxelSettings.UnloadDelay, Value = "0" });
         _engine = Engine.Load(new EngineOptions
         {
             Side = side,
@@ -180,6 +182,7 @@ internal sealed class FluidHarness : IDisposable
             TimeProvider = _clock,
             FramePacing = FramePacing.Free,
             DevelopmentMode = developmentMode,
+            WorkerCount = workers,
             LogToConsole = false,
             LogToFile = false,
             LogSinks = [Log],

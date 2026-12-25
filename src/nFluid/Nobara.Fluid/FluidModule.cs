@@ -14,8 +14,9 @@ namespace Nobara.Fluid;
 /// <summary>
 /// The module of the fluids: it defines the resource type <c>Fluid</c>, and
 /// holds the fluid of each cell beside its block. It publishes
-/// <see cref="IFluidRegistry"/> and <see cref="IFluidLayer"/>, which only a
-/// server writes.
+/// <see cref="IFluidRegistry"/>, <see cref="IFluidLayer"/>, which only a
+/// server writes, and <see cref="IFluidSimulation"/>, which moves the fluids
+/// there.
 /// </summary>
 public sealed class FluidModule : IModule
 {
@@ -28,6 +29,7 @@ public sealed class FluidModule : IModule
     private FluidRegistry? _fluids;
     private CapacityTable? _capacities;
     private FluidLayer? _layer;
+    private FluidSimulation? _simulation;
 
     /// <inheritdoc/>
     public void Register(ModuleContext context)
@@ -35,10 +37,12 @@ public sealed class FluidModule : IModule
         _fluids = new FluidRegistry(context.Logger);
         _capacities = new CapacityTable(context);
         _layer = new FluidLayer(_fluids, _capacities, context.Side == Side.Server);
+        _simulation = new FluidSimulation(context, _layer, _capacities);
         context.Resources.RegisterDecoder(FluidType, FluidDefinition.Decode);
         context.Resources.RegisterReloadHandler(FluidType, KeepFluids);
         context.Publish<IFluidRegistry>(_fluids);
         context.Publish<IFluidLayer>(_layer);
+        context.Publish<IFluidSimulation>(_simulation);
     }
 
     /// <inheritdoc/>
@@ -46,13 +50,17 @@ public sealed class FluidModule : IModule
     {
         _fluids!.Build(context.Resources.GetAll<FluidDefinition>(FluidType));
         _layer!.Initialize(context);
+        _simulation!.Initialize();
         context.Logger.Info($"The fluid registry holds {_fluids.Fluids.Count} fluids.");
     }
 
     /// <inheritdoc/>
     /// <remarks>The capacities are computed here: nVoxel froze the shapes when it started.</remarks>
-    public void Start(ModuleContext context) =>
+    public void Start(ModuleContext context)
+    {
         _capacities!.Build(context, context.Resolve<IBlockRegistry>(), context.Resolve<IShapeRegistry>());
+        _simulation!.Start(_fluids!.Fluids);
+    }
 
     // The cells of an open world hold the indices of its fluids.
     private static void KeepFluids(ResourceReload reload)

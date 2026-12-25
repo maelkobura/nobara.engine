@@ -16,4 +16,8 @@
     <Module id="nobara.game" version="^1.0" />
     <Module id="nobara.context" version="^1.0" />
   </Dependencies>
+
+  <Settings>
+    <Setting key="fluid.operationsPerTick" scope="distribution" type="int" min="1024" default="16384" />
+  </Settings>
 </NobaraModule>
