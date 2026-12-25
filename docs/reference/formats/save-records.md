@@ -188,7 +188,7 @@ stands for 1; a rotation that is absent, zero, or not finite reads as none.
 
 In a chunk record, a section belongs to a [chunk
 contributor](../../../src/nSave/README.md#chunk-contributors), and is written
-with the blocks of the chunk. In a grid record, it belongs to a [grid
+with the blocks of the chunk, or when its module tells that it changed. In a grid record, it belongs to a [grid
 contributor](../../../src/nSave/README.md#grids). Elsewhere, it belongs to a [save
 participant](../../explanation/glossary.md#save-participant). It is written
 when the data of its domain changed; until then, the one of an earlier save

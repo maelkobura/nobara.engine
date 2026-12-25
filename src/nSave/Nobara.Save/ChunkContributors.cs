@@ -21,9 +21,10 @@ namespace Nobara.Save;
 /// <para>
 /// The section lives with the blocks: it is written when the record of the
 /// chunk is, because its blocks or its entities changed. A change of the data
-/// alone writes nothing. Data that must not be lost belongs in the block data
-/// or a dense channel of nVoxel instead; a section suits what can be computed
-/// again.
+/// alone writes nothing, which suits what can be computed again. For data that
+/// must not be lost, the module tells of each change with
+/// <see cref="ChunkContribution.MarkChanged"/>, and the chunk is written like
+/// one whose blocks changed.
 /// </para>
 /// <para>
 /// An exception is charged to the module, and the chunk is saved or loaded
@@ -69,6 +70,27 @@ public sealed class ChunkContributorOptions
 
     /// <summary>Gets the data that <see cref="IChunkContributor{TContent, TMessage}.Capture"/> reads besides the chunk.</summary>
     public IReadOnlyList<JobData> Reads { get; init; } = [];
+}
+
+/// <summary>What a module saves with each chunk, once registered with <see cref="ISaveParticipants.AddToChunks"/>.</summary>
+public sealed class ChunkContribution
+{
+    private readonly SaveParticipantRegistry _registry;
+
+    internal ChunkContribution(SaveParticipantRegistry registry) => _registry = registry;
+
+    /// <summary>
+    /// Tells that the data of a chunk changed, though its blocks did not: the
+    /// next save point writes the chunk, or the cache does if the chunk leaves
+    /// memory before. Call it on the loop thread.
+    /// </summary>
+    /// <param name="terrain">The terrain.</param>
+    /// <param name="chunk">The chunk. One that is not in memory is ignored: the save holds its data.</param>
+    public void MarkChanged(Grid terrain, ChunkCoordinate chunk)
+    {
+        ArgumentNullException.ThrowIfNull(terrain);
+        _registry.Chunks?.MarkSectionChanged(terrain, chunk);
+    }
 }
 
 /// <summary>A registered contributor to the chunks.</summary>
