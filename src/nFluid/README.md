@@ -33,6 +33,12 @@ Platform module, on the client and on the server.
 Only the server writes the layer. A client holds a copy of it, and a write there
 throws.
 
+The extension `nobara.fluid.world` places fluids while a world is generated:
+
+<!-- nobara:generated:begin level nobara.fluid.world -->
+Platform module, on the client and on the server.
+<!-- nobara:generated:end -->
+
 ## Dependencies
 
 <!-- nobara:generated:begin dependencies -->
@@ -46,6 +52,17 @@ throws.
 | `nobara.graphics` | `^1.0` | Optional |
 | `nobara.network` | `^1.0` | Optional |
 | `nobara.renderer` | `^1.0` | Optional |
+<!-- nobara:generated:end -->
+
+Those of the extension `nobara.fluid.world`:
+
+<!-- nobara:generated:begin dependencies nobara.fluid.world -->
+| Module | Versions | Kind |
+| --- | --- | --- |
+| `nobara.blocks` | `^1.0` | Required |
+| `nobara.fluid` | `^1.0` | Required |
+| `nobara.voxel` | `^1.0` | Required |
+| `nobara.world` | `^1.0` | Required |
 <!-- nobara:generated:end -->
 
 ## Entry points
@@ -99,6 +116,8 @@ int taken = layer.Drain(grid, position, 30, out Fluid? fluid);
   within its bounds.
 - Every method has a form for one cell and one for many, which behaves as the
   first one for each cell in order.
+- `IFluidLayer.SetContent` gives its fluid to a chunk that a provider makes, before it
+  enters the world. It is for any thread, as is `GetCapacity` of the state of a block.
 
 ### Capacity
 
@@ -187,6 +206,33 @@ and `Broken` of nBlocks run as for a player:
 
 The blocks that the fluids of a tick reach are in the same batch, wherever they are. To keep
 one, take it out with `Remove`: `Cancel` keeps them all. A block of several cells breaks whole.
+
+### Fluids in a generated world
+
+The extension `nobara.fluid.world` lets the [generation
+stages](../../docs/explanation/glossary.md#generation-stage) of
+[nWorld](../nWorld/README.md) write fluids in `FluidGeneration.Cells`, which enter the
+world with the blocks. On the server, `IFluidGeneration` creates the tools. All of them
+fill a cell up to its capacity, with sources for a fluid of the mode `Levels`, or with a
+reservoir when it is asked:
+
+| Tool | Use |
+| --- | --- |
+| `FluidFill.FillUnder` | Fills every cell up to a height, or only those over the ground: a sea. |
+| `FluidFill.TryPlace` | Fills one cell: a spring, which runs once its chunk is loaded. |
+| `FluidPools` | Fills closed hollows: lakes on the ground, [pools](../../docs/explanation/glossary.md#fluid-pool) on the floor of the caves. |
+
+[Add a lake to a generator](../../docs/guides/add-a-lake-to-a-generator.md) uses them, and
+[fluids](../../docs/explanation/fluids.md#fluids-made-by-generation) explains why what
+they place is at rest. The generator [Heightmap](../Heightmap/README.md#sea-lakes-and-pockets)
+has a sea, lakes, and pockets as resources.
+
+- A tool is immutable: any thread uses it. Create it with the stage.
+- A block that fluids destroy, such as a flower, is taken away where a fluid is placed.
+  One of several cells stays, in a dry cell.
+- The fluid stays inside the band of the generator.
+- What a later stage puts in a cell cuts its fluid. A later stage that opens a wall lets
+  the fluid run once the chunk is loaded.
 
 ### Debug window
 
@@ -296,6 +342,10 @@ fluid is not told.
   A tick that uses the whole default budget takes 5 ms with one worker, 2 to 3 ms
   with every one. The look at a chunk that loads with fluid takes 0.05 ms, and counts for
   256 operations.
+- In a generated world of the generator Heightmap, on one thread of a desktop computer,
+  a sea takes about 0.1 ms per chunk. Eight attempts at a lake per area of 32 × 32 blocks,
+  or four at a pocket per cube of 32 blocks, take 0.4 to 0.6 ms, part of it for the chunks
+  around.
 - A chunk without active cells costs nothing. One where a fluid runs takes 80 KiB on
   the server, 12 KiB more in a context with a fluid of the mode `Volume`, and the room
   of its writes. They come from a pool, until the chunk is at rest. A flow allocates
@@ -333,4 +383,12 @@ fluid is not told.
 - A result of the last tick does not see the batches already waiting for this one. When a
   player breaks a torch in the tick in which a fluid takes it, `Broken` runs twice; a block
   that a player places in a cell about to react is replaced.
+- `FluidPools` digs nothing: without a closed hollow, there is no lake. It looks at 15
+  blocks on each side of the origin at most, and a larger hollow stays dry.
+- A generated fluid that reacts with the blocks or with a fluid beside it does so once its
+  chunk is loaded: such a world is not at rest.
+- A plant of several cells under a generated sea is destroyed once its chunk is loaded:
+  the fluid around it runs into its cells then.
+- `FluidPools` keeps pools from touching a fluid that an earlier stage placed, not from
+  the one that a later stage adds.
 - A change of the `Fluid` and `FluidReaction` resources while the game runs is refused.

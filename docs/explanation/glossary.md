@@ -869,6 +869,12 @@ What every cell of a [grid](#grid) holds of a [fluid](#fluid): a
 [dense channel](#dense-channel) of the chunks, which nFluid writes. See [the nFluid
 module sheet](../../src/nFluid/README.md).
 
+### Fluid pool
+
+A mass of [fluid](#fluid) that generation places at rest in a closed hollow of the ground
+or of a cave, such as a lake. See
+[fluids](fluids.md#fluids-made-by-generation).
+
 ### Fluid reaction
 
 What happens where a [fluid](#fluid) touches another fluid, or a block, defined by a

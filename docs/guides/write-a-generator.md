@@ -245,6 +245,11 @@ height of the highest block of each column, from the
 [data](../../src/nWorld/README.md#stages) that an earlier stage wrote; without it, only
 the features underground are placed. See [Add a feature](add-a-feature.md).
 
+## Add water
+
+A stage may also write fluids, which enter the world with the blocks: see [Add a lake to a
+generator](add-a-lake-to-a-generator.md).
+
 ## Give the world biomes
 
 A `<Selector>` in the `Generator` resource chooses a

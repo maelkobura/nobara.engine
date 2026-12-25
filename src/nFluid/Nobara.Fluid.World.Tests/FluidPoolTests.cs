@@ -96,6 +96,27 @@ public sealed class FluidPoolTests
     }
 
     [Fact]
+    public void TheSampleOfTheGuideSleeps()
+    {
+        // Hills without caves: the sample has a dry sea, which nothing may open.
+        using var world = new BasinWorld(
+            w =>
+            {
+                uint stone = w.State("stone");
+                var relief = new Noise(new NoiseSettings { Frequency = 0.05, Octaves = 2, Amplitude = 14 }, new GenerationSeed(3));
+                return (x, y, z) => y <= 8 + relief.Evaluate(x, z) || y is > -20 and < -16 && (x & 63) > 20 ? stone : 0;
+            },
+            (w, stages) => Samples.Marsh.AddFluids(stages, w.Context, BasinWorld.Heights));
+        ChunkCoordinate[] area = BasinWorld.Area(-2, 1, -2, 1);
+        world.Hold(area);
+        Dictionary<BlockCoordinate, FluidCell> cells = world.Dump(area);
+        Assert.Contains(cells, c => c.Key.Y <= 4);
+        Assert.Contains(cells, c => c.Key.Y > 4);
+        AssertClosed(world, cells, area);
+        FluidFillTests.AssertSleeps(world);
+    }
+
+    [Fact]
     public void WhenTheWallOfALakeBreaksItsFluidRuns()
     {
         // A dry pit beside the lake, one block of wall away.

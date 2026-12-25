@@ -211,12 +211,33 @@ point. nWorld names three points, so that a module needs to know no generator:
 | `InsertionPoints` | Once |
 | --- | --- |
 | `Terrain` | The mass of the terrain is there. |
-| `Ground` | The ground is finished: ores and lakes go here. |
+| `Ground` | The ground is finished: ores go here. |
 | `Decoration` | Everything is placed, features included. |
 
 A generator has only the points that it declares: test `StageInsertions.Contains`
 first. Stages inserted at the same place follow the order of their names. An
 unknown place, or two stages with the same name, stop the loading of the game.
+
+### Values that enter the world
+
+The blocks and the biomes of a finished chunk enter the world. Another kind of value
+does too when a module registers what puts it there, such as a
+[channel](../nVoxel/README.md) of the chunk:
+
+```csharp
+generators.RegisterOutput(context, Moisture, (values, content) =>
+{
+    for (int i = 0; i < values.Length; i++)
+    {
+        if (values[i] != 0) content.SetChannel(moistureChannel, i, values[i]);
+    }
+});
+```
+
+The handler runs in the job that loads the chunk, once the blocks are final, for the
+chunks of the band whose stages write the value. When it throws, the failure is that of
+its module, and the chunk fails.
+[nFluid.World](../nFluid/README.md#fluids-in-a-generated-world) brings the fluids this way.
 
 ### Features
 
