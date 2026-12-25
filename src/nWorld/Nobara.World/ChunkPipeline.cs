@@ -26,7 +26,16 @@ internal sealed class ChunkPipeline
     private readonly Array[] _defaults;
     private readonly uint[] _fill;
 
-    public ChunkPipeline(DimensionGeneration dimension, IReadOnlyList<(StageEntry Entry, IGenerationStage Stage)> stages, uint fillState, ImmutableArray<bool> opaque)
+    internal const string BiomeStageName = "nobara.world.biomes";
+    private const string FinishStageName = "nobara.world.finish";
+
+    /// <summary>Creates the pipeline.</summary>
+    /// <param name="dimension">The dimension. When its generator chooses biomes, they come before the first stage.</param>
+    /// <param name="stages">The stages that modules provide, in order.</param>
+    /// <param name="selectorModule">The module of the biome selector, when it is not nWorld.</param>
+    /// <param name="fillState">The state of everything under the band.</param>
+    /// <param name="opaque">Whether each state stops the sky.</param>
+    public ChunkPipeline(DimensionGeneration dimension, IReadOnlyList<(StageEntry Entry, IGenerationStage Stage)> stages, ModuleContext? selectorModule, uint fillState, ImmutableArray<bool> opaque)
     {
         Dimension = dimension;
         FillState = fillState;
@@ -37,7 +46,8 @@ internal sealed class ChunkPipeline
         Array.Fill(_fill, fillState);
 
         List<(string Name, ModuleContext? Module, StageOptions Options, IGenerationStage Stage)> all = [.. stages.Select(s => (s.Entry.Name, (ModuleContext?)s.Entry.Module, s.Entry.Options!, s.Stage))];
-        all.Add(("nobara.world.finish", null, new StageOptions { Writes = [GenerationData.Blocks, GenerationData.Tops] }, new FinishStage(dimension, fillState, opaque)));
+        if (dimension.Biomes is { } biomes) all.Insert(0, (BiomeStageName, selectorModule, new StageOptions { Writes = [GenerationData.Biomes] }, new BiomeStage(biomes)));
+        all.Add((FinishStageName, null, new StageOptions { Writes = [GenerationData.Blocks, GenerationData.Tops] }, new FinishStage(dimension, fillState, opaque)));
         var data = new List<GenerationData> { GenerationData.Blocks };
         foreach (GenerationData used in all.SelectMany(s => s.Options.Reads.Concat(s.Options.Writes)))
         {
@@ -82,6 +92,7 @@ internal sealed class ChunkPipeline
         Slots = [.. kinds];
         BlockSlot = slots[0];
         TopSlot = slots[data.IndexOf(GenerationData.Tops)];
+        BiomeSlot = data.IndexOf(GenerationData.Biomes) is >= 0 and int biome ? slots[biome] : PipelineStage.NeverWritten;
         MaxHorizontal = Stages.Max(s => s.HorizontalRadius);
         MaxVertical = Stages.Max(s => s.VerticalRadius);
 
@@ -118,7 +129,7 @@ internal sealed class ChunkPipeline
     public int MaxChunkY { get; }
 
     /// <summary>Gets the names of the stages that modules provide, in order.</summary>
-    public IEnumerable<string> StageNames => Stages.Where(s => s.Module is not null).Select(s => s.Name);
+    public IEnumerable<string> StageNames => Stages.Where(s => s.Name is not (BiomeStageName or FinishStageName)).Select(s => s.Name);
 
     /// <summary>Gets the stages, the one that finishes the chunk last.</summary>
     public PipelineStage[] Stages { get; }
@@ -134,6 +145,9 @@ internal sealed class ChunkPipeline
 
     /// <summary>Gets the slot of the highest opaque layers.</summary>
     public int TopSlot { get; }
+
+    /// <summary>Gets the slot of the biomes, negative when no stage writes them.</summary>
+    public int BiomeSlot { get; }
 
     public int MaxHorizontal { get; }
 

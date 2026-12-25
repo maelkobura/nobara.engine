@@ -85,7 +85,9 @@ internal sealed class ChunkGenerator : IChunkContentProvider
     private int _chunkLimit = 1;
     private int _jobLimit = 1;
 
-    public ChunkGenerator(ModuleContext module) => _module = module;
+    private readonly BiomeMaps _biomes;
+
+    public ChunkGenerator(ModuleContext module, BiomeMaps biomes) => (_module, _biomes) = (module, biomes);
 
     public ChunkProviderHandle Handle { get; set; } = null!;
 
@@ -222,6 +224,7 @@ internal sealed class ChunkGenerator : IChunkContentProvider
             if (delivery.Chunk is { } chunk) chunk.Blocks.CopyTo(content.States);
             else if (delivery.FillState != 0) content.States.Fill(delivery.FillState);
             content.SetGeneratedColumnHeights(delivery.Column!.Heights);
+            GiveBiomes(delivery, content);
         }
 
         delivery.IsTaken = true;
@@ -814,6 +817,46 @@ internal sealed class ChunkGenerator : IChunkContentProvider
         }
 
         return null;
+    }
+
+    // Done in the job; the map enters the world with the blocks, on the loop thread.
+    [AllocatingWork("The map of a chunk lives as long as the chunk.")]
+    private void GiveBiomes(ChunkDelivery delivery, ChunkContent content)
+    {
+        GeneratedDimension dimension = delivery.Dimension;
+        BiomeMap? map;
+        try
+        {
+            map = delivery.Chunk is { } chunk ? MakeMap(dimension, chunk.Biomes) : ChooseBiomes(dimension, delivery.Coordinate);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // The loop thread asks the selector again as the chunk loads, and reports the failure to its module.
+            return;
+        }
+
+        if (map is null) return;
+        ChunkCoordinate coordinate = delivery.Coordinate;
+        content.Applied = () => _biomes.Set(dimension.Grid, coordinate, map);
+    }
+
+    /// <summary>Makes the biomes of a chunk that no stage generates, as its generator chooses them.</summary>
+    /// <returns>The map, or <see langword="null"/> when the generator chooses none.</returns>
+    public BiomeMap? ChooseBiomes(GeneratedDimension dimension, ChunkCoordinate chunk)
+    {
+        if (dimension.Generation.Biomes is not { } sampler || !ChunkPipeline.HasBlocks(chunk.X) || !ChunkPipeline.HasBlocks(chunk.Y) || !ChunkPipeline.HasBlocks(chunk.Z)) return null;
+        Span<ushort> cells = stackalloc ushort[BiomeMap.CellCount];
+        sampler.Fill(cells, chunk);
+        return _biomes.Create(cells, dimension.Biomes);
+    }
+
+    private BiomeMap? MakeMap(GeneratedDimension dimension, ReadOnlySpan<ushort> biomes)
+    {
+        if (biomes.IsEmpty) return null;
+        int placeholder = dimension.Biomes.Length - 1;
+        Span<ushort> cells = stackalloc ushort[BiomeMap.CellCount];
+        for (int i = 0; i < cells.Length; i++) cells[i] = (ushort)Math.Min(biomes[i], placeholder);
+        return _biomes.Create(cells, dimension.Biomes);
     }
 
     private void TakeBackDeliveries()
