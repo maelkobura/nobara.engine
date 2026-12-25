@@ -4,6 +4,10 @@
     <Project Path="src/Core/Nobara.Core/Nobara.Core.csproj" />
     <Project Path="src/Core/Nobara.Core.Tests/Nobara.Core.Tests.csproj" />
   </Folder>
+  <Folder Name="/src/Heightmap/">
+    <Project Path="src/Heightmap/Nobara.Heightmap/Nobara.Heightmap.csproj" />
+    <Project Path="src/Heightmap/Nobara.Heightmap.Build/Nobara.Heightmap.Build.csproj" />
+  </Folder>
   <Folder Name="/src/Motion/">
     <Project Path="src/Motion/Nobara.Motion/Nobara.Motion.csproj" />
     <Project Path="src/Motion/Nobara.Motion.Tests/Nobara.Motion.Tests.csproj" />
