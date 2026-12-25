@@ -50,6 +50,24 @@ message ModuleManifest {
   // Identifier of the base module this module is a backend of; empty when
   // it is not a backend.
   string backend_of = 14;
+  // What a list of modules shows; absent when the module declares nothing.
+  About about = 15;
+}
+
+// The presentation of a module. A field is empty when the module does not
+// give it. The images are not here: they are the manifest resources
+// "nobara/logo.png" and "nobara/banner.png" of the assembly, read only when a
+// screen shows them.
+message About {
+  string name = 1;
+  string description = 2;
+  repeated string authors = 3;
+  // An SPDX license expression: "MPL-2.0".
+  string license = 4;
+  // Absolute https addresses.
+  string website = 5;
+  string source = 6;
+  string issues = 7;
 }
 
 message Dependency {

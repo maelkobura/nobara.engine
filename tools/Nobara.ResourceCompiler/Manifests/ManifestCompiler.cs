@@ -30,6 +30,20 @@ public static class ManifestCompiler
             BackendRequired = Side(manifest.BackendRequired),
             BackendOf = manifest.BackendOf ?? string.Empty,
         };
+        if (manifest.About is ModuleAbout about)
+        {
+            result.About = new F.About
+            {
+                Name = about.Name ?? string.Empty,
+                Description = about.Description ?? string.Empty,
+                License = about.License ?? string.Empty,
+                Website = about.Website ?? string.Empty,
+                Source = about.Source ?? string.Empty,
+                Issues = about.Issues ?? string.Empty,
+            };
+            result.About.Authors.AddRange(about.Authors);
+        }
+
         result.Dependencies.AddRange(manifest.Dependencies.Select(d => new F.Dependency { Id = d.Id, Range = d.Range.Text, Optional = d.Optional }));
         result.Libraries.AddRange(manifest.Libraries.Select(l => new F.Library { Id = l.Id, Version = l.Version }));
         result.Conflicts.AddRange(manifest.Conflicts.Select(c => c.Name));
