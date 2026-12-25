@@ -100,7 +100,12 @@ public sealed class ChunkRecordTests : IDisposable
 
         Assert.True(ChunkRecords.TryReadHeights(ColumnRecord.Parser.ParseFrom(new ColumnRecord { FormatVersion = 1, Heights = { heights } }.ToByteArray()), content));
         Assert.Equal(heights, content.ColumnHeights.ToArray());
+        Assert.True(content.RestoredColumnHeights.IsEmpty);
+        int[] generated = [.. heights.Select(h => h - 1)];
+        Assert.True(ChunkRecords.TryReadHeights(new ColumnRecord { FormatVersion = 1, Heights = { heights }, GeneratedHeights = { generated } }, content));
+        Assert.Equal(generated, content.RestoredColumnHeights.ToArray());
         Assert.False(ChunkRecords.TryReadHeights(new ColumnRecord { FormatVersion = 1, Heights = { 1, 2, 3 } }, content));
+        Assert.False(ChunkRecords.TryReadHeights(new ColumnRecord { FormatVersion = 1, Heights = { heights }, GeneratedHeights = { 1, 2, 3 } }, content));
     }
 
     [Fact]

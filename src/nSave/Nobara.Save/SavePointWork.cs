@@ -203,10 +203,14 @@ internal sealed class DeletionItem(StorageKey key) : CapturedItem(key)
     protected override IMessage? Build(CaptureTools tools, IStorageWorld storage) => null;
 }
 
-/// <summary>The heights of a column of chunks of a terrain.</summary>
-internal sealed class ColumnItem(DimensionId dimension, int x, int z, int[] heights) : CapturedItem(SaveKeys.TerrainColumn(dimension, x, z))
+/// <summary>The heights of a column of chunks of a terrain, and those that its generation gave, when it gave some.</summary>
+internal sealed class ColumnItem(DimensionId dimension, int x, int z, int[] heights, int[] generated) : CapturedItem(SaveKeys.TerrainColumn(dimension, x, z))
 {
-    protected override IMessage Build(CaptureTools tools, IStorageWorld storage) => new ColumnRecord { FormatVersion = SaveFormat.Version, Heights = { heights } };
+    /// <summary>Tells whether a record holds the same heights.</summary>
+    public bool IsIn(ColumnRecord record) => record.Heights.SequenceEqual(heights) && record.GeneratedHeights.SequenceEqual(generated);
+
+    protected override IMessage Build(CaptureTools tools, IStorageWorld storage) =>
+        new ColumnRecord { FormatVersion = SaveFormat.Version, Heights = { heights }, GeneratedHeights = { generated } };
 }
 
 /// <summary>The section of a save participant.</summary>
@@ -322,13 +326,20 @@ internal sealed class ChunkCapture
 
     /// <summary>Gets the identifiers of the entities that left the chunk, or <see langword="null"/>.</summary>
     public HashSet<ulong>? Left { get; init; }
+
+    /// <summary>
+    /// Gets whether only the blocks are copied, with what goes with them: the
+    /// record keeps the entities that the save holds in the chunk, and the
+    /// next point captures those that changed.
+    /// </summary>
+    public bool BlocksOnly { get; init; }
 }
 
 /// <summary>
 /// A chunk of the terrain with the persistent entities in it. A chunk that
 /// was loaded from the save, or found absent from it, is written whole. The
-/// record of any other is completed: it keeps the blocks and the entities of
-/// the save that are not in memory.
+/// record of any other, and of one that a generator just made, is completed:
+/// it keeps the blocks and the entities of the save that are not in memory.
 /// </summary>
 internal sealed class ChunkItem(ChunkCapture source, PersistentIds ids) : EntityItem(SaveKeys.TerrainChunk(source.Dimension, source.Coordinate), ids)
 {
@@ -336,7 +347,7 @@ internal sealed class ChunkItem(ChunkCapture source, PersistentIds ids) : Entity
     private ChunkRecord? _blocks = source.Blocks;
 
     // Read now: the chunk may be loaded again before a job builds the record.
-    private readonly bool _isWhole = source.Tracked is { IsFromSave: true };
+    private readonly bool _isWhole = source.Tracked is { IsFromSave: true } && !source.BlocksOnly;
 
     public DimensionId Dimension => source.Dimension;
 
@@ -352,6 +363,12 @@ internal sealed class ChunkItem(ChunkCapture source, PersistentIds ids) : Entity
     public bool IsInConflict { get; private set; }
 
     public override int EntityCount => _entities.Count;
+
+    /// <summary>Counts the chunk as never handed to the save: if it is still in memory, the next point writes it.</summary>
+    public void Forget()
+    {
+        if (source.Tracked is { } tracked) tracked.IsNew = true;
+    }
 
     /// <summary>Tells whether an entity that the save held in the chunk is no longer there, once captured.</summary>
     public bool HasLost(ulong persistentId) => source.Left?.Contains(persistentId) == true && _entities.TrueForAll(e => e.PersistentId != persistentId);

@@ -170,8 +170,9 @@ internal sealed partial class OpenWorld
             {
                 _services.Context.Logger.Error($"The record '{item.Key}' of world '{Info.Name}' is lost: its batch failed, and cannot be read ({item.Error?.Message}). The save keeps the one of the last point.", item.Error);
 
-                // A grid in memory still has the chunk: the next point writes it again.
-                (item as GridChunkItem)?.Forget();
+                // What is still in memory is written again by the next point.
+                if (item is GridChunkItem gridChunk) gridChunk.Forget();
+                (item as ChunkItem)?.Forget();
             }
             else if (item.Postponed != StorageFailure.None)
             {
@@ -292,8 +293,16 @@ internal sealed partial class OpenWorld
     // The heights of a column whose blocks changed. The chunks of a column are saved at different times, so the heights are not theirs.
     private void AddColumn(DimensionId dimension, Grid terrain, ChunkCoordinate chunk, List<CapturedItem> items)
     {
+        if (CopyColumn(dimension, terrain, chunk) is { } column) items.Add(column);
+    }
+
+    private ColumnItem? CopyColumn(DimensionId dimension, Grid terrain, ChunkCoordinate chunk)
+    {
         int[] heights = new int[ChunkRecords.ColumnHeightCount];
-        if (_services.Heights.CopyColumn(terrain, chunk.X, chunk.Z, heights)) items.Add(new ColumnItem(dimension, chunk.X, chunk.Z, heights));
+        if (!_services.Heights.CopyColumn(terrain, chunk.X, chunk.Z, heights)) return null;
+        int[] generated = new int[ChunkRecords.ColumnHeightCount];
+        if (!_services.Heights.CopyGeneratedColumn(terrain, chunk.X, chunk.Z, generated)) generated = [];
+        return new ColumnItem(dimension, chunk.X, chunk.Z, heights, generated);
     }
 
     // The persistent entities in some chunks, in the order of their identifiers: a chunk record holds every one, changed or not.

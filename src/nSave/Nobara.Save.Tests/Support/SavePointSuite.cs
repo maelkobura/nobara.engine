@@ -163,7 +163,7 @@ public abstract class SavePointSuite
         chunk.SetState(0, game.LampState(1));
         var pig = game.SpawnPig(WorldPosition.FromBlocks(40, 1, 1), 5);
 
-        // The third chunk came from the generator and did not change: it is never saved.
+        // Nobody made the third chunk, and it did not change: it is never saved.
         Assert.Equal(2, game.Save().Chunks);
         Assert.DoesNotContain(SaveKeys.TerrainChunk(DimensionId.Default, new ChunkCoordinate(2, 0, 0)), backend.LastKeys);
 

@@ -9,8 +9,8 @@ using Nobara.Core.Jobs;
 namespace Nobara.Save;
 
 /// <summary>
-/// What left memory since the last save point, kept in the batch that the
-/// next point commits: a chunk or a player read again before that point is
+/// What left memory or was generated since the last save point, kept in the
+/// batch that the next point commits: a chunk or a player read again before that point is
 /// read from here first, and after a crash nothing of it exists. A point
 /// seals the layer it commits; what is written meanwhile goes to a new one,
 /// for the point after.

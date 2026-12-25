@@ -18,6 +18,7 @@ namespace Nobara.Save;
 internal sealed partial class OpenWorld
 {
     private readonly List<LoadedChunk> _arrivals = [];
+    private readonly List<LoadedChunk> _generated = [];
     private readonly List<Departure> _departures = [];
     private readonly HashSet<(DimensionId Dimension, ChunkCoordinate Chunk)> _leaving = [];
     private readonly List<(ModuleContext Module, Exception Exception)> _faults = [];
@@ -62,8 +63,11 @@ internal sealed partial class OpenWorld
             Unknown.Count(content);
             var loaded = new LoadedChunk(this, request.Dimension, request.Chunk, record);
             if (!content.IsDeclined) loaded.ReadSections(content);
-            content.Applied = loaded.Apply;
-            ReadHeights(request, content);
+            loaded.Column = ReadHeights(request, content);
+
+            // Declined, the chunk is the one of the next provider, or of nobody: then it is not saved.
+            bool isMissing = content.IsDeclined;
+            content.Applied = () => loaded.Apply(isGenerated: isMissing && content.IsProduced);
         }
         catch (StorageException exception)
         {
@@ -98,9 +102,10 @@ internal sealed partial class OpenWorld
     }
 
     /// <summary>
-    /// Creates the entities of the chunks that entered memory, and writes in
-    /// the cache the changed chunks that left it, with their entities, which
-    /// leave memory too. Call it on the loop thread, between two ticks.
+    /// Creates the entities of the chunks that entered memory, writes in the
+    /// cache those that a generator just made, and the changed chunks that
+    /// left memory, with their entities, which leave it too. Call it on the
+    /// loop thread, between two ticks.
     /// </summary>
     public void Settle()
     {
@@ -111,6 +116,7 @@ internal sealed partial class OpenWorld
             _arrivals.Clear();
         }
 
+        WriteGenerated();
         if (_departures.Count > 0)
         {
             List<SavedPlayer> players = GetPlayers();
@@ -132,7 +138,7 @@ internal sealed partial class OpenWorld
         Cache.Flush();
         if (Cache.Current.TakeError() is { } error)
         {
-            _services.Context.Logger.Error($"What left memory cannot be written in the cache of world '{Info.Name}': {error.Message} It stays in memory until the next save point.", error);
+            _services.Context.Logger.Error($"What left memory, or was just generated, cannot be written in the cache of world '{Info.Name}': {error.Message} It stays in memory until the next save point.", error);
         }
 
         if (_faults.Count > 0)
@@ -141,6 +147,60 @@ internal sealed partial class OpenWorld
             (ModuleContext Module, Exception Exception)[] faults = [.. _faults];
             _faults.Clear();
             foreach ((ModuleContext module, Exception exception) in faults) module.ReportFault(exception);
+        }
+    }
+
+    // Writes the chunks that a generator made since the last call: a save point is not longer after many of them.
+    private void WriteGenerated()
+    {
+        if (_generated.Count == 0) return;
+        var items = new List<CapturedItem>(_generated.Count * 2);
+        var columns = new HashSet<(DimensionId Dimension, int X, int Z)>();
+        foreach (LoadedChunk made in _generated)
+        {
+            if (DimensionOf(made.Dimension) is not { } dimension || TerrainOf(dimension) is not { } terrain || !_services.Worlds.TryGet(dimension.Id, out EntityWorld? world)) continue;
+            if (_services.Chunks.TakeNew(terrain, made.Chunk) is not { } tracked) continue;
+            items.Add(new ChunkItem(
+                new ChunkCapture
+                {
+                    Dimension = dimension.Id,
+                    Coordinate = made.Chunk,
+                    World = world,
+                    Terrain = terrain,
+                    Chunk = tracked.Chunk,
+                    Tracked = tracked,
+                    BlocksOnly = true,
+                },
+                Ids));
+
+            // The chunks of a column bring the same heights: most of the time, the first one wrote them.
+            if (columns.Add((dimension.Id, made.Chunk.X, made.Chunk.Z))
+                && CopyColumn(dimension.Id, terrain, made.Chunk) is { } column
+                && (made.Column is null || !column.IsIn(made.Column)))
+            {
+                items.Add(column);
+            }
+        }
+
+        _generated.Clear();
+        CopyToCache(items, null);
+    }
+
+    // Copies items while the simulation waits, then writes them in the cache in the background.
+    private void CopyToCache(List<CapturedItem> items, Action<ChunkItem>? onFailed)
+    {
+        CopyAll(items, _faults);
+        foreach (CapturedItem item in items)
+        {
+            if (item.Error is { } error)
+            {
+                _services.Context.Logger.Error($"The record '{item.Key}' of world '{Info.Name}' cannot be captured: {error.Message}", error);
+                Retry(item);
+                if (item is ChunkItem chunk) onFailed?.Invoke(chunk);
+                continue;
+            }
+
+            Cache.Add(item, writeNow: true);
         }
     }
 
@@ -169,24 +229,9 @@ internal sealed partial class OpenWorld
                 Ids));
         }
 
-        var faults = new List<(ModuleContext Module, Exception Exception)>();
-        CopyAll(items, faults);
-        foreach (CapturedItem item in items)
-        {
-            if (item.Error is { } error)
-            {
-                // Its entities stay alive, and the next point captures them again.
-                _services.Context.Logger.Error($"The record '{item.Key}' of world '{Info.Name}' cannot be captured as it leaves memory: {error.Message}", error);
-                Retry(item);
-                if (item is ChunkItem chunk) entities.Remove(chunk.Coordinate);
-                continue;
-            }
-
-            Cache.Add(item, writeNow: true);
-        }
-
+        // The entities of a chunk that cannot be captured stay alive, and the next point captures them again.
+        CopyToCache(items, chunk => entities.Remove(chunk.Coordinate));
         RemoveEntities(dimension, world, entities.Values.SelectMany(static e => e).ToHashSet());
-        foreach ((ModuleContext module, Exception exception) in faults) module.ReportFault(exception);
     }
 
     // An entity leaves memory with its chunk; those attached to it that stay, such as a passenger in the next chunk, are detached first.
@@ -300,14 +345,14 @@ internal sealed partial class OpenWorld
         }
     }
 
-    private void ReadHeights(in ChunkRequest request, ChunkContent content)
+    private ColumnRecord? ReadHeights(in ChunkRequest request, ChunkContent content)
     {
         StorageKey key = SaveKeys.TerrainColumn(request.Dimension, request.Chunk.X, request.Chunk.Z);
         string reason;
         try
         {
-            if (Cache.Read(key, ColumnRecord.Parser, static r => r.FormatVersion) is not { } column) return;
-            if (ChunkRecords.TryReadHeights(column, content)) return;
+            if (Cache.Read(key, ColumnRecord.Parser, static r => r.FormatVersion) is not { } column) return null;
+            if (ChunkRecords.TryReadHeights(column, content)) return column;
             reason = "it does not hold the heights of a column";
         }
         catch (StorageException exception)
@@ -317,6 +362,7 @@ internal sealed partial class OpenWorld
 
         // Heights come from blocks: the ones of the chunks in memory are known without them.
         _services.Context.Logger.Warning($"The record '{key}' of world '{Info.Name}' is left out: {reason}");
+        return null;
     }
 
     // The content of a chunk that the save was asked for is applied, whichever provider made it.
@@ -329,6 +375,7 @@ internal sealed partial class OpenWorld
         bool wasRead = _services.Chunks.Find(terrain, loaded.Chunk) is { IsFromSave: true };
         bool isNew = _services.Chunks.OnRead(terrain, loaded.Chunk, tracked);
         if (!wasRead && loaded.Entities.Count > 0) _arrivals.Add(loaded);
+        if (tracked.IsNew) _generated.Add(loaded);
         if (!isNew) return;
         foreach ((ChunkContributor contributor, Action<Grid, ChunkCoordinate> load) in loaded.Loads)
         {
@@ -354,6 +401,9 @@ internal sealed partial class OpenWorld
 
         public IReadOnlyList<EntityRecord> Entities { get; } = record?.Entities ?? (IReadOnlyList<EntityRecord>)[];
 
+        /// <summary>Gets or sets the record of its column, or <see langword="null"/> when the save has none that can be read.</summary>
+        public ColumnRecord? Column { get; set; }
+
         /// <summary>Gets what gives the sections of the chunk to their modules.</summary>
         public List<(ChunkContributor Contributor, Action<Grid, ChunkCoordinate> Load)> Loads { get; } = [];
 
@@ -368,7 +418,12 @@ internal sealed partial class OpenWorld
         }
 
         /// <summary>Takes its place in the world, on the loop thread, as its content is applied.</summary>
-        public void Apply() => world.OnRead(this, _tracked);
+        /// <param name="isGenerated">Whether the save does not hold the blocks, and another provider made them.</param>
+        public void Apply(bool isGenerated)
+        {
+            _tracked.IsNew = isGenerated;
+            world.OnRead(this, _tracked);
+        }
     }
 
     /// <summary>A chunk that left memory, and what changed in it.</summary>
