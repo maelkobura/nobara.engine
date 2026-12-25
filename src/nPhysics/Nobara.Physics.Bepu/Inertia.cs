@@ -55,6 +55,13 @@ internal static class Inertia
         return Convex(shape, mass, pool, out _).Tensor;
     }
 
+    /// <summary>Computes the volume of a convex shape.</summary>
+    /// <param name="shape">The shape.</param>
+    /// <param name="pool">The pool that holds the temporary hulls.</param>
+    /// <returns>The volume, in cubic blocks.</returns>
+    [HotPath]
+    public static float Volume(ShapeDescription shape, BufferPool pool) => Convex(shape, 1f, pool, out _).Volume;
+
     /// <summary>Converts the tensor of nPhysics to the inertia of a dynamic body of BEPUphysics.</summary>
     /// <param name="mass">The mass, above 0.</param>
     /// <param name="inertia">The tensor.</param>

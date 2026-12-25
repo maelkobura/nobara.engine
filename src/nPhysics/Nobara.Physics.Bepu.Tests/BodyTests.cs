@@ -53,6 +53,32 @@ public sealed class BodyTests
         Assert.True(state.LinearVelocity.Y > 4);
     }
 
+    [Fact]
+    public void AnAccelerationThatBalancesTheGravityHoldsABodyThatSleepsAndWakesWithIt()
+    {
+        using var scene = new BepuScene();
+        BodyHandle held = scene.Add(WorldPosition.FromBlocks(16, 6, 16), scene.Physics.CreateBox(Vector3.One));
+        BodyHandle free = scene.Add(WorldPosition.FromBlocks(20, 6, 16), scene.Physics.CreateBox(Vector3.One));
+        scene.World.SetAcceleration(0, new Vector3(0, 9.81f, 0), Vector3.Zero);   // the first body of the world
+        scene.Tick(10);
+        Assert.Equal(6f, scene.Local(held).Y, 1e-4f);
+        Assert.True(scene.Local(free).Y < 5.6f);
+
+        scene.Tick(80);
+        Assert.True(scene.State(held).IsAsleep);
+        scene.Physics.Wake(held);
+        scene.Tick(5);
+        Assert.False(scene.State(held).IsAsleep);
+        Assert.Equal(6f, scene.Local(held).Y, 1e-4f);
+
+        scene.World.SetAcceleration(0, new Vector3(0, 9.81f, 0), new Vector3(0, 1, 0));
+        scene.Tick(30);
+        Assert.Equal(1f, scene.State(held).AngularVelocity.Y, 0.01f);
+        scene.World.SetAcceleration(0, Vector3.Zero, Vector3.Zero);
+        scene.Tick(10);
+        Assert.True(scene.Local(held).Y < 5.6f);
+    }
+
     [Theory]
     [InlineData(0f)]
     [InlineData(0.2f)]

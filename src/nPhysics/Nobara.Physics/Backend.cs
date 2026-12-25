@@ -36,6 +36,12 @@ public interface IPhysicsBackend
     [HotPath]
     BodyInertia ComputeInertia(ShapeDescription shape, float mass);
 
+    /// <summary>Computes the volume of a convex shape: what a body of this shape displaces in a medium.</summary>
+    /// <param name="shape">A sphere, a capsule, a box, a cylinder, or a convex hull.</param>
+    /// <returns>The volume, in cubic blocks.</returns>
+    [HotPath]
+    float ComputeVolume(ShapeDescription shape);
+
     /// <summary>Creates a physics world: a simulation of its own, which shares nothing with another world.</summary>
     /// <param name="options">The options.</param>
     /// <returns>The world; nPhysics disposes it.</returns>
@@ -308,6 +314,18 @@ public abstract class PhysicsBackendWorld : IDisposable
     /// <param name="body">The number of the body.</param>
     /// <param name="impulse">The angular impulse, along the axes of the world.</param>
     public abstract void ApplyAngularImpulse(int body, Vector3 impulse);
+
+    /// <summary>
+    /// Sets the acceleration that a dynamic body gets on top of the gravity,
+    /// in each substep of each step, until it is set again; none at first. It
+    /// does not wake the body: a sleeping body keeps it for when it wakes. A
+    /// force that balances the gravity goes through it, not through an impulse
+    /// before each step, which would leave the body with a velocity.
+    /// </summary>
+    /// <param name="body">The number of the body.</param>
+    /// <param name="linear">The linear acceleration, in blocks per square second.</param>
+    /// <param name="angular">The angular acceleration, in radians per square second, along the axes of the world.</param>
+    public abstract void SetAcceleration(int body, Vector3 linear, Vector3 angular);
 
     /// <summary>Changes how a body moves, and wakes it.</summary>
     /// <param name="body">The number of the body.</param>

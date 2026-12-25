@@ -75,6 +75,10 @@ internal sealed class BepuBackend(IPhysicsSystem shapes, ModuleJobs? jobs, Logge
     public BodyInertia ComputeInertia(ShapeDescription shape, float mass) => Inertia.ToNeutral(Inertia.Of(shape, mass, shapes, _pool));
 
     /// <inheritdoc/>
+    [HotPath]
+    public float ComputeVolume(ShapeDescription shape) => Inertia.Volume(shape, _pool);
+
+    /// <inheritdoc/>
     public PhysicsBackendWorld CreateWorld(in PhysicsWorldOptions options)
     {
         JobThreadDispatcher? dispatcher = jobs is null ? null : new JobThreadDispatcher(jobs, logger, ThreadCount);
