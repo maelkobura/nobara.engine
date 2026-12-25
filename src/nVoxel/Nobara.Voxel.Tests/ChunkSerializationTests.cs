@@ -76,6 +76,42 @@ public sealed class ChunkSerializationTests : IDisposable
         Assert.All(content.States.ToArray(), state => Assert.Equal(stone, state));
     }
 
+    // The same bytes as those of a chunk of a grid: one reader serves both.
+    [Fact]
+    public void AContentAloneIsWrittenAsTheChunkThatHoldsIt()
+    {
+        using Engine engine = Start();
+        var content = new ChunkContent { Version = 7 };
+        for (int i = 0; i < Chunk.Volume; i += 3) content.States[i] = Level((uint)(i % 5));
+        content.AddBlockData(_counter, 3, 42);
+        content.AddBlockData(_secret, 9, "key");
+        content.SetChannel(_heat, 6, 1234);
+
+        var buffer = new ChunkBuffer();
+        _serialization.Write(content, buffer, new ChunkWriteOptions(ChunkSections.Channels | ChunkSections.BlockData));
+        ChunkContent read = Read(buffer.WrittenSpan);
+
+        Assert.Equal(7u, read.Version);
+        Assert.True(content.States.SequenceEqual(read.States));
+        Assert.Equal(
+            [new CellBlockData(3, _counter, 42), new CellBlockData(9, _secret, "key")],
+            Enumerable.Range(0, read.BlockDataCount).Select(read.GetBlockData).OrderBy(d => d.LocalIndex));
+
+        using var chunk = new Chunk(default);
+        chunk.ReplaceMetadata(read);
+        Assert.Equal(1234u, chunk.GetChannel(_heat, 6));
+        var values = new List<CellBlockData>();
+        chunk.GetBlockData(values);
+        Assert.Equal(new CellBlockData(9, _secret, "key"), values.Single(v => v.LocalIndex == 9));
+    }
+
+    [Fact]
+    public void AContentAloneHasNoScheduledTicks()
+    {
+        using Engine engine = Start();
+        Assert.Throws<ArgumentException>(() => _serialization.Write(new ChunkContent(), new ChunkBuffer(), new ChunkWriteOptions(ChunkSections.All)));
+    }
+
     [Theory]
     [InlineData(2, 1)]
     [InlineData(3, 2)]
