@@ -181,6 +181,7 @@ internal sealed partial class PhysicsSimulation
         ref ShapeSlot slot = ref _shapes[index];
         slot.Description = description;
         slot.Radius = RadiusOf(description);
+        slot.Volume = 0;
         slot.Users = 0;
         slot.NextFree = -1;
         _shapeCount++;
@@ -291,6 +292,9 @@ internal sealed partial class PhysicsSimulation
 
         /// <summary>The radius of the sphere around the origin of the shape that holds it, for the ghosts.</summary>
         public float Radius;
+
+        /// <summary>The volume of a convex shape, in cubic blocks; 0 until a medium asks for it.</summary>
+        public float Volume;
         public int Generation;
         public int Users;
         public int NextFree;

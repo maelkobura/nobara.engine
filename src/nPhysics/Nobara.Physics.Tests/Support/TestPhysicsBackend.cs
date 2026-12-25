@@ -19,6 +19,9 @@ internal sealed class TestPhysicsBackend(string name = "test") : IPhysicsBackend
 
     public BodyInertia ComputeInertia(ShapeDescription shape, float mass) => BodyInertia.Diagonal(new Vector3(mass));
 
+    /// <summary>The volume of the box that holds the shape: enough for boxes, the only shapes the tests put in a medium here.</summary>
+    public float ComputeVolume(ShapeDescription shape) => shape.Kind == ShapeKind.Box ? shape.Size.X * shape.Size.Y * shape.Size.Z : 8 * shape.Radius * shape.Radius * shape.Radius;
+
     public PhysicsBackendWorld CreateWorld(in PhysicsWorldOptions options)
     {
         var world = new TestPhysicsWorld(this, options);
@@ -120,6 +123,13 @@ internal sealed class TestPhysicsWorld(TestPhysicsBackend backend, PhysicsWorldO
         if (Records) Calls.Add($"angular {body} {impulse}");
     }
 
+    public override void SetAcceleration(int body, Vector3 linear, Vector3 angular)
+    {
+        _bodies[body].LinearAcceleration = linear;
+        _bodies[body].AngularAcceleration = angular;
+        if (Records) Calls.Add($"acceleration {body} {linear}");
+    }
+
     public override void SetKind(int body, BodyKind kind, float mass, in BodyInertia inertia)
     {
         _bodies[body].Kind = kind;
@@ -216,7 +226,8 @@ internal sealed class TestPhysicsWorld(TestPhysicsBackend backend, PhysicsWorldO
 
                 if (body.Kind == BodyKind.Dynamic)
                 {
-                    body.Linear += Options.Gravity * delta;
+                    body.Linear += (Options.Gravity + body.LinearAcceleration) * delta;
+                    body.Angular += body.AngularAcceleration * delta;
                 }
 
                 body.Position += body.Linear * delta;
@@ -345,6 +356,8 @@ internal sealed class TestBody
     public Quaternion Rotation;
     public Vector3 Linear;
     public Vector3 Angular;
+    public Vector3 LinearAcceleration;
+    public Vector3 AngularAcceleration;
     public float Mass;
     public bool Asleep;
     public bool Removed;

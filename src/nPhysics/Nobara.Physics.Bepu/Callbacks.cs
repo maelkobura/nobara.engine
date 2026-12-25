@@ -249,8 +249,12 @@ internal struct NarrowPhaseCallbacks(CollidableProperty<Surface> surfaces, Bounc
     }
 }
 
-/// <summary>The callbacks of the integration of poses: the gravity of the world, which it may change between steps, and no damping.</summary>
-internal struct PoseIntegratorCallbacks(StrongBox<Vector3> gravity) : IPoseIntegratorCallbacks
+/// <summary>
+/// The callbacks of the integration of poses: the gravity of the world, which
+/// it may change between steps, the accelerations of the bodies that have one
+/// of their own (<see cref="Accelerations"/>), and no damping.
+/// </summary>
+internal struct PoseIntegratorCallbacks(StrongBox<Vector3> gravity, Accelerations accelerations) : IPoseIntegratorCallbacks
 {
     private Vector3Wide _gravity;
 
@@ -264,14 +268,18 @@ internal struct PoseIntegratorCallbacks(StrongBox<Vector3> gravity) : IPoseInteg
     public readonly bool IntegrateVelocityForKinematics => false;
 
     /// <inheritdoc/>
-    public readonly void Initialize(Simulation simulation)
-    {
-    }
+    public readonly void Initialize(Simulation simulation) => accelerations.Bodies = simulation.Bodies;
 
     /// <inheritdoc/>
     public void PrepareForIntegration(float dt) => _gravity = Vector3Wide.Broadcast(gravity.Value);
 
     /// <inheritdoc/>
-    public readonly void IntegrateVelocity(Vector<int> bodyIndices, Vector3Wide position, QuaternionWide orientation, BodyInertiaWide localInertia, Vector<int> integrationMask, int workerIndex, Vector<float> dt, ref BodyVelocityWide velocity) =>
+    public readonly void IntegrateVelocity(Vector<int> bodyIndices, Vector3Wide position, QuaternionWide orientation, BodyInertiaWide localInertia, Vector<int> integrationMask, int workerIndex, Vector<float> dt, ref BodyVelocityWide velocity)
+    {
         velocity.Linear += _gravity * dt;
+        if (accelerations.Count > 0)
+        {
+            accelerations.Integrate(bodyIndices, dt, ref velocity);
+        }
+    }
 }

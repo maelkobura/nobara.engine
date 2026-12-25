@@ -490,12 +490,20 @@ public interface IPhysicsSystem
     /// <returns>The registration; dispose it to remove the provider.</returns>
     MediumProviderHandle AddMediumProvider(ModuleContext module, IMediumProvider provider);
 
-    /// <summary>Asks the providers of medium what fills a point; the first that describes it answers.</summary>
+    /// <summary>Asks the providers of medium what fills a point; the first that describes it with a density above 0 answers.</summary>
     /// <param name="dimension">The dimension.</param>
     /// <param name="position">The point.</param>
     /// <param name="sample">The medium.</param>
-    /// <returns><see langword="true"/> when a provider describes the point.</returns>
+    /// <returns><see langword="true"/> when a provider describes the point so.</returns>
     bool TrySampleMedium(DimensionId dimension, in WorldPosition position, out MediumSample sample);
+
+    /// <summary>Asks the providers of medium what fills a box along the axes of the world; the first whose medium fills a part of it answers.</summary>
+    /// <param name="dimension">The dimension.</param>
+    /// <param name="center">The center of the box.</param>
+    /// <param name="halfSize">Half the size of the box, in blocks.</param>
+    /// <param name="sample">The medium, and the share of the box it fills.</param>
+    /// <returns><see langword="true"/> when a medium fills a part of the box.</returns>
+    bool TrySampleMediumBox(DimensionId dimension, in WorldPosition center, Vector3 halfSize, out MediumBoxSample sample);
 
     /// <summary>Receives the end of each step.</summary>
     /// <param name="module">The module of the observer.</param>

@@ -187,6 +187,12 @@ A way to build a game, declared in `build.nobara`: a platform, a side, and
 the modules it leaves out. [`nobara build`](../reference/cli.md#nobara-build-target)
 turns each target into an installed game and an archive.
 
+### Buoyancy
+
+The upward push of a [medium](#medium) on what is in it: the weight of the
+medium displaced. A body floats where it displaces its own mass. See
+[the physics of nPhysics](physics.md#bodies-in-a-medium).
+
 ### Bus
 
 A node of the mixing tree of nAudio, declared in data with the resource type
@@ -1060,6 +1066,12 @@ stereo output lets a player with headphones place a sound ahead, behind,
 above, or below. `audio.hrtf` turns it on, off, or leaves the decision to
 the device. See [the voices of nAudio](audio-voices.md#the-listener).
 
+### Immersion
+
+The share of the height of a [character](#character-controller) that is in a
+[medium](#medium), from 0 to 1. The [movement rules](../guides/react-to-the-immersion-of-a-character.md)
+of a game read it to swim.
+
 ### Input action
 
 What the game reads instead of keys, such as "jump" or "move": a resource of
@@ -1376,6 +1388,13 @@ transparent). See [the `Material` reference](../reference/formats/material.md).
 A part of a [mesh](#mesh) drawn with one material, named after the material
 of the glTF file. The `Mesh` resource gives a material to each slot. See [the
 `Mesh` reference](../reference/formats/mesh.md#material-slots).
+
+### Medium
+
+What fills a place and acts on what moves through it, such as water: a
+density, a drag, and a current. Modules describe it to nPhysics as providers
+of medium, and nPhysics applies its [buoyancy](#buoyancy) and its drag. See
+[the physics of nPhysics](physics.md#bodies-in-a-medium).
 
 ### Memory transport
 

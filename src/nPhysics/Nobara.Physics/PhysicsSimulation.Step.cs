@@ -16,7 +16,7 @@ namespace Nobara.Physics;
 /// removed, commands apply in order, the bodies of replicated entities take
 /// the transform of their entity as their target, the regions follow the
 /// tickets, bodies move to the world of their region and leave ghosts next to
-/// it, every world steps, then nPhysics writes the transforms of the bodies that moved,
+/// it, the medium pushes and slows the bodies in it, every world steps, then nPhysics writes the transforms of the bodies that moved,
 /// lets the kinematic grids push the characters in their way, moves the
 /// characters, and publishes the end of the step.
 /// </summary>
@@ -39,6 +39,7 @@ internal sealed partial class PhysicsSimulation
         FollowReplicated(delta, time.Tick);
         StopReachedTargets(time.Tick);
         _placeBodies(delta);   // through a delegate: not hot path code as a whole
+        ApplyMedium(delta);
         StepWorlds(delta);
         int written = WriteTransforms();
         GatherContacts(time.Tick, delta);

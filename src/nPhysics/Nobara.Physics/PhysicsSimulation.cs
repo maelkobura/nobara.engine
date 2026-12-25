@@ -30,7 +30,6 @@ internal sealed partial class PhysicsSimulation : IPhysicsSystem, IPhysicsBacken
     private readonly ModuleContext _context;
     private readonly List<(ModuleContext Module, IPhysicsBackend Backend)> _backends = [];
     private readonly List<WorldEntry> _worlds = [];
-    private readonly List<MediumProviderHandle> _mediums = [];
     private readonly List<PhysicsStepSubscription> _observers = [];
     private ShapeSlot[] _shapes = new ShapeSlot[16];
     private int _shapeHigh;
@@ -182,30 +181,6 @@ internal sealed partial class PhysicsSimulation : IPhysicsSystem, IPhysicsBacken
 
         _backends.Add((module, backend));
         _context.Logger.Debug($"Physics backend '{backend.Name}' registered by module '{module.Module.Id}'.");
-    }
-
-    public MediumProviderHandle AddMediumProvider(ModuleContext module, IMediumProvider provider)
-    {
-        ArgumentNullException.ThrowIfNull(module);
-        ArgumentNullException.ThrowIfNull(provider);
-        var handle = new MediumProviderHandle(provider, h => _mediums.Remove(h));
-        _mediums.Add(handle);
-        return handle;
-    }
-
-    [HotPath]
-    public bool TrySampleMedium(DimensionId dimension, in WorldPosition position, out MediumSample sample)
-    {
-        for (int i = 0; i < _mediums.Count; i++)
-        {
-            if (_mediums[i].Provider.TrySample(dimension, position, out sample))
-            {
-                return true;
-            }
-        }
-
-        sample = default;
-        return false;
     }
 
     public PhysicsStepSubscription SubscribeStepEnd(ModuleContext module, IPhysicsStepObserver observer)

@@ -125,5 +125,9 @@ public sealed class ShapeDescription
     public VoxelGridCells? Cells { get; internal init; }
 
     /// <summary>Gets whether the shape is convex, so that a compound can hold it.</summary>
-    public bool IsConvex => Kind is not (ShapeKind.Compound or ShapeKind.Mesh or ShapeKind.Voxels);
+    public bool IsConvex
+    {
+        [HotPath]
+        get => Kind is not (ShapeKind.Compound or ShapeKind.Mesh or ShapeKind.Voxels);
+    }
 }

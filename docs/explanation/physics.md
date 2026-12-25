@@ -2,10 +2,11 @@
 
 This page explains how nPhysics is layered, why it is the only module that
 moves simulated things, how a step turns commands into transforms, how
-bodies collide with voxels without any geometry built from them, and how
-queries and contact events see the voxels and the bodies as one. Terms
-are defined in [the glossary](glossary.md). The API is described in [the
-module sheet](../../src/nPhysics/README.md).
+bodies collide with voxels without any geometry built from them, how a
+medium lifts and slows them, and how queries and contact events see the
+voxels and the bodies as one. Terms are defined in
+[the glossary](glossary.md). The API is described in
+[the module sheet](../../src/nPhysics/README.md).
 
 ## Layers
 
@@ -15,7 +16,7 @@ the physics library can change:
 | Layer | Content | Where |
 | --- | --- | --- |
 | Neutral API | Shapes, [bodies](glossary.md#body), materials, [collision layers](glossary.md#collision-layer), joints, commands, the end of each step | nPhysics, namespace `Nobara.Physics` |
-| Engine layer | Bodies as entities, the queue of commands, the writing of transforms, [physics worlds](glossary.md#physics-world) and their origins, the collision with voxels, the [character controller](glossary.md#character-controller), the providers of medium | nPhysics |
+| Engine layer | Bodies as entities, the queue of commands, the writing of transforms, [physics worlds](glossary.md#physics-world) and their origins, the collision with voxels, the [character controller](glossary.md#character-controller), the providers of medium and the forces they cause | nPhysics |
 | Backend | Rigid bodies against each other, their broad phase, the solver, joints, sleep | a backend extension |
 
 ```mermaid
@@ -286,6 +287,45 @@ flowchart LR
     C -->|transform, CharacterState, BodyVelocity| E[nEntity]
     C -->|steps and landings| O[Observers: sounds, damage]
 ```
+
+## Bodies in a medium
+
+A crate thrown in a lake floats, and a stone sinks, whatever the module that
+makes the lake. nPhysics knows no fluid: it asks the
+[providers of medium](glossary.md#medium) what fills a place, and applies the
+forces itself.
+
+- **A box, not a point.** The answer at the center of a crate jumps from
+  nothing to everything as the crate crosses the surface, and the crate
+  would never come to rest. nPhysics asks how much of a box is immersed. A
+  provider that only describes points still works: a few points on a vertical
+  line find the surface.
+- **Columns.** A body is split in four columns along its axis nearest the
+  vertical, and each is lifted by what it displaces, where it displaces it.
+  The side that goes deeper is lifted more, so that a raft levels by itself,
+  with no rule for it.
+- **With the gravity.** The forces of the medium are an acceleration that the
+  backend adds to the gravity in each substep, not an impulse before the
+  step. An impulse would leave a floating crate with the velocity of one step
+  of gravity at the end of each step: it would look still, and never be slow
+  enough to fall asleep.
+- **Where the body is going.** The medium is taken where the body will be at
+  the end of the step. Taken where it is, the lift of a light body would come
+  a step late, and make it bob higher and higher.
+- **Exact drag.** The drag is integrated over the step instead of multiplied
+  by it: a very thick medium brings a body to its own velocity, and never
+  past it.
+- **Asleep.** A sleeping body costs a few samples every 8 steps. It keeps the
+  forces it fell asleep with, and wakes when the new ones differ: when the
+  level drops, or when a current starts.
+
+A character is lifted and slowed by the same rules, in its own controller,
+since it is not a body of the backend. It displaces a volume that its
+`CharacterBody` gives, because its box is far larger than what it stands for.
+What the medium does to it comes from its position and the provider alone, so
+the client replays it as the server computed it, and only its result, the
+immersion, is offered to the rules of the game: swimming, climbing out, and
+drowning are theirs.
 
 ## Queries
 

@@ -48,6 +48,7 @@ internal sealed partial class BepuWorld : PhysicsBackendWorld
     private readonly Bounces _bounces;
     private readonly ContactReports _reports;
     private readonly StrongBox<Vector3> _gravity;
+    private readonly Accelerations _accelerations = new();
     private Buffer<BodyEntry> _bodies;
     private int _bodyHigh;
     private int _bodyFree = -1;
@@ -78,7 +79,7 @@ internal sealed partial class BepuWorld : PhysicsBackendWorld
         Simulation = Simulation.Create(
             _pool,
             new NarrowPhaseCallbacks(_surfaces, _bounces, _reports),
-            new PoseIntegratorCallbacks(_gravity),
+            new PoseIntegratorCallbacks(_gravity, _accelerations),
             new SolveDescription(1, 8));
         VoxelCollisionTasks.Register(Simulation);
         _pool.Take(16, out _bodies);
@@ -196,6 +197,18 @@ internal sealed partial class BepuWorld : PhysicsBackendWorld
             BodyReference reference = Simulation.Bodies[entry.BodyHandle];
             reference.Awake = true;
             reference.ApplyAngularImpulse(impulse);
+        }
+    }
+
+    /// <inheritdoc/>
+    public override void SetAcceleration(int body, Vector3 linear, Vector3 angular)
+    {
+        ref BodyEntry entry = ref Require(body);
+        entry.LinearAcceleration = linear;
+        entry.AngularAcceleration = angular;
+        if (entry.InBodies)
+        {
+            _accelerations.Set(entry.BodyHandle.Value, linear, angular);
         }
     }
 
@@ -481,6 +494,7 @@ internal sealed partial class BepuWorld : PhysicsBackendWorld
                 : BodyDescription.CreateKinematic(pose, entry.Kind == BodyKind.Static ? default : velocity, collidable, activity);
             entry.BodyHandle = Simulation.Bodies.Add(description);
             entry.InBodies = true;
+            _accelerations.Set(entry.BodyHandle.Value, entry.LinearAcceleration, entry.AngularAcceleration);
             _surfaces.Allocate(entry.BodyHandle) = entry.Surface;
         }
         else
@@ -499,6 +513,7 @@ internal sealed partial class BepuWorld : PhysicsBackendWorld
     {
         if (entry.InBodies)
         {
+            _accelerations.Set(entry.BodyHandle.Value, Vector3.Zero, Vector3.Zero);
             Simulation.Bodies.Remove(entry.BodyHandle);
         }
         else
@@ -611,6 +626,10 @@ internal sealed partial class BepuWorld : PhysicsBackendWorld
         public bool CanSleep;
         public int Joints;
         public Surface Surface;
+
+        /// <summary>The acceleration of the body on top of the gravity.</summary>
+        public Vector3 LinearAcceleration;
+        public Vector3 AngularAcceleration;
 
         /// <summary>The version of the box of the cells of the grid that the bounds of a static of voxels were read at.</summary>
         public int BoundsVersion;

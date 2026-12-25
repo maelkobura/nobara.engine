@@ -238,6 +238,10 @@ internal sealed class CharacterPrediction : IDisposable
             writer.WriteSingle(motion.Body.Mass);
             writer.WriteUInt32(motion.Body.Filter.Layers);
             writer.WriteUInt32(motion.Body.Filter.Mask);
+            writer.WriteSingle(motion.Body.Volume);
+            writer.WriteSingle(motion.Body.DragScale);
+            writer.WriteSingle(motion.Body.Grip);
+            writer.WriteSingle(motion.Body.HeadHeight);
         }
 
         return writer.HasError ? 0 : writer.BytesWritten;
@@ -273,6 +277,10 @@ internal sealed class CharacterPrediction : IDisposable
             motion.Body.AirAcceleration = reader.ReadSingle();
             motion.Body.Mass = reader.ReadSingle();
             motion.Body.Filter = new CollisionFilter(reader.ReadUInt32(), reader.ReadUInt32());
+            motion.Body.Volume = reader.ReadSingle();
+            motion.Body.DragScale = reader.ReadSingle();
+            motion.Body.Grip = reader.ReadSingle();
+            motion.Body.HeadHeight = reader.ReadSingle();
         }
 
         if (reader.HasError || reader.RemainingBits >= 8 || (flags & ~(CharacterFlag | GroundedFlag | SupportFlag)) != 0

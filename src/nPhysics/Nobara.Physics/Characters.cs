@@ -42,7 +42,31 @@ public struct CharacterBody
     /// <summary>The collision layers of the character, against voxels (<see cref="CollisionFilter.VoxelLayer"/>), static bodies, and the dynamic bodies it pushes.</summary>
     public CollisionFilter Filter;
 
-    /// <summary>Gets the default character: 0.6 by 1.8 by 0.6 blocks, steps of 0.6 block, the whole gravity, an air acceleration of 2 blocks per square second, 80 kilograms, the default layers.</summary>
+    /// <summary>
+    /// How much medium the character displaces once it is wholly immersed, in
+    /// cubic blocks, from 0: it floats where the mass it displaces is its own.
+    /// It does not come from <see cref="Size"/>, whose box is far larger than
+    /// what a character is made of. At 0, a medium neither lifts nor slows it.
+    /// </summary>
+    public float Volume;
+
+    /// <summary>The share of the drag of the medium (<see cref="MediumSample.Drag"/>) that slows the character, from 0.</summary>
+    public float DragScale;
+
+    /// <summary>
+    /// How firmly the character holds the ground against a medium, per second,
+    /// from 0: on the ground, its velocity goes from the wanted one toward the
+    /// current by the share of the drag in the drag plus this.
+    /// </summary>
+    public float Grip;
+
+    /// <summary>The height of its head above its feet, in blocks, from 0: the point that <see cref="CharacterState.IsHeadImmersed"/> looks at.</summary>
+    public float HeadHeight;
+
+    /// <summary>
+    /// Gets the default character: 0.6 by 1.8 by 0.6 blocks, steps of 0.6 block, the whole gravity, an air acceleration of 2 blocks per square second, 80 kilograms, the default layers;
+    /// a volume of 0.1 cubic block, which floats in water with its head out, the whole drag, a grip of 5 per second, and its head at 1.62 blocks.
+    /// </summary>
     public static CharacterBody Default
     {
         [HotPath]
@@ -54,6 +78,10 @@ public struct CharacterBody
             AirAcceleration = 2f,
             Mass = 80f,
             Filter = CollisionFilter.Default,
+            Volume = 0.1f,
+            DragScale = 1f,
+            Grip = 5f,
+            HeadHeight = 1.62f,
         };
     }
 }
@@ -61,13 +89,13 @@ public struct CharacterBody
 /// <summary>How a character follows its <see cref="MovementIntent"/>.</summary>
 public enum MovementMode : byte
 {
-    /// <summary>nPhysics makes the velocity of the step: the wanted horizontal velocity, the jumps, the steering in the air, and the gravity.</summary>
+    /// <summary>nPhysics makes the velocity of the step: the wanted horizontal velocity, the jumps, the steering in the air, the gravity, and what a medium does.</summary>
     Walk,
 
     /// <summary>
     /// The module gives the whole velocity of the step, its vertical part
     /// included, and nPhysics only resolves the collisions: no gravity, no
-    /// steering in the air, and no jump of its own.
+    /// steering in the air, no jump of its own, and no force of a medium.
     /// </summary>
     FullVelocity,
 }
@@ -184,6 +212,20 @@ public struct CharacterState
     /// (<see cref="MovementMode.FullVelocity"/>) starts the next one from it.
     /// </summary>
     public Vector3 Velocity;
+
+    /// <summary>
+    /// The share of the height of the character that is in a medium after the
+    /// step, from 0 to 1, whatever its movement mode. The movement rules of a
+    /// game read it, with <see cref="IsHeadImmersed"/> and
+    /// <see cref="MediumDensity"/>, to swim, to climb out, or to drown.
+    /// </summary>
+    public float Immersion;
+
+    /// <summary>The density of that medium, in kilograms per cubic block; 0 when the character is in none.</summary>
+    public float MediumDensity;
+
+    /// <summary>Whether the head of the character, at <see cref="CharacterBody.HeadHeight"/>, is in a medium.</summary>
+    public bool IsHeadImmersed;
 
     internal int Slot;
 }
