@@ -46,8 +46,11 @@ ticket holds. A ticket holds one chunk, or a cylindrical area of chunks
 around a position that can move, at one of three levels: loaded, active, or
 active at a reduced frequency. A chunk takes the highest level of its
 tickets. Once no ticket holds a chunk, it stays in memory for
-`voxel.unloadDelay` ticks, then nVoxel unloads it. A viewer, such as the local
-player, holds a view area loaded and a smaller simulation area active.
+`voxel.unloadDelay` ticks, then nVoxel unloads it, at most
+`voxel.unloadsPerTick` chunks per tick: when many players leave at once, their
+chunks leave memory over several ticks instead of stopping the loop. A viewer,
+such as the local player, holds a view area loaded and a smaller simulation
+area active.
 
 A chunk that a ticket holds and that is not in memory is asked of the chunk
 providers, in order of priority, such as a save, then a generator. The first

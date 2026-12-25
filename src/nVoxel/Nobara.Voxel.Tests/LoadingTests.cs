@@ -39,6 +39,51 @@ public sealed class LoadingTests : IDisposable
     }
 
     [Fact]
+    public void AtMostTheLimitOfChunksLeavesMemoryInATickAndATicketTakesBackThoseThatWait()
+    {
+        const int limit = 10;
+        _harness.VoxelDefaults[VoxelSettings.UnloadDelay] = "0";
+        _harness.VoxelDefaults[VoxelSettings.UnloadsPerTick] = "10";
+        using Engine engine = _harness.Start();
+        _harness.Tick(engine, 2);
+        Probe probe = _harness.Owner;
+        Assert.True(probe.Worlds.TryGetTerrain(DimensionId.Default, out Grid? terrain));
+        var area = new ChunkArea(3, 1);
+        AreaTicket ticket = probe.Loading.AddAreaTicket(probe.Context, terrain!, WorldPosition.FromBlocks(0.5, 0.5, 0.5), area, TicketLevel.Loaded);
+        RunUntil(_harness, engine, () => probe.Loading.LoadedChunks == area.Count);
+
+        int unloaded = 0;
+        probe.Loading.SubscribeResidency(probe.Context, change => unloaded += change.Kind == ChunkResidencyKind.Unloading ? 1 : 0);
+        ticket.Dispose();
+        for (int tick = 1; tick <= 3; tick++)
+        {
+            _harness.Tick(engine);
+            Assert.Equal(limit * tick, unloaded);
+            Assert.Equal(area.Count - unloaded, probe.Loading.LoadedChunks);
+        }
+
+        // A chunk that waits to leave is still loaded: a ticket holds it again, and it stays while the others leave.
+        ChunkCoordinate waiting = Chunks(area).First(chunk => probe.Loading.GetStatus(terrain!, chunk).IsLoaded);
+        ChunkTicket kept = probe.Loading.AddTicket(probe.Context, terrain!, waiting, TicketLevel.Loaded);
+        _harness.Tick(engine, area.Count / limit);
+        Assert.Equal(area.Count - 1, unloaded);
+        Assert.Equal(1, probe.Loading.LoadedChunks);
+        Assert.True(probe.Loading.GetStatus(terrain!, waiting).IsLoaded);
+
+        kept.Dispose();
+        _harness.Tick(engine);
+        Assert.Equal(0, probe.Loading.LoadedChunks);
+    }
+
+    /// <summary>The chunks of an area around the origin.</summary>
+    private static IEnumerable<ChunkCoordinate> Chunks(ChunkArea area) =>
+        from x in Enumerable.Range(-area.Radius, (2 * area.Radius) + 1)
+        from y in Enumerable.Range(-area.Height, (2 * area.Height) + 1)
+        from z in Enumerable.Range(-area.Radius, (2 * area.Radius) + 1)
+        where area.Contains(x, y, z)
+        select new ChunkCoordinate(x, y, z);
+
+    [Fact]
     public void AFlatProviderFillsTheViewAreaAndFollowsTheTicket()
     {
         _harness.VoxelDefaults[VoxelSettings.UnloadDelay] = "0";

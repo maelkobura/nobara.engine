@@ -462,8 +462,9 @@ public sealed class ChunkResidencySubscription : LoadingRegistration
 /// Use it on the loop thread of the context, during a world session.
 /// Tickets apply to grids whose residency is <see cref="GridResidency.Tickets"/>;
 /// on other grids they only give a level, for block ticks. A chunk that no
-/// ticket holds is unloaded <see cref="VoxelSettings.UnloadDelay"/> ticks
-/// later. Providers are asked at the <c>World</c> stage, nearest chunks of the
+/// ticket holds is unloaded at least <see cref="VoxelSettings.UnloadDelay"/>
+/// ticks later, at most <see cref="VoxelSettings.UnloadsPerTick"/> chunks per
+/// tick. Providers are asked at the <c>World</c> stage, nearest chunks of the
 /// highest level first.
 /// </remarks>
 public interface IChunkLoading
