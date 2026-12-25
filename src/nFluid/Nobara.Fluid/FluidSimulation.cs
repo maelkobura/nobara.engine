@@ -60,6 +60,10 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
     private long _lastOperations;
     private TimeSpan _lastDuration;
 
+    // The busiest tick since the last report: a window that asks from time to time would miss it.
+    private long _peakOperations;
+    private TimeSpan _peakDuration;
+
     public FluidSimulation(ModuleContext context, FluidLayer layer, CapacityTable capacities)
     {
         _context = context;
@@ -165,6 +169,64 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
         int directions = _rule.GetDirections(work, VoxelCoordinates.ToIndex(position));
         work.Clear();
         return directions;
+    }
+
+    /// <summary>Tells what the simulation does, and what the cells around a place hold; for the debug window.</summary>
+    /// <param name="grid">The terrain where to look at cells, or <see langword="null"/> for none.</param>
+    /// <param name="center">The cell from which the nearest ones are taken.</param>
+    /// <returns>The report.</returns>
+    public FluidReport Report(Grid? grid, BlockCoordinate center)
+    {
+        ReportedChunk[] chunks =
+        [
+            .. _chunks.Values.Select(w => new ReportedChunk(w.Chunk.Coordinate, w.DueCount + w.Waves.Sum(v => v.HasWaiting ? Count(v.Waiting) : 0)))
+                .Where(c => c.ActiveCells > 0)
+                .OrderByDescending(c => c.ActiveCells)
+                .ThenBy(c => (c.Chunk.X, c.Chunk.Y, c.Chunk.Z))
+                .Take(FluidReport.MaximumChunks),
+        ];
+        var cells = new List<ReportedCell>();
+        if (grid is not null)
+        {
+            for (int distance = 0; distance <= FluidReport.Radius; distance++) ReportShell(grid, center, distance, cells);
+        }
+
+        FluidBacklog backlog = Backlog with { LastTickOperations = _peakOperations, LastTickDuration = _peakDuration };
+        (_peakOperations, _peakDuration) = (0, TimeSpan.Zero);
+        return new FluidReport { Activity = Activity, Backlog = backlog, Chunks = chunks, Cells = cells };
+    }
+
+    // The cells at a distance along the farthest axis: the faces of a cube.
+    private void ReportShell(Grid grid, BlockCoordinate center, int distance, List<ReportedCell> cells)
+    {
+        for (int y = -distance; y <= distance; y++)
+        {
+            for (int z = -distance; z <= distance; z++)
+            {
+                int step = Math.Abs(y) == distance || Math.Abs(z) == distance || distance == 0 ? 1 : 2 * distance;
+                for (int x = -distance; x <= distance; x += step)
+                {
+                    if (cells.Count == FluidReport.MaximumCells) return;
+                    var position = new BlockCoordinate(center.X + x, center.Y + y, center.Z + z);
+                    FluidCell cell = _layer.Get(grid, position);
+                    FlowState state = StateOf(grid, position);
+                    if (!cell.IsEmpty || state != FlowState.Asleep) cells.Add(new ReportedCell(position, cell, GetDirections(grid, position), state));
+                }
+            }
+        }
+    }
+
+    private FlowState StateOf(Grid grid, BlockCoordinate position)
+    {
+        if (!grid.Storage.TryGetChunk(VoxelCoordinates.ToChunk(position), out Chunk? chunk) || !_chunks.TryGetValue(chunk!, out FlowChunk? work)) return FlowState.Asleep;
+        int index = VoxelCoordinates.ToIndex(position);
+        (int word, ulong bit) = (index >> 6, 1UL << (index & 63));
+        foreach (FlowWave wave in work.Waves)
+        {
+            if (((wave.Due[word] | wave.Waiting[word]) & bit) != 0) return FlowState.Active;
+        }
+
+        return (work.Blocked[word] & bit) != 0 ? FlowState.Waiting : FlowState.Asleep;
     }
 
     /// <summary>Notes that a cell changed other than by the simulation: what depends on it wakes at the next pass.</summary>
@@ -276,6 +338,7 @@ internal sealed class FluidSimulation : IFluidSimulation, ITickSystem
 
         Rest();
         _lastDuration = Stopwatch.GetElapsedTime(start);
+        if (_lastOperations >= _peakOperations) (_peakOperations, _peakDuration) = (_lastOperations, _lastDuration);
     }
 
     private void Select()

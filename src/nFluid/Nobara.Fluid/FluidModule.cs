@@ -30,6 +30,11 @@ public sealed class FluidModule : IModule
     private CapacityTable? _capacities;
     private FluidLayer? _layer;
     private FluidSimulation? _simulation;
+    private IDisposable? _inspection;
+    private IDisposable? _debug;
+
+    /// <summary>Gets what asks the server about its simulation; <see langword="null"/> without nNetwork.</summary>
+    internal IDisposable? Inspection => _inspection;
 
     /// <inheritdoc/>
     public void Register(ModuleContext context)
@@ -51,6 +56,8 @@ public sealed class FluidModule : IModule
         _fluids!.Build(context.Resources.GetAll<FluidDefinition>(FluidType));
         _layer!.Initialize(context);
         _simulation!.Initialize();
+        if (context.IsModuleActive(FluidInspection.NetworkModuleId)) _inspection = Inspect(context, _simulation);
+        if (context.IsModuleActive(FluidDebugWindow.DebugModuleId)) _debug = AddDebugWindow(context, _inspection, _fluids, context.IsModuleActive(FluidDebugWindow.RendererModuleId));
         context.Logger.Info($"The fluid registry holds {_fluids.Fluids.Count} fluids.");
     }
 
@@ -61,6 +68,41 @@ public sealed class FluidModule : IModule
         _capacities!.Build(context, context.Resolve<IBlockRegistry>(), context.Resolve<IShapeRegistry>());
         _simulation!.Start(_fluids!.Fluids);
     }
+
+    /// <inheritdoc/>
+    public void Release(ModuleContext context)
+    {
+        _debug?.Dispose();
+        _inspection?.Dispose();
+    }
+
+    /// <inheritdoc/>
+    public void OnDependencyDisabled(ModuleContext context, ModuleInfo dependency)
+    {
+        if (dependency.Id is FluidDebugWindow.DebugModuleId or FluidInspection.NetworkModuleId)
+        {
+            _debug?.Dispose();
+            _debug = null;
+        }
+        else if (dependency.Id == FluidDebugWindow.RendererModuleId && _debug is not null)
+        {
+            DropDrawing(_debug);
+        }
+
+        if (dependency.Id == FluidInspection.NetworkModuleId)
+        {
+            _inspection?.Dispose();
+            _inspection = null;
+        }
+    }
+
+    // Methods of their own, so that the types of the optional dependencies load only when they run.
+    private static IDisposable? Inspect(ModuleContext context, FluidSimulation simulation) => FluidInspection.Create(context, simulation);
+
+    private static IDisposable? AddDebugWindow(ModuleContext context, IDisposable? inspection, FluidRegistry fluids, bool hasRenderer) =>
+        FluidDebugWindow.Add(context, inspection as FluidInspection, fluids, hasRenderer);
+
+    private static void DropDrawing(IDisposable window) => (window as FluidDebugWindow)?.DropDrawing();
 
     // The cells of an open world hold the indices of its fluids.
     private static void KeepFluids(ResourceReload reload)

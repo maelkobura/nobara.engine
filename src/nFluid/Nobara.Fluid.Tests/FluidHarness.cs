@@ -16,6 +16,8 @@ using Nobara.Fluid.Build;
 using Nobara.Game;
 using Nobara.Items;
 using Nobara.Items.Build;
+using Nobara.Network;
+using Nobara.Network.Entities.Tests.Support;
 using Nobara.ResourceCompiler;
 using Nobara.ResourceCompiler.Nof;
 using Nobara.Voxel;
@@ -53,12 +55,15 @@ internal sealed class FluidHarness : IDisposable
         (FluidModule.ModuleId, typeof(FluidModule), () => new FluidModule()),
     ];
 
+    private static readonly (string Id, Type Type, Func<IModule> Create) NetworkedModule = ("nobara.network", typeof(NetworkModule), () => new NetworkModule());
+
     private readonly string _root = Path.Combine(Path.GetTempPath(), "nobara-fluid-tests", Guid.NewGuid().ToString("N"));
     private readonly ManualClock _clock = new();
     private readonly byte[] _resources;
+    private readonly LinkHub? _hub;
     private Engine? _engine;
 
-    private FluidHarness(byte[] resources) => _resources = resources;
+    private FluidHarness(byte[] resources, LinkHub? hub) => (_resources, _hub) = (resources, hub);
 
     /// <summary>Gets the free part of a tank, from 0 to 1: data of its block.</summary>
     public static BlockDataType<float> Room { get; } = new(
@@ -74,6 +79,9 @@ internal sealed class FluidHarness : IDisposable
 
     public ModuleContext Context { get; private set; } = null!;
 
+    /// <summary>Gets the module under test.</summary>
+    public FluidModule Module { get; private set; } = null!;
+
     public IFluidLayer Layer => Context.Resolve<IFluidLayer>();
 
     public IFluidRegistry Fluids => Context.Resolve<IFluidRegistry>();
@@ -82,11 +90,14 @@ internal sealed class FluidHarness : IDisposable
 
     public IVoxelBatches Batches => Context.Resolve<IVoxelBatches>();
 
-    public static FluidHarness Start(string fluids = Water + Oil, bool developmentMode = true, Side side = Side.Server, int? budget = null, int? workers = null)
+    /// <summary>Gets the modules of the engine, with nNetwork when a hub links it to another one.</summary>
+    private IEnumerable<(string Id, Type Type, Func<IModule> Create)> Loaded => _hub is null ? RealModules : [NetworkedModule, .. RealModules];
+
+    public static FluidHarness Start(string fluids = Water + Oil, bool developmentMode = true, Side side = Side.Server, int? budget = null, int? workers = null, LinkHub? hub = null)
     {
         CompilationResult result = Compile($"<Nobara version=\"1.0.0\" namespace=\"Example/Game\">{Blocks}{fluids}</Nobara>");
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
-        var harness = new FluidHarness(result.Bundle!.ToByteArray());
+        var harness = new FluidHarness(result.Bundle!.ToByteArray(), hub);
         try
         {
             harness.Load(developmentMode, side, budget, workers);
@@ -166,7 +177,7 @@ internal sealed class FluidHarness : IDisposable
         distribution.Loop.Phases.Add(new F.Phase { Name = "Input" });
         distribution.Loop.Phases.Add(new F.Phase { Name = "Simulation", Fixed = true });
         distribution.Loop.Phases.Add(new F.Phase { Name = "PostSimulation" });
-        foreach (string id in RealModules.Select(m => m.Id).Append(GameId))
+        foreach (string id in Loaded.Select(m => m.Id).Append(GameId))
         {
             distribution.Modules.Add(new F.DistributionModule { Id = id, Version = "1.0.0", Hash = ByteString.CopyFrom(new byte[32]) });
         }
@@ -196,7 +207,7 @@ internal sealed class FluidHarness : IDisposable
     {
         public ModuleImage Discover(ExpectedModule module)
         {
-            if (RealModules.FirstOrDefault(m => m.Id == module.Id).Type is { } type)
+            if (harness.Loaded.FirstOrDefault(m => m.Id == module.Id).Type is { } type)
             {
                 using Stream stream = type.Assembly.GetManifestResourceStream("nobara/module.pb")!;
                 using var copy = new MemoryStream();
@@ -205,16 +216,16 @@ internal sealed class FluidHarness : IDisposable
             }
 
             var game = new F.ModuleManifest { Format = 1, Id = GameId, Version = "1.0.0", Level = F.Level.Game, Side = F.Side.Both };
-            foreach (string dependency in RealModules.Select(m => m.Id)) game.Dependencies.Add(new F.Dependency { Id = dependency, Range = "^1.0" });
+            foreach (string dependency in harness.Loaded.Select(m => m.Id)) game.Dependencies.Add(new F.Dependency { Id = dependency, Range = "^1.0" });
             game.States.Add(new F.StateDeclaration { Id = PlayState });
             return new ModuleImage(module.Id, "memory:" + module.Id, game.ToByteArray());
         }
 
         public LoadedModule Load(ModuleImage image)
         {
-            (string Id, Type Type, Func<IModule> Create) real = RealModules.FirstOrDefault(m => m.Id == image.Id);
+            (string Id, Type Type, Func<IModule> Create) real = harness.Loaded.FirstOrDefault(m => m.Id == image.Id);
             return real.Type is not null
-                ? new LoadedModule(real.Type.Assembly, real.Create)
+                ? new LoadedModule(real.Type.Assembly, () => image.Id == FluidModule.ModuleId ? harness.Module = (FluidModule)real.Create() : real.Create())
                 : new LoadedModule(null, () => new GameTestModule(harness), name => name == "nobara/resources.pb" ? new MemoryStream(harness._resources) : null);
         }
     }
@@ -228,6 +239,7 @@ internal sealed class FluidHarness : IDisposable
 
         public void Initialize(ModuleContext context)
         {
+            if (harness._hub is { } hub) context.Resolve<INetworkTransports>().Register(context, new TestLink(hub));
             IShapeRegistry shapes = context.Resolve<IShapeRegistry>();
             shapes.Register(context, new BoxShape("slab", _ => [new CollisionBox(Vector3.Zero, new Vector3(1, 0.5f, 1))]));
             shapes.Register(context, new BoxShape("stairs", _ => [new CollisionBox(Vector3.Zero, new Vector3(1, 0.5f, 1)), new CollisionBox(Vector3.Zero, new Vector3(1, 1, 0.5f))]));
