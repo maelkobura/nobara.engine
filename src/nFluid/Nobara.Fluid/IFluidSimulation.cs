@@ -40,7 +40,7 @@ public readonly record struct FluidBalance(long Residue, long Lost, long FromRes
 /// </summary>
 /// <remarks>
 /// <para>
-/// It moves the fluids whose mode is <see cref="FluidMode.Levels"/>, in the
+/// It moves the fluids of both modes, in the
 /// stage <see cref="Nobara.Game.TickStages.World"/>, in the chunks that a ticket
 /// makes active. Only the cells that may change cost something: a change of a
 /// block or of the <see cref="IFluidLayer">fluid layer</see> wakes the cells
@@ -55,6 +55,9 @@ public interface IFluidSimulation
 
     /// <summary>Gets how late the simulation is. It goes through the active chunks.</summary>
     FluidBacklog Backlog { get; }
+
+    /// <summary>Gets the volume that left the cells, or that entered them, other than by a write to the layer.</summary>
+    FluidBalance Balance { get; }
 
     /// <summary>
     /// Gets the directions in which the fluid of a cell runs, from what is in
