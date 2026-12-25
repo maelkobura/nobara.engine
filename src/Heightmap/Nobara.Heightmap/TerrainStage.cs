@@ -48,60 +48,45 @@ internal sealed class SurfaceBiomes
     public static int CellOf(int column) => ((column >> 7) << 3) | ((column & 31) >> 2);
 }
 
-/// <summary>Finds the height of the ground, mixed near the borders of the biomes, and fills what is under it.</summary>
-internal sealed class TerrainStage : IGenerationStage
+/// <summary>
+/// The height of the ground, mixed near the borders of the biomes: that of a
+/// whole column of chunks for the terrain, that of a single column of blocks
+/// for the structures, which are decided before the terrain is there.
+/// </summary>
+internal sealed class SurfaceHeights : IGroundHeight
 {
     private const int LayerSize = VoxelCoordinates.ChunkSize * VoxelCoordinates.ChunkSize;
 
     private readonly SurfaceBiomes _surface;
     private readonly BiomeBlend _blend;
     private readonly Noise?[] _noises;
-    private readonly uint[] _fillers;
     private readonly double _lowest;
     private readonly double _highest;
 
-    public TerrainStage(StageContext context, IBlockRegistry blocks)
+    public SurfaceHeights(DimensionGeneration dimension, SurfaceBiomes surface)
     {
-        _surface = new SurfaceBiomes(context);
-        _blend = new BiomeBlend(_surface.Sampler, (context.Dimension.Generator.Settings as HeightmapSettings)?.BlendRadius ?? HeightmapSettings.DefaultBlendRadius);
+        _surface = surface;
+        _blend = new BiomeBlend(surface.Sampler, (dimension.Generator.Settings as HeightmapSettings)?.BlendRadius ?? HeightmapSettings.DefaultBlendRadius);
 
-        // By identifier: a biome that a module adds leaves the noises of the others as they are.
-        _noises = [.. _surface.Biomes.Select(b => b.Noise is { } noise ? new Noise(noise, context.StageSeed.Derive(b.ObjectId)) : null)];
-        _fillers = [.. _surface.Biomes.Select(b => blocks.Get(b.Layers[^1].BlockId).DefaultState)];
-        _lowest = (double)context.Dimension.MinY - 1;
-        _highest = context.Dimension.MaxY;
+        // The seed of the terrain stage, whichever stage asks. By identifier: a biome that a module adds leaves the noises of the others as they are.
+        GenerationSeed seed = dimension.Seed.Derive(HeightmapStages.Terrain);
+        _noises = [.. surface.Biomes.Select(b => b.Noise is { } noise ? new Noise(noise, seed.Derive(b.ObjectId)) : null)];
+        _lowest = (double)dimension.MinY - 1;
+        _highest = dimension.MaxY;
     }
 
-    [HotPath]
-    public void Run(in StageChunk chunk)
+    public int GetHeight(int x, int z)
     {
-        BlockCoordinate origin = chunk.Origin;
-        Span<int> heights = chunk.Write(HeightmapStages.Heights);
-        FillHeights(heights, chunk.Coordinate, origin);
-
-        Span<ushort> cells = stackalloc ushort[BiomeMap.CellsPerEdge * BiomeMap.CellsPerEdge];
-        _surface.Fill(cells, origin);
-        Span<uint> fillers = stackalloc uint[LayerSize];
-        int highest = int.MinValue;
-        for (int column = 0; column < LayerSize; column++)
-        {
-            fillers[column] = _fillers[cells[SurfaceBiomes.CellOf(column)]];
-            highest = Math.Max(highest, heights[column]);
-        }
-
-        Span<uint> blocks = chunk.Blocks;
-        for (int y = 0; y < VoxelCoordinates.ChunkSize && origin.Y + y <= highest; y++)
-        {
-            Span<uint> layer = blocks.Slice(y * LayerSize, LayerSize);
-            for (int column = 0; column < LayerSize; column++)
-            {
-                if (origin.Y + y <= heights[column]) layer[column] = fillers[column];
-            }
-        }
+        var block = new BlockCoordinate(x, 0, z);
+        ChunkCoordinate chunk = VoxelCoordinates.ToChunk(block);
+        Span<int> heights = stackalloc int[LayerSize];
+        Fill(heights, chunk, VoxelCoordinates.ToBlock(chunk, default));
+        return heights[(x & 31) + (VoxelCoordinates.ChunkSize * (z & 31))];
     }
 
+    /// <summary>Gets the height of each column of blocks of a chunk.</summary>
     [HotPath]
-    private void FillHeights(Span<int> heights, ChunkCoordinate chunk, BlockCoordinate origin)
+    public void Fill(Span<int> heights, ChunkCoordinate chunk, BlockCoordinate origin)
     {
         Span<ushort> around = stackalloc ushort[_blend.CellCount];
         _blend.FillBiomes(around, chunk, _surface.Y);
@@ -122,5 +107,50 @@ internal sealed class TerrainStage : IGenerationStage
 
         // Half a block hides the last bits of the sum of the weights: flat ground stays flat across a border.
         for (int column = 0; column < LayerSize; column++) heights[column] = (int)Math.Clamp(Math.Floor(sums[column] + 0.5), _lowest, _highest);
+    }
+}
+
+/// <summary>Finds the height of the ground and fills what is under it.</summary>
+internal sealed class TerrainStage : IGenerationStage
+{
+    private const int LayerSize = VoxelCoordinates.ChunkSize * VoxelCoordinates.ChunkSize;
+
+    private readonly SurfaceBiomes _surface;
+    private readonly SurfaceHeights _heights;
+    private readonly uint[] _fillers;
+
+    public TerrainStage(StageContext context, IBlockRegistry blocks)
+    {
+        _surface = new SurfaceBiomes(context);
+        _heights = new SurfaceHeights(context.Dimension, _surface);
+        _fillers = [.. _surface.Biomes.Select(b => blocks.Get(b.Layers[^1].BlockId).DefaultState)];
+    }
+
+    [HotPath]
+    public void Run(in StageChunk chunk)
+    {
+        BlockCoordinate origin = chunk.Origin;
+        Span<int> heights = chunk.Write(HeightmapStages.Heights);
+        _heights.Fill(heights, chunk.Coordinate, origin);
+
+        Span<ushort> cells = stackalloc ushort[BiomeMap.CellsPerEdge * BiomeMap.CellsPerEdge];
+        _surface.Fill(cells, origin);
+        Span<uint> fillers = stackalloc uint[LayerSize];
+        int highest = int.MinValue;
+        for (int column = 0; column < LayerSize; column++)
+        {
+            fillers[column] = _fillers[cells[SurfaceBiomes.CellOf(column)]];
+            highest = Math.Max(highest, heights[column]);
+        }
+
+        Span<uint> blocks = chunk.Blocks;
+        for (int y = 0; y < VoxelCoordinates.ChunkSize && origin.Y + y <= highest; y++)
+        {
+            Span<uint> layer = blocks.Slice(y * LayerSize, LayerSize);
+            for (int column = 0; column < LayerSize; column++)
+            {
+                if (origin.Y + y <= heights[column]) layer[column] = fillers[column];
+            }
+        }
     }
 }
