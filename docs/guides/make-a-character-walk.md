@@ -124,6 +124,10 @@ with the grid, and its local transform is where it stands on it. Turn a
 character through its local transform while it has a parent, and through its
 world transform otherwise; nPhysics writes its position only.
 
+The same component tells how much of the character is in water or another
+[medium](../explanation/glossary.md#medium): see
+[React to the immersion of a character](react-to-the-immersion-of-a-character.md).
+
 ## 5. React to steps and landings
 
 The end of each step lists the characters that walked on the ground, with

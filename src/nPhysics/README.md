@@ -113,7 +113,7 @@ movement of the local player (see
 
 | Member | Use |
 | --- | --- |
-| `IPhysicsSystem` | Shapes (`CreateSphere`, `CreateCapsule`, `CreateBox`, `CreateCylinder`, `CreateConvexHull`, `CreateCompound`, `CreateMesh`, `CreateVoxels`, `GetShape`, `DestroyShape`), the voxel collision of grid bodies (`SetVoxelCollision`), bodies (`AddBody`, `RemoveBody`, `IsAlive`, `TryGetBody`, `GetState`), commands, joints (`CreateJoint`, `SetMotor`, `DestroyJoint`), characters (`AddCharacter`, `RemoveCharacter`, `IsCharacter`, `SetCrushResolver`), the prediction of the player (`Prediction`), queries (`RayCast`, `RayCastAll`, `Sweep`, `SweepAll`, `Overlap`, and the batches `RayCast` and `Sweep`), providers of medium, the end of the steps (`SubscribeStepEnd`), and the counts (`Regions`, `Worlds`, `Statistics`, `BackendName`, `Substeps`, `Gravity`). |
+| `IPhysicsSystem` | Shapes (`CreateSphere`, `CreateCapsule`, `CreateBox`, `CreateCylinder`, `CreateConvexHull`, `CreateCompound`, `CreateMesh`, `CreateVoxels`, `GetShape`, `DestroyShape`), the voxel collision of grid bodies (`SetVoxelCollision`), bodies (`AddBody`, `RemoveBody`, `IsAlive`, `TryGetBody`, `GetState`), commands, joints (`CreateJoint`, `SetMotor`, `DestroyJoint`), characters (`AddCharacter`, `RemoveCharacter`, `IsCharacter`, `SetCrushResolver`), the prediction of the player (`Prediction`), queries (`RayCast`, `RayCastAll`, `Sweep`, `SweepAll`, `Overlap`, and the batches `RayCast` and `Sweep`), providers of medium (`AddMediumProvider`, `TrySampleMedium`, `TrySampleMediumBox`), the end of the steps (`SubscribeStepEnd`), and the counts (`Regions`, `Worlds`, `Statistics`, `BackendName`, `Substeps`, `Gravity`). |
 | `QueryShape`, `QueryFilter`, `PhysicsHit`, `PhysicsHitKind`, `RayQuery`, `SweepQuery` | The shapes, filters, and results of the queries. |
 | `ContactReporting`, `ContactEvent`, `ContactEvents` | How a body reports its contacts, the events, and their fixed rules. |
 | `GridVoxelCollision`, `VoxelContactMode`, `VoxelContactCounts` | How the body of a grid collides with the voxels of other grids: its surface cells, what they test, the budget of a pair, and the work done. |
@@ -125,7 +125,7 @@ movement of the local player (see
 | `PredictionCorrection`, `MovementPrediction`, `PredictionStatistics` | The offset of the last correction of the player that the display adds, the fixed rules of the prediction, and what it measured. |
 | `ICrushResolver`, `CharacterCrush`, `CrushResponse`, `CrushResponseKind`, `CrushResolverHandle` | What happens when a kinematic grid crushes a character. |
 | `IPhysicsStepObserver`, `PhysicsStepEnd`, `BodyPose`, `CharacterStep`, `CharacterLanding`, `PhysicsStepSubscription` | The end of each step, with the bodies whose transform it wrote, the contact events, and the steps and landings of the characters. |
-| `IMediumProvider`, `MediumSample`, `MediumProviderHandle` | What fills a point, as a fluid module describes it. |
+| `IMediumProvider`, `MediumSample`, `MediumBoxSample`, `MediumProviderHandle` | What fills a point or a box, as a fluid module describes it. |
 | `PhysicsRegionInfo`, `PhysicsWorldInfo`, `PhysicsStatistics` | The regions, the physics worlds, and the counts after the last step. |
 | `PhysicsFrame` | The conversions between positions in the world and positions in a physics world. |
 | `IPhysicsBackends`, `IPhysicsBackend`, `IPhysicsShapeSource`, `PhysicsBackendWorld`, `PhysicsWorldOptions`, `PhysicsStepSettings`, `BackendBody`, `BackendBodyState`, `BackendJoint`, `VoxelChunkCollider`, `VoxelChunkCells`, `VoxelGridCells`, `BackendQuery`, `BackendQueryHit`, `BackendContact` | The interface of a backend, for the extensions that provide one. |
@@ -708,6 +708,35 @@ those that landed at `CharacterController.LandingSpeed` (1 block per second)
 or faster, with their speed, their steps in the air, and the ground.
 `Statistics.Characters` counts the characters.
 
+#### Characters in a medium
+
+In the mode `Walk`, a [medium](#providers-of-medium) acts on a character as
+long as it is in one:
+
+- **Buoyancy.** It is lifted by the weight of the medium it displaces, which
+  is `CharacterBody.Volume` (0.1 cubic block) times its immersion: the default
+  character, of 80 kilograms, floats in water with 80 percent of its height
+  under the surface, its head out. A heavier one sinks and walks on the
+  bottom.
+- **Drag.** It is drawn to the velocity of the medium at the drag of the
+  medium times `DragScale` (1) and times the displaced mass over its own: a
+  fall slows as it goes in, and a current carries it.
+- **On the ground.** Its velocity goes from the wanted one toward the current
+  by the share `rate / (rate + Grip)`, with a `Grip` of 5 per second: it walks
+  slower, and a current pushes it. It jumps from the ground at the speed it
+  asks, and the medium acts on the jump from its first step.
+
+In the mode `FullVelocity`, the medium does nothing: the rules of the game
+give the whole velocity.
+
+In both modes, `CharacterState` tells after each step the share of the height
+of the box that is in the medium (`Immersion`), whether the point at
+`CharacterBody.HeadHeight` is (`IsHeadImmersed`), and its density
+(`MediumDensity`). nPhysics has no rule for swimming nor for drowning: the
+guide [React to the immersion of a character](../../docs/guides/react-to-the-immersion-of-a-character.md)
+writes some. A step takes the forces from the medium where the step before
+ended.
+
 ### Crushes
 
 A kinematic grid that moves into a character that does not stand on it
@@ -856,9 +885,54 @@ observer.
 ### Providers of medium
 
 A module that knows what fills the world, such as a fluid module, registers
-an `IMediumProvider` with `AddMediumProvider`; `TrySampleMedium` asks the
-providers in the order they were added, and the first that describes the
-point answers with its density, viscosity, and current.
+an `IMediumProvider` with `AddMediumProvider`. nPhysics then lifts, slows,
+and carries the dynamic bodies and the characters that are in the
+[medium](../../docs/explanation/glossary.md#medium). Without a provider, it
+does none of this work; out of every medium, a character moves as if there
+were no provider, to the bit.
+
+```csharp
+public sealed class Lake : IMediumProvider
+{
+    public bool TrySample(DimensionId dimension, in WorldPosition position, out MediumSample sample)
+    {
+        sample = new MediumSample(Density: 1000, Drag: 2, Current: new Vector3(0.5f, 0, 0));
+        return IsUnderWater(dimension, position);
+    }
+}
+```
+
+- **A point.** `TrySample` describes a point: the density in kilograms per
+  cubic block, the drag, and the velocity of the medium. `TrySampleMedium`
+  asks the providers in the order they were added, and the first that
+  describes the point with a density above 0 answers.
+- **A box.** `TrySampleBox` describes a box along the axes of the world: the
+  share of it that is immersed, and the mean medium there. Its default asks
+  `TrySample` for three points on the vertical through the middle of the box,
+  and six more for a surface between two of them, which it finds within 1/256
+  of the height of the box. A provider that knows its surfaces answers
+  it at once instead. `TrySampleMediumBox` asks the providers in the same way;
+  the medium of one provider answers for the whole box.
+- **Drag.** `Drag` is a rate per second: how fast a body of the density of
+  the medium, wholly immersed, takes the velocity of the medium. A body that
+  displaces less than its mass is slowed in proportion. It is not the
+  viscosity of a fluid that spreads over the cells.
+- **Bodies.** Each step, a dynamic body gets the weight of what it displaces,
+  upward, and a drag toward the current, linear and angular. Four columns
+  along its axis nearest the vertical are sampled, one box for a sphere, or
+  one box for each child of a compound: a plank turns level, and a body
+  floats where it displaces its mass. The volume is the one of its shape.
+- **Sleep.** A floating body falls asleep as one on the ground does. A
+  sleeping body samples the medium every 8 steps, and wakes when its forces
+  changed by more than 0.1 block per square second (0.5 at the first step that
+  finds it asleep); a provider added or removed is seen at the next step.
+- **Characters.** See [Characters in a medium](#characters-in-a-medium).
+
+The members of `IMediumProvider` are hot path code, called on the loop
+thread, during the step and, on a client, during the replay of the inputs. An
+exception is charged to the module that added the provider, which then
+describes nothing at that place. On a client, a provider describes the same
+medium as on the server, or the prediction is corrected.
 
 ### Backends
 
@@ -885,7 +959,10 @@ public void Initialize(ModuleContext context) =>
   worker threads of the job system: nPhysics sets it when it steps the world
   on the loop thread. A world stepped from a job must not wait for other jobs.
 - `ComputeInertia` gives the inertia of a shape when a description gives
-  none.
+  none, and `ComputeVolume` the volume of a convex shape, for the medium.
+- `SetAcceleration` gives a dynamic body an acceleration that the world adds
+  to the gravity in each substep, until it is set again, without waking the
+  body.
 - nPhysics calls `AddVoxelChunk` and `RemoveVoxelChunk` for the chunks
   around the dynamic bodies of a world (see [Voxels](#voxels)). A backend
   reads the collision boxes of each cell from `VoxelChunkCollider.Cells`
@@ -1198,8 +1275,24 @@ None.
 - A shape of a block that depends on its instance, in a chunk that no physics
   world holds, is evaluated at each step for the characters near it, which
   allocates.
-- The providers of medium are asked only through `TrySampleMedium`: nPhysics
-  applies no buoyancy nor drag.
+- A medium does nothing to the bodies of grids, nor to a body whose shape is
+  a mesh or a voxel shape.
+- The medium of a box is found on one vertical line through its middle: a
+  column narrower than a wave, or beside the edge of a pool, counts as wholly
+  in or out. A provider can answer `TrySampleBox` better.
+- A very thin and light body in a dense medium, thinner than 0.0055 block
+  times the density of the medium over its own, bobs at the surface instead
+  of coming to rest.
+- The media of two providers do not mix in a box: the first provider that
+  fills a part of it answers for the whole. A crate at the surface between the
+  air of one provider and the water of another is lifted by the air only: one
+  provider describes both.
+- A convex hull is lifted as if the middle of its bounds were its center of
+  mass: a hull with ballast does not turn upright once it is immersed.
+- A medium does not push back: a body does not move the medium, nor raise
+  its surface.
+- Between two samples, a sleeping body stays up to 8 steps where a medium
+  that left held it.
 - Bodies are added and removed outside entity systems only.
 - A transform written to a body entity by another module is not detected; the
   next step overwrites it.
@@ -1219,5 +1312,5 @@ None.
   controller; what the game does to the entity in other systems is not
   replayed, and differs until the next correction.
 - The state of the player goes to its client at every tick, whether it
-  changed or not: about 75 bytes for a character on the terrain, and about
-  105 on a grid far from the origin.
+  changed or not: about 91 bytes for a character on the terrain, and about
+  121 on a grid far from the origin.
