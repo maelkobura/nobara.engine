@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Nobara.Blocks;
 using Nobara.Core;
 using Nobara.Core.Jobs;
@@ -331,6 +332,9 @@ internal sealed partial class VoxelBatches : IVoxelBatches, ITickSystem, IItemHa
     private readonly List<PendingBatch> _waiting = [];
     private readonly Action<Grid, Chunk, LoadedChanges> _notifyFillCallback;
     private ChunkLoader? _loader;
+    private List<DenseChannelWriter> _writers = [];
+    private readonly List<ReplacedChannelCell> _replaced = [];
+    private readonly List<(DenseChannelWriter Writer, int Start, int End)> _replacedBy = [];
 
     public VoxelBatches(ModuleContext context, VoxelWorlds worlds)
     {
@@ -350,6 +354,57 @@ internal sealed partial class VoxelBatches : IVoxelBatches, ITickSystem, IItemHa
         _loader = loader;
         _loader.Provisional = Provisional;
         _observers.AddRange(observers);
+    }
+
+    /// <summary>Takes the list of the modules that write a channel in place, which hear of the blocks that change under its values.</summary>
+    internal void AttachWriters(List<DenseChannelWriter> writers) => _writers = writers;
+
+    /// <summary>
+    /// Moves the channel values of a cell without a block to another grid, for
+    /// a split or a merge. A target cell that has a block, or a value of its
+    /// own, keeps what it has.
+    /// </summary>
+    internal void MoveChannels(Grid source, Chunk from, int index, Grid target, BlockCoordinate destination)
+    {
+        if (!from.HasChannelValue(index) || target.Bounds is { } bounds && !bounds.Contains(destination)) return;
+        bool isTaken = target.GetBlock(destination) != 0;
+        Chunk to = target.Storage.GetOrCreateChunk(VoxelCoordinates.ToChunk(destination));
+        int targetIndex = VoxelCoordinates.ToIndex(destination);
+        foreach (DenseChannel channel in from.Channels)
+        {
+            DenseChannelDefinition definition = channel.Definition;
+            uint value = channel.Get(index);
+            if (value == definition.DefaultValue) continue;
+            if (isTaken || to.GetChannel(definition, targetIndex) != definition.DefaultValue)
+            {
+                foreach (DenseChannelWriter writer in _writers)
+                {
+                    if (writer.Channel == definition) writer.Lost?.Invoke(target, to, targetIndex, value);
+                }
+
+                continue;
+            }
+
+            to.SetChannel(definition, targetIndex, value);
+            from.SetChannel(definition, index, definition.DefaultValue);
+            foreach (DenseChannelWriter writer in _writers)
+            {
+                if (writer.Channel != definition) continue;
+                writer.Moved?.Invoke(source, from, index);
+                writer.Moved?.Invoke(target, to, targetIndex);
+            }
+        }
+    }
+
+    /// <summary>Tells the writers of the values that a block about to arrive with its own replaces.</summary>
+    internal void TellOverwritten(Chunk from, int index, Grid target, Chunk to, int targetIndex)
+    {
+        foreach (DenseChannelWriter writer in _writers)
+        {
+            if (writer.Lost is null || from.GetChannel(writer.Channel, index) == writer.Channel.DefaultValue) continue;
+            uint value = to.GetChannel(writer.Channel, targetIndex);
+            if (value != writer.Channel.DefaultValue) writer.Lost(target, to, targetIndex, value);
+        }
     }
 
     /// <summary>Queues the result of a chunk provider, applied in the order of batches as a technical batch of cause generation.</summary>
@@ -756,6 +811,7 @@ internal sealed partial class VoxelBatches : IVoxelBatches, ITickSystem, IItemHa
             context.Jobs.Combine(handles).Complete();
             foreach (ChunkOperation operation in operations.Values)
             {
+                CollectReplaced(operation.Chunk, operation.Changes);
                 if (!batch.PreserveData)
                 {
                     for (int i = 0; i < operation.Changes.Count; i++)
@@ -767,6 +823,7 @@ internal sealed partial class VoxelBatches : IVoxelBatches, ITickSystem, IItemHa
                     }
                 }
 
+                RaiseReplaced(operation.Grid, operation.Chunk, batch, wasReset: !batch.PreserveData);
                 foreach (IVoxelChangeObserver observer in _observers) observer.OnApplied(operation.Grid, operation.Chunk, operation.Changes);
                 Notify(operation, batch, pending.Technical);
                 QueueNeighbors(operation);
@@ -780,6 +837,48 @@ internal sealed partial class VoxelBatches : IVoxelBatches, ITickSystem, IItemHa
         }
 
         Complete(pending);
+    }
+
+    /// <summary>Notes, before the metadata of the changed cells is reset, the values of the channels whose writer asked for them.</summary>
+    private void CollectReplaced(Chunk chunk, List<VoxelBlockChange> changes)
+    {
+        _replaced.Clear();
+        _replacedBy.Clear();
+        foreach (DenseChannelWriter writer in _writers)
+        {
+            if (writer.Replaced is null || !chunk.HasChannel(writer.Channel)) continue;
+            int start = _replaced.Count;
+            foreach (VoxelBlockChange change in changes)
+            {
+                uint value = chunk.GetChannel(writer.Channel, change.LocalIndex);
+                if (value != writer.Channel.DefaultValue) _replaced.Add(new ReplacedChannelCell(change.LocalIndex, change.OldState, chunk.GetState(change.LocalIndex), value));
+            }
+
+            if (_replaced.Count == start) continue;
+            Span<ReplacedChannelCell> cells = CollectionsMarshal.AsSpan(_replaced)[start..];
+            MemoryExtensions.Sort(cells, static (left, right) => left.LocalIndex.CompareTo(right.LocalIndex));
+
+            // A batch may list a cell twice: the writer hears of it once.
+            int kept = 1;
+            for (int i = 1; i < cells.Length; i++)
+            {
+                if (cells[i].LocalIndex != cells[kept - 1].LocalIndex) cells[kept++] = cells[i];
+            }
+
+            _replaced.RemoveRange(start + kept, cells.Length - kept);
+            _replacedBy.Add((writer, start, start + kept));
+        }
+    }
+
+    private void RaiseReplaced(Grid grid, Chunk chunk, BlockBatch batch, bool wasReset)
+    {
+        foreach ((DenseChannelWriter writer, int start, int end) in _replacedBy)
+        {
+            writer.Replaced?.Invoke(new ReplacedChannelCells(grid, chunk, batch.Cause, batch.Actor, wasReset, CollectionsMarshal.AsSpan(_replaced)[start..end]));
+        }
+
+        _replacedBy.Clear();
+        _replaced.Clear();
     }
 
     /// <summary>Applies the writes of a metadata batch on the loop thread, chunk by chunk, and notifies each chunk that changed.</summary>
@@ -821,6 +920,8 @@ internal sealed partial class VoxelBatches : IVoxelBatches, ITickSystem, IItemHa
                 changes.Add(new VoxelBlockChange(index, state, state, true, removed is null ? null : new RemovedBlockData(removed)));
             }
 
+            CollectReplaced(chunk, changes);
+            RaiseReplaced(grid, chunk, batch, wasReset: false);
             foreach (IVoxelChangeObserver observer in _observers) observer.OnApplied(grid, chunk, changes);
             Notify(new VoxelBatchNotification(grid, coordinate, changes, batch.Cause, technical: true, batch.Actor, hasRemovedData));
         }

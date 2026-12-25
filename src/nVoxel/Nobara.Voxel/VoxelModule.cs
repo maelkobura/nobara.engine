@@ -50,6 +50,7 @@ public sealed class VoxelModule : IModule
         _queries = new VoxelQueries(_worlds, _loader);
         context.Publish<IVoxelQueries>(_queries);
         _serialization = new ChunkSerialization(_loader);
+        _batches.AttachWriters(_serialization.Writers);
         context.Publish<IChunkSerialization>(_serialization);
         _originals = new OriginalStates();
         context.Publish<IOriginalStates>(_originals);

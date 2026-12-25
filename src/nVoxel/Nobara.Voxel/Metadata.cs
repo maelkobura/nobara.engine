@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using System.Buffers;
+using System.Runtime.InteropServices;
 using Nobara.Core;
 using Nobara.Core.Memory;
 
@@ -72,6 +73,18 @@ public sealed class DenseChannelDefinition
 
     /// <summary>Gets the number of 64-bit words that hold the values of one chunk.</summary>
     internal int WordCount => VoxelCoordinates.ChunkVolume / (64 / (int)Bits);
+
+    /// <summary>Gets a 64-bit word whose values are all the default.</summary>
+    internal ulong DefaultWord
+    {
+        [HotPath]
+        get
+        {
+            ulong word = 0;
+            for (int shift = 0; shift < 64; shift += (int)Bits) word |= (ulong)DefaultValue << shift;
+            return word;
+        }
+    }
 }
 
 /// <summary>A lazily allocated dense array of values for one chunk.</summary>
@@ -91,7 +104,11 @@ public sealed class DenseChannel : IDisposable
     }
 
     /// <summary>Gets whether storage has been allocated because a value differs from the default.</summary>
-    public bool IsAllocated => _words is not null;
+    public bool IsAllocated
+    {
+        [HotPath]
+        get => _words is not null;
+    }
 
     /// <summary>Reads a value without allocating.</summary>
     /// <param name="index">The local block index.</param>
@@ -117,17 +134,136 @@ public sealed class DenseChannel : IDisposable
         if (value > max) throw new ArgumentOutOfRangeException(nameof(value));
         uint old = Get(index);
         if (old == value) return false;
+        Allocate();
+        SetAllocated(index, value);
+        return true;
+    }
+
+    /// <summary>Copies the value of every cell, by local index.</summary>
+    [HotPath]
+    internal void CopyTo(Span<uint> values)
+    {
         if (_words is null)
         {
-            _words = new NativeArray<ulong>((VoxelCoordinates.ChunkVolume + _valuesPerWord - 1) / _valuesPerWord);
-            if (_definition.DefaultValue != 0)
+            values.Fill(_definition.DefaultValue);
+            return;
+        }
+
+        int bits = (int)_definition.Bits;
+        ulong mask = Mask(bits);
+        ReadOnlySpan<ulong> words = _words.AsSpan();
+        for (int w = 0, cell = 0; w < words.Length; w++)
+        {
+            ulong word = words[w];
+            for (int i = 0; i < _valuesPerWord; i++, cell++)
             {
-                for (int i = 0; i < VoxelCoordinates.ChunkVolume; i++) SetAllocated(i, _definition.DefaultValue);
+                values[cell] = (uint)(word & mask);
+                word >>= bits;
+            }
+        }
+    }
+
+    /// <summary>Copies the value of every cell, by local index, for a channel of 16 bits at most.</summary>
+    [HotPath]
+    internal void CopyTo(Span<ushort> values)
+    {
+        if (_words is null)
+        {
+            values.Fill((ushort)_definition.DefaultValue);
+            return;
+        }
+
+        int bits = (int)_definition.Bits;
+        ReadOnlySpan<ulong> words = _words.AsSpan();
+        if (bits == 16 && BitConverter.IsLittleEndian)
+        {
+            MemoryMarshal.Cast<ulong, ushort>(words).CopyTo(values);
+            return;
+        }
+
+        ulong mask = Mask(bits);
+        for (int w = 0, cell = 0; w < words.Length; w++)
+        {
+            ulong word = words[w];
+            for (int i = 0; i < _valuesPerWord; i++, cell++)
+            {
+                values[cell] = (ushort)(word & mask);
+                word >>= bits;
+            }
+        }
+    }
+
+    /// <summary>Writes some cells, and marks those whose value changed.</summary>
+    /// <returns>The number of writes that changed a value.</returns>
+    [HotPath]
+    internal int Write(ReadOnlySpan<DenseChannelWrite> writes, Span<ulong> changed)
+    {
+        int bits = (int)_definition.Bits;
+        ulong mask = Mask(bits);
+        int count = 0;
+        foreach (DenseChannelWrite write in writes)
+        {
+            int index = write.LocalIndex;
+            RequireIndex(index);
+            RequireValue(write.Value, mask);
+            if (Get(index) == write.Value) continue;
+            if (_words is null) Allocate();
+            int shift = index % _valuesPerWord * bits;
+            ref ulong word = ref _words![index / _valuesPerWord];
+            word = (word & ~(mask << shift)) | ((ulong)write.Value << shift);
+            if (!changed.IsEmpty) changed[index >> 6] |= 1UL << (index & 63);
+            count++;
+        }
+
+        return count;
+    }
+
+    /// <summary>Writes every cell, and marks those whose value changed.</summary>
+    /// <returns>The number of cells whose value changed.</returns>
+    [HotPath]
+    internal int Write(ReadOnlySpan<uint> values, Span<ulong> changed)
+    {
+        if (_words is null)
+        {
+            if (values.IndexOfAnyExcept(_definition.DefaultValue) < 0) return 0;
+            Allocate();
+        }
+
+        int bits = (int)_definition.Bits;
+        ulong mask = Mask(bits);
+        Span<ulong> words = _words!.AsSpan();
+        int count = 0;
+        for (int w = 0, cell = 0; w < words.Length; w++)
+        {
+            ulong old = words[w];
+            ulong word = 0;
+            for (int i = 0, shift = 0; i < _valuesPerWord; i++, cell++, shift += bits)
+            {
+                uint value = values[cell];
+                RequireValue(value, mask);
+                word |= (ulong)value << shift;
+            }
+
+            if (word == old) continue;
+            words[w] = word;
+            cell -= _valuesPerWord;
+            for (ulong difference = word ^ old; cell < (w + 1) * _valuesPerWord; cell++, difference >>= bits)
+            {
+                if ((difference & mask) == 0) continue;
+                if (!changed.IsEmpty) changed[cell >> 6] |= 1UL << (cell & 63);
+                count++;
             }
         }
 
-        SetAllocated(index, value);
-        return true;
+        return count;
+    }
+
+    [AllocatingWork("The storage of a channel, allocated at its first value in a chunk.")]
+    private void Allocate()
+    {
+        if (_words is not null) return;
+        _words = new NativeArray<ulong>(_definition.WordCount);
+        if (_definition.DefaultValue != 0) _words.AsSpan().Fill(_definition.DefaultWord);
     }
 
     /// <summary>Releases storage when every cell has returned to the default value.</summary>
@@ -135,11 +271,7 @@ public sealed class DenseChannel : IDisposable
     public bool Compact()
     {
         if (_words is null) return false;
-        for (int i = 0; i < VoxelCoordinates.ChunkVolume; i++)
-        {
-            if (Get(i) != _definition.DefaultValue) return false;
-        }
-
+        if (_words.AsSpan().ContainsAnyExcept(_definition.DefaultWord)) return false;
         _words.Dispose();
         _words = null;
         return true;
@@ -179,6 +311,12 @@ public sealed class DenseChannel : IDisposable
 
     [HotPath]
     private static ulong Mask(int bits) => bits == 32 ? uint.MaxValue : (1UL << bits) - 1;
+
+    [HotPath]
+    private static void RequireValue(uint value, ulong mask)
+    {
+        if (value > mask) throw new ArgumentOutOfRangeException(nameof(value), "The value does not fit the width of the channel.");
+    }
 
     [HotPath]
     private static void RequireIndex(int index)

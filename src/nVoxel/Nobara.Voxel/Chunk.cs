@@ -65,6 +65,16 @@ public sealed class Chunk : IDisposable
     /// </summary>
     public uint BlockDataVersion { get; private set; }
 
+    /// <summary>
+    /// Gets a number that changes each time a <see cref="DenseChannelWriter"/>
+    /// writes in the chunk, such as the one of a fluid simulation.
+    /// <see cref="Version"/> does not count those writes, so that work done
+    /// from the blocks still stands: a reader that keeps a copy of the chunk
+    /// with its channels, such as a save or a chunk ready to send, compares
+    /// both.
+    /// </summary>
+    public uint ChannelVersion { [HotPath] get; private set; }
+
     /// <summary>Gets the compact block-state palette.</summary>
     public Palette Palette
     {
@@ -278,6 +288,120 @@ public sealed class Chunk : IDisposable
         return changed;
     }
 
+    /// <summary>Copies the values of a dense channel, those of every cell, for work that reads many of them.</summary>
+    /// <param name="definition">The channel.</param>
+    /// <param name="values">Receives the 32,768 values, by local index: the default of the channel where it holds nothing.</param>
+    /// <returns><see langword="false"/> when the channel has no storage in this chunk: every value is the default.</returns>
+    /// <exception cref="ArgumentException"><paramref name="values"/> does not hold one value per cell.</exception>
+    [HotPath]
+    public bool CopyChannel(DenseChannelDefinition definition, Span<uint> values)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        if (values.Length != Volume) throw new ArgumentException("A channel is copied to one value per cell.", nameof(values));
+        RequireAlive();
+        _access?.CheckRead();
+        DenseChannel? channel = ReferenceEquals(definition, NaturalChannel) ? _natural : _channels.GetValueOrDefault(definition);
+        if (channel is null)
+        {
+            values.Fill(definition.DefaultValue);
+            return false;
+        }
+
+        channel.CopyTo(values);
+        return channel.IsAllocated;
+    }
+
+    /// <summary>Copies the values of a dense channel of 16 bits at most, those of every cell.</summary>
+    /// <param name="definition">The channel.</param>
+    /// <param name="values">Receives the 32,768 values, by local index: the default of the channel where it holds nothing.</param>
+    /// <returns><see langword="false"/> when the channel has no storage in this chunk: every value is the default.</returns>
+    /// <exception cref="ArgumentException"><paramref name="values"/> does not hold one value per cell, or the values of the channel are wider.</exception>
+    [HotPath]
+    public bool CopyChannel(DenseChannelDefinition definition, Span<ushort> values)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        if (values.Length != Volume) throw new ArgumentException("A channel is copied to one value per cell.", nameof(values));
+        if (definition.Bits == DenseChannelBits.ThirtyTwo) throw new ArgumentException("The values of the channel do not fit in 16 bits.", nameof(definition));
+        RequireAlive();
+        _access?.CheckRead();
+        DenseChannel? channel = ReferenceEquals(definition, NaturalChannel) ? _natural : _channels.GetValueOrDefault(definition);
+        if (channel is null)
+        {
+            values.Fill((ushort)definition.DefaultValue);
+            return false;
+        }
+
+        channel.CopyTo(values);
+        return channel.IsAllocated;
+    }
+
+    /// <summary>Tells whether a channel has storage in this chunk: without it, every cell holds the default value.</summary>
+    /// <param name="definition">The channel.</param>
+    /// <returns><see langword="true"/> when it has.</returns>
+    [HotPath]
+    public bool HasChannel(DenseChannelDefinition definition)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        RequireAlive();
+        _access?.CheckRead();
+        return ReferenceEquals(definition, NaturalChannel) ? _natural.IsAllocated : _channels.TryGetValue(definition, out DenseChannel? channel) && channel.IsAllocated;
+    }
+
+    /// <summary>Writes some cells of a channel for its writer, which counts in <see cref="ChannelVersion"/> only.</summary>
+    [HotPath]
+    internal int WriteChannel(DenseChannelDefinition definition, ReadOnlySpan<DenseChannelWrite> writes, Span<ulong> changed)
+    {
+        RequireWritable(changed);
+        int count = -1;
+        try
+        {
+            count = GetChannelCore(definition).Write(writes, changed);
+        }
+        finally
+        {
+            // A value refused leaves those before it written.
+            if (count != 0) ChannelVersion++;
+        }
+
+        return count;
+    }
+
+    /// <summary>Writes every cell of a channel for its writer, which counts in <see cref="ChannelVersion"/> only.</summary>
+    [HotPath]
+    internal int WriteChannel(DenseChannelDefinition definition, ReadOnlySpan<uint> values, Span<ulong> changed)
+    {
+        if (values.Length != Volume) throw new ArgumentException("A channel is written with one value per cell.", nameof(values));
+        RequireWritable(changed);
+        int count = -1;
+        try
+        {
+            count = GetChannelCore(definition).Write(values, changed);
+        }
+        finally
+        {
+            // A value refused leaves those before it written.
+            if (count != 0) ChannelVersion++;
+        }
+
+        return count;
+    }
+
+    /// <summary>Releases the storage of a channel whose cells all hold the default: what the chunk holds does not change.</summary>
+    internal bool ReleaseChannel(DenseChannelDefinition definition)
+    {
+        RequireAlive();
+        _access?.CheckWrite();
+        return _channels.TryGetValue(definition, out DenseChannel? channel) && channel.Compact();
+    }
+
+    [HotPath]
+    private void RequireWritable(Span<ulong> changed)
+    {
+        if (!changed.IsEmpty && changed.Length != Volume / 64) throw new ArgumentException("The cells that change are marked in 512 words.", nameof(changed));
+        RequireAlive();
+        _access?.CheckWrite();
+    }
+
     /// <summary>Releases dense channels whose cells all hold their defaults.</summary>
     public void CompactChannels()
     {
@@ -444,6 +568,19 @@ public sealed class Chunk : IDisposable
         _access?.CheckWrite();
         _blockData[new BlockDataKey(localIndex, type)] = value;
         Version++;
+    }
+
+    /// <summary>Tells whether a channel holds a value other than its default in a cell; the natural flag does not count.</summary>
+    internal bool HasChannelValue(int index)
+    {
+        RequireAlive();
+        _access?.CheckRead();
+        foreach (DenseChannel channel in _channels.Values)
+        {
+            if (channel.Get(index) != channel.Definition.DefaultValue) return true;
+        }
+
+        return false;
     }
 
     internal void CopyCellMetadataTo(Chunk destination, int sourceIndex, int destinationIndex, int quarterTurns = 0, bool keepsOriginal = true)
@@ -668,6 +805,7 @@ public sealed class Chunk : IDisposable
         GC.SuppressFinalize(this);
     }
 
+    [AllocatingWork("The storage of a channel, created at its first write in a chunk.")]
     private DenseChannel GetChannelCore(DenseChannelDefinition definition)
     {
         if (!_channels.TryGetValue(definition, out DenseChannel? channel))

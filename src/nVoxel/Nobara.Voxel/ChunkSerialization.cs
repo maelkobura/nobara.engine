@@ -237,6 +237,17 @@ public interface IChunkSerialization
     /// <exception cref="ArgumentException">A channel of the same name is declared, or the name is the one of <see cref="Chunk.NaturalChannel"/>, which nVoxel writes itself.</exception>
     void Declare(ModuleContext owner, DenseChannelDefinition channel);
 
+    /// <summary>
+    /// Gives the writer of a channel to the module that declared it, which
+    /// then writes thousands of cells per tick in place, without a batch of
+    /// blocks.
+    /// </summary>
+    /// <param name="owner">The module that declared the channel.</param>
+    /// <param name="channel">The channel.</param>
+    /// <returns>The writer, the same one at each call.</returns>
+    /// <exception cref="InvalidOperationException">The module did not declare the channel.</exception>
+    DenseChannelWriter ClaimWriter(ModuleContext owner, DenseChannelDefinition channel);
+
     /// <summary>Gets the block data types declared, in the order of their declaration.</summary>
     IReadOnlyList<IBlockDataType> BlockDataTypes { get; }
 
@@ -315,6 +326,9 @@ internal sealed class ChunkSerialization : IChunkSerialization
     // Reused by each thread that writes scheduled ticks.
     private readonly ThreadLocal<List<ChunkContent.ScheduledTickValue>> _ticks = new(static () => []);
 
+    // The channels that a module writes in place, in the order they were claimed.
+    private readonly List<DenseChannelWriter> _writers = [];
+
     // Reused by each thread that writes chunks with original states.
     private readonly ThreadLocal<SplitPalette> _split = new(static () => new SplitPalette());
     private IBlockRegistry? _blocks;
@@ -324,6 +338,9 @@ internal sealed class ChunkSerialization : IChunkSerialization
     public IReadOnlyList<IBlockDataType> BlockDataTypes => _blockDataTypes;
 
     public IReadOnlyList<DenseChannelDefinition> Channels => _channelDefinitions;
+
+    /// <summary>Gets the writers claimed, in the order they were.</summary>
+    internal List<DenseChannelWriter> Writers => _writers;
 
     public void Declare(ModuleContext owner, IBlockDataType type)
     {
@@ -347,10 +364,28 @@ internal sealed class ChunkSerialization : IChunkSerialization
         string name = channel.Name;
         if (name == Chunk.NaturalChannelName) throw new ArgumentException($"The channel name '{name}' is reserved by nVoxel.", nameof(channel));
         if (_channelsByName.ContainsKey(name)) throw new ArgumentException($"The channel '{name}' is already declared.", nameof(channel));
-        var info = new ChannelInfo(channel, Encoding.UTF8.GetBytes(name));
+        var info = new ChannelInfo(channel, Encoding.UTF8.GetBytes(name), owner.Module.Id);
         _channelsByName.Add(name, info);
         _channels.Add(channel, info);
         _channelDefinitions.Add(channel);
+    }
+
+    public DenseChannelWriter ClaimWriter(ModuleContext owner, DenseChannelDefinition channel)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(channel);
+        if (!_channels.TryGetValue(channel, out ChannelInfo? info) || info.OwnerId != owner.Module.Id)
+        {
+            throw new InvalidOperationException($"Module '{owner.Module.Id}' cannot write the channel '{channel.Name}' in place: only the module that declared it can.");
+        }
+
+        if (info.Writer is null)
+        {
+            info.Writer = new DenseChannelWriter(info.OwnerId, channel);
+            _writers.Add(info.Writer);
+        }
+
+        return info.Writer;
     }
 
     public bool TryGetBlockDataType(string name, [NotNullWhen(true)] out IBlockDataType? type)
@@ -525,7 +560,7 @@ internal sealed class ChunkSerialization : IChunkSerialization
         DenseChannelDefinition definition = channel.Definition;
         if (replicatedOnly && !definition.IsReplicated) return false;
         ReadOnlySpan<ulong> words = channel.Words;
-        return !words.IsEmpty && words.IndexOfAnyExcept(Fill(definition.Bits, definition.DefaultValue)) >= 0;
+        return !words.IsEmpty && words.IndexOfAnyExcept(definition.DefaultWord) >= 0;
     }
 
     [HotPath]
@@ -927,8 +962,10 @@ internal sealed class ChunkSerialization : IChunkSerialization
         public readonly int Index = index;
     }
 
-    private sealed class ChannelInfo(DenseChannelDefinition definition, byte[] name)
+    private sealed class ChannelInfo(DenseChannelDefinition definition, byte[] name, string ownerId)
     {
+        public readonly string OwnerId = ownerId;
+        public DenseChannelWriter? Writer;
         public readonly DenseChannelDefinition Definition = definition;
         public readonly byte[] Name = name;
     }
