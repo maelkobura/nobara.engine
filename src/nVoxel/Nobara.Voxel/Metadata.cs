@@ -61,6 +61,28 @@ public sealed class DenseChannelDefinition
     public bool IsReplicated { get; init; }
 
     /// <summary>
+    /// Gets the names behind the indices that the low bits of the values hold,
+    /// or <see langword="null"/> when a value means the same thing in every
+    /// context. A chunk is written with the names instead of the indices.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The indices take no bit, more than 16, or more than the width of the channel.</exception>
+    /// <exception cref="ArgumentException">The default value holds an index.</exception>
+    public IChannelIdentities? Identities
+    {
+        get;
+        init
+        {
+            if (value is not null)
+            {
+                if (value.Bits < 1 || value.Bits > Math.Min(16, (int)Bits)) throw new ArgumentOutOfRangeException(nameof(value), value.Bits, $"The indices of the channel '{Name}' take from 1 bit to {Math.Min(16, (int)Bits)}.");
+                if ((DefaultValue & ((1u << value.Bits) - 1)) != 0) throw new ArgumentException($"The default value of the channel '{Name}' holds an index.", nameof(value));
+            }
+
+            field = value;
+        }
+    }
+
+    /// <summary>
     /// Gets whether no module declares the channel: a read that keeps unknown
     /// types (<see cref="ChunkReadOptions.KeepUnknown"/>) met it in a chunk,
     /// such as one of a module absent from this context. The chunk keeps its

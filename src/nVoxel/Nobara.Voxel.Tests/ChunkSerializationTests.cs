@@ -443,8 +443,8 @@ public sealed class ChunkSerializationTests : IDisposable
     private static byte[] UnknownChunk()
     {
         var bytes = new Bytes();
-        bytes.Byte(2).Byte((byte)(ChunkSections.Channels | ChunkSections.BlockData)).UInt32(0).Varint(1).Varint(0);
-        bytes.Varint(1).Name("example.gone.wetness").Byte(8).Varint(7);
+        bytes.Byte(3).Byte((byte)(ChunkSections.Channels | ChunkSections.BlockData)).UInt32(0).Varint(1).Varint(0);
+        bytes.Varint(1).Name("example.gone.wetness").Byte(8).Varint(7).Byte(0);
         for (int w = 0; w < 4096; w++) bytes.Word(w == 0 ? 0x0707_C807_0707_0707UL : 0x0707_0707_0707_0707UL);
         return bytes.Varint(1).Name("example.gone.label").Varint(1).Varint(8).Varint(0).UInt32(3).Byte(1).Byte(2).Byte(3).ToArray();
     }
