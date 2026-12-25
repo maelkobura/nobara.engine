@@ -45,6 +45,25 @@ public interface IGeneratorRegistry
     /// <exception cref="InvalidOperationException">The generators are already built.</exception>
     StageInsertionRegistration InsertStages(ModuleContext module, Action<StageInsertions> insert);
 
+    /// <summary>
+    /// Registers a biome selector, which the <c>&lt;Selector&gt;</c> of any
+    /// generator may then name. nWorld registers
+    /// <see cref="BiomeSelectorSettings.DefaultType"/> and
+    /// <see cref="BiomeSelectorSettings.ThresholdsType"/>.
+    /// </summary>
+    /// <param name="module">The module that provides it.</param>
+    /// <param name="name">The identifier of the module, a dot, and a name in lowercase: <c>example.terrain.rings</c>.</param>
+    /// <param name="create">
+    /// Creates the selector of a generator that has biomes, when nWorld
+    /// starts. It returns <see langword="null"/> when none of them can be
+    /// chosen, and throws an <see cref="ArgumentException"/>, whose message
+    /// becomes a load error, when the axes or the targets do not suit it.
+    /// </param>
+    /// <returns>The registration, which withdraws the selector.</returns>
+    /// <exception cref="ArgumentException">The name is not that of the module, a dot, and a name in lowercase, or it is already registered.</exception>
+    /// <exception cref="InvalidOperationException">The generators are already built.</exception>
+    BiomeSelectorRegistration RegisterSelector(ModuleContext module, string name, Func<Generator, IBiomeSelector?> create);
+
     /// <summary>Gets a generator by its object identifier.</summary>
     /// <param name="objectId">The identifier: <c>generator:example.worlds.overworld</c>.</param>
     /// <returns>The generator.</returns>

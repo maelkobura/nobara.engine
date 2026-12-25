@@ -157,6 +157,7 @@ The types used with them:
 | `EntityReplicationStatistics`, `EntityReceiveStatistics` (nNetwork.Entities) | What a server sent to a client, and what a client received. |
 | `NetworkVoxelModule`, `NetworkVoxelSettings`, `INetworkChunks`, `ChunkStreamStatistics`, `ChunkReceiveStatistics` (nNetwork.Voxel) | The identifier of the extension that streams chunks, its configuration keys, what a server sent to each client, and what a client received; see [Chunk streaming](#chunk-streaming). |
 | `INetworkChunks.SubscribeDisplayEvents`, `ChunkDisplayEvent`, `DisplayCell`, `DiffStreamStatistics`, `DiffReceiveStatistics` (nNetwork.Voxel) | The display events of the changes of a chunk on a client, and the measurements of the differences on both sides; see [Chunk differences](#chunk-differences). |
+| `INetworkChunks.AddAttachment`, `ChunkAttachment<TContent>`, `IChunkAttachmentHandler<TContent>` (nNetwork.Voxel) | Modules send their own data with each chunk; see [Chunk attachments](#chunk-attachments). |
 | `INetworkChunks.TryGetRequestStatistics`, `BlockRequestStatistics` (nNetwork.Voxel) | What became of the block requests of the clients, on both sides; see [Block requests](#block-requests). |
 | `MemoryTransportModule`, `MemoryTransportSettings` (nNetwork.MemoryTransport) | The name of the memory transport, its conventional address, and its configuration keys; see [Transport in memory](#transport-in-memory). |
 | `INetworkInputs`, `InputType<T>` | The inputs of the players: their declaration, what a client submits at each tick, and what a server gives for the tick that runs; see [Inputs](#inputs). The guide [Declare the inputs of a player](../../docs/guides/declare-player-inputs.md) shows them. |
@@ -328,13 +329,15 @@ message types as they initialize:
 | `networkvoxel.area` | `Chunks` | server to client | The area of interest of the client: dimension, center, view and simulation |
 | `networkvoxel.view` | `Messages` | client to server | The view the client asks for |
 | `networkvoxel.diff` | `Chunks` | server to client | One fragment of the changes of a chunk, in bytes |
+| `networkvoxel.attachment` | `Chunks` | server to client | An attachment of a chunk that changed without its blocks, in bytes |
 | `networkvoxel.resend` | `Messages` | client to server | A chunk the client asks for again, whole |
 | `networkvoxel.request` | `Messages` | client to server | A block request: to place, to break, or to use a block, in bytes |
 | `networkvoxel.settle` | `Chunks` | server to client | The answer to a block request, after the changes it caused |
 
 A chunk record holds the coordinate of the chunk, the lengths of its parts,
-the serialized chunk compressed with LZ4, and, when the server joins them,
-the heights of the column of the chunk, compressed too. A record longer than
+the serialized chunk followed by its [attachments](#chunk-attachments), compressed
+together with LZ4, and, when the server joins them, the heights of the column of
+the chunk, compressed too. A record longer than
 60 KiB is cut into fragments that the client puts back together, in order, on
 the reliable channel. A client refuses a record longer than 1 MiB, one whose
 chunk would take more than 2 MiB once decompressed, or one whose header
@@ -468,6 +471,42 @@ compression, the chunks waiting, the simulated time until the simulation
 extent was sent, and the cap of the view. On a client,
 `TryGetReceiveStatistics` gives the chunks and the bytes received, the
 records refused, and the time until the simulation extent was loaded.
+
+### Chunk attachments
+
+A module sends its own data with each chunk of the terrains, such as a map of the
+chunk that nVoxel does not know. It adds an attachment while it initializes, on both
+sides, with `INetworkChunks.AddAttachment`; the sides agree on the attachments through
+the session index table `networkvoxel.attachments`, whose entries are the
+identifier of the module, a slash, and the name of the attachment, so a server
+refuses a client that lacks one. The module gives an `IChunkAttachmentHandler`:
+
+- On the server, the module gives the content of a chunk with
+  `ChunkAttachment.Set`, on the loop thread, as the chunk loads and each time its
+  data changes. The content never changes once given: `Write` turns it into
+  bytes, at most 32 KiB, in the jobs that serialize the chunks. nNetwork.Voxel
+  forgets it when the chunk leaves memory.
+- A chunk record carries the attachments of its chunk, and so does a difference that
+  sends the whole chunk. The compressed chunk in the cache is made again after
+  `Set`, so a client that comes later never receives an old attachment.
+- When the client holds the chunk already, `networkvoxel.attachment` brings it the
+  attachment alone, at the end of the tick and after the differences: the coordinate
+  of the chunk and the index of the attachment, four variable-length integers, a byte
+  that tells whether there is a content, then the bytes of the content. Several
+  calls to `Set` in a tick send the last content once.
+- On the client, `Read` turns the bytes into a content, in the job that reads the
+  chunk, and `Load` takes it on the loop thread just before nVoxel announces the
+  chunk. An attachment that comes alone, before its chunk is in memory, waits for it.
+  `Load` receives `null` for a chunk without content.
+
+In a record, each attachment is its index in the session table and its length, two
+little-endian 16-bit integers, then its bytes. A client refuses a record whose
+attachments are cut short or have an unknown index. When only the content of an
+attachment does not read, the chunk loads without it, and the attachment is counted
+(`ChunkReceiveStatistics.AttachmentsRejected`) and logged. A handler that throws on
+the server, or writes too much, is a fault of its module, and the chunk goes
+without the attachment. Only the terrains have attachments: the chunks of a [replicated
+grid](#replicated-grids) do not.
 
 ### Chunk differences
 

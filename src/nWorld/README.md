@@ -40,7 +40,8 @@ tells when they changed.
 Platform module, on the client and on the server.
 <!-- nobara:generated:end -->
 
-Biomes exist on both sides: a client needs their colors. Generators exist on the
+Biomes exist on both sides: a client needs their colors, and knows the biome of
+each block in memory. Generators exist on the
 server only: a client never generates a world nor receives its seed.
 
 ## Dependencies
@@ -52,6 +53,8 @@ server only: a client never generates a world nor receives its seed.
 | `nobara.context` | `^1.0` | Required |
 | `nobara.game` | `^1.0` | Required |
 | `nobara.voxel` | `^1.0` | Required |
+| `nobara.network` | `^1.0` | Optional |
+| `nobara.network.voxel` | `^1.0` | Optional |
 | `nobara.save` | `^1.0` | Optional |
 <!-- nobara:generated:end -->
 
@@ -65,7 +68,8 @@ higher, is asked first.
 | Service | Side | Use |
 | --- | --- | --- |
 | `IBiomeRegistry` | Both | The biomes and their tags, from the initialization of the modules that depend on nWorld. |
-| `IGeneratorRegistry` | Server | Registers a type of generator and inserts stages while modules initialize; gives the generators from their start. |
+| `IBiomeMaps` | Both | The biome of a block, the [biomes of a chunk](#biomes-of-the-chunks), and their changes. On the server, changes them. |
+| `IGeneratorRegistry` | Server | Registers a type of generator or a biome selector and inserts stages while modules initialize; gives the generators from their start. |
 | `IWorldGeneration` | Server | Gives a generator to a dimension and the seed to the world, before the session starts; tells how a dimension is generated during the session, and when the settings of a saved world changed. |
 
 A generator uses the other types directly:
@@ -80,7 +84,10 @@ A generator uses the other types directly:
 | `GeneratorType`, `IBiomeParameters`, `IGeneratorSettings` | What a generator module declares. |
 | `Generator`, `GeneratorBiome`, `BiomeTarget` | What nWorld gives it, sorted by identifier. |
 | `IGenerationStage`, `StageOptions`, `StageContext`, `StageChunk` | A stage: what it declares, what it is created with, and the chunk that it generates. |
-| `GenerationData` | What stages write in each chunk: the blocks, or values that one stage leaves to the next ones. |
+| `GenerationData` | What stages write in each chunk: the blocks, the biomes, or values that one stage leaves to the next ones. |
+| `BiomeSampler` | The biome and the axes of the selector at any position, from the seed alone. |
+| `BiomeBlend` | The weights of the biomes around a column of blocks, for a terrain without cliffs at their borders. |
+| `IBiomeSelector` | A way to choose the biomes, which a module registers. |
 | `StageList`, `StageInsertions`, `InsertionPoints` | The stages of a type, and those that other modules insert. |
 
 ### Mathematical functions
@@ -209,6 +216,54 @@ A generator has only the points that it declares: test `StageInsertions.Contains
 first. Stages inserted at the same place follow the order of their names. An
 unknown place, or two stages with the same name, stop the loading of the game.
 
+### Biomes of the chunks
+
+A chunk has one biome for each cell of 4 × 4 × 4 blocks, 512 in all, so a cave
+may have another biome than the ground above it.
+[Read the biome of a position](../../docs/guides/read-the-biome-of-a-position.md)
+shows how to use them.
+
+They come from the first of these that has them:
+
+1. the save, in the section `nobara.world/biomes` of the chunk;
+2. the generator: before the first stage, its
+   [selector](../../docs/reference/formats/generator.md#selector) fills
+   `GenerationData.Biomes`, which the stages read and may change;
+3. the selector again, for a chunk that no stage generates, above or under the
+   band, or that was saved without biomes. The save keeps these biomes when it
+   writes the chunk for another reason; until then, they follow the generator.
+
+A chunk of a dimension without a selector, or without a generator, has
+`biome:nobara.placeholder` everywhere, and `BiomeMap.IsKnown` is `false`: nothing
+is saved nor sent.
+
+`IBiomeMaps.SetBiome` changes the biomes afterward. The save keeps the change,
+even if no block of the chunk changes, and the clients that hold the chunk
+receive its new biomes alone.
+
+The save names each biome by its identifier. When the module of a biome is gone,
+`BiomeMap.GetBiome` gives the placeholder, `BiomeMap.GetObjectId` still gives the
+identifier, and the save keeps it: the biome comes back with its module. A client
+receives the placeholder.
+
+With nNetwork.Voxel, the biomes go with the blocks, as the [chunk
+attachment](../../docs/explanation/glossary.md#chunk-attachment)
+`nobara.world/biomes`: the number of biomes, the index of each one in the session
+table `world.biomes`, and the cells. A client drops an attachment that is not valid:
+the chunk shows the placeholder, or keeps the biomes that it had.
+
+| Biomes in the chunk | Memory of the cells | Wire, uncompressed | Save, uncompressed |
+| --- | --- | --- | --- |
+| 1 | 0 | 2 bytes | About 30 bytes |
+| 2 | 64 bytes | 67 bytes | About 125 bytes |
+| 4 | 128 bytes | 133 bytes | About 250 bytes |
+| 16 | 256 bytes | 273 bytes | About 725 bytes |
+
+Choosing the biomes of a chunk with three noises of 4 octaves and a depth takes
+29 µs for 5 biomes, 40 µs for 20, and 180 µs for 100, on one thread of a desktop
+computer. Without a depth, the 8 layers of cells are the same, and 100 biomes take
+16 µs. A mix with `BiomeBlend` over 16 blocks takes 43 µs for 20 biomes.
+
 ### Generation of a chunk
 
 nVoxel asks for a chunk; nWorld answers `Later`, and wakes it once it is
@@ -230,11 +285,14 @@ nVoxel no longer waits for, keeps the proto-chunks that may be read again up to
 `world.protoChunkLimit`, and frees them all after 1,800 ticks without a request,
 or at the end of the session. The chunks that are kept never decide of the result.
 
+The biomes of the generator, chosen before the first stage, are not a stage of
+`Generator.Stages`, and count in the settings with the `<Selector>`.
+
 When a stage throws, the failure is reported to the module of the stage, and
 the chunks that need it fail; a later request tries again. If the error policy
 turns off a module that inserts stages, the new chunks are generated without
-them, with a warning. If it turns off the generator module, the new chunks are
-refused.
+them, with a warning. If it turns off the generator module, or the one of
+the biome selector, the new chunks are refused.
 
 ### Seeds
 
@@ -325,6 +383,13 @@ The schemas of other modules may import
   shared; a `DerivedRandom` is a mutable `struct`, local to one calculation.
 - A stage runs on several threads at once: it changes no field. What it needs is
   prepared in its constructor, on the loop thread.
+- A selector runs on several threads at once, and depends on the values of the
+  axes only.
+- `IBiomeMaps` is read on the loop thread, or in a job that declares
+  `IBiomeMaps.Access`; it is written on the loop thread. A `BiomeMap` never
+  changes.
+- `BiomeSampler` and `BiomeBlend` follow the choice of the generator, not what a
+  stage or the game changed.
 - The radii add up from one stage to the next. With a horizontal radius of 1 in
   two stages, one chunk alone needs a square of 5 × 5 columns at the first one.
 - `IWorldGeneration` is used on the loop thread. The generator of a dimension
@@ -354,8 +419,13 @@ The schemas of other modules may import
   limits how fast short stages fill an area.
 - The heights of a column need its chunks from the top of the band: in a high
   band with little ground, the first chunk of a column costs several.
-- No selector is implemented: the name and the axes of a `<Selector>` are read,
-  and nothing places the biomes in the world.
+- A depth counts from a fixed height, not from the surface of the ground, which no
+  stage has made yet. A stage that finds caves writes their biome itself in
+  `GenerationData.Biomes`.
+- The noises of a selector are the same at every height.
+- The biomes of a chunk above the band are chosen on the loop thread, as the chunk
+  loads.
+- Only the terrain has biomes, not the other grids.
 - The colors of a biome are not used in rendering.
 - `DeterministicMath` has no tangent, no inverse trigonometric function, and no
   hyperbolic function.

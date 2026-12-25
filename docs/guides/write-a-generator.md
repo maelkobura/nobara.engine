@@ -236,6 +236,15 @@ public static void Insert(ModuleContext context, IBlockRegistry blocks) =>
 Stages inserted at one place follow the order of their names, so the result does
 not depend on the order in which the modules load.
 
+## Give the world biomes
+
+A `<Selector>` in the `Generator` resource chooses a
+[biome](../explanation/glossary.md#biome) for each cell of 4 × 4 × 4 blocks before
+the first stage: see [its
+reference](../reference/formats/generator.md#selector). [Read the biome of a
+position](read-the-biome-of-a-position.md) shows how a stage uses the biomes and
+mixes them near their borders.
+
 ## Check the generator
 
 - Generate the same area twice, in two orders, and compare the blocks: a stage

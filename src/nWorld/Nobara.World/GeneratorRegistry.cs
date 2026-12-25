@@ -21,6 +21,7 @@ internal sealed class GeneratorRegistry : IGeneratorRegistry
 {
     // Sorted: what is read from it must not depend on the order of registration.
     private readonly SortedDictionary<string, GeneratorTypeRegistration> _types = new(StringComparer.Ordinal);
+    private readonly SortedDictionary<string, BiomeSelectorRegistration> _selectors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Generator> _byId = new(StringComparer.Ordinal);
     private readonly List<StageInsertionRegistration> _insertions = [];
     private Generator[]? _generators;
@@ -63,6 +64,24 @@ internal sealed class GeneratorRegistry : IGeneratorRegistry
         return _types[type.Name] = new GeneratorTypeRegistration(module, type);
     }
 
+    public BiomeSelectorRegistration RegisterSelector(ModuleContext module, string name, Func<Generator, IBiomeSelector?> create)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(create);
+        if (_generators is not null)
+        {
+            throw new InvalidOperationException($"Module '{module.Module.Id}' registers the biome selector '{name}' after the generators were built; register selectors while modules initialize.");
+        }
+
+        StageEntry.RequireName(module, name);
+        if (_selectors.TryGetValue(name, out BiomeSelectorRegistration? existing) && existing.IsActive)
+        {
+            throw new ArgumentException($"The biome selector '{name}' is already registered.", nameof(name));
+        }
+
+        return _selectors[name] = new BiomeSelectorRegistration(module, name, create);
+    }
+
     public StageInsertionRegistration InsertStages(ModuleContext module, Action<StageInsertions> insert)
     {
         ArgumentNullException.ThrowIfNull(module);
@@ -102,7 +121,14 @@ internal sealed class GeneratorRegistry : IGeneratorRegistry
 
             if (broken.Count == 0 && !(_types.TryGetValue(content.Type, out GeneratorTypeRegistration? type) && type.IsActive))
             {
-                CheckMissingType(context, resource, content.Type, problems);
+                CheckMissing(context, resource, "type of generator", content.Type, problems);
+            }
+
+            string selectorType = content.Selector is { Type.Length: > 0 } named ? named.Type : BiomeSelectorSettings.DefaultType;
+            BiomeSelectorRegistration? selector = null;
+            if (broken.Count == 0 && content.Selector is not null && !(_selectors.TryGetValue(selectorType, out selector) && selector.IsActive))
+            {
+                CheckMissing(context, resource, "biome selector", selectorType, problems);
             }
 
             if (problems.Count > before)
@@ -117,12 +143,15 @@ internal sealed class GeneratorRegistry : IGeneratorRegistry
                 content,
                 fill,
                 _types.GetValueOrDefault(content.Type),
+                selector,
                 settings.GetValueOrDefault(resource.ObjectId),
                 [.. own.OrderBy(b => b.Parameters.ObjectId, StringComparer.Ordinal)]);
             if (generator.Biomes.Length > 0)
             {
                 CheckTargets(context, _types[content.Type].Module, generator, problems);
             }
+
+            if (problems.Count == before) AddSelector(context, generator, selector, problems);
 
             AddStages(context, generator, problems);
 
@@ -144,17 +173,36 @@ internal sealed class GeneratorRegistry : IGeneratorRegistry
         _generators = [.. generators];
     }
 
-    // The type of a module that its error policy turned off is not a mistake of the resource.
-    private static void CheckMissingType(ModuleContext context, ResourceData resource, string type, List<WorldProblem> problems)
+    // What a module that its error policy turned off provides is not a mistake of the resource.
+    private static void CheckMissing(ModuleContext context, ResourceData resource, string kind, string name, List<WorldProblem> problems)
     {
-        ModuleInfo? off = context.ContextModules.FirstOrDefault(m => type.StartsWith(m.Id + ".", StringComparison.Ordinal) && !context.IsModuleActive(m.Id));
+        ModuleInfo? off = context.ContextModules.FirstOrDefault(m => name.StartsWith(m.Id + ".", StringComparison.Ordinal) && !context.IsModuleActive(m.Id));
         if (off is not null)
         {
-            context.Logger.Warning($"'{resource.ObjectId}' is not available: the module '{off.Id}', which provides its type '{type}', is off.");
+            context.Logger.Warning($"'{resource.ObjectId}' is not available: the module '{off.Id}', which provides its {kind} '{name}', is off.");
             return;
         }
 
-        problems.Add(new WorldProblem(resource.ObjectId, $"no active module registers the type of generator '{type}'", resource.Source));
+        problems.Add(new WorldProblem(resource.ObjectId, $"no active module registers the {kind} '{name}'", resource.Source));
+    }
+
+    // Without a biome to choose, the generator goes on and chooses none.
+    private static void AddSelector(ModuleContext context, Generator generator, BiomeSelectorRegistration? registration, List<WorldProblem> problems)
+    {
+        if (!generator.IsAvailable || registration is null) return;
+        try
+        {
+            if (generator.Biomes.Length > 0 && registration.Create(generator) is { } selector) generator.SetSelector(selector);
+            else context.Logger.Warning($"'{generator.ObjectId}' has a biome selector, and no biome has a place on its axes: the generator chooses none.");
+        }
+        catch (ArgumentException exception)
+        {
+            problems.Add(new WorldProblem(generator.ObjectId, exception.Message, generator.Resource.Source));
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            problems.Add(new WorldProblem(generator.ObjectId, $"its biome selector could not be created: {exception.Message}", generator.Resource.Source));
+        }
     }
 
     // The owner is the module of the type: nWorld itself may not read the resources of that module.

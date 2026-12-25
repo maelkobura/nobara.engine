@@ -152,6 +152,10 @@ internal static class WorldRules
         {
             problems.Add(new WorldRuleProblem(InvalidSelector, "a selector has one <Axis> at least", "Selector"));
         }
+        else if (selector.Axis.Count > BiomeSelectorSettings.MaxAxes)
+        {
+            problems.Add(new WorldRuleProblem(InvalidSelector, $"a selector has {BiomeSelectorSettings.MaxAxes} axes at most", "Selector"));
+        }
 
         var names = new HashSet<string>(StringComparer.Ordinal);
         for (int i = 0; i < selector.Axis.Count; i++)
@@ -166,6 +170,11 @@ internal static class WorldRules
             else if (axis.Noise is { } noise)
             {
                 CheckNoise(noise, at + "/Noise", problems);
+            }
+
+            if (axis.HasWeight && !(axis.Weight > 0 && double.IsFinite(axis.Weight)))
+            {
+                problems.Add(new WorldRuleProblem(InvalidSelector, $"the weight of the axis '{axis.Name}' must be finite and above 0", at + "@weight"));
             }
         }
     }

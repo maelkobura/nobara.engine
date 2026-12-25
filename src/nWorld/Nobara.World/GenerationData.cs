@@ -26,6 +26,16 @@ public abstract class GenerationData
     /// <summary>Gets the state of each block of the chunk, by local index (<see cref="VoxelCoordinates.ToIndex(LocalBlockCoordinate)"/>). Everything is air before the first stage.</summary>
     public static GenerationData<uint> Blocks { get; } = new("nobara.world.blocks", Chunk.Volume);
 
+    /// <summary>
+    /// Gets the biome of each cell of 4 × 4 × 4 blocks of the chunk, by its
+    /// index in <see cref="Generator.Biomes"/>: X varies first, then Z, then Y
+    /// (<see cref="BiomeMap.ToCell(BlockCoordinate)"/>). The selector of the generator fills it
+    /// before the first stage. A stage that knows better, such as one that
+    /// finds caves, writes other indices; one that is not in the list gives
+    /// the placeholder.
+    /// </summary>
+    public static GenerationData<ushort> Biomes { get; } = new("nobara.world.biomes", BiomeMap.CellCount);
+
     /// <summary>Gets the layer of the highest opaque block in each column of a finished chunk, or <see cref="NoTop"/>.</summary>
     internal static GenerationData<sbyte> Tops { get; } = new("nobara.world.tops", VoxelCoordinates.ChunkSize * VoxelCoordinates.ChunkSize);
 

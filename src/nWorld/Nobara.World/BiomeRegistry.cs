@@ -18,12 +18,17 @@ internal sealed record BiomeDefinition(ResourceData Resource, Schemas.Biome Cont
 /// <summary>The biomes of a context.</summary>
 internal sealed class BiomeRegistry : IBiomeRegistry
 {
+    /// <summary>The object identifier of the placeholder.</summary>
+    public const string PlaceholderId = "biome:nobara.placeholder";
+
     private readonly Dictionary<string, Biome> _byId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, BiomeTag> _tagsById = new(StringComparer.Ordinal);
     private Biome[]? _biomes;
     private BiomeTag[] _tags = [];
 
     public IReadOnlyList<Biome> Biomes => Built;
+
+    public Biome Placeholder => Get(PlaceholderId);
 
     public IReadOnlyList<BiomeTag> Tags
     {
@@ -68,6 +73,16 @@ internal sealed class BiomeRegistry : IBiomeRegistry
             WorldRules.CheckBiome(content, broken);
             problems.AddRange(broken.Select(p => new WorldProblem(resource.ObjectId, p.Message, resource.Source)));
             biomes[i] = new Biome(i, resource, content, ReadBlockTints(resource, content, blocks, problems));
+        }
+
+        if (!sorted.Any(d => string.Equals(d.Resource.ObjectId, PlaceholderId, StringComparison.Ordinal)))
+        {
+            problems.Add(new WorldProblem(PlaceholderId, "the placeholder is missing: the resources of nobara.world are not loaded.", default));
+        }
+
+        if (biomes.Length > ushort.MaxValue)
+        {
+            problems.Add(new WorldProblem(PlaceholderId, $"there are {biomes.Length} biomes, and a context holds {ushort.MaxValue} at most", default));
         }
 
         if (problems.Count > 0)

@@ -26,6 +26,14 @@ public interface IBiomeRegistry
     /// <exception cref="InvalidOperationException">The registry is not built yet.</exception>
     IReadOnlyList<BiomeTag> Tags { get; }
 
+    /// <summary>
+    /// Gets <c>biome:nobara.placeholder</c>, given where no biome is known: in
+    /// a dimension that has none, and in place of a biome that no module of
+    /// the context defines, such as one that a saved world holds.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The registry is not built yet.</exception>
+    Biome Placeholder { get; }
+
     /// <summary>Gets a biome by its object identifier.</summary>
     /// <param name="objectId">The identifier: <c>biome:example.biomes.plains</c>.</param>
     /// <returns>The biome.</returns>

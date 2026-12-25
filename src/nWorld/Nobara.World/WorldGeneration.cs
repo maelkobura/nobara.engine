@@ -19,6 +19,7 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
     private const string DimensionSeed = "nobara.world.dimension";
 
     private readonly ModuleContext _module;
+    private readonly BiomeMaps _biomes;
     private readonly List<DimensionGeneratorHandle> _generators = [];
     private readonly List<GeneratedDimension> _dimensions = [];
     private readonly List<GenerationSettingsSubscription> _settingsChanged = [];
@@ -34,10 +35,11 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
     private IHeightMaps _heights = null!;
     private IBlockRegistry _blocks = null!;
 
-    public WorldGeneration(ModuleContext module)
+    public WorldGeneration(ModuleContext module, BiomeMaps biomes)
     {
         _module = module;
-        Generator = new ChunkGenerator(module);
+        _biomes = biomes;
+        Generator = new ChunkGenerator(module, biomes);
     }
 
     public ChunkGenerator Generator { get; }
@@ -59,6 +61,7 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
         _sessions.SubscribeStarting(module, OnStarting);
         _sessions.SubscribeEnded(module, OnEnded);
         _sessions.RegisterWorldStateCounter(module, "chunks being generated", () => Generator.Held);
+        _biomes.Generate = ChooseBiomes;
     }
 
     /// <summary>Takes what keeps the generation of saved worlds.</summary>
@@ -235,6 +238,7 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
         }
 
         Generator.Replace(old, replacement);
+        if (!old.Generation.Generator.IsAvailable) old.Generation.Biomes = null;
         _dimensions[index] = replacement;
     }
 
@@ -242,7 +246,11 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
     private GeneratedDimension Build(DimensionGeneration generation, Grid terrain)
     {
         Generator generator = generation.Generator;
-        if (!generator.IsAvailable) return new GeneratedDimension(generation, terrain, null, $"the type of generator '{generator.TypeName}' is no longer available");
+        MapBiome[] biomes = [.. generator.Biomes.Select(b => _biomes.Biomes[b.Biome.Index]), _biomes.Placeholder];
+        if (!generator.IsAvailable) return Fail($"the type of generator '{generator.TypeName}', or its biome selector, is no longer available");
+
+        // A stage of the pipeline that this one replaces may still read it.
+        if (generation.Biomes is null && generator.BiomeSelector is { } selector) generation.Biomes = new BiomeSampler(generator, selector, generation.Seed);
         var stages = new List<(StageEntry, IGenerationStage)>();
         foreach (StageEntry entry in generator.StageEntries.Where(e => IsActive(e.Module)))
         {
@@ -258,10 +266,29 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
 
                 // The error policy turned the module off: the dimension does without its stages.
                 if (!IsActive(entry.Module)) return Build(generation, terrain);
-                return new GeneratedDimension(generation, terrain, null, message);
+                return Fail(message);
             }
         }
 
-        return new GeneratedDimension(generation, terrain, new ChunkPipeline(generation, stages, generator.Fill?.DefaultState ?? 0, _opaque), null);
+        ModuleContext? selectorModule = ReferenceEquals(generator.SelectorModule, _module) ? null : generator.SelectorModule;
+        return new GeneratedDimension(generation, terrain, new ChunkPipeline(generation, stages, selectorModule, generator.Fill?.DefaultState ?? 0, _opaque), null, biomes);
+
+        GeneratedDimension Fail(string reason) => new(generation, terrain, null, reason, biomes);
+    }
+
+    // For a chunk that came without biomes: the air above the band, or a save without them.
+    private BiomeMap? ChooseBiomes(Grid terrain, ChunkCoordinate chunk)
+    {
+        if (_dimensions.Find(d => ReferenceEquals(d.Grid, terrain)) is not { } dimension) return null;
+        try
+        {
+            return Generator.ChooseBiomes(dimension, chunk);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // The wrapper has no stack of its own: the module of the selector answers for it, not the code of nWorld that asked.
+            (dimension.Generation.Generator.SelectorModule ?? _module).ReportFault(new GenerationStageException(ChunkPipeline.BiomeStageName, chunk, exception));
+            return null;
+        }
     }
 }

@@ -106,9 +106,11 @@ internal sealed partial class ChunkReceiver : IChunkContentProvider, IDisposable
     /// <param name="context">The module context of the extension.</param>
     /// <param name="network">The network of the context.</param>
     /// <param name="wire">The message types of the extension.</param>
+    /// <param name="attachments">What modules add to the chunks.</param>
     /// <param name="raise">Hands a display event to the subscribers.</param>
-    public ChunkReceiver(ModuleContext context, INetwork network, ChunkWire wire, Action<ChunkDisplayEvent> raise)
+    public ChunkReceiver(ModuleContext context, INetwork network, ChunkWire wire, ChunkAttachmentRegistry attachments, Action<ChunkDisplayEvent> raise)
     {
+        _attachments = attachments;
         _raise = raise;
         _context = context;
         _network = network;
@@ -127,6 +129,7 @@ internal sealed partial class ChunkReceiver : IChunkContentProvider, IDisposable
         _subscriptions.Add(_provider);
         _subscriptions.Add(network.Subscribe(context, wire.Chunk, OnChunk));
         _subscriptions.Add(network.Subscribe(context, wire.Diff, OnDiff));
+        _subscriptions.Add(network.Subscribe(context, wire.Attachment, OnAttachment));
         _subscriptions.Add(network.Subscribe(context, wire.Unload, OnUnload));
         _subscriptions.Add(network.Subscribe(context, wire.Area, OnArea));
         _subscriptions.Add(network.SubscribeConnections(context, OnConnection));
@@ -149,7 +152,7 @@ internal sealed partial class ChunkReceiver : IChunkContentProvider, IDisposable
             return false;
         }
 
-        statistics = new ChunkReceiveStatistics(_chunksReceived, _bytesReceived, _rejectedRecords, _loadTime, new DiffReceiveStatistics(_diffsReceived, _diffBytes, _diffsApplied, _versionMismatches, _diffsRejected, _resends));
+        statistics = new ChunkReceiveStatistics(_chunksReceived, _bytesReceived, _rejectedRecords, _loadTime, new DiffReceiveStatistics(_diffsReceived, _diffBytes, _diffsApplied, _versionMismatches, _diffsRejected, _resends), _attachmentsReceived, _attachmentsRejected);
         return true;
     }
 
@@ -194,6 +197,7 @@ internal sealed partial class ChunkReceiver : IChunkContentProvider, IDisposable
         }
 
         slot.States = _states;
+        slot.Attachments = _attachmentTable;
         bool taken;
         lock (_gate)
         {
@@ -342,7 +346,8 @@ internal sealed partial class ChunkReceiver : IChunkContentProvider, IDisposable
         }
 
         var options = new ChunkReadOptions(ReplicatedOnly: true, States: slot.States);
-        if (!_serialization.TryRead(slot.Raw.AsSpan(0, header.RawLength), content, options, out error))
+        int chunkLength = header.RawLength - header.AttachmentsLength;
+        if (!_serialization.TryRead(slot.Raw.AsSpan(0, chunkLength), content, options, out error))
         {
             return false;
         }
@@ -355,6 +360,12 @@ internal sealed partial class ChunkReceiver : IChunkContentProvider, IDisposable
             }
 
             content.SetColumnHeights(slot.Heights);
+        }
+
+        if (slot.Landing is { } landing && !_attachments.TryRead(slot.Raw.AsSpan(chunkLength, header.AttachmentsLength), slot.Attachments, landing.Prepare(_attachments.Attachments.Count), ref slot.MalformedAttachments))
+        {
+            error = "the attachments of the chunk are malformed";
+            return false;
         }
 
         return true;
@@ -376,6 +387,12 @@ internal sealed partial class ChunkReceiver : IChunkContentProvider, IDisposable
                 _rejectedRecords++;
                 _logger.Warning("A chunk record from the server does not read, and its chunk stays empty: " + slot.Error);
                 Break(slot.Header.Chunk);
+            }
+
+            if (slot.MalformedAttachments > 0)
+            {
+                RejectAttachments(slot.Header.Chunk, slot.MalformedAttachments);
+                slot.MalformedAttachments = 0;
             }
 
             if (slot.Error is not null)
@@ -496,9 +513,9 @@ internal sealed partial class ChunkReceiver : IChunkContentProvider, IDisposable
         }
 
         slot.Store(record, header);
-        Hold(chunk, header.Version);
+        ulong stamp = Hold(chunk, header.Version);
         ReturnLanding(slot);
-        slot.Landing = _landings.Rent().Set(chunk, header.Version);
+        slot.Landing = _landings.Rent().Set(terrain, chunk, stamp);
         if (!_tickets.ContainsKey(chunk))
         {
             _tickets.Add(chunk, _loading.AddTicket(_context, terrain, chunk, TicketLevel.Loaded));
@@ -579,6 +596,9 @@ internal sealed partial class ChunkReceiver : IChunkContentProvider, IDisposable
             _diffsRejected = 0;
             _resends = 0;
             _states = FindStates(connection);
+            _attachmentTable = _attachments.GetTable(connection);
+            _attachmentsReceived = 0;
+            _attachmentsRejected = 0;
             _measured = true;
             _chunksReceived = 0;
             _bytesReceived = 0;
@@ -599,6 +619,7 @@ internal sealed partial class ChunkReceiver : IChunkContentProvider, IDisposable
             Forget();
             _connection = null;
             _states = null;
+            _attachmentTable = null;
         }
 
         // The chunks kept for later, even while connecting, are asked again: without a connection, the other providers produce them.
@@ -692,6 +713,8 @@ internal sealed partial class ChunkReceiver : IChunkContentProvider, IDisposable
         public int Length;
         public ChunkRecordHeader Header;
         public SessionStateMap? States;
+        public SessionTable? Attachments;
+        public int MalformedAttachments;
         public string? Error;
 
         /// <summary>What nVoxel calls once the chunk holds the record: made when the record is kept, so that a slot that returns to its pool before then does not mislead it.</summary>

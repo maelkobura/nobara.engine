@@ -78,6 +78,12 @@ and its climate. Every module may read a biome; how a generator makes it is in
 its [biome parameters](#biome-parameters). See [the `Biome`
 resource](../reference/formats/biome.md).
 
+### Biome map
+
+The [biomes](#biome) of a chunk, one for each cell of 4 × 4 × 4 blocks. It is
+saved with the chunk, and sent to the clients with it. See [the nWorld module
+sheet](../../src/nWorld/README.md#biomes-of-the-chunks).
+
 ### Biome parameters
 
 What one type of generator reads to make a [biome](#biome): a resource that
@@ -264,6 +270,12 @@ character elsewhere. See [Physics](physics.md#characters).
 A fixed-size section of a grid of voxels. The voxel module stores the chunks of a grid
 and references them from the grid's entity.
 
+### Chunk attachment
+
+Data that a module sends to the clients with each chunk of the terrain, through
+nNetwork.Voxel, such as a map of the chunk that nVoxel does not know. See [the
+nNetwork module sheet](../../src/nNetwork/README.md#chunk-attachments).
+
 ### Chunk difference
 
 The changes of the blocks of a [chunk](#chunk) during one tick, which a server
@@ -384,8 +396,8 @@ worlds](voxel-worlds.md#loading-chunks).
 ### Chunk contributor
 
 What a module registers with nSave to save data with each chunk of the terrain,
-such as its light. The data is written when the blocks are, so it fits what can
-be computed again. See [the nSave module
+such as its light. The data is written when the blocks are, or when the module
+tells that it changed. See [the nSave module
 sheet](../../src/nSave/README.md#chunk-contributors).
 
 ### Content provider

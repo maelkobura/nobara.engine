@@ -60,10 +60,17 @@ message SelectorAxis {
     Noise noise = 2;
     Depth depth = 3;
   }
+
+  // What a distance of 1 on the axis counts for in nobara.world.nearest. When
+  // absent: 1 for a depth, and 1 divided by its amplitude for a noise.
+  optional double weight = 4;
 }
 
-// The depth of the position, rather than a noise.
+// The depth of the position, rather than a noise: the number of blocks from a
+// height down to the position.
 message Depth {
+  // The height of the depth 0; 0 when absent.
+  optional int32 from = 1;
 }
 
 // <Stage name="example.terrain.caves" enabled="false"/>
