@@ -286,7 +286,8 @@ public sealed class WorldRegistryTests : IDisposable
     {
         using Engine engine = _harness.With(Worlds).Start(Side.Client);
 
-        Assert.Equal(2, Biomes.Biomes.Count);
+        Assert.Equal(["biome:example.worlds.caves", "biome:example.worlds.plains", "biome:nobara.placeholder"], Biomes.Biomes.Select(b => b.ObjectId));
+        Assert.Same(Biomes.Biomes[2], Biomes.Placeholder);
         Assert.False(_harness.Context.TryResolve<IGeneratorRegistry>(out _));
     }
 
