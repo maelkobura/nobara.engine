@@ -110,6 +110,7 @@ depends on nAudio. nNetwork.Voxel is optional too: it is the isolation class
 | `Chunk`, `ChunkSnapshot`, `Palette` | Palette storage, versions, frozen copies, and compact native memory. |
 | `BlockDataView` | The block data of a cell, read live (`Chunk.GetBlockDataView`) or from a frozen copy that a job may read (`Chunk.CopyBlockData`); `Chunk.TryGetBlockDataValue` reads the value of one declared type, whatever its value type. |
 | `DenseChannelDefinition`, `BlockDataType<T>` | Lazy dense channels and serializable block data declarations. |
+| `DenseChannelWriter`, `IChannelIdentities` | Writes of a dense channel [in place](#channels-written-in-place), by the module that declared it, and the names behind the indices that its values hold. |
 | `IShapeRegistry`, `IBlockShape`, `ShapeEvaluation` | Shape registration, cached oriented collision, face opacity, contact masks, instance-dependent queries, and the rotation of the orientation of a state (`GetOrientation`). |
 | `IMultiBlockRegistry`, `MultiBlockCell` | Rotated footprints, part indices, and calculated origins. |
 | `BlockRotation` | Quarter-turn transformations for block states and block-data values. |
@@ -213,6 +214,14 @@ unknown block data, and a cut or a merge moves them with the cell, without
 rotating block data. A channel declared with another width is refused even
 then. `KeepUnknown` cannot be combined with `ReplicatedOnly`.
 
+A channel whose values hold an index in their low bits, such as the type of a
+fluid, gives the names of these indices with `DenseChannelDefinition.Identities`.
+`Write` then puts the names that the chunk uses in a table, and positions in the
+values; a read asks the channel for the index of each name in this context.
+Without the module that declared the channel, a chunk read with `KeepUnknown`
+keeps the names, and writes them again. `ChannelIdentityTable` does the same for a
+module that writes the values of cells itself.
+
 With `KeepUnknown`, the `IChunkStateMap` may also give another state for one
 that the context lacks, such as the
 [placeholder block](../../docs/explanation/glossary.md#placeholder-block), and
@@ -258,6 +267,41 @@ batches.WriteMetadata(grid, BlockActor.OfCommand("crack"), BlockCause.Damage,
     CellMetadataWrite.RemoveData(position, counter),
 ]);
 ```
+
+### Channels written in place
+
+A simulation that changes thousands of cells per tick writes its dense channel
+without batches. The module that declared the channel claims its only writer with
+`IChunkSerialization.ClaimWriter`, then writes one cell (`Set`), some (`Write`),
+or all of them (`WriteAll`), on the loop thread or in a job that declares the
+write access to `IVoxelWorlds.ChunkAccess`. The indices of one `IJobFor` may write
+different chunks at the same time.
+
+```csharp
+DenseChannelWriter writer = serialization.ClaimWriter(context, channel);
+int changed = writer.WriteAll(chunk, values, changedCells);   // a bit per cell that changed, for the module to tell
+writer.Release(chunk);                                        // gives the memory back when only default values are left
+```
+
+- nVoxel notifies nobody: the module tells those who follow its channel.
+- A write raises `Chunk.ChannelVersion`, not `Chunk.Version`. A save writes the
+  chunk again; the network does not send it again to the clients that hold it, and
+  meshes and lights stand. A module that keeps something worked out from the
+  channels of a chunk compares both versions.
+- When a batch replaces a block, `Replaced` gives the module the values that its
+  channel held in the cells, before the notifications of the batch, so that it puts
+  back what the new block leaves room for.
+- `WriteMetadata` still writes such a channel. `Replaced` then gives the values after
+  the batch, except those put back to the default: leave the channel of another
+  module to that module.
+
+A split or a merge also moves the values of the cells without a block that it
+covers, for every channel, and `Moved` tells the writer. A cell of the target that
+has a block, or a value of its own, keeps it; a block that arrives with a value
+replaces the one of the cell. `Lost` tells the writer the values that a merge leaves
+in no cell this way.
+
+### Content providers
 
 A content provider (`IChunkContentProvider`) takes its place in the chain of
 providers beside the providers of blocks, by priority. `Offer` runs on the

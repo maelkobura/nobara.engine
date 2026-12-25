@@ -1,0 +1,338 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+using System.Runtime.InteropServices;
+using Nobara.Blocks;
+using Nobara.Context;
+using Nobara.Core;
+using Nobara.Game;
+using Nobara.Voxel;
+
+namespace Nobara.Fluid;
+
+/// <summary>The fluid layer of a context: a dense channel of nVoxel, which nFluid writes in place.</summary>
+internal sealed class FluidLayer : IFluidLayer, ITickSystem
+{
+    /// <summary>The name of the channel, in saves and on the network.</summary>
+    public const string ChannelName = "nobara.fluid.cells";
+
+    /// <summary>The name of the system that tells the changes.</summary>
+    public const string SystemName = "nobara.fluid.changes";
+
+    private readonly FluidRegistry _fluids;
+    private readonly CapacityTable _capacities;
+    private readonly DenseChannelDefinition _channel;
+    private readonly bool _isServer;
+    private readonly List<Subscription> _subscriptions = [];
+    private readonly Stack<ChunkChanges> _pool = [];
+    private Dictionary<Chunk, ChunkChanges> _changes = new(ReferenceEqualityComparer.Instance);
+    private Dictionary<Chunk, ChunkChanges> _told = new(ReferenceEqualityComparer.Instance);
+    private DenseChannelWriter _writer = null!;
+
+    public FluidLayer(FluidRegistry fluids, CapacityTable capacities, bool isServer)
+    {
+        _fluids = fluids;
+        _capacities = capacities;
+        _isServer = isServer;
+        _channel = new DenseChannelDefinition(ChannelName, DenseChannelBits.Sixteen) { IsReplicated = true, Identities = fluids };
+    }
+
+    /// <summary>Gets the writer of the channel, for the work that nFluid does in jobs.</summary>
+    internal DenseChannelWriter Writer => _writer;
+
+    public void Initialize(ModuleContext context)
+    {
+        IChunkSerialization serialization = context.Resolve<IChunkSerialization>();
+        serialization.Declare(context, _channel);
+        _writer = serialization.ClaimWriter(context, _channel);
+        if (!_isServer) return;
+
+        _writer.Replaced = OnReplaced;
+        _writer.Moved = (grid, chunk, index) => Mark(grid, chunk, index).HasEmptied |= Get(chunk, index).IsEmpty;
+        _writer.Lost = OnLost;
+        context.Resolve<ITickSchedule>().AddSystem(context, SystemName, TickStages.Late, this, new TickSystemOptions { Writes = [context.Resolve<IVoxelWorlds>().ChunkAccess] });
+        context.Resolve<IWorldSessions>().SubscribeEnded(context, _ => Clear(_changes));
+    }
+
+    [HotPath]
+    public FluidCell Get(Grid grid, BlockCoordinate position)
+    {
+        ArgumentNullException.ThrowIfNull(grid);
+        return grid.Storage.TryGetChunk(VoxelCoordinates.ToChunk(position), out Chunk? chunk) ? Get(chunk!, VoxelCoordinates.ToIndex(position)) : FluidCell.Empty;
+    }
+
+    [HotPath]
+    public void Get(Grid grid, ReadOnlySpan<BlockCoordinate> positions, Span<FluidCell> cells)
+    {
+        if (positions.Length != cells.Length) throw new ArgumentException("Each cell read has one result.", nameof(cells));
+        for (int i = 0; i < positions.Length; i++) cells[i] = Get(grid, positions[i]);
+    }
+
+    [HotPath]
+    public FluidCell Get(Chunk chunk, int localIndex)
+    {
+        ArgumentNullException.ThrowIfNull(chunk);
+        return FluidCell.FromRaw(chunk.GetChannel(_channel, localIndex));
+    }
+
+    [HotPath]
+    public bool Copy(Chunk chunk, Span<FluidCell> cells)
+    {
+        ArgumentNullException.ThrowIfNull(chunk);
+        if (cells.Length != Chunk.Volume) throw new ArgumentException("A chunk is copied to one cell per block.", nameof(cells));
+
+        // A cell is its value in the channel, 16 bits.
+        Span<ushort> values = MemoryMarshal.Cast<FluidCell, ushort>(cells);
+        if (!chunk.CopyChannel(_channel, values)) return false;
+        for (int i = 0; i < values.Length; i++) cells[i] = FluidCell.FromRaw(values[i]);
+        return true;
+    }
+
+    [HotPath]
+    public FluidCapacity GetCapacity(Grid grid, BlockCoordinate position)
+    {
+        ArgumentNullException.ThrowIfNull(grid);
+        return grid.Storage.TryGetChunk(VoxelCoordinates.ToChunk(position), out Chunk? chunk) ? _capacities.Get(chunk!, VoxelCoordinates.ToIndex(position)) : default;
+    }
+
+    [HotPath]
+    public FluidCapacity GetCapacity(Chunk chunk, int localIndex)
+    {
+        ArgumentNullException.ThrowIfNull(chunk);
+        return _capacities.Get(chunk, localIndex);
+    }
+
+    [HotPath]
+    public bool Set(Grid grid, BlockCoordinate position, FluidCell cell)
+    {
+        if (!TryLocate(grid, position, create: !cell.IsEmpty, out Chunk? chunk, out int index) || cell.Amount > _capacities.Get(chunk!, index).Amount) return false;
+        Write(grid, chunk!, index, cell);
+        return true;
+    }
+
+    [HotPath]
+    public int Set(Grid grid, ReadOnlySpan<FluidWrite> writes)
+    {
+        int accepted = 0;
+        foreach (FluidWrite write in writes)
+        {
+            if (Set(grid, write.Position, write.Cell)) accepted++;
+        }
+
+        return accepted;
+    }
+
+    [HotPath]
+    public int Fill(Grid grid, BlockCoordinate position, Fluid fluid, int amount)
+    {
+        ArgumentNullException.ThrowIfNull(fluid);
+        ArgumentOutOfRangeException.ThrowIfNegative(amount);
+        if (!TryLocate(grid, position, create: amount > 0, out Chunk? chunk, out int index)) return 0;
+        FluidCell cell = Get(chunk!, index);
+        if (!cell.IsEmpty && !cell.Holds(fluid)) return 0;
+        int added = Math.Min(amount, _capacities.Get(chunk!, index).Amount - cell.Amount);
+        if (added <= 0) return 0;
+        Write(grid, chunk!, index, cell.IsEmpty ? new FluidCell(fluid, added) : cell.WithAmount(cell.Amount + added));
+        return added;
+    }
+
+    [HotPath]
+    public long Fill(Grid grid, ReadOnlySpan<BlockCoordinate> positions, Fluid fluid, long volume)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(volume);
+        long left = volume;
+        for (int i = 0; i < positions.Length && left > 0; i++) left -= Fill(grid, positions[i], fluid, (int)Math.Min(left, FluidCell.Full));
+        return volume - left;
+    }
+
+    [HotPath]
+    public int Drain(Grid grid, BlockCoordinate position, int amount, out Fluid? fluid)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(amount);
+        fluid = null;
+        if (!TryLocate(grid, position, create: false, out Chunk? chunk, out int index)) return 0;
+        FluidCell cell = Get(chunk!, index);
+        int taken = Math.Min(amount, cell.Amount);
+        if (taken == 0) return 0;
+        fluid = _fluids.Get(cell);
+        if (!cell.IsReservoir) Write(grid, chunk!, index, cell.WithoutSource().WithAmount(cell.Amount - taken));
+        return taken;
+    }
+
+    [HotPath]
+    public long Drain(Grid grid, ReadOnlySpan<BlockCoordinate> positions, Fluid fluid, long volume)
+    {
+        ArgumentNullException.ThrowIfNull(fluid);
+        ArgumentOutOfRangeException.ThrowIfNegative(volume);
+        RequireServer();
+        long left = volume;
+        for (int i = 0; i < positions.Length && left > 0; i++)
+        {
+            if (Get(grid, positions[i]).Holds(fluid)) left -= Drain(grid, positions[i], (int)Math.Min(left, FluidCell.Full), out _);
+        }
+
+        return volume - left;
+    }
+
+    public IDisposable Subscribe(ModuleContext module, FluidChangesHandler handler)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(handler);
+
+        // The subscriptions that ended leave here, and not while the changes are told.
+        if (_told.Count == 0) _subscriptions.RemoveAll(s => s.Handler is null);
+        var subscription = new Subscription(handler);
+        _subscriptions.Add(subscription);
+        return subscription;
+    }
+
+    /// <summary>Tells the changes of the tick, one call per chunk and subscriber.</summary>
+    [HotPath]
+    public void Run(in TickTime time)
+    {
+        if (_changes.Count == 0) return;
+
+        // What a handler writes goes to the other set, for the next tick.
+        (_changes, _told) = (_told, _changes);
+        try
+        {
+            foreach (KeyValuePair<Chunk, ChunkChanges> pair in _told) Tell(pair.Key, pair.Value);
+        }
+        finally
+        {
+            Clear(_told);
+        }
+    }
+
+    [HotPath]
+    private void Tell(Chunk chunk, ChunkChanges changes)
+    {
+        // The chunk may have left memory since, and its grid too.
+        Grid grid = changes.Grid!;
+        if (grid.IsDestroyed || !grid.Storage.TryGetChunk(chunk.Coordinate, out Chunk? current) || !ReferenceEquals(current, chunk)) return;
+        if (changes.HasEmptied) _writer.Release(chunk);
+        for (int i = 0; i < _subscriptions.Count; i++)
+        {
+            _subscriptions[i].Handler?.Invoke(new FluidChanges(grid, chunk, changes.Cells, CollectionsMarshal.AsSpan(changes.Displaced)));
+        }
+    }
+
+    /// <summary>
+    /// Puts back what a new block leaves room for: nVoxel empties the channels
+    /// of a cell whose block is replaced, and keeps them when the block only
+    /// changes state, whose capacity may shrink.
+    /// </summary>
+    private void OnReplaced(in ReplacedChannelCells replaced)
+    {
+        // The fluid of a cell that a split or a merge emptied went with its block.
+        bool left = replaced.WasReset && (replaced.Cause.Equals(BlockCause.Split) || replaced.Cause.Equals(BlockCause.Merge));
+        foreach (ReplacedChannelCell change in replaced.Cells)
+        {
+            FluidCell before = FluidCell.FromRaw(change.Value);
+            FluidCell after = left ? FluidCell.Empty : before.WithAmount(Math.Min(before.Amount, _capacities.Get(replaced.Chunk, change.LocalIndex).Amount));
+            _writer.Set(replaced.Chunk, change.LocalIndex, after.Raw);
+
+            // A block that arrives with its fluid, by a split or a merge, is a change of this grid even when all of it fits.
+            if (after == before && !replaced.Cause.Equals(BlockCause.Split) && !replaced.Cause.Equals(BlockCause.Merge)) continue;
+            ChunkChanges changes = Mark(replaced.Grid, replaced.Chunk, change.LocalIndex);
+            changes.HasEmptied |= after.IsEmpty;
+            if (left || before.IsReservoir || before.Amount == after.Amount || _fluids.Get(before) is not { Mode: FluidMode.Volume } fluid) continue;
+            changes.Displaced.Add(new DisplacedFluid(change.LocalIndex, fluid, before.Amount - after.Amount));
+        }
+    }
+
+    // The cell keeps its own fluid, or takes the one of the block that arrives: only the volume without a cell is told.
+    private void OnLost(Grid grid, Chunk chunk, int index, uint value)
+    {
+        FluidCell cell = FluidCell.FromRaw(value);
+        if (cell.IsReservoir || _fluids.Get(cell) is not { Mode: FluidMode.Volume } fluid) return;
+        Mark(grid, chunk, index).Displaced.Add(new DisplacedFluid(index, fluid, cell.Amount));
+    }
+
+    [HotPath]
+    private void Write(Grid grid, Chunk chunk, int index, FluidCell cell)
+    {
+        if (_writer.Set(chunk, index, cell.Raw)) Mark(grid, chunk, index).HasEmptied |= cell.IsEmpty;
+    }
+
+    [HotPath]
+    private ChunkChanges Mark(Grid grid, Chunk chunk, int index)
+    {
+        if (!_changes.TryGetValue(chunk, out ChunkChanges? changes)) changes = Track(grid, chunk);
+        changes.Cells[index >> 6] |= 1UL << (index & 63);
+        return changes;
+    }
+
+    [AllocatingWork("The marks of a chunk are kept in a pool, which grows to the number of chunks that change in a tick.")]
+    private ChunkChanges Track(Grid grid, Chunk chunk)
+    {
+        if (!_pool.TryPop(out ChunkChanges? changes)) changes = new ChunkChanges();
+        changes.Grid = grid;
+        _changes.Add(chunk, changes);
+        return changes;
+    }
+
+    [HotPath]
+    private bool TryLocate(Grid grid, BlockCoordinate position, bool create, out Chunk? chunk, out int index)
+    {
+        ArgumentNullException.ThrowIfNull(grid);
+        RequireServer();
+        index = VoxelCoordinates.ToIndex(position);
+        chunk = null;
+        if (grid.Bounds is { } bounds && !bounds.Contains(position)) return false;
+        ChunkCoordinate coordinate = VoxelCoordinates.ToChunk(position);
+        if (grid.Storage.TryGetChunk(coordinate, out chunk)) return true;
+
+        // The chunks of a grid that keeps them exist from their first block or fluid on; those of a terrain load.
+        if (!create || grid.Residency != GridResidency.Kept) return false;
+        chunk = CreateChunk(grid, coordinate);
+        return true;
+    }
+
+    [AllocatingWork("The first fluid of a chunk of a grid that has no chunk there yet.")]
+    private static Chunk CreateChunk(Grid grid, ChunkCoordinate coordinate) => grid.Storage.GetOrCreateChunk(coordinate);
+
+    [HotPath]
+    private void RequireServer()
+    {
+        if (!_isServer) throw new InvalidOperationException("Only the server writes the fluid layer: a client holds a copy of it.");
+    }
+
+    [HotPath]
+    private void Clear(Dictionary<Chunk, ChunkChanges> changes)
+    {
+        foreach (ChunkChanges item in changes.Values)
+        {
+            item.Reset();
+            _pool.Push(item);
+        }
+
+        changes.Clear();
+    }
+
+    /// <summary>What changed in a chunk since the last time it was told.</summary>
+    private sealed class ChunkChanges
+    {
+        public readonly ulong[] Cells = new ulong[Chunk.Volume / 64];
+        public readonly List<DisplacedFluid> Displaced = [];
+        public Grid? Grid;
+        public bool HasEmptied;
+
+        [HotPath]
+        public void Reset()
+        {
+            Array.Clear(Cells);
+            Displaced.Clear();
+            Grid = null;
+            HasEmptied = false;
+        }
+    }
+
+    private sealed class Subscription(FluidChangesHandler handler) : IDisposable
+    {
+        public FluidChangesHandler? Handler { [HotPath] get; private set; } = handler;
+
+        public void Dispose() => Handler = null;
+    }
+}

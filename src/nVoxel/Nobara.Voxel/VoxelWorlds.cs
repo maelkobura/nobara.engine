@@ -253,7 +253,13 @@ internal sealed class VoxelWorlds : IVoxelWorlds, IDisposable
         var sourceBatch = new BlockBatch(sourceChanges.Count) { Cause = BlockCause.Split };
         foreach (BlockChange change in sourceChanges) sourceBatch.Add(change);
 
-        CopyMetadata(source, target, requested, moved);
+        CopyMetadata(source, target, targetChanges);
+        foreach (BlockCoordinate cell in requested)
+        {
+            // What a channel holds in a cell without a block, such as a fluid, goes with the selection too.
+            if (source.GetBlock(cell) == 0 && source.Storage.TryGetChunk(VoxelCoordinates.ToChunk(cell), out Chunk? chunk)) _batches!.MoveChannels(source, chunk!, VoxelCoordinates.ToIndex(cell), target, cell);
+        }
+
         _batches!.SubmitTechnical(targetBatch);
         _batches.SubmitTechnical(sourceBatch);
         return target;
@@ -276,12 +282,18 @@ internal sealed class VoxelWorlds : IVoxelWorlds, IDisposable
         var sourceBatch = new BlockBatch { Cause = BlockCause.Merge };
         var occupied = new HashSet<BlockCoordinate>();
         var moves = new List<(Chunk Source, int Index, BlockCoordinate Destination, bool KeepsOriginal)>();
+        var air = new List<(Chunk Source, int Index, BlockCoordinate Destination)>();
         foreach (KeyValuePair<ChunkCoordinate, Chunk> pair in absorbed.Storage.ResidentChunks)
         {
             for (int index = 0; index < Chunk.Volume; index++)
             {
                 uint state = pair.Value.GetState(index);
-                if (state == 0) continue;
+                if (state == 0)
+                {
+                    if (pair.Value.HasChannelValue(index)) air.Add((pair.Value, index, Rotate(FromLocal(pair.Key, index), quarterTurns, offset)));
+                    continue;
+                }
+
                 BlockCoordinate sourceCell = FromLocal(pair.Key, index);
                 BlockCoordinate destination = Rotate(sourceCell, quarterTurns, offset);
                 if (!occupied.Add(destination) || target.GetBlock(destination) != 0) throw new InvalidOperationException($"The merge target is occupied at {destination}.");
@@ -296,8 +308,11 @@ internal sealed class VoxelWorlds : IVoxelWorlds, IDisposable
         foreach ((Chunk source, int index, BlockCoordinate destination, bool keepsOriginal) in moves)
         {
             Chunk targetChunk = target.Storage.GetOrCreateChunk(VoxelCoordinates.ToChunk(destination));
+            _batches!.TellOverwritten(source, index, target, targetChunk, VoxelCoordinates.ToIndex(destination));
             source.CopyCellMetadataTo(targetChunk, index, VoxelCoordinates.ToIndex(destination), quarterTurns, keepsOriginal);
         }
+
+        foreach ((Chunk source, int index, BlockCoordinate destination) in air) _batches!.MoveChannels(absorbed, source, index, target, destination);
 
         _batches!.SubmitTechnical(targetBatch);
         VoxelBatchHandle removal = _batches.SubmitTechnical(sourceBatch);
@@ -371,11 +386,11 @@ internal sealed class VoxelWorlds : IVoxelWorlds, IDisposable
         return new BlockCoordinate(checked(x + offset.X), checked(cell.Y + offset.Y), checked(z + offset.Z));
     }
 
-    private static void CopyMetadata(Grid source, Grid target, HashSet<BlockCoordinate> requested, HashSet<BlockCoordinate> moved)
+    private static void CopyMetadata(Grid source, Grid target, List<BlockChange> moved)
     {
-        foreach (BlockCoordinate cell in moved)
+        foreach (BlockChange change in moved)
         {
-            if (!requested.Contains(cell)) continue;
+            var cell = new BlockCoordinate(change.Position.X, change.Position.Y, change.Position.Z);
             ChunkCoordinate sourceChunkCoordinate = VoxelCoordinates.ToChunk(cell);
             if (!source.Storage.TryGetChunk(sourceChunkCoordinate, out Chunk? sourceChunk)) continue;
             Chunk targetChunk = target.Storage.GetOrCreateChunk(sourceChunkCoordinate);

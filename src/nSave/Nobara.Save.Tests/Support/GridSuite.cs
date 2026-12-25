@@ -98,6 +98,25 @@ public abstract class GridSuite
     }
 
     [Fact]
+    public void AChannelWrittenInPlaceIsSavedWithItsGrid()
+    {
+        using (SaveGame game = Start(create: true))
+        {
+            game.Load(Origin);
+            Grid grid = Create(game, WorldTransform.At(WorldPosition.FromBlocks(10, 3, 4)), (Origin, 3));
+            Assert.True(game.Save().Succeeded);
+
+            game.DampWriter.Set(grid.Storage.GetOrCreateChunk(Origin), 7, 9);
+            Assert.True(game.Save().Succeeded);
+        }
+
+        using SaveGame second = Start(create: false);
+        second.Load(Origin);
+        second.Harness.TickUntil(second.Engine, () => _fleet.Grids.Count == 1);
+        Assert.Equal(9u, _fleet.Grids[0].Storage.GetOrCreateChunk(Origin).GetChannel(SaveGame.Damp, 7));
+    }
+
+    [Fact]
     public void TheBlocksOfAModuleThatIsRemovedComeBackWithItInAGrid()
     {
         ulong id;

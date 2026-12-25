@@ -217,6 +217,11 @@ public sealed class ChunkBuffer : IBufferWriter<byte>
 /// default value it was written with, and such data keeps its bytes.
 /// </para>
 /// <para>
+/// A channel whose values hold indices (<see cref="DenseChannelDefinition.Identities"/>)
+/// is written with a table of their names, so that a context where the
+/// indices are others reads the same thing.
+/// </para>
+/// <para>
 /// The form is little-endian; counts and indices are unsigned LEB128
 /// variable-length integers, and names are UTF-8, after their length.
 /// </para>
@@ -236,6 +241,17 @@ public interface IChunkSerialization
     /// <exception cref="InvalidOperationException">nVoxel has started.</exception>
     /// <exception cref="ArgumentException">A channel of the same name is declared, or the name is the one of <see cref="Chunk.NaturalChannel"/>, which nVoxel writes itself.</exception>
     void Declare(ModuleContext owner, DenseChannelDefinition channel);
+
+    /// <summary>
+    /// Gives the writer of a channel to the module that declared it, which
+    /// then writes thousands of cells per tick in place, without a batch of
+    /// blocks.
+    /// </summary>
+    /// <param name="owner">The module that declared the channel.</param>
+    /// <param name="channel">The channel.</param>
+    /// <returns>The writer, the same one at each call.</returns>
+    /// <exception cref="InvalidOperationException">The module did not declare the channel.</exception>
+    DenseChannelWriter ClaimWriter(ModuleContext owner, DenseChannelDefinition channel);
 
     /// <summary>Gets the block data types declared, in the order of their declaration.</summary>
     IReadOnlyList<IBlockDataType> BlockDataTypes { get; }
@@ -293,7 +309,13 @@ public interface IChunkSerialization
 /// <summary>The serialization of the chunks of one context.</summary>
 internal sealed class ChunkSerialization : IChunkSerialization
 {
-    private const byte Format = 2;
+    private const byte Format = 3;
+
+    // The format before channels had tables of names, which saves still hold.
+    private const byte FormatWithoutIdentities = 2;
+
+    // The longest name of an identity, in UTF-8.
+    private const int MaxIdentityBytes = 256;
     private const int HeaderSize = 6;
     private const int MaxPaletteEntries = ushort.MaxValue + 1;
 
@@ -308,12 +330,18 @@ internal sealed class ChunkSerialization : IChunkSerialization
 
     // What reads that keep unknown types met, shared by every chunk of the context. Reads run on any thread.
     private readonly Lock _unknownLock = new();
-    private readonly Dictionary<(string Name, DenseChannelBits Bits, uint Default), DenseChannelDefinition> _unknownChannels = [];
+    private readonly Dictionary<(string Name, DenseChannelBits Bits, uint Default, int IdentityBits), DenseChannelDefinition> _unknownChannels = [];
     private readonly Dictionary<string, UnknownBlockDataType> _unknownBlockDataByName = new(StringComparer.Ordinal);
     private UnknownBlockDataType[] _unknownBlockData = [];
 
     // Reused by each thread that writes scheduled ticks.
     private readonly ThreadLocal<List<ChunkContent.ScheduledTickValue>> _ticks = new(static () => []);
+
+    // The channels that a module writes in place, in the order they were claimed.
+    private readonly List<DenseChannelWriter> _writers = [];
+
+    // Reused by each thread that writes channels with a table of names, one per channel.
+    private readonly ThreadLocal<Dictionary<DenseChannelDefinition, ChannelIdentityTable>> _identityTables = new(static () => new(ReferenceEqualityComparer.Instance));
 
     // Reused by each thread that writes chunks with original states.
     private readonly ThreadLocal<SplitPalette> _split = new(static () => new SplitPalette());
@@ -324,6 +352,9 @@ internal sealed class ChunkSerialization : IChunkSerialization
     public IReadOnlyList<IBlockDataType> BlockDataTypes => _blockDataTypes;
 
     public IReadOnlyList<DenseChannelDefinition> Channels => _channelDefinitions;
+
+    /// <summary>Gets the writers claimed, in the order they were.</summary>
+    internal List<DenseChannelWriter> Writers => _writers;
 
     public void Declare(ModuleContext owner, IBlockDataType type)
     {
@@ -347,10 +378,28 @@ internal sealed class ChunkSerialization : IChunkSerialization
         string name = channel.Name;
         if (name == Chunk.NaturalChannelName) throw new ArgumentException($"The channel name '{name}' is reserved by nVoxel.", nameof(channel));
         if (_channelsByName.ContainsKey(name)) throw new ArgumentException($"The channel '{name}' is already declared.", nameof(channel));
-        var info = new ChannelInfo(channel, Encoding.UTF8.GetBytes(name));
+        var info = new ChannelInfo(channel, Encoding.UTF8.GetBytes(name), owner.Module.Id);
         _channelsByName.Add(name, info);
         _channels.Add(channel, info);
         _channelDefinitions.Add(channel);
+    }
+
+    public DenseChannelWriter ClaimWriter(ModuleContext owner, DenseChannelDefinition channel)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(channel);
+        if (!_channels.TryGetValue(channel, out ChannelInfo? info) || info.OwnerId != owner.Module.Id)
+        {
+            throw new InvalidOperationException($"Module '{owner.Module.Id}' cannot write the channel '{channel.Name}' in place: only the module that declared it can.");
+        }
+
+        if (info.Writer is null)
+        {
+            info.Writer = new DenseChannelWriter(info.OwnerId, channel);
+            _writers.Add(info.Writer);
+        }
+
+        return info.Writer;
     }
 
     public bool TryGetBlockDataType(string name, [NotNullWhen(true)] out IBlockDataType? type)
@@ -411,7 +460,7 @@ internal sealed class ChunkSerialization : IChunkSerialization
         if (options.KeepUnknown && options.ReplicatedOnly) throw new ArgumentException("A read that keeps unknown types cannot be a replicated read.", nameof(options));
         var reader = new Reader(source);
         if (!reader.TryByte(out byte format)) return Truncated(out error);
-        if (format != Format) return Fail(out error, $"The chunk format {format} is unknown.");
+        if (format is not (Format or FormatWithoutIdentities)) return Fail(out error, $"The chunk format {format} is unknown.");
         if (!reader.TryByte(out byte sectionByte)) return Truncated(out error);
         var sections = (ChunkSections)sectionByte;
         if ((sections & ~ChunkSections.All) != 0) return Fail(out error, $"The chunk names unknown sections ({sectionByte:x2}).");
@@ -421,7 +470,7 @@ internal sealed class ChunkSerialization : IChunkSerialization
 
         if (!TryReadPalette(ref reader, destination, options, blocks.StateCount, out error)) return false;
         if ((sections & ChunkSections.Natural) != 0 && !TryReadNatural(ref reader, destination, out error)) return false;
-        if ((sections & ChunkSections.Channels) != 0 && !TryReadChannels(ref reader, destination, options, out error)) return false;
+        if ((sections & ChunkSections.Channels) != 0 && !TryReadChannels(ref reader, destination, options, hasIdentities: format != FormatWithoutIdentities, out error)) return false;
         if ((sections & ChunkSections.BlockData) != 0 && !TryReadBlockData(ref reader, destination, options, out error)) return false;
         if ((sections & ChunkSections.ScheduledTicks) != 0 && !TryReadTicks(ref reader, destination, out error)) return false;
         if (reader.Remaining != 0) return Fail(out error, $"{reader.Remaining} bytes follow the chunk.");
@@ -514,8 +563,75 @@ internal sealed class ChunkSerialization : IChunkSerialization
             WriteName(destination, name);
             WriteByte(destination, (byte)definition.Bits);
             WriteVarint(destination, definition.DefaultValue);
+            if (definition.Identities is { } identities)
+            {
+                WriteIdentities(channel, identities, destination);
+                continue;
+            }
+
+            WriteByte(destination, 0);
             WriteWords(destination, channel.Words);
         }
+    }
+
+    // The table of names that the values use, then the values, with positions of the table in place of the indices.
+    [HotPath]
+    private void WriteIdentities(DenseChannel channel, IChannelIdentities identities, ChunkBuffer destination)
+    {
+        ChannelIdentityTable table = GetIdentityTable(channel.Definition, identities);
+        table.Clear();
+        ReadOnlySpan<ulong> words = channel.Words;
+        int bits = (int)channel.Definition.Bits;
+        ulong mask = (1UL << bits) - 1;
+        ulong last = 0;
+        foreach (ulong word in words)
+        {
+            // Neighbors mostly hold the same thing: a word seen just before brings no name.
+            if (word == last) continue;
+            last = word;
+            for (int shift = 0; shift < 64; shift += bits) table.ToStored((uint)((word >> shift) & mask));
+        }
+
+        WriteByte(destination, (byte)identities.Bits);
+        WriteVarint(destination, (uint)table.Count);
+        for (int i = 0; i < table.Count; i++)
+        {
+            ReadOnlySpan<byte> name = table.GetName(i);
+            WriteVarint(destination, (uint)name.Length);
+            name.CopyTo(destination.GetSpan(name.Length));
+            destination.Advance(name.Length);
+        }
+
+        Span<byte> bytes = destination.GetSpan(words.Length * sizeof(ulong));
+        last = 0;
+        ulong lastStored = 0;
+        for (int w = 0; w < words.Length; w++)
+        {
+            ulong word = words[w];
+            if (word != last)
+            {
+                last = word;
+                lastStored = 0;
+                for (int shift = 0; shift < 64; shift += bits) lastStored |= (ulong)table.ToStored((uint)((word >> shift) & mask)) << shift;
+            }
+
+            BinaryPrimitives.WriteUInt64LittleEndian(bytes[(w * sizeof(ulong))..], lastStored);
+        }
+
+        destination.Advance(words.Length * sizeof(ulong));
+    }
+
+    [AllocatingWork("A table per thread and channel, made at the first chunk that needs it.")]
+    private ChannelIdentityTable GetIdentityTable(DenseChannelDefinition definition, IChannelIdentities identities)
+    {
+        Dictionary<DenseChannelDefinition, ChannelIdentityTable> tables = _identityTables.Value!;
+        if (!tables.TryGetValue(definition, out ChannelIdentityTable? table))
+        {
+            table = new ChannelIdentityTable(identities);
+            tables.Add(definition, table);
+        }
+
+        return table;
     }
 
     // A channel is written when it holds a value other than its default.
@@ -525,7 +641,7 @@ internal sealed class ChunkSerialization : IChunkSerialization
         DenseChannelDefinition definition = channel.Definition;
         if (replicatedOnly && !definition.IsReplicated) return false;
         ReadOnlySpan<ulong> words = channel.Words;
-        return !words.IsEmpty && words.IndexOfAnyExcept(Fill(definition.Bits, definition.DefaultValue)) >= 0;
+        return !words.IsEmpty && words.IndexOfAnyExcept(definition.DefaultWord) >= 0;
     }
 
     [HotPath]
@@ -702,7 +818,7 @@ internal sealed class ChunkSerialization : IChunkSerialization
         return true;
     }
 
-    private bool TryReadChannels(ref Reader reader, ChunkContent destination, in ChunkReadOptions options, out string? error)
+    private bool TryReadChannels(ref Reader reader, ChunkContent destination, in ChunkReadOptions options, bool hasIdentities, out string? error)
     {
         if (!reader.TryVarint(out ulong count)) return Malformed(ref reader, out error);
         for (ulong c = 0; c < count; c++)
@@ -710,12 +826,15 @@ internal sealed class ChunkSerialization : IChunkSerialization
             if (!reader.TryName(out string? name)) return Malformed(ref reader, out error);
             if (!reader.TryByte(out byte bits)) return Truncated(out error);
             if (!reader.TryVarint(out ulong defaultValue)) return Malformed(ref reader, out error);
+            byte identityBits = 0;
+            if (hasIdentities && !reader.TryByte(out identityBits)) return Truncated(out error);
             DenseChannelDefinition definition;
             if (_channelsByName.TryGetValue(name!, out ChannelInfo? info))
             {
                 definition = info.Definition;
                 if (options.ReplicatedOnly && !definition.IsReplicated) return Fail(out error, $"The channel '{name}' does not travel to clients.");
                 if (bits != (byte)definition.Bits) return Fail(out error, $"The channel '{name}' has {(int)definition.Bits} bits per value, not {bits}.");
+                if (identityBits != (definition.Identities?.Bits ?? 0)) return Fail(out error, $"The channel '{name}' has {definition.Identities?.Bits ?? 0} bits of identity, not {identityBits}.");
             }
             else if (!options.KeepUnknown || name == Chunk.NaturalChannelName)
             {
@@ -725,12 +844,69 @@ internal sealed class ChunkSerialization : IChunkSerialization
             {
                 if (bits is not (1 or 8 or 16 or 32)) return Fail(out error, $"The channel '{name}' has {bits} bits per value, which no channel has.");
                 if (bits < 32 && defaultValue >= 1UL << bits || defaultValue > uint.MaxValue) return Fail(out error, $"The default value {defaultValue} of the channel '{name}' does not fit in {bits} bits.");
-                definition = GetUnknownChannel(name!, (DenseChannelBits)bits, (uint)defaultValue);
+                if (identityBits > Math.Min(16, (int)bits)) return Fail(out error, $"The channel '{name}' has {identityBits} bits of identity in values of {bits} bits.");
+                if (identityBits != 0 && (defaultValue & ((1UL << identityBits) - 1)) != 0) return Fail(out error, $"The default value {defaultValue} of the channel '{name}' holds an identity.");
+                definition = GetUnknownChannel(name!, (DenseChannelBits)bits, (uint)defaultValue, identityBits);
             }
+
+            uint[]? identities = null;
+            if (identityBits != 0 && !TryReadIdentities(ref reader, definition, out identities, out error)) return false;
 
             ulong[] words = destination.GetChannelWords(definition);
             if (!reader.TryBytes(words.Length * sizeof(ulong), out ReadOnlySpan<byte> bytes)) return Truncated(out error);
             ReadWords(bytes, words);
+            if (identities is not null && !TryTranslate(words, definition, identities, out error)) return false;
+        }
+
+        error = null;
+        return true;
+    }
+
+    // The index in this context of each name of the table, by position; the position 0 stands for no name.
+    private static bool TryReadIdentities(ref Reader reader, DenseChannelDefinition definition, out uint[]? identities, out string? error)
+    {
+        identities = null;
+        IChannelIdentities names = definition.Identities!;
+        if (!reader.TryVarint(out ulong count)) return Malformed(ref reader, out error);
+        if (count >= 1UL << names.Bits) return Fail(out error, $"The channel '{definition.Name}' names {count} identities, more than its values hold.");
+        if (count > (ulong)reader.Remaining) return Truncated(out error);
+        var read = new uint[(int)count + 1];
+        for (int i = 1; i < read.Length; i++)
+        {
+            if (!reader.TryName(out string? name)) return Malformed(ref reader, out error);
+            if (name!.Length == 0 || Encoding.UTF8.GetByteCount(name) > MaxIdentityBytes) return Fail(out error, $"An identity of the channel '{definition.Name}' has an empty name, or one of more than {MaxIdentityBytes} bytes.");
+            if (!names.TryGetIdentity(name, out read[i])) return Fail(out error, $"The channel '{definition.Name}' cannot hold '{name}' in this context.");
+        }
+
+        identities = read;
+        error = null;
+        return true;
+    }
+
+    private static bool TryTranslate(ulong[] words, DenseChannelDefinition definition, uint[] identities, out string? error)
+    {
+        int bits = (int)definition.Bits;
+        ulong valueMask = (1UL << bits) - 1;
+        ulong mask = (1UL << definition.Identities!.Bits) - 1;
+        ulong last = 0;
+        ulong lastLocal = 0;
+        for (int w = 0; w < words.Length; w++)
+        {
+            ulong word = words[w];
+            if (word != last)
+            {
+                last = word;
+                lastLocal = 0;
+                for (int shift = 0; shift < 64; shift += bits)
+                {
+                    ulong value = (word >> shift) & valueMask;
+                    ulong position = value & mask;
+                    if (position >= (ulong)identities.Length) return Fail(out error, $"The channel '{definition.Name}' uses the identity {position}, beyond the {identities.Length - 1} of its table.");
+                    lastLocal |= ((value & ~mask) | identities[position]) << shift;
+                }
+            }
+
+            words[w] = lastLocal;
         }
 
         error = null;
@@ -791,15 +967,19 @@ internal sealed class ChunkSerialization : IChunkSerialization
         return true;
     }
 
-    // One definition per name, width, and default, shared by every chunk of the context.
-    private DenseChannelDefinition GetUnknownChannel(string name, DenseChannelBits bits, uint defaultValue)
+    // One definition per name, width, default, and bits of identity, shared by every chunk of the context.
+    private DenseChannelDefinition GetUnknownChannel(string name, DenseChannelBits bits, uint defaultValue, int identityBits)
     {
         lock (_unknownLock)
         {
-            if (!_unknownChannels.TryGetValue((name, bits, defaultValue), out DenseChannelDefinition? definition))
+            if (!_unknownChannels.TryGetValue((name, bits, defaultValue, identityBits), out DenseChannelDefinition? definition))
             {
-                definition = new DenseChannelDefinition(name, bits, defaultValue) { UnknownName = Encoding.UTF8.GetBytes(name) };
-                _unknownChannels.Add((name, bits, defaultValue), definition);
+                definition = new DenseChannelDefinition(name, bits, defaultValue)
+                {
+                    UnknownName = Encoding.UTF8.GetBytes(name),
+                    Identities = identityBits == 0 ? null : new UnknownIdentities(identityBits),
+                };
+                _unknownChannels.Add((name, bits, defaultValue, identityBits), definition);
             }
 
             return definition;
@@ -927,8 +1107,10 @@ internal sealed class ChunkSerialization : IChunkSerialization
         public readonly int Index = index;
     }
 
-    private sealed class ChannelInfo(DenseChannelDefinition definition, byte[] name)
+    private sealed class ChannelInfo(DenseChannelDefinition definition, byte[] name, string ownerId)
     {
+        public readonly string OwnerId = ownerId;
+        public DenseChannelWriter? Writer;
         public readonly DenseChannelDefinition Definition = definition;
         public readonly byte[] Name = name;
     }

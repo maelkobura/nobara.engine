@@ -1,0 +1,62 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+syntax = "proto3";
+
+package nobara.fluid;
+
+import "nobara/options.proto";
+
+option csharp_namespace = "Nobara.Fluid.Schemas";
+
+message Fluid {
+  option (nobara.resource_type) = "fluid";
+  option (nobara.accepts_tags) = true;
+
+  // How the fluid moves.
+  optional FluidMode mode = 1 [(nobara.required) = true];
+
+  // The number of ticks between two updates of a cell; 5 when absent.
+  optional int32 viscosity = 2 [(nobara.min) = 1, (nobara.max) = 1200];
+
+  // For the mode Levels, the number of blocks that the fluid runs from its
+  // source on flat ground; 7 when absent.
+  optional int32 flow_distance = 3 [(nobara.min) = 1, (nobara.max) = 64];
+
+  // The mass of a cubic meter, in kilograms; 1000, the one of water, when absent.
+  optional float density = 4 [(nobara.min) = 0];
+
+  // What a renderer shows of the fluid.
+  Appearance appearance = 5;
+}
+
+enum FluidMode {
+  // Discrete levels that run down from sources, which never empty.
+  FLUID_MODE_LEVELS = 0;
+
+  // A volume that moves and is neither made nor lost.
+  FLUID_MODE_VOLUME = 1;
+}
+
+// <Appearance texture="texture://Example/Textures/Water" color="#3F76E4">
+//   <Fog color="#0A2A6E" distance="16"/>
+// </Appearance>
+message Appearance {
+  // The texture of the surface and of the sides.
+  string texture = 1 [(nobara.resource) = "texture"];
+
+  // A color written #RRGGBB that multiplies the texture; white when absent.
+  string color = 2;
+
+  // The fog seen from inside the fluid; none when absent.
+  Fog fog = 3;
+}
+
+// <Fog color="#0A2A6E" distance="16"/>
+message Fog {
+  string color = 1 [(nobara.required) = true];
+
+  // The distance, in blocks, from which only the fog is seen; 16 when absent.
+  optional float distance = 2 [(nobara.min) = 0];
+}

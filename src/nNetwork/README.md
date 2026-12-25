@@ -379,7 +379,9 @@ chunks that no client was sent at their current version are serialized
 (`ReplicatedOnly`, with their dense channels and block data) and compressed
 in a job that reads `IVoxelWorlds.ChunkAccess`, once for every client: the
 compressed chunks stay in a cache until they go 60 ticks without being sent,
-or leave memory. The record of a chunk carries the heights of its column
+or leave memory. A chunk whose channels were [written in
+place](../nVoxel/README.md#channels-written-in-place) since is serialized again
+for the next client that needs it, and is not sent again to those that hold it. The record of a chunk carries the heights of its column
 when the client was never sent them, or when they changed since; the server
 forgets what it sent of a column once the client holds none of its chunks.
 The actual size of the records is taken from the tokens, which may go below
@@ -473,7 +475,8 @@ takes the more compact of two encodings:
 
 - a list of cells, each with its state, and, when the cell holds replicated
   block data or a replicated dense channel, their values, under a table of
-  names the record carries;
+  names the record carries, with the names behind the indices that a channel
+  holds, such as those of fluids;
 - the whole chunk, in the format of a chunk record, when the list would not be
   shorter, for example after an explosion.
 

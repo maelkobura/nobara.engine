@@ -230,7 +230,13 @@ was read and written again byte for byte.
 
 ## The chunk inside `voxel`
 
-`voxel` is the serialization of nVoxel, version 2, whose block states are
-positions in `block_states`. Version 2 records with each dense channel its
-default value, as a varint after its width, so that a channel unknown to the
-reader can still return a cell to it.
+`voxel` is the serialization of nVoxel, version 3, whose block states are
+positions in `block_states`. Each dense channel has its default value, as a varint
+after its width, so that a channel unknown to the reader can still return a cell to
+it.
+
+Version 3 adds, after the default value, the names behind the indices that the
+values hold in their low bits, such as the identifiers of fluids: the number of
+these bits, 0 for a channel without names, then the count of names and each of
+them. The values hold positions in this table, from 1 on. A chunk of version 2 is
+still read.
