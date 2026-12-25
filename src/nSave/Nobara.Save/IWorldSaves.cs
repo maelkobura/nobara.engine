@@ -4,6 +4,7 @@
 
 using Nobara.Context;
 using Nobara.Core;
+using Nobara.Game;
 
 namespace Nobara.Save;
 
@@ -11,6 +12,27 @@ namespace Nobara.Save;
 /// <param name="Name">The name of the world in the storage backend.</param>
 /// <param name="Id">The UUID of the world, given when it was created.</param>
 public sealed record SavedWorld(string Name, Guid Id);
+
+/// <summary>The generator that makes the terrain of a dimension, as the metadata of the dimension record it.</summary>
+/// <param name="Id">The object identifier of the generator, such as <c>generator:example.worlds.overworld</c>.</param>
+/// <param name="Seed">The seed of the dimension. It never leaves the server.</param>
+public readonly record struct SavedGenerator(string Id, ulong Seed);
+
+/// <summary>A handler that <see cref="IWorldSaves.SubscribeOpened"/> registered. Dispose it to stop it.</summary>
+public sealed class WorldOpenedSubscription : IDisposable
+{
+    internal WorldOpenedSubscription(ModuleContext module, Action<SavedWorld> handler) => (Module, Handler) = (module, handler);
+
+    /// <summary>Gets whether the handler is still called.</summary>
+    public bool IsActive { get; private set; } = true;
+
+    internal ModuleContext Module { get; }
+
+    internal Action<SavedWorld> Handler { get; }
+
+    /// <summary>Stops the handler. A second call does nothing.</summary>
+    public void Dispose() => IsActive = false;
+}
 
 /// <summary>How a save point ended, and what it wrote.</summary>
 public sealed record SavePointResult
@@ -82,9 +104,11 @@ public sealed class DuplicateWorldOptions
 /// last save point is lost, unless the game asks for a point first.
 /// </para>
 /// <para>
-/// nSave never saves by itself, with one exception: when a dedicated server
+/// nSave never saves by itself, with two exceptions. When a dedicated server
 /// is asked to stop from outside, it commits a last point before the world
-/// closes, unless <c>save.saveOnStop</c> is false.
+/// closes, unless <c>save.saveOnStop</c> is false. When a dimension receives
+/// its first generator (<see cref="SetGenerator"/>), it commits a point at
+/// once: a crash must not lose the seed.
 /// </para>
 /// <para>
 /// Use it on the loop thread of the context. The tasks it returns complete on
@@ -97,6 +121,9 @@ public interface IWorldSaves
 {
     /// <summary>Gets the open world, or <see langword="null"/>: without a session, while the world opens, or in a session that keeps no world.</summary>
     SavedWorld? Current { get; }
+
+    /// <summary>Gets whether the session is opening a world: what the world holds is not known yet (<see cref="SubscribeOpened"/>).</summary>
+    bool IsOpening { get; }
 
     /// <summary>Gets the number of ticks that the open world has run since it was created; 0 without one.</summary>
     ulong GameTime { get; }
@@ -131,6 +158,39 @@ public interface IWorldSaves
     /// <exception cref="InvalidOperationException">A session has started already.</exception>
     /// <remarks>The world exists, empty, from the start of the session; its content is saved at the first save point. A name that is taken cancels the session (<see cref="StorageFailure.WorldExists"/>).</remarks>
     void CreateInNextSession(string name);
+
+    /// <summary>
+    /// Calls a handler each time a world opens or is created, while the
+    /// session starts: the clocks and the sections of the world and of its
+    /// dimensions are loaded, and none of its chunks is.
+    /// </summary>
+    /// <param name="module">The module of the handler, to which an exception is reported.</param>
+    /// <param name="handler">The handler, called on the loop thread.</param>
+    /// <returns>The subscription.</returns>
+    WorldOpenedSubscription SubscribeOpened(ModuleContext module, Action<SavedWorld> handler);
+
+    /// <summary>Gets the generator that made the terrain of a dimension of the open world.</summary>
+    /// <param name="dimension">The dimension.</param>
+    /// <param name="generator">Its generator and its seed.</param>
+    /// <returns><see langword="false"/> when no world is open, or when no generator is recorded for the dimension.</returns>
+    bool TryGetGenerator(DimensionId dimension, out SavedGenerator generator);
+
+    /// <summary>
+    /// Tells which generator makes the terrain of a dimension of the open
+    /// world in this session. The module that generates calls it from its
+    /// <see cref="SubscribeOpened"/> handler, in each session.
+    /// </summary>
+    /// <param name="dimension">The dimension.</param>
+    /// <param name="generator">The generator and the seed to record.</param>
+    /// <remarks>
+    /// Nobody calls it when the module of the generator is gone. The chunks
+    /// that the save holds then load as before, those that it does not hold
+    /// are refused with the name of the generator, instead of being empty,
+    /// and the metadata stay as they are.
+    /// </remarks>
+    /// <exception cref="ArgumentException">The identifier is empty, or nVoxel does not know the dimension.</exception>
+    /// <exception cref="InvalidOperationException">No world is open.</exception>
+    void SetGenerator(DimensionId dimension, SavedGenerator generator);
 
     /// <summary>
     /// Asks for a save point of the open world. Before the next tick, the

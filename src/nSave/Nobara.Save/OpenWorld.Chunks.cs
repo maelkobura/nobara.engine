@@ -52,6 +52,12 @@ internal sealed partial class OpenWorld
             ChunkRecord? record = Cache.Read(SaveKeys.TerrainChunk(request.Dimension, request.Chunk), ChunkRecord.Parser, static r => r.FormatVersion);
             if (record is null || record.Voxel.IsEmpty)
             {
+                if (DimensionOf(request.Dimension) is { LacksGenerator: true } dimension)
+                {
+                    content.Refuse($"world '{Info.Name}' does not hold it, and no module runs the generator of the {dimension.Id}, '{dimension.Record.Generator}'");
+                    return;
+                }
+
                 content.Decline();
             }
             else if (!_services.Tools.Chunks.Value!.TryRead(record, content, out string? error))

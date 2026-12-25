@@ -6,6 +6,7 @@ using System.Buffers.Binary;
 using Nobara.Blocks;
 using Nobara.Context;
 using Nobara.Core;
+using Nobara.Core.Logging;
 using Nobara.Core.Mathematics;
 using Nobara.Entity;
 using Nobara.Game;
@@ -381,6 +382,46 @@ public abstract class LoadingSuite
         {
             Assert.Equal(game.LampState(9), game.Load(Origin).GetState(0));
             Assert.Equal(3, generator.Produced);
+        }
+    }
+
+    [Fact]
+    public void WithoutTheGeneratorOfItsDimensionAWorldGivesItsChunksAndRefusesTheOthers()
+    {
+        var made = new SavedGenerator("generator:example.save.hills", 12);
+        var generator = new Generator();
+        using (SaveGame game = Start(create: true, configure: WithGenerator(generator, made)))
+        {
+            Assert.True(game.Saves.TryGetGenerator(DimensionId.Default, out SavedGenerator current));
+            Assert.Equal(made, current);
+
+            // Recorded without a request: the game asked for no point.
+            game.Harness.TickUntil(game.Engine, () => game.Saves.LastPoint is { Succeeded: true });
+            Assert.Throws<ArgumentException>(() => game.Saves.SetGenerator(new DimensionId(40), made));
+            Assert.ThrowsAny<ArgumentException>(() => game.Saves.SetGenerator(DimensionId.Default, default));
+        }
+
+        using (SaveGame game = Start(create: false, configure: WithGenerator(generator, made)))
+        {
+            generator.State = game.LampState(9);
+            game.Load(Origin);
+            Assert.Null(game.Saves.LastPoint);
+            Assert.True(game.Save().Succeeded);
+        }
+
+        using (SaveGame game = Start(create: false))
+        {
+            Assert.Equal(game.LampState(9), game.Load(Origin).GetState(0));
+            using ChunkTicket ticket = game.Context.Resolve<IChunkLoading>().AddTicket(game.Context, game.Terrain, Next, TicketLevel.Loaded);
+            game.Harness.TickUntil(game.Engine, () => game.Context.Resolve<IChunkLoading>().GetStatus(game.Terrain, Next).State == ChunkLoadState.Failed);
+            Assert.Contains(game.Harness.Log.Entries, e => e.Level == LogLevel.Error && e.ToString().Contains(made.Id, StringComparison.Ordinal));
+            Assert.Contains(game.Harness.Log.Entries, e => e.Level == LogLevel.Warning && e.ToString().Contains(made.Id, StringComparison.Ordinal));
+            Assert.True(game.Save().Succeeded);
+            using var reader = new SavedWorldReader(game);
+            Assert.Equal((made.Id, made.Seed), (reader.Dimension!.Generator, reader.Dimension.Seed));
+            game.EndSession();
+            Assert.False(game.Saves.TryGetGenerator(DimensionId.Default, out _));
+            Assert.Throws<InvalidOperationException>(() => game.Saves.SetGenerator(DimensionId.Default, made));
         }
     }
 
@@ -835,7 +876,12 @@ public abstract class LoadingSuite
         };
     }
 
-    private static Action<SaveGame> WithGenerator(Generator generator) => game => OnInitialize(game, context => context.Resolve<IChunkLoading>().AddProvider(context, generator));
+    private static Action<SaveGame> WithGenerator(Generator generator, SavedGenerator? recorded = null) => game => OnInitialize(game, context =>
+    {
+        context.Resolve<IChunkLoading>().AddProvider(context, generator);
+        IWorldSaves saves = context.Resolve<IWorldSaves>();
+        if (recorded is { } made) saves.SubscribeOpened(context, _ => saves.SetGenerator(DimensionId.Default, made));
+    });
 
     private static void Change(SaveGame game, Chunk chunk, int level) => chunk.SetState(0, game.LampState(level));
 
