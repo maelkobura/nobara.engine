@@ -98,7 +98,7 @@ library. No other module sees its types. nSave.Disk uses nothing but .NET.
 
 | Service | Use |
 | --- | --- |
-| `IWorldSaves` | A game module chooses the world that the next session opens or creates, asks for save points, and duplicates worlds. |
+| `IWorldSaves` | A game module chooses the world that the next session opens or creates, asks for save points, and duplicates worlds. The module that generates reads and records the generator of each dimension once the world is open. |
 | `SavePointResult` | How a point ended: success or the reason of the failure, the tick, the time, the freeze, what was captured, and the bytes written. |
 | `ISaveParticipants`, `ISaveParticipant<TState, TMessage>` | Modules save data that is neither a component nor in a chunk, for the world, a dimension, or a player. |
 | `IChunkContributor<TContent, TMessage>` | Modules save data with each chunk of the terrain, such as its light. |
@@ -323,7 +323,8 @@ session waits for the copy in progress.
 ### Save points
 
 `IWorldSaves.RequestPoint` asks for a point. nSave never saves by itself, but
-for the last point of a dedicated server, below. A point has three steps:
+for the last point of a dedicated server, below, and for the point that keeps the
+[first generator](#generated-chunks) of a dimension. A point has three steps:
 
 1. **Capture.** Before the next tick, on the loop thread, the simulation
    [freezes](../../docs/explanation/glossary.md#freeze) while what changed
@@ -341,13 +342,15 @@ A point captures:
 
 - **chunks** of the terrain that changed since they were loaded or last
   captured, with their scheduled ticks and the block data that a module changed
-  in place (`Chunk.MarkBlockDataChanged`). A chunk that the generator made and that
-  nothing changed is not saved: the generator makes it again;
+  in place (`Chunk.MarkBlockDataChanged`). Those that a generator just made are
+  [already on their way](#generated-chunks);
 - **persistent entities**, with the chunk they are in. An entity that appeared,
   changed, moved to another chunk, or was destroyed makes nSave write the
   chunks concerned. When such a chunk is not in memory, its blocks and its other
   entities stay the ones of the save;
-- the **heights** of each column of chunks whose blocks changed;
+- the **heights** of each column of chunks whose blocks changed, and those that
+  the generator gave it, apart: a shaft dug through every chunk in memory stays
+  open to the sky, and a building over ground that was never made does not hide it;
 - the other **grids** in memory, with their chunks that changed, and the removal
   of those that were destroyed or merged;
 - **players**, those connected and those whose entity a module keeps after they
@@ -374,6 +377,28 @@ unless `save.saveOnStop` is `false`. It runs after the `SessionEnding` handlers
 of the modules that depend on nSave. The game that hosts an integrated server
 decides for itself, in a `SessionEnding` handler: nSave adds no point there.
 
+### Generated chunks
+
+A chunk that a generator made is saved once, whether it changes or not, and is
+read from the save from then on: a new version of the generator, or another list
+of modules, changes no chunk that a player has seen. The copy starts in the tick
+that follows its loading, outside any save point, so the freeze does not grow
+with the number of chunks made since the last one. It waits in the [save
+cache](#loading), and the next point commits it. Before that, a crash loses the
+chunk, and the generator makes it again. If the chunk changes first, the point
+captures it like any other.
+
+A chunk that nobody made, such as one above the band of its generator, is saved
+only once something changes in it.
+
+The module that generates tells nSave which generator makes a dimension, in each
+session, with `SetGenerator` from its `SubscribeOpened` handler. The metadata of
+the dimension keep the identifier and the seed, which never leave the server.
+The first time, nSave commits a point at once, so that a crash does not lose the
+seed. When the metadata name a generator and no module gives one, such as after
+its removal, the chunks of the save load, the others are refused with the name
+of the generator, and the metadata stay as they are.
+
 ### Loading
 
 While a world is open, nSave is the first
@@ -384,8 +409,9 @@ data, and decompresses it. Three outcomes:
 
 - the save holds the blocks: the chunk has its cells, channels, block data,
   scheduled ticks, and version back;
-- it holds none: the next provider makes the chunk. The entities that the save
-  knows in it are created all the same;
+- it holds none: the next provider makes the chunk, unless the [generator of the
+  dimension](#generated-chunks) is gone. The entities that the save knows in it
+  are created all the same;
 - it holds a record that cannot be read, such as a damaged one: the chunk fails
   with the reason, and no generator replaces it.
 
@@ -641,7 +667,9 @@ None.
   release, the median freeze is 1 ms for 100 changed chunks, 26 ms for 1,000,
   and 93 ms for 5,000; with nothing changed, it stays under 1 ms with 5,000
   chunks in memory. Above a thousand chunks, about half of it is garbage
-  collection.
+  collection. Chunks that a generator made do not add to it: with 1,000
+  of them since the last point, it is 0.4 ms, as with 1,000 chunks in memory and
+  nothing changed. Each takes about 2 KiB on the disk, for hills with 6 blocks.
 
 ## Known limitations
 
@@ -671,6 +699,8 @@ None.
 - A persistent entity without a world transform has no chunk to be saved with:
   it is left out, with a warning. Keep its data in a participant.
 - A point cannot be canceled, and nothing saves periodically.
+- A world grows with every chunk that a generator makes, and nothing removes
+  those that nobody changed.
 - A block or an item that a module renamed is unknown under its former name:
   nothing maps the old identifier to the new one.
 - An entity whose definition is gone keeps its persistent components only, and
