@@ -264,6 +264,12 @@ character elsewhere. See [Physics](physics.md#characters).
 A fixed-size section of a grid of voxels. The voxel module stores the chunks of a grid
 and references them from the grid's entity.
 
+### Chunk attachment
+
+Data that a module sends to the clients with each chunk of the terrain, through
+nNetwork.Voxel, such as a map of the chunk that nVoxel does not know. See [the
+nNetwork module sheet](../../src/nNetwork/README.md#chunk-attachments).
+
 ### Chunk difference
 
 The changes of the blocks of a [chunk](#chunk) during one tick, which a server
