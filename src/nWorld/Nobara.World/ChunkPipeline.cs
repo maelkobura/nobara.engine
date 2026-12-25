@@ -160,6 +160,7 @@ internal sealed class ChunkPipeline
     public bool Generates(long x, long y, long z) => y >= MinChunkY && y <= MaxChunkY && HasBlocks(x) && HasBlocks(z);
 
     /// <summary>Tells whether the blocks of a chunk have coordinates of 32 bits.</summary>
+    [HotPath]
     public static bool HasBlocks(long coordinate) => coordinate is >= int.MinValue / VoxelCoordinates.ChunkSize and <= int.MaxValue / VoxelCoordinates.ChunkSize;
 
     [HotPath]

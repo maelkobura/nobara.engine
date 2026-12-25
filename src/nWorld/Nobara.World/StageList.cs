@@ -4,6 +4,7 @@
 
 using System.Collections.Immutable;
 using Nobara.Core;
+using Nobara.Voxel;
 
 namespace Nobara.World;
 
@@ -39,7 +40,9 @@ public sealed class StageList
 {
     private readonly ModuleContext _module;
 
-    internal StageList(ModuleContext module, Generator generator) => (_module, Generator) = (module, generator);
+    private readonly bool[] _isMultiBlock;
+
+    internal StageList(ModuleContext module, Generator generator, bool[] isMultiBlock) => (_module, Generator, _isMultiBlock) = (module, generator, isMultiBlock);
 
     /// <summary>Gets the generator, whose settings may choose the stages.</summary>
     public Generator Generator { get; }
@@ -59,6 +62,47 @@ public sealed class StageList
         Entries.Add(entry);
         return this;
     }
+
+    /// <summary>
+    /// Adds the stage that places the <see cref="World.Generator.Features"/>
+    /// of the generator: trees, ores, boulders. Put it once the ground is
+    /// finished, since a feature sees only what the stages before it did. Its
+    /// radii are those that the features need.
+    /// </summary>
+    /// <param name="name">The name of the stage, as for <see cref="Add"/>.</param>
+    /// <param name="heights">
+    /// The height of the highest block of the ground in each of the 1,024
+    /// columns of blocks of a chunk, X varying first, then Z, the same in
+    /// every chunk of a column. Without it, the features of the surface are
+    /// left out, with a warning, and those underground may be at any height.
+    /// </param>
+    /// <returns>The list.</returns>
+    /// <exception cref="ArgumentException">The name is not that of the module or is already used, <paramref name="heights"/> does not hold 1,024 values, or a stage already places the features.</exception>
+    public StageList AddFeatures(string name, GenerationData<int>? heights = null)
+    {
+        if (heights is not null && heights.Length != VoxelCoordinates.ChunkSize * VoxelCoordinates.ChunkSize)
+        {
+            throw new ArgumentException($"'{heights}' holds {heights.Length} values, and a chunk has 1,024 columns of blocks.", nameof(heights));
+        }
+
+        if (Features is { } existing) throw new ArgumentException($"The stage '{existing.Stage}' already places the features.", nameof(name));
+        Feature[] features = [.. Generator.Features.Where(f => heights is not null || !f.IsOnSurface)];
+        foreach (Feature feature in Generator.Features.Except(features))
+        {
+            _module.Logger.Warning($"'{feature}' grows on the surface, and '{Generator}' does not tell where it is: the feature is not placed.");
+        }
+
+        var reads = new List<GenerationData>();
+        if (features.Length > 0) reads.Add(GenerationData.Blocks);
+        if (features.Length > 0 && heights is not null) reads.Add(heights);
+        if (features.Any(f => !f.GrowsEverywhereIn(Generator))) reads.Add(GenerationData.Biomes);
+        (int horizontal, int vertical) = FeatureReach.Of(features).ToChunks();
+        Features = (name, [.. features]);
+        return Add(name, new StageOptions { HorizontalRadius = horizontal, VerticalRadius = vertical, Reads = reads, Writes = [GenerationData.Blocks] }, context => new FeatureStage(context, features, heights, _isMultiBlock));
+    }
+
+    /// <summary>Gets the stage of the features and those that it places, or <see langword="null"/> without such a stage.</summary>
+    internal (string Stage, ImmutableArray<Feature> Placed)? Features { get; private set; }
 
     /// <summary>Names the place between the stages already declared and the next ones, for the modules that insert stages.</summary>
     /// <param name="name">One of <see cref="InsertionPoints"/>, or a name of the module.</param>

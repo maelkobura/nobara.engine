@@ -5,6 +5,7 @@
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using Google.Protobuf;
+using Google.Protobuf.Collections;
 using Nobara.Core;
 using Nobara.Core.Resources;
 using Nobara.Game;
@@ -77,6 +78,15 @@ internal static class SettingsRecords
             Add(biome.Parameters.ObjectId);
         }
 
+        foreach (Feature feature in generator.PlacedFeatures)
+        {
+            contents[feature.ObjectId] = Sorted(feature.Content);
+            if (feature.Settings is { } added) contents[added.ObjectId] = feature.Module?.Resources.Find(added.ObjectId) is { } resource ? ByteString.CopyFrom(resource.Content.Span) : ByteString.Empty;
+
+            // A module that adds a member to a tag changes where the feature grows, and not the feature.
+            foreach ((string id, ImmutableArray<string> members) in feature.Tags) contents[id] = ByteString.CopyFromUtf8(string.Join('\n', members));
+        }
+
         return [.. contents.Select(c => new GenerationResource { Id = c.Key, Content = c.Value })];
 
         void Add(string id) => contents[id] = find(id) is { } resource ? ByteString.CopyFrom(resource.Content.Span) : ByteString.Empty;
@@ -121,6 +131,29 @@ internal static class SettingsRecords
                 .Order(StringComparer.Ordinal),
         ];
         return new GenerationSettingsChange(dimension, FingerprintOf(saved), FingerprintOf(current), resources, stages);
+    }
+
+    // Two modules may each add a biome or a block to a feature.
+    private static ByteString Sorted(Schemas.Feature content)
+    {
+        content = content.Clone();
+        Sort(content.Biome);
+        Sort(content.BiomeTag);
+        Sort(content.Generator);
+        SortBlocks(content.Placement.Support);
+        SortBlocks(content.Placement.Replace);
+        return content.ToByteString();
+
+        static void Sort(RepeatedField<string> values) => Replace(values, [.. values.Order(StringComparer.Ordinal)]);
+
+        static void SortBlocks(RepeatedField<FeatureBlocks> values) =>
+            Replace(values, [.. values.OrderBy(v => v.Block, StringComparer.Ordinal).ThenBy(v => v.Tag, StringComparer.Ordinal)]);
+
+        static void Replace<T>(RepeatedField<T> values, T[] sorted)
+        {
+            values.Clear();
+            values.Add(sorted);
+        }
     }
 
     // Two modules may each add an axis or turn off a stage: their overrides apply in the order in which the modules load.

@@ -222,7 +222,7 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
         if (!dimension.Generation.Generator.IsAvailable) return true;
         foreach (PipelineStage stage in dimension.Pipeline.Stages)
         {
-            if (stage.Module is { } module && !IsActive(module)) return true;
+            if ((stage.Module is { } module && !IsActive(module)) || stage.Stage is FeatureStage { LacksModule: true }) return true;
         }
 
         return false;

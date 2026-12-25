@@ -34,15 +34,18 @@ message GenerationSettings {
   // The names of the stages that run, in order.
   repeated string stages = 4;
 
-  // The generator, its settings, its biomes, and their parameters, sorted by
+  // The generator, its settings, its biomes, and their parameters, its
+  // features, their settings, and the tags that they name, sorted by
   // identifier.
   repeated GenerationResource resources = 5;
 }
 
 message GenerationResource {
-  // The object identifier: biome:example.worlds.plains.
+  // The object identifier: biome:example.worlds.plains, or that of a tag:
+  // #block:example.soil.
   string id = 1;
 
-  // The compiled content, the overrides applied: the message of its type.
+  // The compiled content, the overrides applied: the message of its type. For
+  // a tag, the identifiers of its members, one per line, in UTF-8.
   bytes content = 2;
 }

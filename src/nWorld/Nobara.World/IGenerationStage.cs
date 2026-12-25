@@ -111,7 +111,7 @@ public sealed class DimensionGeneration
     /// <summary>
     /// Gets the fingerprint of the settings, in lowercase hexadecimal: the
     /// SHA-256 of the band, of the names of the stages, and of the compiled
-    /// generator, biomes, and settings, overrides applied. It depends neither
+    /// generator, biomes, features, and settings, overrides applied. It depends neither
     /// on the order in which the modules load, nor on their versions, nor on
     /// the seed. Empty when the dimension cannot be generated, and while its
     /// stages are created.

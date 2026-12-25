@@ -263,7 +263,7 @@ internal sealed class WorldHarness : IDisposable
     {
         FileDescriptorSet set = FileDescriptorSet.Parser.ParseFrom(CompiledModule.FromAssembly(typeof(WorldModule).Assembly.Location)!.Schemas);
         FileDescriptor schema = HillsReflection.Descriptor;
-        foreach (FileDescriptorProto file in set.File.Where(f => f.Name is "biome.proto" or "biome_map.proto" or "generator.proto" or "generation.proto").ToList())
+        foreach (FileDescriptorProto file in set.File.Where(f => f.Name is "biome.proto" or "biome_map.proto" or "generator.proto" or "generation.proto" or "feature.proto").ToList())
         {
             set.File.Remove(file);
         }
@@ -356,6 +356,7 @@ internal sealed class WorldHarness : IDisposable
             harness.Context = context;
             context.Resources.RegisterDecoder("hillsbiome", data => new HillsBiome(data));
             context.Resources.RegisterDecoder("hillssettings", data => new HillsSettings(data));
+            Samples.Crystals.Register(context);
         }
 
         public void Initialize(ModuleContext context)

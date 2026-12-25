@@ -7,6 +7,7 @@ using System.Diagnostics.CodeAnalysis;
 using Nobara.Blocks;
 using Nobara.Core;
 using Nobara.Core.Resources;
+using Nobara.Voxel;
 
 namespace Nobara.World;
 
@@ -24,6 +25,7 @@ internal sealed class GeneratorRegistry : IGeneratorRegistry
     private readonly SortedDictionary<string, BiomeSelectorRegistration> _selectors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Generator> _byId = new(StringComparer.Ordinal);
     private readonly List<StageInsertionRegistration> _insertions = [];
+    private readonly FeatureRegistry _features = new();
     private Generator[]? _generators;
 
     public IReadOnlyList<Generator> Generators => Built;
@@ -96,15 +98,36 @@ internal sealed class GeneratorRegistry : IGeneratorRegistry
         return registration;
     }
 
+    public FeatureTypeRegistration RegisterFeatureType(ModuleContext module, FeatureType type)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(type);
+        if (_generators is not null)
+        {
+            throw new InvalidOperationException($"Module '{module.Module.Id}' registers the type of feature '{type.Name}' after the generators were built; register types while modules initialize.");
+        }
+
+        return _features.Register(module, type);
+    }
+
     /// <summary>Builds the generators, once every module has registered its types.</summary>
     /// <exception cref="WorldLoadException">A generator, or a resource that names one, cannot be loaded.</exception>
-    public void Build(ModuleContext context, IReadOnlyList<GeneratorDefinition> definitions, IBiomeRegistry biomes, IBlockRegistry blocks)
+    public void Build(ModuleContext context, IReadOnlyList<GeneratorDefinition> definitions, IReadOnlyList<FeatureDefinition> features, IBiomeRegistry biomes, IBlockRegistry blocks, IMultiBlockRegistry multiBlocks)
     {
         var problems = new List<WorldProblem>();
         GeneratorDefinition[] sorted = [.. definitions.OrderBy(d => d.Resource.ObjectId, StringComparer.Ordinal)];
         var byId = sorted.ToDictionary(d => d.Resource.ObjectId, StringComparer.Ordinal);
         Dictionary<string, List<GeneratorBiome>> parameters = ReadParameters(byId, biomes, problems);
         Dictionary<string, IGeneratorSettings> settings = ReadSettings(byId, problems);
+
+        _features.Build(context, features, biomes, blocks, multiBlocks, problems);
+        foreach (FeatureDefinition feature in features)
+        {
+            foreach (string id in feature.Content.Generator.Where(g => !byId.ContainsKey(g)))
+            {
+                problems.Add(new WorldProblem(feature.Resource.ObjectId, $"it names the generator '{id}', which does not exist", feature.Resource.Source));
+            }
+        }
 
         var generators = new List<Generator>(sorted.Length);
         foreach ((ResourceData resource, Schemas.Generator content) in sorted)
@@ -153,6 +176,8 @@ internal sealed class GeneratorRegistry : IGeneratorRegistry
 
             if (problems.Count == before) AddSelector(context, generator, selector, problems);
 
+            // Without a selector, no biome is known at any place.
+            generator.SetFeatures([.. _features.Features.Where(f => f.GrowsEverywhereIn(generator) || (generator.BiomeSelector is not null && f.GrowsIn(generator)))]);
             AddStages(context, generator, problems);
 
             // Copied now: a resource reloaded later does not change a generator.
@@ -174,7 +199,7 @@ internal sealed class GeneratorRegistry : IGeneratorRegistry
     }
 
     // What a module that its error policy turned off provides is not a mistake of the resource.
-    private static void CheckMissing(ModuleContext context, ResourceData resource, string kind, string name, List<WorldProblem> problems)
+    internal static void CheckMissing(ModuleContext context, ResourceData resource, string kind, string name, List<WorldProblem> problems)
     {
         ModuleInfo? off = context.ContextModules.FirstOrDefault(m => name.StartsWith(m.Id + ".", StringComparison.Ordinal) && !context.IsModuleActive(m.Id));
         if (off is not null)
@@ -235,7 +260,7 @@ internal sealed class GeneratorRegistry : IGeneratorRegistry
             return;
         }
 
-        var stages = new StageList(_types[generator.TypeName].Module, generator);
+        var stages = new StageList(_types[generator.TypeName].Module, generator, _features.IsMultiBlock);
         var insertions = new List<StageInsertion>();
         var messages = new List<string>();
         Declare(() => declare(stages));
@@ -265,6 +290,14 @@ internal sealed class GeneratorRegistry : IGeneratorRegistry
         }
 
         generator.SetStages(ordered);
+        if (stages.Features is { } placed)
+        {
+            generator.SetPlacedFeatures(placed.Stage, placed.Placed);
+        }
+        else if (generator.Features.FirstOrDefault(f => f.GrowsEverywhereIn(generator)) is { } feature)
+        {
+            context.Logger.Warning($"'{feature}' names '{generator}', whose type '{generator.TypeName}' has no stage for features: it places none.");
+        }
 
         void Declare(Action action)
         {
@@ -291,7 +324,7 @@ internal sealed class GeneratorRegistry : IGeneratorRegistry
                 continue;
             }
 
-            foreach (IBiomeParameters parameters in Read(registration, read, problems))
+            foreach (IBiomeParameters parameters in Read(() => read(registration.Module.Resources), problems))
             {
                 bool known = CheckGenerator(registration, registration.Type.BiomeParametersType!, parameters.ObjectId, parameters.GeneratorId, generators, problems);
                 if (!biomes.TryGet(parameters.BiomeId, out Biome? biome))
@@ -323,7 +356,7 @@ internal sealed class GeneratorRegistry : IGeneratorRegistry
                 continue;
             }
 
-            foreach (IGeneratorSettings settings in Read(registration, read, problems).OrderBy(s => s.ObjectId, StringComparer.Ordinal))
+            foreach (IGeneratorSettings settings in Read(() => read(registration.Module.Resources), problems).OrderBy(s => s.ObjectId, StringComparer.Ordinal))
             {
                 if (CheckGenerator(registration, registration.Type.SettingsType!, settings.ObjectId, settings.GeneratorId, generators, problems)
                     && string.Equals(generators[settings.GeneratorId].Content.Type, registration.Type.Name, StringComparison.Ordinal)
@@ -338,11 +371,11 @@ internal sealed class GeneratorRegistry : IGeneratorRegistry
     }
 
     // The resources are decoded here: a decoder that refuses one names it.
-    private static IReadOnlyList<T> Read<T>(GeneratorTypeRegistration registration, Func<ModuleResources, IReadOnlyList<T>> read, List<WorldProblem> problems)
+    internal static IReadOnlyList<T> Read<T>(Func<IReadOnlyList<T>> read, List<WorldProblem> problems)
     {
         try
         {
-            return read(registration.Module.Resources);
+            return read();
         }
         catch (WorldLoadException exception)
         {
