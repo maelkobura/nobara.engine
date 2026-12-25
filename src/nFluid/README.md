@@ -15,7 +15,10 @@ is saved with the chunks, and sent to the clients with them.
 On the server, nFluid moves the fluids of the terrain. Those of the mode `Levels`
 fall, run toward the nearest drop, and dry up without their source. Those of the
 mode `Volume` fall and level, and keep every unit.
-[Fluids](../../docs/explanation/fluids.md) explains both rules and their cost.
+Fluids react with each other and with blocks, as the
+[`FluidReaction`](../../docs/reference/formats/fluid-reaction.md) resources say, and
+sweep away the blocks that they destroy.
+[Fluids](../../docs/explanation/fluids.md) explains these rules and their cost.
 
 ## Status
 
@@ -47,25 +50,30 @@ throws.
 
 ## Entry points
 
-On the server, nFluid joins the simulation tick with two systems:
-`nobara.fluid.flow`, in the stage `World`, after `nobara.voxel.random_ticks`, moves
-the fluids; `nobara.fluid.changes`, in the stage `Late`, tells the changes of the
-tick.
+On the server, nFluid joins the simulation tick with three systems:
+
+- `nobara.fluid.blocks`, in the stage `World`, before `nobara.voxel.batches`, submits
+  the blocks that the last tick decided to change;
+- `nobara.fluid.flow`, in the stage `World`, after `nobara.voxel.random_ticks`, moves
+  the fluids;
+- `nobara.fluid.changes`, in the stage `Late`, tells the changes of the tick.
 
 | Service | Side | Use |
 | --- | --- | --- |
 | `IFluidRegistry` | Both | The fluids and their tags, from the initialization of the modules that depend on nFluid. |
+| `IFluidReactions` | Both | The reactions. A module may add some while it initializes. |
 | `IFluidLayer` | Both | What the cells hold. Writes and notifications on the server only. |
 | `IFluidSimulation` | Both | The active cells, the delay on the budget, the balance of the volumes, and the directions of a flow. All but the last are zero on a client. |
 
 | Type | Use |
 | --- | --- |
 | `Fluid` | A fluid: mode, viscosity, flow distance, forming of sources, density, appearance, and its resource. |
+| `FluidReaction`, `FluidReactionResult` | A reaction: the fluid, what it touches, its conditions, its priority, and what both cells become. |
 | `FluidCell` | What a cell holds, in 16 bits: the fluid, an amount from 0 to 255, and whether it is a [source](../../docs/explanation/glossary.md#source) or part of a [reservoir](../../docs/explanation/glossary.md#reservoir). |
 | `FluidCapacity` | What a block leaves: the largest amount, and the openings of each face. |
 | `FluidWrite` | A cell and its content, for writes in a batch. |
 | `FluidActivity`, `FluidBacklog` | The cells that the simulation follows, and how late it is on its budget. |
-| `FluidBalance` | The volume that left the cells or entered them: residue, volume lost to blocks, and what reservoirs gave and took. |
+| `FluidBalance` | The volume that left the cells or entered them: residue, volume lost to blocks, and what reservoirs and reactions gave and took. |
 | `FluidChanges`, `DisplacedFluid` | The cells of a chunk that changed during a tick, and the volumes that blocks pushed out. |
 
 ### Reading and writing
@@ -111,7 +119,7 @@ block change it, per state if needed:
 | Property | Type | Effect |
 | --- | --- | --- |
 | `<RefusesFluids>` | bool | The cell holds no fluid, whatever the shape leaves. |
-| `<DestroyedByFluids>` | bool | A fluid that flows destroys the block. `FluidCapacity.IsDestroyedByFluids` gives it; nothing destroys the block yet, and the fluid runs through it. |
+| `<DestroyedByFluids>` | bool | A fluid that flows [destroys the block](#blocks-that-fluids-destroy). `FluidCapacity.IsDestroyedByFluids` gives it. |
 
 ### Simulation
 
@@ -142,6 +150,43 @@ int faces = simulation.GetDirections(terrain, position);             // a bit pe
   [reservoir](../../docs/explanation/fluids.md#reservoirs) or to end it.
 - `GetDirections` is for the mode `Levels`: it gives 0 for a volume.
 - The changes of a flow are told by `IFluidLayer.Subscribe`, as the others are.
+
+### Reactions
+
+The [`FluidReaction`](../../docs/reference/formats/fluid-reaction.md) resources of every
+module are there without a call: see [make two fluids
+react](../../docs/guides/make-two-fluids-react.md). A module that computes a reaction registers it while it
+initializes, before nFluid starts:
+
+```csharp
+IFluidRegistry fluids = context.Resolve<IFluidRegistry>();
+context.Resolve<IFluidReactions>().Register(context, new FluidReaction("example.game.burns", fluids.Get("fluid:example.game.oil"), fluids.Get("fluid:example.game.lava"))
+{
+    Result = FluidReactionResult.Empty,
+    Priority = 1,
+});
+```
+
+- The reactions happen in the terrain, in the active chunks, at the tick that
+  follows the contact.
+- The blocks of a tick change in one technical batch of cause `BlockCause.Fluid`: no hook
+  runs, and nothing is dropped. `IVoxelBatches.Subscribe` tells it, and so does a client
+  that receives it.
+- A write that puts two fluids beside each other wakes them, and so does the load of a
+  chunk.
+
+### Blocks that fluids destroy
+
+A fluid that would enter the cell of a block with `<DestroyedByFluids>` breaks it first,
+with an action batch of cause `BlockCause.Fluid`, without an actor. The hooks `Breaking`
+and `Broken` of nBlocks run as for a player:
+
+- a handler of `Broken` drops the item;
+- a handler of `Breaking` that cancels the batch, or takes the block out of it, keeps
+  the block. The fluid stays out, and asks again only when something changes around.
+
+The blocks that the fluids of a tick reach are in the same batch, wherever they are. To keep
+one, take it out with `Remove`: `Cancel` keeps them all. A block of several cells breaks whole.
 
 ### Debug window
 
@@ -201,6 +246,7 @@ fluid is not told.
 | Type | Prefix | Content |
 | --- | --- | --- |
 | [`Fluid`](../../docs/reference/formats/fluid.md) | `fluid:` | Mode, viscosity, flow distance, forming of sources, density, and appearance. |
+| [`FluidReaction`](../../docs/reference/formats/fluid-reaction.md) | `fluidreaction:` | A fluid, what it touches, conditions, priority, and what both cells become. |
 
 ## Constraints
 
@@ -240,6 +286,9 @@ fluid is not told.
   | Volumes poured on flat ground from 10 blocks high | 20 ms | 13 ms |
   | Columns of 40 blocks of volume that fall and spread | 21 ms | 16 ms |
 
+  The first line takes 4 ms more with one worker when the fluid has reactions, with a
+  fluid or with a block, and none of them happens.
+
   A cave of 10,000 cells into which a volume is poured for 4,000 ticks comes to rest
   1,210 ticks later. A tick takes 0.8 ms on average, 14 ms at most, without a limit on
   the budget.
@@ -254,8 +303,9 @@ fluid is not told.
 
 ## Known limitations
 
-- No fluid reacts, destroys a block, or acts on an entity, and nothing draws them,
-  apart from the debug window.
+- No fluid acts on an entity, and nothing draws them, apart from the debug window.
+- A block does not react with the fluid of its own cell, such as a slab in water, and
+  a block of several cells does not react at all.
 - A volume has no pressure: it does not rise in the other branch of a U-shaped tube.
 - A volume crosses a face that is open anywhere, whatever its height: a slab at the
   bottom of its cell does not hold back a shallow pool.
@@ -275,4 +325,12 @@ fluid is not told.
 - Nothing is told on a client.
 - A cell loaded from a save keeps its amount when the capacity of its block became
   smaller since.
-- A change of the `Fluid` resources while the game runs is refused.
+- What a reaction or a break decided in the last tick is not saved. The load of the chunk
+  finds the contacts again, except a block to destroy placed in a source or in a volume at
+  rest, and a contact across two chunks of which only one was unloaded.
+- A block of several cells whose other cells are in a chunk that is not in memory does not
+  break. The load of that chunk does not always ask again.
+- A result of the last tick does not see the batches already waiting for this one. When a
+  player breaks a torch in the tick in which a fluid takes it, `Broken` runs twice; a block
+  that a player places in a cell about to react is replaced.
+- A change of the `Fluid` and `FluidReaction` resources while the game runs is refused.

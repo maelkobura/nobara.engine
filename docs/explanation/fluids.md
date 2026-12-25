@@ -150,8 +150,55 @@ does not hold it, and it is lost when the chunk of the block leaves memory first
 
 ### Beside a level
 
-Two fluids never mix. A volume is a wall for a fluid of the mode `Levels`, and the
+Two fluids never mix. Without a [reaction](#reactions), a volume is a wall for a fluid of the mode `Levels`, and the
 other way around. When a volume leaves a cell, the levels around it take the place.
+
+## Reactions
+
+A [fluid reaction](glossary.md#fluid-reaction) says what happens where a fluid touches
+another fluid, or a block. The game declares them in
+[resources](../reference/formats/fluid-reaction.md); without one, two fluids only compete
+for the cells. Two cells touch when they share a face that a fluid crosses: a slab
+keeps the fluid above it from the one below.
+
+The update of a cell looks for reactions before anything else:
+
+1. While nothing is written yet, the update notes the cells that a reaction
+   changes, and leaves them out of the flow.
+2. Once the updates of the tick are done, each cell keeps one reaction: the highest
+   priority, then the first identifier. The order of the updates, and of the
+   chunks, changes nothing.
+3. The next tick applies the results together, on the cells that are still as they
+   were: all the blocks in one batch, then the fluids.
+
+The two sides of a contact are cells like the others. A cell of water between two cells of
+lava can cool both. When another contact wins one side, the other side still gets its own
+result.
+
+What a reaction makes can react in turn, from the next step of the fluid on. A chain
+thus takes a step per link, and stays within the budget of the tick, even when it never
+ends.
+
+When the game starts, the reactions go into a table by fluid and by block. A fluid
+without a reaction pays one look into it per update.
+
+A volume that reacts is neither kept nor lost by the flow: `IFluidSimulation.Balance`
+counts what the reactions took, and what they made.
+
+## Blocks that a flow destroys
+
+A fluid that is about to enter the cell of a block with `<DestroyedByFluids>`, such as a
+torch, asks for the block to break, and stays out meanwhile. The block breaks in the next
+tick, as if a player broke it: a hook may drop its item, or refuse.
+
+- When the block breaks, the fluid enters.
+- When a hook refuses, the block holds the fluid back: a fall that lands on it spreads
+  aside. nFluid asks again only when something changes around.
+
+Until the block breaks, a fluid does not see a drop there. One that falls on a torch may
+thus spread for a step, then fall into the hole: during that step, it may react with
+what it touches, or destroy another block. A volume that a placed block pushes out
+does not enter such a cell either, and is lost when it finds no other room.
 
 ## Active cells
 

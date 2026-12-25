@@ -856,6 +856,12 @@ What every cell of a [grid](#grid) holds of a [fluid](#fluid): a
 [dense channel](#dense-channel) of the chunks, which nFluid writes. See [the nFluid
 module sheet](../../src/nFluid/README.md).
 
+### Fluid reaction
+
+What happens where a [fluid](#fluid) touches another fluid, or a block, defined by a
+[`FluidReaction` resource](../reference/formats/fluid-reaction.md). See
+[fluids](fluids.md#reactions).
+
 ### Flow distance
 
 The number of blocks that a [fluid](#fluid) of the mode `Levels` runs from its
