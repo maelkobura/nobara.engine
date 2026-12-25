@@ -19,6 +19,22 @@ dependencies of the module. The project file declares none of them.
   <Level>platform</Level>
   <Side>both</Side>
 
+  <About>
+    <Name>Voxel</Name>
+    <Description>Voxel worlds made of chunks and moving grids.</Description>
+    <Logo>assets/logo.png</Logo>
+    <Banner>assets/banner.png</Banner>
+    <Authors>
+      <Author name="Example Studio" />
+    </Authors>
+    <License>MPL-2.0</License>
+    <Links>
+      <Link type="website" url="https://example.com" />
+      <Link type="source" url="https://example.com/source" />
+      <Link type="issues" url="https://example.com/issues" />
+    </Links>
+  </About>
+
   <Dependencies>
     <Module id="nobara.game" version="^1.0" />
     <Module id="nobara.lighting" version="^1.0" optional="true" />
@@ -63,6 +79,7 @@ most once, except the entries of the lists. XML comments are allowed anywhere.
 | `<Version>` | Yes | A semantic version with three numbers, an optional pre-release suffix, and optional build metadata: `1.2.0`, `2.0.0-beta.1`, `1.0.0+7`. It becomes the version of the assembly and of the package. |
 | `<Level>` | Yes | `platform` or `game`. A platform module never depends on a game module. |
 | `<Side>` | Yes | `client`, `server`, or `both`. |
+| [`<About>`](#about) | No | What a list of modules shows: display name, description, images, authors, license, and links. |
 | [`<Dependencies>`](#dependencies) | No | Modules this module depends on. |
 | [`<Libraries>`](#libraries) | No | Third-party NuGet packages that are not modules. |
 | `<Conflicts>` | No | `<Module id="…"/>` entries: modules this module cannot run with. |
@@ -83,6 +100,37 @@ underscores separated by dots, each starting with a letter, such as
 the identifier of the NuGet package, the name of the assembly, and the name of
 the project, compared without case: the project `Nobara.Voxel` holds the
 module `nobara.voxel`.
+
+## `<About>`
+
+The presentation of the module, for a screen that lists the modules of a game.
+Every element is optional.
+
+| Element | Content |
+| --- | --- |
+| `<Name>` | The display name. Without it, a list shows the `<Id>`. It is not the `<ShortName>`, which qualifies properties. |
+| `<Description>` | Plain text. Spaces at both ends are removed; line breaks and indentation inside are kept. |
+| `<Logo>` | Path of a PNG image: square, at most 256x256 pixels. |
+| `<Banner>` | Path of a PNG image: exactly four times wider than high, at most 1024x256 pixels. |
+| `<Authors>` | One `<Author name="…"/>` per author, each name once. |
+| `<License>` | An [SPDX license expression](https://spdx.org/licenses/): `MPL-2.0`, `MIT OR Apache-2.0`, or `LicenseRef-Proprietary` for a license that is not in the SPDX list. |
+| `<Links>` | `<Link type="…" url="…"/>` entries, at most one of each type: `website`, `source`, and `issues`. The address is absolute and in `https`. |
+
+The name and the description are shown as they are written: they are not
+translation keys, since the translations of a module that is not loaded cannot
+be read.
+
+The paths of the images are relative to `module.nobara`. The images are
+independent: a module may have both, either, or none, and neither replaces the
+other. They are embedded in the assembly of the module, unchanged, as
+`nobara/logo.png` and `nobara/banner.png`, so that they can be read without
+loading it. A missing file, a file that is not a PNG image, and an image of the
+wrong size are errors (`NRC111`). A change of an image alone builds the module
+again.
+
+`Nobara.Sdk` also [fills the NuGet package](../../../tools/Nobara.Sdk/README.md#package-metadata)
+of the module from this block, and a module reads it at run time through
+[the core](../../../src/Core/README.md#presentation-of-the-modules).
 
 ## `<Dependencies>`
 
@@ -181,10 +229,14 @@ backend, without an active backend of it on that side, fails to build.
 The SDK reports a problem as `module.nobara(line,column): error CODE: message`.
 `NSDK001` (missing file) and `NSDK005` (`<Id>` that does not match the project
 name) are listed in [the SDK page](../../../tools/Nobara.Sdk/README.md#errors);
-the other codes, `NRC100` to `NRC110`, in [the resource compiler
+the other codes, `NRC100` to `NRC111`, in [the resource compiler
 page](../../../tools/Nobara.ResourceCompiler/README.md#diagnostics).
 
 ## Known limitations
 
+- Only the header of an image is checked: a PNG file that is damaged after it is
+  embedded as it is.
+- An identifier of `<License>` is not compared with the SPDX list. NuGet does
+  it when the module is packed.
 - A version range is not checked against the version of a local project when
   a single module is built; the distribution checks do it.

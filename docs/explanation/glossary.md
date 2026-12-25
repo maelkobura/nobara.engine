@@ -1490,6 +1490,13 @@ local projects; `nobara generate` writes it. [Nobara.Sdk](#nobarasdk) turns a
 dependency into a project reference when the map names a project for it. See [the SDK
 page](../../tools/Nobara.Sdk/README.md#local-modules).
 
+### Module presentation
+
+What a module declares about itself for a screen that lists modules: display
+name, description, logo, banner, authors, license, and links. The logo is a
+square image, the banner a wide one. It can be read when the module does not
+run. See [the `<About>` element](../reference/formats/module-nobara.md#about).
+
 ### Module source
 
 Where the core finds the modules of a distribution: one assembly per module in

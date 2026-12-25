@@ -19,6 +19,7 @@ the project file, and sets what the project file leaves out:
 
 - the assembly name and the package identifier, which are the project name;
 - the version of the assembly and of the package, which is `<Version>`;
+- the [metadata of the package](#package-metadata), from `<About>`;
 - one reference per module in `<Dependencies>`: a project reference when the
   module map names a local project for it, a package reference with the
   declared range otherwise;
@@ -225,6 +226,31 @@ A generator project is an ordinary Roslyn component that targets
 module that depends on `X` does not get the generator of `X`: it declares the
 dependency on `X` itself.
 
+## Package metadata
+
+The SDK fills the NuGet package of a module from
+[`<About>`](../../docs/reference/formats/module-nobara.md#about), so that the
+project file does not repeat it:
+
+| Element | Property | In the package |
+| --- | --- | --- |
+| `<Name>` | `Title` | Title |
+| `<Description>` | `PackageDescription` | Description |
+| `<Authors>` | `Authors` | Authors |
+| `<License>` | `PackageLicenseExpression` | License |
+| `<Logo>` | `PackageIcon` | Icon, stored as `logo.png` |
+| `<Link type="website">` | `PackageProjectUrl` | Project address |
+| `<Link type="source">` | `RepositoryUrl` | Repository address |
+
+An element that `module.nobara` gives replaces the property of the project
+file, a `PackageLicenseFile` included for `<License>`; one that it leaves out
+changes nothing. The banner and the `issues` link
+have no equivalent in NuGet.
+
+NuGet compares the license with its own list when it packs: it warns about a
+`LicenseRef-` identifier (`NU5124`), and refuses an identifier that SPDX
+deprecated (`NU5032`).
+
 ## Schemas and resources
 
 A module may hold `.proto` schemas in `Schemas/` and resources in
@@ -243,7 +269,8 @@ A module may hold `.proto` schemas in `Schemas/` and resources in
 
 Every module embeds `nobara/module.pb` and `nobara/resources.pb`; a module with
 schemas also embeds `nobara/schemas.pb`, and the binary files referenced by its
-resources are embedded as `nobara/files/<path>`.
+resources are embedded as `nobara/files/<path>`. The logo and the banner of a
+module that has them are embedded as `nobara/logo.png` and `nobara/banner.png`.
 
 A schema may import a schema of a declared dependency, by its path in the
 `Schemas/` folder of that dependency; see [the schema options
@@ -257,8 +284,8 @@ it as a project reference that does not reference its assembly, so that it is
 restored and built first, and passes its output to the resource compiler.
 
 `NobaraCompileResources` is skipped when none of its inputs changed: the
-`.nof` files, the other files of `Resources/`, `module.nobara`, the descriptor
-set, the referenced assemblies, the plugins, and the task. When it runs, the
+`.nof` files, the other files of `Resources/`, `module.nobara`, the images it
+names, the descriptor set, the referenced assemblies, the plugins, and the task. When it runs, the
 compiler parses again only the files that changed.
 
 The formats are described in [the `.nof`
@@ -287,7 +314,7 @@ Errors name `module.nobara` and the line when the position is known.
 | `NSDK005` | `<Id>` does not match the project name. |
 | `NSDK006` | A contract assembly `Nobara.X.Contracts` has no module `Nobara.X` next to it. |
 | `NSDK007` | A contract assembly references a project or a package that is neither the core nor a contract assembly. |
-| `NRC100` to `NRC110` | The manifest is invalid; see [the resource compiler page](../Nobara.ResourceCompiler/README.md#diagnostics). |
+| `NRC100` to `NRC111` | The manifest is invalid; see [the resource compiler page](../Nobara.ResourceCompiler/README.md#diagnostics). |
 | `NRC001` to `NRC602` | A resource or a schema is invalid, from the resource compiler. |
 
 ## Building and testing
@@ -304,6 +331,10 @@ restoring the solution puts them.
 
 ## Known limitations
 
+- A build compares dates, not contents: a resource or an image replaced by a
+  file older than the last build is not compiled again.
+- The package of a contract assembly does not receive the metadata of its
+  module.
 - The version range of a dependency is not checked against the version of a
   local project.
 - Plugins, source generators, and importable schemas of dependencies restored
