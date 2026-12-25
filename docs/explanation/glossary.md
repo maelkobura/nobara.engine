@@ -202,6 +202,12 @@ blocks of bytes of at most a declared size, for content whose size varies,
 such as a stack of items with its components. See [the nNetwork module
 sheet](../../src/nNetwork/README.md#byte-objects).
 
+### Capacity
+
+The largest amount of [fluid](#fluid) that a cell holds, from 0 to 255, and the
+openings of its faces: what the [shape](#shape) of its block leaves. See [the
+nFluid module sheet](../../src/nFluid/README.md#capacity).
+
 ### Center of mass
 
 The point of a [grid body](#grid-body) around which it turns, in the frame of
@@ -802,6 +808,17 @@ darkest, so the shape of the terrain reads before there is lighting. See
 A phase of the loop that runs once per tick due rather than once per frame,
 so zero, one, or several times in a frame. See [the core
 page](../../src/Core/README.md#loop).
+
+### Fluid
+
+What a cell of a [grid](#grid) may hold beside its block, such as water, defined
+by a [`Fluid` resource](../reference/formats/fluid.md).
+
+### Fluid layer
+
+What every cell of a [grid](#grid) holds of a [fluid](#fluid): a
+[dense channel](#dense-channel) of the chunks, which nFluid writes. See [the nFluid
+module sheet](../../src/nFluid/README.md).
 
 ### Frame
 
@@ -1460,6 +1477,11 @@ The platform module that supplies the event bus of each context: typed events,
 priorities, cancellation, synchronous and deferred delivery, and removable
 handlers. See [its module sheet](../../src/nEvent/README.md).
 
+### nFluid
+
+The module of the [fluids](#fluid) and of the [fluid layer](#fluid-layer). See [the
+nFluid module sheet](../../src/nFluid/README.md).
+
 ### nFrames
 
 The platform module of the window, on the client: the neutral API of the
@@ -1941,6 +1963,11 @@ The declaration by a module that it holds an exclusive resource, identified
 by an opaque name such as a main window. The core guarantees that each name
 has a single holder.
 
+### Reservoir
+
+Cells of [fluid](#fluid) that give without emptying, such as an ocean, each marked
+in the [fluid layer](#fluid-layer).
+
 ### Resource
 
 An object or a file described in a `.nof` file, compiled into the assembly of
@@ -2166,6 +2193,11 @@ What plays when a module asks for a sound: a resource of type `Sound`, such
 as `sound:example.sounds.step`, which groups [variants](#variant) and their
 settings (volume, pitch, bus, spatial settings, loop, streaming, priority,
 limit of instances). See [the `Sound` reference](../reference/formats/sound.md).
+
+### Source
+
+A cell from which a [fluid](#fluid) of the mode `Levels` runs, marked in the [fluid
+layer](#fluid-layer). It becomes an ordinary cell when fluid is taken from it.
 
 ### SPIR-V
 

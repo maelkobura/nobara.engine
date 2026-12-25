@@ -45,6 +45,10 @@ notification, with `DataChanged` set, the same old and new state, and the
 values removed by a `RemoveData` in `RemovedData`; the cause and the actor of
 the call travel with it. A write to a chunk that is not in memory is dropped.
 
+A module that changes thousands of cells per tick writes its dense channel outside
+the batches, in jobs, and tells the changes itself: see [channels written in
+place](../../src/nVoxel/README.md#channels-written-in-place).
+
 ## Notifications and neighbors
 
 Notifications are per chunk and per batch, with changes ordered by local chunk
@@ -94,7 +98,9 @@ footprint.
 multiblocks and their metadata to a new grid. Merge rotates block states and
 rotatable block data by zero to three quarter turns, applies an offset, rejects
 occupied destinations, and destroys the absorbed grid after its removal batch
-completes.
+completes. The dense channels of the cells of air follow too: those that the split
+selects, and all those of the grid that a merge absorbs. A target cell that has a
+block, or a value of its own, keeps it.
 
 The item usage handler supplied by nVoxel turns a placeable block item into a
 `Place` request on the face adjacent to the targeted block. If the block has

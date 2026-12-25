@@ -513,7 +513,9 @@ change: a change of the data alone writes nothing. When a contributor throws, or
 returns nothing, the chunk is saved without its section. Use it for what can be
 computed again, as nLighting does for [light](../nLighting/README.md#saved-light);
 data that must not be lost belongs in the block data or a dense channel of
-nVoxel.
+nVoxel, whose changes, those [written in
+place](../nVoxel/README.md#channels-written-in-place) included, write the chunk
+again.
 
 ### Identity of the world
 
