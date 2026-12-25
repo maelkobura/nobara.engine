@@ -63,6 +63,28 @@ public sealed class ErrorPolicyTests : IDisposable
     }
 
     [Fact]
+    public void A_disabled_module_keeps_its_presentation_and_its_images()
+    {
+        byte[] logo = [1, 2, 3];
+        ModuleContext? screen = null;
+        _distribution
+            .Module("example.menu", m => m.Side = F.Side.Client, behavior: m => m.OnInitialize = c => screen = c)
+            .Module("example.weeds", m => m.About = new F.About { Name = "Weeds", Authors = { "Example Studio" } }, m => m.OnStart = _ => throw new InvalidOperationException("blight"))
+            .Module("example.rules", m => m.Side = F.Side.Server)
+            .Resource("example.weeds", ModuleAbout.LogoResource, logo)
+            .Policy("example.weeds", F.Policy.Disable);
+        using Engine engine = _distribution.Load();
+        engine.MainContext.Start();
+
+        Assert.False(engine.MainContext.IsModuleActive("example.weeds"));
+        ModuleInfo weeds = screen!.ContextModules.Single(m => m.Id == "example.weeds");
+        Assert.Equal("Weeds", weeds.About.Name);
+        Assert.Equal(["Example Studio"], weeds.About.Authors);
+        Assert.Equal(logo, weeds.ReadLogo());
+        Assert.Null(weeds.ReadBanner());
+    }
+
+    [Fact]
     public void A_module_that_calls_code_of_another_module_reports_its_exceptions_under_the_policy_of_that_module()
     {
         var contexts = new Dictionary<string, ModuleContext>();

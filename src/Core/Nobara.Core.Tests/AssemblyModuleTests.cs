@@ -47,6 +47,9 @@ public sealed class AssemblyModuleTests : IClassFixture<SampleModules>, IDisposa
     private static int LoadedCopies(string assemblyName) =>
         AssemblyLoadContext.All.SelectMany(c => c.Assemblies).Count(a => a.GetName().Name == assemblyName);
 
+    private static byte[] Source(string module, string image) =>
+        File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestModules", module, "Assets", image));
+
     [Fact]
     public void Starts_and_stops_three_modules_built_with_the_sdk()
     {
@@ -103,6 +106,52 @@ public sealed class AssemblyModuleTests : IClassFixture<SampleModules>, IDisposa
         Assert.Equal(baseCopies, LoadedCopies("Example.Base"));
         Assert.Null(AppContext.GetData("Example.Rogue.Ran"));
         Assert.Contains(_log.Entries, e => e.Level == LogLevel.Critical && e.Message.Contains("example.rogue"));
+    }
+
+    [Fact]
+    public void Reads_the_presentation_of_a_loaded_module_from_its_assembly()
+    {
+        (string install, byte[] distribution) = _samples.Install(["Example.Base", "Example.Feature"]);
+
+        using Engine engine = Load(install, distribution);
+
+        ModuleInfo module = engine.Modules.Single(m => m.Id == "example.base");
+        Assert.Equal("Example Base", module.About.Name);
+        Assert.Equal("MPL-2.0", module.About.License);
+        Assert.Equal(Source("Example.Base", "banner.png"), module.ReadBanner());
+        Assert.Null(module.ReadLogo());
+
+        ModuleInfo silent = engine.Modules.Single(m => m.Id == "example.feature");
+        Assert.Equal(string.Empty, silent.About.Name);
+        Assert.Empty(silent.About.Authors);
+        Assert.Null(silent.ReadLogo());
+        Assert.Null(silent.ReadBanner());
+    }
+
+    [Fact]
+    public void Reads_the_images_of_an_assembly_without_loading_it()
+    {
+        byte[] image = File.ReadAllBytes(_samples.Assembly("Example.Rogue"));
+
+        Assert.Equal(Source("Example.Rogue", "logo.png"), AssemblyModuleSource.ReadManifestResource(image, ModuleAbout.LogoResource));
+        Assert.Null(AssemblyModuleSource.ReadManifestResource(image, ModuleAbout.BannerResource));
+        Assert.Equal(0, LoadedCopies("Example.Rogue"));
+    }
+
+    [Fact]
+    public void Reports_a_module_whose_file_cannot_be_read_any_more()
+    {
+        string install = Path.Combine(_data, "install");
+        string path = Path.Combine(install, "game", "Example.Gone.dll");
+        var source = new AssemblyModuleSource(install);
+        var image = new ModuleImage("example.gone", path, default);
+
+        Assert.ThrowsAny<IOException>(() => source.ReadResource(image, ModuleAbout.LogoResource));
+
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "not an assembly");
+        var exception = Assert.Throws<IOException>(() => source.ReadResource(image, ModuleAbout.LogoResource));
+        Assert.Contains("'example.gone'", exception.Message);
     }
 
     [Fact]
