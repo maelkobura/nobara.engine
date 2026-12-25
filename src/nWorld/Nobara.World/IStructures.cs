@@ -70,6 +70,16 @@ public interface IStructures
     /// <returns>The subscription.</returns>
     /// <remarks>The handler may read and write the chunks (<see cref="IVoxelWorlds.ChunkAccess"/>), such as their block data. It submits what else it changes for later, such as a batch of blocks or an entity to create: after a crash between a save point and that work, the chunk is saved without it, and the marker is not handled again.</remarks>
     StructureMarkerSubscription SubscribeMarker(ModuleContext module, string name, Action<StructureMarker> handler);
+
+    /// <summary>Makes a template of the blocks of a terrain and of their data, for a tool that writes <c>.nbst</c> files.</summary>
+    /// <param name="dimension">The dimension.</param>
+    /// <param name="first">A corner.</param>
+    /// <param name="second">The opposite corner. Both are included.</param>
+    /// <param name="unchanged">The object identifier of the block whose cells leave the world as it is when the template is placed, or <see langword="null"/>: every cell then replaces what is there, air included.</param>
+    /// <returns>The file, or what is wrong.</returns>
+    /// <exception cref="ArgumentException">The dimension has no terrain.</exception>
+    /// <remarks>It reads the whole box at once: call it from a tool, not during play. In a tick system, declare that <see cref="IVoxelWorlds.ChunkAccess"/> is read.</remarks>
+    StructureExport Export(DimensionId dimension, BlockCoordinate first, BlockCoordinate second, string? unchanged = null);
 }
 
 /// <summary>A structure at its place in the world.</summary>
