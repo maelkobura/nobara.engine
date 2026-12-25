@@ -1,0 +1,64 @@
+<!--
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+-->
+<Nobara version="1.0.0" namespace="Example/Features">
+  <Block><Name>Log</Name><Content><Shape>shape:nobara.cube</Shape><Orientations>facing</Orientations></Content></Block>
+  <Block><Name>Leaves</Name><Content><Shape>shape:nobara.cube</Shape><Opacity>cutout</Opacity></Content></Block>
+  <Block><Name>Iron_Ore</Name><Content><Shape>shape:nobara.cube</Shape></Content></Block>
+  <Block><Name>Cactus</Name><Content><Shape>shape:nobara.cube</Shape></Content></Block>
+  <Block><Name>Mushroom</Name><Content><Shape>shape:nobara.cube</Shape></Content></Block>
+
+  <Feature>
+    <Name>Oak</Name>
+    <Content>
+      <Tree log="block:example.features.log" leaves="block:example.features.leaves" minHeight="4" maxHeight="7" radius="2"/>
+      <Placement count="5"><Support block="block:example.worlds.grass"/></Placement>
+      <Biome>biome:example.worlds.plains</Biome>
+      <Priority>10</Priority>
+    </Content>
+  </Feature>
+
+  <Feature>
+    <Name>Cactus</Name>
+    <Content>
+      <Plant block="block:example.features.cactus"/>
+      <Placement count="3"><Support block="block:example.worlds.sand"/></Placement>
+      <Biome>biome:example.worlds.desert</Biome>
+    </Content>
+  </Feature>
+
+  <Feature>
+    <Name>Rock</Name>
+    <Content>
+      <Boulder block="block:example.worlds.stone" minRadius="1.5" maxRadius="3"/>
+      <Placement count="0.3">
+        <Replace block="block:nobara.air"/>
+        <Replace block="block:example.worlds.grass"/>
+        <Replace block="block:example.worlds.dirt"/>
+        <Replace block="block:example.worlds.snow"/>
+      </Placement>
+      <Biome>biome:example.worlds.plains</Biome>
+      <Biome>biome:example.worlds.mountains</Biome>
+    </Content>
+  </Feature>
+
+  <Feature>
+    <Name>Iron</Name>
+    <Content>
+      <Vein block="block:example.features.iron_ore" size="12"/>
+      <Placement place="Underground" count="4" max="60"><Replace block="block:example.worlds.stone"/></Placement>
+      <Generator>generator:example.worlds.overworld</Generator>
+    </Content>
+  </Feature>
+
+  <Feature>
+    <Name>Mushroom</Name>
+    <Content>
+      <Plant block="block:example.features.mushroom"/>
+      <Placement place="Underground" count="16"><Support block="block:example.worlds.stone"/></Placement>
+      <Generator>generator:example.worlds.overworld</Generator>
+    </Content>
+  </Feature>
+</Nobara>
