@@ -351,12 +351,12 @@ internal sealed class FlowRule
     [HotPath]
     private static int PlaceOf(int dx, int dz) => dx + MaximumReach + (Side * (dz + MaximumReach));
 
-    // Whether a fluid falls from a cell; null when the cell under it is not in memory.
+    // Whether a fluid falls from a cell; null when the cell under it is not in memory. A block to destroy holds it until it breaks, if it does.
     [HotPath]
     private bool? FindDrop(FlowChunk work, int x, int y, int z, in Site site, int fluid)
     {
         Site below = Look(work, x, y - 1, z);
-        return !below.IsKnown ? null : site.Capacity.IsOpenTo(BlockFace.Down, below.Capacity) && !Stops(below.Cell, fluid);
+        return !below.IsKnown ? null : site.Capacity.IsOpenTo(BlockFace.Down, below.Capacity) && !below.Capacity.IsDestroyedByFluids && !Stops(below.Cell, fluid);
     }
 
     // The cell at coordinates of the chunk that go a little beyond it.

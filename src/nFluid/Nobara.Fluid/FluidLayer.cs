@@ -270,6 +270,10 @@ internal sealed class FluidLayer : IFluidLayer, ITickSystem
         if (_writer.Set(chunk, index, cell.Raw)) Mark(grid, chunk, index).HasEmptied |= cell.IsEmpty;
     }
 
+    /// <summary>Gets the position in its grid of a cell of a chunk.</summary>
+    [HotPath]
+    internal static BlockCoordinate ToGrid(Chunk chunk, int index) => VoxelCoordinates.ToBlock(chunk.Coordinate, new LocalBlockCoordinate(index & 31, index >> 10, (index >> 5) & 31));
+
     /// <summary>Tells whether a chunk may hold fluid: <see langword="false"/> when every cell is empty.</summary>
     [HotPath]
     internal bool HasFluid(Chunk chunk) => chunk.HasChannel(_channel);

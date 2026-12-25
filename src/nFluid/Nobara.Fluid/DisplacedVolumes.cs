@@ -37,7 +37,7 @@ internal sealed class DisplacedVolumes(FluidLayer layer)
 
     public void Add(Grid grid, Chunk chunk, DisplacedFluid volume)
     {
-        BlockCoordinate origin = VoxelCoordinates.ToBlock(chunk.Coordinate, new LocalBlockCoordinate(volume.LocalIndex & 31, volume.LocalIndex >> 10, (volume.LocalIndex >> 5) & 31));
+        BlockCoordinate origin = FluidLayer.ToGrid(chunk, volume.LocalIndex);
         _pending.Add(new Pending(grid, chunk, origin, volume, IsWaiting: false));
         _left.Add((grid, origin));
     }
@@ -140,6 +140,9 @@ internal sealed class DisplacedVolumes(FluidLayer layer)
                 }
 
                 FluidCapacity nextCapacity = layer.GetCapacity(grid, next);
+
+                // No fluid enters a block that it destroys before the hooks agreed.
+                if (nextCapacity.IsDestroyedByFluids) continue;
                 bool passes = nextCapacity.Amount == 0
                     ? _left.Contains((grid, next))
                     : isFilled ? nextCapacity.GetOpenings(Opposite(face)) != 0 : capacity.IsOpenTo(face, nextCapacity);

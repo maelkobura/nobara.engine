@@ -207,7 +207,7 @@ internal sealed class VolumeRule
         }
 
         int left = cell.Amount;
-        if (MayFall(cell, capacity, below))
+        if (MayFall(cell, capacity, below) && !Sweeps(work, below))
         {
             int fall = below.Cell.IsReservoir ? left : Math.Min(left, below.Room);
             Give(work, below, cell, fall, wave);
@@ -248,6 +248,14 @@ internal sealed class VolumeRule
             }
 
             if (!Accepts(side.Cell, cell) || !capacity.IsOpenTo((BlockFace)d, side.Capacity)) continue;
+            if (side.Capacity.IsDestroyedByFluids)
+            {
+                // The fluid enters once the block is gone, if it would enter now.
+                int entering = Leveling(left, own, side.Cell.Amount, side.Capacity.Amount);
+                if (entering > 0 && (!side.Cell.IsEmpty || Compare(entering, side.Capacity.Amount, left - entering, own) > 0)) Sweeps(work, side);
+                continue;
+            }
+
             if (side.Cell.IsReservoir)
             {
                 // A reservoir takes what stands above its own level.
@@ -262,7 +270,9 @@ internal sealed class VolumeRule
             if (side.Cell.IsEmpty)
             {
                 Site under = Look(work, x + StepX[d], y - 1, z + StepZ[d]);
-                drops[count] = under.IsKnown && MayFall(cell, side.Capacity, under);
+
+                // A block that the fluid destroys may also stay: until it is gone, there is no drop.
+                drops[count] = under.IsKnown && !under.Capacity.IsDestroyedByFluids && MayFall(cell, side.Capacity, under);
             }
 
             sides[count++] = side;
@@ -364,7 +374,7 @@ internal sealed class VolumeRule
     private void Refill(FlowChunk work, int index, FluidCell cell, in FluidCapacity capacity, in Site below, int wave)
     {
         (int x, int y, int z) = (index & 31, index >> 10, (index >> 5) & 31);
-        if (MayFall(cell, capacity, below)) Give(work, below, cell, below.Room, wave);
+        if (MayFall(cell, capacity, below) && !Sweeps(work, below)) Give(work, below, cell, below.Room, wave);
         bool isUnknown = false;
         for (int d = 0; d < 4; d++)
         {
@@ -372,10 +382,19 @@ internal sealed class VolumeRule
             isUnknown |= !side.IsKnown;
             if (!side.IsKnown || side.Cell.IsReservoir || !Accepts(side.Cell, cell) || !capacity.IsOpenTo((BlockFace)d, side.Capacity)) continue;
             int level = Math.Min(cell.Amount * side.Capacity.Amount / capacity.Amount, side.Capacity.Amount);
-            if (level > side.Cell.Amount && !IsThin(level, side.Capacity.Amount)) Give(work, side, cell, level - side.Cell.Amount, wave);
+            if (level > side.Cell.Amount && !IsThin(level, side.Capacity.Amount) && !Sweeps(work, side)) Give(work, side, cell, level - side.Cell.Amount, wave);
         }
 
         if (isUnknown) work.Block(index);
+    }
+
+    // Tells whether the block of a cell keeps the fluid out until it is broken, which the pass then asks for.
+    [HotPath]
+    private static bool Sweeps(FlowChunk work, in Site site)
+    {
+        if (!site.Capacity.IsDestroyedByFluids) return false;
+        work.Sweep(site.X, site.Y, site.Z);
+        return true;
     }
 
     [HotPath]

@@ -18,9 +18,9 @@ public readonly struct FluidCapacity
 {
     private readonly ContactMasks _closed;
 
-    /// <summary>Tells whether two blocks leave the same room and the same openings.</summary>
+    /// <summary>Tells whether two blocks leave the same room and the same openings, and hold on in a fluid alike.</summary>
     [HotPath]
-    internal bool HasSameRoom(in FluidCapacity other) => Amount == other.Amount && _closed.Equals(other._closed);
+    internal bool IsSame(in FluidCapacity other) => Amount == other.Amount && IsDestroyedByFluids == other.IsDestroyedByFluids && _closed.Equals(other._closed);
 
     [HotPath]
     internal FluidCapacity(int amount, ContactMasks closed, bool isDestroyed)
@@ -36,7 +36,11 @@ public readonly struct FluidCapacity
     /// <summary>Gets the largest amount that the cell holds, from 0 to <see cref="FluidCell.Full"/>.</summary>
     public int Amount { [HotPath] get; }
 
-    /// <summary>Gets whether a fluid that flows destroys the block (<c>&lt;DestroyedByFluids&gt;</c>), such as a torch.</summary>
+    /// <summary>
+    /// Gets whether a fluid that flows destroys the block
+    /// (<c>&lt;DestroyedByFluids&gt;</c>), such as a torch. The fluid enters the
+    /// cell once the block is broken.
+    /// </summary>
     public bool IsDestroyedByFluids { [HotPath] get; }
 
     /// <summary>
@@ -134,7 +138,7 @@ internal sealed class CapacityTable
     /// <summary>Tells whether a change of a block may change the capacity of its cell.</summary>
     [HotPath]
     public bool Differs(uint before, uint after, bool dataChanged) =>
-        before == after ? dataChanged && _instance[after] : _instance[before] || _instance[after] || !_states[before].HasSameRoom(_states[after]);
+        before == after ? dataChanged && _instance[after] : _instance[before] || _instance[after] || !_states[before].IsSame(_states[after]);
 
     /// <summary>Computes the capacity that a shape leaves.</summary>
     internal static FluidCapacity Compute(in ShapeEvaluation shape, bool isDestroyed)
