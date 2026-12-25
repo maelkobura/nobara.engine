@@ -137,6 +137,32 @@ public abstract class LoadingSuite
     }
 
     [Fact]
+    public void AChannelWrittenInPlaceIsSavedWithItsChunk()
+    {
+        using (SaveGame game = Start(create: true))
+        {
+            Chunk chunk = game.Load(Origin);
+            Assert.True(game.Save().Succeeded);
+            uint version = chunk.Version;
+
+            game.DampWriter.Set(chunk, 5, 1);
+            Assert.Equal(version, chunk.Version);
+            Assert.Equal(1, game.Save().Chunks);
+            Assert.Equal(0, game.Save().Chunks);
+
+            // Between two points, the cache takes it as the chunk leaves.
+            game.DampWriter.Set(chunk, 5, 2);
+            game.UnloadAll();
+            Assert.Equal(2u, game.Load(Origin).GetChannel(SaveGame.Damp, 5));
+            Assert.True(game.Save().Succeeded);
+        }
+
+        using SaveGame second = Start(create: false);
+        Assert.Equal(2u, second.Load(Origin).GetChannel(SaveGame.Damp, 5));
+        Assert.Equal(0, second.Save().Chunks);
+    }
+
+    [Fact]
     public void AnEntityThatLeavesWithItsChunkIsToldAsUnloadedAndNotAsDestroyed()
     {
         using SaveGame game = Start(create: true);

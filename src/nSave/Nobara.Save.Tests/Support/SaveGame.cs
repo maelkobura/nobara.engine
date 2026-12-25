@@ -104,6 +104,9 @@ internal sealed class SaveGame : IDisposable
         },
         static source => [BinaryPrimitives.ReadInt32LittleEndian(source)]);
 
+    /// <summary>A channel that the game writes in place.</summary>
+    public static readonly DenseChannelDefinition Damp = new("example.save.damp", DenseChannelBits.Eight);
+
     private readonly List<ChunkTicket> _tickets = [];
     private Engine? _engine;
 
@@ -116,6 +119,9 @@ internal sealed class SaveGame : IDisposable
     public ModuleContext Context => Harness.Context;
 
     public ComponentType<Health> Health { get; private set; }
+
+    /// <summary>Gets the writer of <see cref="Damp"/>.</summary>
+    public DenseChannelWriter DampWriter { get; private set; } = null!;
 
     public Ledger Ledger { get; } = new();
 
@@ -316,7 +322,10 @@ internal sealed class SaveGame : IDisposable
         Health = worlds.RegisterComponent<Health>(context, "example.save.health");
         worlds.SubscribeRemoving(context, Health, r => Removals.Add((r.World.Read(r.Entity, Health).Value, r.Reason)));
         context.Resolve<IPersistentComponents>().Mark(context, Health, new HealthConverter(this), new PersistentComponentOptions { Version = 2 });
-        context.Resolve<IChunkSerialization>().Declare(context, Box);
+        IChunkSerialization serialization = context.Resolve<IChunkSerialization>();
+        serialization.Declare(context, Box);
+        serialization.Declare(context, Damp);
+        DampWriter = serialization.ClaimWriter(context, Damp);
         foreach (SaveDomainKind kind in Enum.GetValues<SaveDomainKind>())
         {
             Participants.Add(kind, context.Resolve<ISaveParticipants>().Add(context, kind, "ledger", Ledger, new SaveParticipantOptions { Version = 3 }));
