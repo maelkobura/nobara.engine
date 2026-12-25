@@ -70,9 +70,12 @@ internal static class FeatureWorlds
         configure?.Invoke(world);
     });
 
-    public static void Declare(StageList stages, GeneratedWorld world, bool hasCave = false, bool hasHeights = true, bool hasSteps = false) => stages
-        .Add("example.terrain.flat", new StageOptions { Writes = [GenerationData.Blocks, s_heights] }, _ => new FlatStage(world.Block("stone"), world.Block("grass"), hasCave, hasSteps))
-        .AddFeatures(Stage, hasHeights ? s_heights : null);
+    public static void Declare(StageList stages, GeneratedWorld world, bool hasCave = false, bool hasHeights = true, bool hasSteps = false, Action<StageList>? before = null)
+    {
+        stages.Add("example.terrain.flat", new StageOptions { Writes = [GenerationData.Blocks, s_heights] }, _ => new FlatStage(world.Block("stone"), world.Block("grass"), hasCave, hasSteps));
+        before?.Invoke(stages);
+        stages.AddFeatures(Stage, hasHeights ? s_heights : null);
+    }
 
     /// <summary>Loads a square of columns of chunks in a random order, and copies their blocks.</summary>
     public static FeatureArea LoadArea(this GeneratedWorld world, int x, int z, int size, int minY = -2, int maxY = 1, int? shuffle = 1)

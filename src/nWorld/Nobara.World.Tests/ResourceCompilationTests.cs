@@ -22,6 +22,8 @@ public sealed class ResourceCompilationTests
         <Biome><Name>Dunes</Name><Content/></Biome>
         """;
 
+    private const string Place = "<Generator>generator:example.overworld</Generator>";
+
     // The resource starts at line 2 of the file, and its content at line 3.
     private static string Generator(string content) => $"{Header}<Generator><Name>Overworld</Name>\n<Content>{content}</Content></Generator></Nobara>";
 
@@ -95,6 +97,28 @@ public sealed class ResourceCompilationTests
         CompilationResult result = Compile("example.worlds", $"{Header}<Feature><Name>Fern</Name><Content>{Content}</Content></Feature></Nobara>");
 
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+    }
+
+    [Theory]
+    [InlineData("<Surface/>", "", "NWLD012", Place)]
+    [InlineData("", "", "NWLD013")]
+    [InlineData("<Surface/><Fixed y=\"1\"/>", "", "NRC307")]
+    [InlineData("<Buried minDepth=\"5\" maxDepth=\"4\"/>", "", "NWLD013")]
+    [InlineData("<Surface/>", "", "NWLD011", "separation=\"8\"", "separation=\"64\"")]
+    [InlineData("<Surface/>", "", "NWLD011", "separation=\"8\"", "separation=\"8\" min=\"5\" max=\"4\"")]
+    [InlineData("<Surface/>", "", "NRC310", "separation=\"8\"", "separation=\"8\" chance=\"2\"")]
+    [InlineData("<Surface/>", "", "NRC308", "separation=\"8\"", "")]
+    [InlineData("<Surface/>", "", "NWLD005", "separation=\"8\"", "separation=\"8\" seed=\"gates\"")]
+    [InlineData("<Surface/>", "<Marker name=\"chest\"/>", "NWLD005")]
+    [InlineData("<Surface/>", "<Marker name=\"a.b\" y=\"256\"/>", "NRC310")]
+    [InlineData("<Surface/>", "", "NWLD013", "weight=\"1\"", "weight=\"0\"")]
+    [InlineData("<Surface/>", "", "NRC310", "turns=\"1\"", "turns=\"4\"")]
+    [InlineData("<Surface/>", "", "NRC310", "x=\"5\"", "x=\"2049\"")]
+    public void AnInvalidStructureIsReportedAtItsLine(string height, string marker, string code, string old = "", string changed = "")
+    {
+        string content = $"<Placement spacing=\"64\" separation=\"8\"/>{height}<Piece x=\"5\" turns=\"1\"><Template file=\"a.nbst\" weight=\"1\">{marker}</Template></Piece>{Place}";
+        if (old.Length > 0) content = content.Replace(old, changed, StringComparison.Ordinal);
+        Assert.Equal(3, Error(Compile("example.worlds", $"{Header}<Structure><Name>Ruin</Name>\n<Content>{content}</Content></Structure>{Overworld}</Nobara>", ["a.nbst"], []), code).Line);
     }
 
     [Theory]
