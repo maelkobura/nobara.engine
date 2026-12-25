@@ -37,7 +37,7 @@ internal sealed class GeneratedWorld : IDisposable
             Sessions.Start();
         };
         configure?.Invoke(this);
-        Engine = Harness.With(Worlds(Band, TypeName)).Start();
+        Engine = Harness.With([Worlds(Band, TypeName), .. Mods]).Start();
         Harness.RunUntil(Engine, () => Sessions.State == SessionState.Active);
     }
 
@@ -53,6 +53,9 @@ internal sealed class GeneratedWorld : IDisposable
 
     /// <summary>Gets or sets the type of the generator.</summary>
     public string TypeName { get; set; } = WorldHarness.HillsType;
+
+    /// <summary>Gets the modules that load after the one of the generator.</summary>
+    public List<CompiledModule> Mods { get; } = [];
 
     public GenerationSeed? WorldSeed { get; set; } = Seed;
 

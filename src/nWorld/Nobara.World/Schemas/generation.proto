@@ -1,0 +1,48 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// How a dimension was generated: the section "generation" that nWorld keeps
+// for each dimension of a saved world. No resource uses it.
+syntax = "proto3";
+
+package nobara.world;
+
+option csharp_namespace = "Nobara.World.Schemas";
+
+message GenerationRecord {
+  // The seed of the world, from which the seed of a new dimension derives.
+  // The seed of the dimension is in its metadata, DimensionRecord.
+  uint64 world_seed = 1;
+
+  // Empty for a dimension that nWorld does not generate.
+  GenerationSettings settings = 2;
+
+  // The SHA-256 of the settings, serialized.
+  bytes fingerprint = 3;
+}
+
+// Everything that decides the blocks of a chunk besides the code and the seed.
+message GenerationSettings {
+  // The object identifier of the generator.
+  string generator = 1;
+
+  // The band that the stages fill, both heights included.
+  sint32 min_y = 2;
+  sint32 max_y = 3;
+
+  // The names of the stages that run, in order.
+  repeated string stages = 4;
+
+  // The generator, its settings, its biomes, and their parameters, sorted by
+  // identifier.
+  repeated GenerationResource resources = 5;
+}
+
+message GenerationResource {
+  // The object identifier: biome:example.worlds.plains.
+  string id = 1;
+
+  // The compiled content, the overrides applied: the message of its type.
+  bytes content = 2;
+}

@@ -135,6 +135,9 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
             GeneratedDimension dimension = Build(generation, terrain);
             _dimensions.Add(dimension);
             Generator.Add(dimension);
+
+            // Its stages are known only now.
+            if (dimension.Pipeline is { } pipeline) generation.Fingerprint = SettingsRecords.FingerprintOf(SettingsRecords.Create(_seed.Value, generation, pipeline.StageNames));
         }
     }
 

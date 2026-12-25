@@ -131,6 +131,9 @@ public sealed class Generator
 
     internal ImmutableArray<StageEntry> StageEntries { get; private set; } = [];
 
+    /// <summary>Gets the compiled resources that decide what it generates, sorted by identifier; empty while its type is not available.</summary>
+    internal ImmutableArray<Schemas.GenerationResource> Resources { get; private set; } = [];
+
     /// <summary>Gets the names of the stages that the resource turns off, sorted.</summary>
     internal ImmutableSortedSet<string> DisabledStages => _disabledStages;
 
@@ -144,6 +147,9 @@ public sealed class Generator
     /// <summary>Returns the object identifier.</summary>
     /// <returns>The object identifier.</returns>
     public override string ToString() => ObjectId;
+
+    /// <summary>Gives the generator the content that it was built from, once.</summary>
+    internal void SetResources(ImmutableArray<Schemas.GenerationResource> resources) => Resources = resources;
 
     /// <summary>Gives the generator its stages, once, before any other module sees it.</summary>
     internal void SetStages(IEnumerable<StageEntry> stages)
