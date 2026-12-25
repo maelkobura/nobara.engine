@@ -4,6 +4,7 @@
 
 using Nobara.Blocks;
 using Nobara.Core;
+using Nobara.Core.Logging;
 using Nobara.ResourceCompiler;
 using Nobara.ResourceCompiler.Nof;
 
@@ -14,6 +15,7 @@ public sealed class ReactionResourceTests
 {
     private const string Fluids = FluidHarness.Water + FluidHarness.Oil + FluidWorld.Lava;
     private const string Stone = "<Result block=\"block:example.game.stone\"/>";
+    private const string Planks = "<Block><Name>Planks</Name><Content><Shape>shape:nobara.cube</Shape></Content><Tags><Tag>#example.wood</Tag></Tags></Block>";
     private const string LavaWater = "<Fluid>fluid:example.game.lava</Fluid><WithFluid>fluid:example.game.water</WithFluid>";
     private const string WaterLava = "<Fluid>fluid:example.game.water</Fluid><WithFluid>fluid:example.game.lava</WithFluid>";
 
@@ -24,6 +26,9 @@ public sealed class ReactionResourceTests
 
     private static string FailToStart(string fluids, Action<ModuleContext>? initialize = null, string? addon = null) =>
         Assert.ThrowsAny<Exception>(() => FluidHarness.Start(fluids, initialize: initialize, addon: addon).Dispose()).ToString();
+
+    private static List<string> Warnings(FluidHarness harness) =>
+        [.. harness.Log.Entries.Where(e => e.Level == LogLevel.Warning && e.Message.Contains("has the same priority", StringComparison.Ordinal)).Select(e => e.Message)];
 
     [Theory]
     [InlineData("<Fluid>fluid:example.game.lava</Fluid>" + Stone, "NFLD004")]
@@ -57,38 +62,42 @@ public sealed class ReactionResourceTests
     [InlineData(LavaWater + "<Priority>1</Priority>", LavaWater, false)]
     [InlineData("<Fluid>fluid:example.game.lava</Fluid><WithBlock>block:example.game.slab</WithBlock>", "<Fluid>fluid:example.game.water</Fluid><WithBlock>block:example.game.slab</WithBlock>", false)]
     [InlineData("<Fluid>fluid:example.game.lava</Fluid><WithTag>#example.wood</WithTag>", "<Fluid>fluid:example.game.lava</Fluid><WithTag>#block:example.wood</WithTag>", true)]
-    public void TwoReactionsOfOnePriorityForOneContactAreAnError(string first, string second, bool isError)
+    public void TwoReactionsOfOnePriorityForOneContactGiveAWarning(string first, string second, bool isWarned)
     {
         CompilationResult result = Compile(first + Stone, second + Stone);
 
-        Assert.Equal(!isError, result.Success);
-        if (!isError)
+        // The table of the game agrees with the compiler.
+        Assert.True(result.Success);
+        using FluidHarness harness = FluidHarness.Start(Fluids + Planks + Reaction("R0", first + Stone) + Reaction("R1", second + Stone));
+        Assert.Equal(2, harness.Context.Resolve<IFluidReactions>().Reactions.Count);
+        Assert.Equal(isWarned ? 1 : 0, Warnings(harness).Count);
+        if (!isWarned)
         {
-            // The table of the game agrees.
-            using FluidHarness harness = FluidHarness.Start(Fluids + Reaction("R0", first + Stone) + Reaction("R1", second + Stone));
-            Assert.Equal(2, harness.Context.Resolve<IFluidReactions>().Reactions.Count);
+            Assert.Empty(result.Diagnostics);
             return;
         }
 
-        Diagnostic error = Assert.Single(result.Diagnostics);
-        Assert.Equal("NFLD006", error.Code);
-        Assert.Contains("fluidreaction:example.game.r0", error.Message, StringComparison.Ordinal);
-        Assert.Contains("fluidreaction:example.game.r1", error.Message, StringComparison.Ordinal);
+        Diagnostic warning = Assert.Single(result.Diagnostics);
+        Assert.Equal(("NFLD006", DiagnosticSeverity.Warning), (warning.Code, warning.Severity));
+        Assert.Contains("fluidreaction:example.game.r1", warning.Message, StringComparison.Ordinal);
+        Assert.Contains("'fluidreaction:example.game.r0' wins", warning.Message, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void ABlockOfATagThatHasItsOwnReactionStopsTheStart()
+    public void ABlockOfATagThatHasItsOwnReactionIsToldWhenTheGameStarts()
     {
         // The compiler does not know the members of a tag, to which any module adds.
-        string planks = "<Block><Name>Planks</Name><Content><Shape>shape:nobara.cube</Shape></Content><Tags><Tag>#example.wood</Tag></Tags></Block>";
         string byTag = Reaction("ByTag", "<Fluid>fluid:example.game.lava</Fluid><WithTag>#example.wood</WithTag><WithResult empty=\"true\"/>");
         string byBlock(int priority) => Reaction("ByBlock", $"<Fluid>fluid:example.game.lava</Fluid><WithBlock>block:example.game.planks</WithBlock><Priority>{priority}</Priority>{Stone}");
 
-        string error = FailToStart(Fluids + planks + byTag + byBlock(0));
-        Assert.Contains("fluidreaction:example.game.bytag", error, StringComparison.Ordinal);
-        Assert.Contains("fluidreaction:example.game.byblock", error, StringComparison.Ordinal);
+        using (FluidHarness same = FluidHarness.Start(Fluids + Planks + byTag + byBlock(0)))
+        {
+            string warning = Assert.Single(Warnings(same));
+            Assert.Contains("fluidreaction:example.game.bytag: 'fluidreaction:example.game.byblock' has the same priority", warning, StringComparison.Ordinal);
+        }
 
-        using FluidHarness harness = FluidHarness.Start(Fluids + planks + byTag + byBlock(1));
+        using FluidHarness harness = FluidHarness.Start(Fluids + Planks + byTag + byBlock(1));
+        Assert.Empty(Warnings(harness));
         Assert.Equal(["fluidreaction:example.game.byblock", "fluidreaction:example.game.bytag"], harness.Context.Resolve<IFluidReactions>().Reactions.Select(r => r.Id));
     }
 
@@ -120,8 +129,8 @@ public sealed class ReactionResourceTests
 
         // An override may also make two reactions meet: the start tells it.
         string raised = Reaction("Boils", LavaWater + "<Priority>1</Priority><WithResult empty=\"true\"/>");
-        string error = FailToStart(Fluids + own + raised, addon: Addon.Replace("<Priority>-1", "<Priority>1", StringComparison.Ordinal));
-        Assert.Contains("the same contact", error, StringComparison.Ordinal);
+        using FluidHarness met = FluidHarness.Start(Fluids + own + raised, addon: Addon.Replace("<Priority>-1", "<Priority>1", StringComparison.Ordinal));
+        Assert.Single(Warnings(met));
     }
 
     [Fact]
@@ -148,7 +157,7 @@ public sealed class ReactionResourceTests
         }
 
         // Those of the code and those of the resources are checked together.
-        string error = FailToStart(Fluids + Reaction("Same", "<Fluid>fluid:example.game.oil</Fluid><WithFluid>fluid:example.game.lava</WithFluid>" + Stone), Register);
-        Assert.Contains("example.game.burns", error, StringComparison.Ordinal);
+        using FluidHarness met = FluidHarness.Start(Fluids + Reaction("Same", "<Fluid>fluid:example.game.oil</Fluid><WithFluid>fluid:example.game.lava</WithFluid>" + Stone), initialize: Register);
+        Assert.Contains("example.game.burns", Assert.Single(Warnings(met)), StringComparison.Ordinal);
     }
 }

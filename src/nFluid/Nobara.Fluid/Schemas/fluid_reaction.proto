@@ -28,7 +28,7 @@ message FluidReaction {
   // Whether the cell of the fluid is right above the other one; any side when absent.
   optional bool above = 6;
 
-  // Among the reactions of a contact, the highest one happens; 0 when absent.
+  // Among the reactions of a contact, the highest one happens, then the first identifier; 0 when absent.
   optional int32 priority = 7;
 
   // What the cell of the fluid becomes; unchanged when absent.

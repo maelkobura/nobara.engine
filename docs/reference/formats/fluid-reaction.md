@@ -62,15 +62,16 @@ these attributes:
 
 Two reactions meet when one contact fulfills both: the same pair, and conditions that
 do not exclude each other. The one with the highest priority happens. With the same
-priority, it is an error:
+priority, the first identifier in alphabetical order wins, whatever the order of the
+modules, and a warning names both reactions:
 
 - when the module is built, if the reactions name the same fluids, block, or tag, in
   the resources of the module and of its dependencies;
-- when the game starts, for the others, such as a block with a reaction of its own that
-  also has a tag with one, or the reactions of two modules that do not know each other.
+- when the game starts, for all of them, including a block with a reaction of its own that
+  also has a tag with one, and the reactions of two modules that do not know each other.
 
 When a cell touches several neighbors that react, only one reaction changes it: the one
-with the highest priority, then the first identifier in alphabetical order.
+with the highest priority, then the first identifier.
 
 ## Overrides
 
@@ -79,14 +80,14 @@ any resource, and adds one by writing it.
 
 ## Errors
 
-The schema and the plugin `Nobara.Fluid.Build` report these errors when the
+The schema and the plugin `Nobara.Fluid.Build` report these problems when the
 module is built, with the file, the line, and the column:
 
 | Code | Error |
 | --- | --- |
 | `NFLD004` | A reaction has no partner or several, a fluid reacts with itself or with air, or the tag is not one of the blocks. |
 | `NFLD005` | A reaction changes nothing, or a result does not have exactly one of `block`, `fluid`, and `empty`, or puts air, or `source` without a fluid. |
-| `NFLD006` | Two reactions of the same priority apply to the same contact. |
+| `NFLD006` | A warning: two reactions of the same priority apply to the same contact. |
 
 The other codes are those of [the resource
 compiler](../../../tools/Nobara.ResourceCompiler/README.md#diagnostics).
@@ -94,7 +95,7 @@ compiler](../../../tools/Nobara.ResourceCompiler/README.md#diagnostics).
 The same rules apply again when the game starts, overrides applied, with those that need
 the whole content: a fluid of the mode `Volume` is never a source, and a result is
 not a block of several cells. Each error names the reaction, and the context does not
-start.
+start. The warning `NFLD006` does not stop it.
 
 ## Hot reload
 

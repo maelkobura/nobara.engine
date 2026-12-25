@@ -40,7 +40,7 @@ internal sealed class ReactionTable
     // The rank of the reaction twice, plus two, plus one when the reader is the other fluid; 0 for none.
     private readonly List<int> _slots = [];
 
-    public ReactionTable(FluidReaction[] reactions, IBlockRegistry blocks, List<FluidProblem> problems)
+    public ReactionTable(FluidReaction[] reactions, IBlockRegistry blocks, List<FluidProblem> problems, List<FluidProblem> warnings)
     {
         _reactions = reactions;
         var reported = new HashSet<(int, int)>();
@@ -54,7 +54,7 @@ internal sealed class ReactionTable
             if (reaction.WithFluid is { } with)
             {
                 _reacts[with.Index] = true;
-                AddFluids(rank, reaction, with, reported, problems);
+                AddFluids(rank, reaction, with, reported, warnings);
                 continue;
             }
 
@@ -62,7 +62,7 @@ internal sealed class ReactionTable
             {
                 if (type.IsAir || type.Footprint.Count > 1) continue;
                 if (!classes.TryGetValue(type, out ushort number)) classes.Add(type, number = (ushort)(classes.Count + 1));
-                AddBlock(rank, reaction, (number, reaction.Fluid.Index), blockPairs, reported, problems);
+                AddBlock(rank, reaction, (number, reaction.Fluid.Index), blockPairs, reported, warnings);
             }
         }
 
@@ -159,7 +159,7 @@ internal sealed class ReactionTable
 
     private static FluidProblem Problem(FluidReaction reaction, string message) => new(reaction.Id, message, reaction.Resource?.Source ?? default);
 
-    private void AddFluids(int rank, FluidReaction reaction, Fluid with, HashSet<(int, int)> reported, List<FluidProblem> problems)
+    private void AddFluids(int rank, FluidReaction reaction, Fluid with, HashSet<(int, int)> reported, List<FluidProblem> warnings)
     {
         (int first, int second) = (reaction.Fluid.Index, with.Index);
         int start = StartOf(first, second);
@@ -170,7 +170,7 @@ internal sealed class ReactionTable
             {
                 (bool isSource, bool isOtherSource) = ((sources & 1) != 0, (sources & 2) != 0);
                 if (!Matches(reaction, place, isSource)) continue;
-                if (!Claim(start + FluidSlot(place, isSource, isOtherSource), rank, reported, problems)) continue;
+                if (!Claim(start + FluidSlot(place, isSource, isOtherSource), rank, reported, warnings)) continue;
                 _slots[turned + FluidSlot(ContactPlace.Below - (int)place, isOtherSource, isSource)] = ((rank + 1) << 1) | 1;
             }
         }
@@ -183,20 +183,20 @@ internal sealed class ReactionTable
         }
     }
 
-    private void AddBlock(int rank, FluidReaction reaction, (ushort, int) pair, Dictionary<(ushort, int), int> starts, HashSet<(int, int)> reported, List<FluidProblem> problems)
+    private void AddBlock(int rank, FluidReaction reaction, (ushort, int) pair, Dictionary<(ushort, int), int> starts, HashSet<(int, int)> reported, List<FluidProblem> warnings)
     {
         if (!starts.TryGetValue(pair, out int start)) starts.Add(pair, start = AddSlots(Places * 2));
         for (ContactPlace place = 0; (int)place < Places; place++)
         {
             foreach (bool isSource in new[] { false, true })
             {
-                if (Matches(reaction, place, isSource)) Claim(start + BlockSlot(place, isSource), rank, reported, problems);
+                if (Matches(reaction, place, isSource)) Claim(start + BlockSlot(place, isSource), rank, reported, warnings);
             }
         }
     }
 
-    // The reactions come by priority: one that finds a contact taken loses it, unless both have the same priority.
-    private bool Claim(int slot, int rank, HashSet<(int, int)> reported, List<FluidProblem> problems)
+    // The reactions come by priority, then by identifier: one that finds a contact taken loses it, which may surprise when both have the same priority.
+    private bool Claim(int slot, int rank, HashSet<(int, int)> reported, List<FluidProblem> warnings)
     {
         if (_slots[slot] == 0)
         {
@@ -207,7 +207,7 @@ internal sealed class ReactionTable
         int other = (_slots[slot] >> 1) - 1;
         if (_reactions[other].Priority == _reactions[rank].Priority && reported.Add((other, rank)))
         {
-            problems.Add(Problem(_reactions[rank], $"'{_reactions[other]}' happens for the same contact: give one of them a higher priority"));
+            warnings.Add(Problem(_reactions[rank], $"'{_reactions[other]}' has the same priority and wins the contacts that both claim, by its identifier: give one of them a higher priority"));
         }
 
         return false;

@@ -136,7 +136,7 @@ public sealed class FluidReaction
     /// <summary>Gets whether the cell of <see cref="Fluid"/> must be right above the other one, or must not; <see langword="null"/> for any side.</summary>
     public bool? IsAbove { get; init; }
 
-    /// <summary>Gets the priority: among the reactions of a contact, the highest one happens.</summary>
+    /// <summary>Gets the priority: among the reactions of a contact, the highest one happens, then the first identifier.</summary>
     public int Priority { get; init; }
 
     /// <summary>Gets what the cell of <see cref="Fluid"/> becomes.</summary>
@@ -172,8 +172,10 @@ public interface IFluidReactions
     /// <exception cref="InvalidOperationException">nFluid has started: the reactions are fixed.</exception>
     /// <remarks>
     /// nFluid checks the reactions as it starts, those of the resources and
-    /// those of the code together: two reactions of the same priority for the
-    /// same contact stop the start with a <see cref="FluidLoadException"/>.
+    /// those of the code together. When two of the same priority claim the same
+    /// contact, the first identifier wins, and a warning names both. The
+    /// identifiers are compared whole: those of the resources start with
+    /// <c>fluidreaction:</c>, and those of the code with the module.
     /// </remarks>
     void Register(ModuleContext module, FluidReaction reaction);
 }
