@@ -310,7 +310,7 @@ internal sealed class WorldHarness : IDisposable
             {
                 string[] save = harness.Backend is null ? [] : [SaveId];
                 string[] network = harness.Hub is null ? [] : ["nobara.network", "nobara.network.voxel"];
-                F.ModuleManifest play = Manifest(PlayId, ["nobara.world", "nobara.context", "nobara.voxel", .. save, .. network]);
+                F.ModuleManifest play = Manifest(PlayId, ["nobara.world", "nobara.game", "nobara.context", "nobara.voxel", .. save, .. network]);
                 if (harness.Backend is not null) play.BackendOf = SaveId;
                 play.States.Add(new F.StateDeclaration { Id = PlayState });
                 manifest = play.ToByteArray();

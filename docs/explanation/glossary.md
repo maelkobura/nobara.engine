@@ -78,6 +78,12 @@ and its climate. Every module may read a biome; how a generator makes it is in
 its [biome parameters](#biome-parameters). See [the `Biome`
 resource](../reference/formats/biome.md).
 
+### Biome map
+
+The [biomes](#biome) of a chunk, one for each cell of 4 × 4 × 4 blocks. It is
+saved with the chunk, and sent to the clients with it. See [the nWorld module
+sheet](../../src/nWorld/README.md#biomes-of-the-chunks).
+
 ### Biome parameters
 
 What one type of generator reads to make a [biome](#biome): a resource that
