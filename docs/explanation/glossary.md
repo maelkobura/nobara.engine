@@ -883,6 +883,15 @@ random. Others are derived from it by hashing: that of a stage, of a chunk, of a
 feature. A client never receives it. See [the nWorld module
 sheet](../../src/nWorld/README.md#random-draws).
 
+### Generation settings
+
+Everything that decides the blocks that a dimension is generated with, besides
+the code and the [generation seed](#generation-seed): its [generator](#generator),
+its [band](#generation-band), its [biomes](#biome), and its
+[stages](#generation-stage). A saved world keeps them, with their
+[fingerprint](#settings-fingerprint). See [the nWorld module
+sheet](../../src/nWorld/README.md#saved-worlds).
+
 ### Generation stage
 
 A step of the generation of a chunk, such as its caves. It declares what it
@@ -2034,7 +2043,7 @@ buffers, bound resource sets). In Nobara it is [nGraphics](#ngraphics); see
 ### Save cache
 
 Where nSave keeps the chunks and the players that changed and left memory since
-the last save point. They are read again from it, the next point commits it, and
+the last save point, and the chunks that were generated since. They are read again from it, the next point commits it, and
 a crash before that drops it. See [the nSave module
 sheet](../../src/nSave/README.md#loading).
 
@@ -2112,6 +2121,13 @@ dependencies. There is one per context.
 The file `config/settings.xml` in the data folders, where the core keeps the
 values of `user` configuration keys that the player chose. See [the core
 page](../../src/Core/README.md#configuration-keys).
+
+### Settings fingerprint
+
+The SHA-256 of the [generation settings](#generation-settings) of a dimension,
+the same whatever the order in which the modules load. A saved world compares it
+with that of the session to tell the game that new chunks will not match those
+that it holds. See [the nWorld module sheet](../../src/nWorld/README.md#saved-worlds).
 
 ### Shader
 

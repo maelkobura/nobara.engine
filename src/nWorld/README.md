@@ -26,6 +26,10 @@ A generator module registers a type of generator, made of
 jobs for the chunks that nVoxel asks for, and hands over the finished chunks.
 [Write a generator](../../docs/guides/write-a-generator.md) goes through one.
 
+With nSave, a world keeps its seed, its chunks, and its [generation
+settings](../../docs/explanation/glossary.md#generation-settings), and nWorld
+tells when they changed.
+
 ## Status
 
 `experimental`
@@ -48,6 +52,7 @@ server only: a client never generates a world nor receives its seed.
 | `nobara.context` | `^1.0` | Required |
 | `nobara.game` | `^1.0` | Required |
 | `nobara.voxel` | `^1.0` | Required |
+| `nobara.save` | `^1.0` | Optional |
 <!-- nobara:generated:end -->
 
 ## Entry points
@@ -61,7 +66,7 @@ higher, is asked first.
 | --- | --- | --- |
 | `IBiomeRegistry` | Both | The biomes and their tags, from the initialization of the modules that depend on nWorld. |
 | `IGeneratorRegistry` | Server | Registers a type of generator and inserts stages while modules initialize; gives the generators from their start. |
-| `IWorldGeneration` | Server | Gives a generator to a dimension and the seed to the world, before the session starts; tells how a dimension is generated during the session. |
+| `IWorldGeneration` | Server | Gives a generator to a dimension and the seed to the world, before the session starts; tells how a dimension is generated during the session, and when the settings of a saved world changed. |
 
 A generator uses the other types directly:
 
@@ -235,7 +240,38 @@ refused.
 
 The seed of the world is the one of `IWorldGeneration.SetWorldSeed`, or a random
 one. The seed of a dimension derives from it and from the number of the
-dimension, unless `DimensionGeneratorOptions.Seed` gives it.
+dimension, unless `DimensionGeneratorOptions.Seed` gives it. A dimension of a
+[saved world](#saved-worlds) keeps the one it had.
+
+### Saved worlds
+
+With nSave, nWorld waits until the world of the session is open, then reads what
+the save holds before it builds the dimensions:
+
+- the **seed** of each dimension, in its metadata, wins over the ones that the
+  game gives. A dimension that is new in the world derives its own from the
+  seed of the world, which is kept too;
+- the **generation settings** are in the section `nobara.world/generation` of the
+  dimension: the band, the names of the stages that run, and the compiled content
+  of the generator, of its settings, and of its biomes with their parameters.
+
+The settings have a
+[fingerprint](../../docs/explanation/glossary.md#settings-fingerprint),
+`DimensionGeneration.Fingerprint`: the SHA-256 of all that. Resources are sorted by
+identifier, so the order in which the modules load changes nothing. The versions
+of the modules do not count: an update that changes no data gives no warning. A
+change in the code of a stage therefore goes unseen, and the seams with it.
+
+When the fingerprints differ, nWorld calls the handlers of
+`SubscribeSettingsChanged` before it generates anything. The chunks of the save
+stay as they are, the new ones follow the new settings, and the next save point
+records these. When the generator of the save cannot run, its settings stay in the
+save, and [nSave](../nSave/README.md#generated-chunks) refuses the chunks that it
+does not hold.
+
+nSave writes each finished chunk once, and never the proto-chunks. A crash before
+the first save point of the game loses only chunks that are generated again, the
+same: the seed is committed as soon as the world is created.
 
 ### Build plugin
 
@@ -245,7 +281,10 @@ at the same place, with the file and the line.
 
 ## Events
 
-None.
+nWorld publishes nothing on the bus. `IWorldGeneration.SubscribeSettingsChanged`
+gives a `GenerationSettingsChange` on the loop thread, while the session starts:
+the dimension, the old and the new fingerprint, and the resources and stages that
+were added, removed, or changed.
 
 ## Configuration
 
@@ -304,8 +343,13 @@ The schemas of other modules may import
 ## Known limitations
 
 - nWorld provides no generator, only what one is written with.
-- The seed and the settings of a generator are not saved with the world: the
-  game gives the same ones each time it opens it.
+- Without nSave, the seed and the settings are lost with the session: the game
+  gives the same ones each time.
+- When a module that inserts stages is turned off during a session, the chunks
+  made without them are saved, and the fingerprint stays the one of the start of
+  the session. The next session compares its own settings with that one.
+- The fingerprint does not see a change in the code of a stage, nor in a resource
+  that a stage reads by itself.
 - nVoxel starts at most two chunks for each worker thread in one tick, which
   limits how fast short stages fill an area.
 - The heights of a column need its chunks from the top of the band: in a high

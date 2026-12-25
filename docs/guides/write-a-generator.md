@@ -195,8 +195,27 @@ public static void Start(ModuleContext context, IWorldSessions sessions, Generat
 }
 ```
 
-Without a seed, nWorld draws one: read it in `IWorldGeneration.WorldSeed` and give
-it back the next time the same world opens.
+Without a seed, nWorld draws one. With [nSave](../../src/nSave/README.md), the
+world keeps its seed and its chunks: the seed that you set serves for a new world
+only. Without nSave, read it in `IWorldGeneration.WorldSeed`, once the session has
+started, and give it back the next time.
+
+## Tell the player that the generation changed
+
+A saved world also keeps the settings that it was generated with: the generator,
+its biomes, and its stages. When it opens with others, because the game was
+updated or a mod came or went, its chunks stay as they are and the new ones follow
+the new settings. There may be seams between them. nWorld tells the game, which
+decides what to do:
+
+```csharp
+public static void Warn(ModuleContext context) =>
+    context.Resolve<IWorldGeneration>().SubscribeSettingsChanged(context, change =>
+        context.Logger.Warning($"The {change.Dimension} is no longer generated as before. Changed: {string.Join(", ", change.Resources.Concat(change.Stages))}."));
+```
+
+The new settings are recorded at the next save point, and the handler is not
+called for them again.
 
 ## Insert a stage from another module
 

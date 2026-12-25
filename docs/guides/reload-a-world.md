@@ -20,9 +20,15 @@ Nothing changes for the code that holds [chunk
 tickets](../explanation/glossary.md#chunk-ticket). nSave is the first [chunk
 provider](../explanation/glossary.md#chunk-provider) that nVoxel asks for a
 chunk of the terrain. A chunk that the save holds comes back with its blocks,
-its metadata, and its scheduled ticks. The generator makes the others, as
-before. The persistent entities of a chunk are created at the start of the
-frame that follows the loading of the chunk.
+its metadata, and its scheduled ticks. The generator makes the others, once:
+each is saved as it was made, even if nothing changes in it. The persistent
+entities of a chunk are created at the start of the frame that follows the
+loading of the chunk.
+
+When the generator or a biome changed since the world was last open, the chunks
+of the save stay as they are, and the new ones follow the new settings. nWorld
+tells the game, which may warn the player: see [Tell the player that the
+generation changed](write-a-generator.md#tell-the-player-that-the-generation-changed).
 
 Hold a ticket on a chunk before you write in it. A batch that writes in a chunk
 that nothing loaded makes an empty one: when the save holds other blocks for
@@ -79,6 +85,9 @@ Save often enough for what your players would accept to lose.
   world](remove-a-module-from-a-world.md).
 - **The data of a player cannot be read, or a participant throws in `Load`.**
   The player does not enter, and nothing is written over their data.
+- **The generator is gone**, because its module was removed. The chunks of the
+  save load, and the others fail to load with the name of the generator, until
+  the module comes back.
 - **A module is gone.** The log names each module that saved the world and is
   absent. What it wrote stays in the save, and is there again when the module
   comes back.
