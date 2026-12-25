@@ -25,10 +25,14 @@ internal sealed class GeneratorRegistry : IGeneratorRegistry
     private readonly SortedDictionary<string, BiomeSelectorRegistration> _selectors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Generator> _byId = new(StringComparer.Ordinal);
     private readonly List<StageInsertionRegistration> _insertions = [];
+    private readonly List<GenerationOutput> _outputs = [];
     private readonly FeatureRegistry _features = new();
     private Generator[]? _generators;
 
     public IReadOnlyList<Generator> Generators => Built;
+
+    /// <summary>Gets what enters the world with the blocks.</summary>
+    public IEnumerable<GenerationOutput> Outputs => _outputs.Where(o => o.IsActive);
 
     private Generator[] Built => _generators ?? throw new InvalidOperationException("The generators are built when nWorld starts; a module that depends on nobara.world reads them from its own start on.");
 
@@ -108,6 +112,27 @@ internal sealed class GeneratorRegistry : IGeneratorRegistry
         }
 
         return _features.Register(module, type);
+    }
+
+    public GenerationOutput RegisterOutput<T>(ModuleContext module, GenerationData<T> data, GenerationOutputHandler<T> handler)
+        where T : unmanaged
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(data);
+        ArgumentNullException.ThrowIfNull(handler);
+        if (_generators is not null)
+        {
+            throw new InvalidOperationException($"Module '{module.Module.Id}' registers the output of '{data}' after the generators were built; register outputs while modules initialize.");
+        }
+
+        if (ReferenceEquals(data, GenerationData.Blocks) || ReferenceEquals(data, GenerationData.Biomes) || _outputs.Exists(o => o.IsActive && ReferenceEquals(o.Data, data)))
+        {
+            throw new ArgumentException($"'{data}' already enters the world.", nameof(data));
+        }
+
+        var output = new GenerationOutput<T>(module, data, handler);
+        _outputs.Add(output);
+        return output;
     }
 
     /// <summary>Builds the generators, once every module has registered its types.</summary>

@@ -226,6 +226,9 @@ internal sealed class ChunkDelivery
     public ColumnHeights? Column;
     public uint FillState;
     public string? Failure;
+
+    /// <summary>What threw while its values were put in the chunk, written before <see cref="IsTaken"/>.</summary>
+    public (GenerationOutput Output, Exception Exception)? OutputFailure;
     private volatile bool _isTaken;
 
     public bool IsTaken

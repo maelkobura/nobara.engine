@@ -35,7 +35,8 @@ internal sealed class ChunkPipeline
     /// <param name="selectorModule">The module of the biome selector, when it is not nWorld.</param>
     /// <param name="fillState">The state of everything under the band.</param>
     /// <param name="opaque">Whether each state stops the sky.</param>
-    public ChunkPipeline(DimensionGeneration dimension, IReadOnlyList<(StageEntry Entry, IGenerationStage Stage)> stages, ModuleContext? selectorModule, uint fillState, ImmutableArray<bool> opaque)
+    /// <param name="outputs">What enters the world with the blocks.</param>
+    public ChunkPipeline(DimensionGeneration dimension, IReadOnlyList<(StageEntry Entry, IGenerationStage Stage)> stages, ModuleContext? selectorModule, uint fillState, ImmutableArray<bool> opaque, IEnumerable<GenerationOutput> outputs)
     {
         Dimension = dimension;
         FillState = fillState;
@@ -93,6 +94,7 @@ internal sealed class ChunkPipeline
         BlockSlot = slots[0];
         TopSlot = slots[data.IndexOf(GenerationData.Tops)];
         BiomeSlot = data.IndexOf(GenerationData.Biomes) is >= 0 and int biome ? slots[biome] : PipelineStage.NeverWritten;
+        Outputs = [.. outputs.Where(o => data.Contains(o.Data)).Select(o => (o, slots[data.IndexOf(o.Data)])).Where(o => o.Item2 >= 0)];
         MaxHorizontal = Stages.Max(s => s.HorizontalRadius);
         MaxVertical = Stages.Max(s => s.VerticalRadius);
 
@@ -148,6 +150,9 @@ internal sealed class ChunkPipeline
 
     /// <summary>Gets the slot of the biomes, negative when no stage writes them.</summary>
     public int BiomeSlot { get; }
+
+    /// <summary>Gets what enters the world with the blocks, with the slot of its finished values.</summary>
+    public (GenerationOutput Output, int Slot)[] Outputs { get; }
 
     public int MaxHorizontal { get; }
 
