@@ -16,6 +16,7 @@ described in [the `.nof` reference](nof.md).
       <Mode>Levels</Mode>
       <Viscosity>5</Viscosity>
       <FlowDistance>7</FlowDistance>
+      <FormsSources>true</FormsSources>
       <Density>1000</Density>
       <Appearance texture="texture:example.fluids.water" color="#3F76E4">
         <Fog color="#050533" distance="24"/>
@@ -33,14 +34,16 @@ described in [the `.nof` reference](nof.md).
 | `<Mode>` | How the fluid moves: `Levels` or `Volume`. | Required. |
 | `<Viscosity>` | The number of ticks between two updates of a cell, from 1 to 1,200. | 5 |
 | `<FlowDistance>` | The number of blocks that the fluid runs from its source on flat ground, from 1 to 64. For the mode `Levels` only. | 7 |
-| `<Density>` | The mass of a cubic meter, in kilograms, above 0. | 1000, the one of water. |
+| `<FormsSources>` | Whether a cell between two sources becomes a source. For the mode `Levels` only. | `true` |
+| `<Density>` | The mass of a cubic meter, in kilograms, above 0. Where two fluids reach a cell with the same level, the denser one takes it. | 1000, the one of water. |
 | `<Appearance>` | What a renderer shows of the fluid. | None. |
 
 ### Mode
 
 - `Levels`: levels that run down from [sources](../../explanation/glossary.md#source),
-  which never empty. The fluid that a block pushes out is lost.
-- `Volume`: a volume that moves, and is neither made nor lost.
+  which never empty. The fluid that a block pushes out is lost. [Fluids](../../explanation/fluids.md)
+  explains how it runs.
+- `Volume`: a volume that moves, and is neither made nor lost. Nothing moves it yet.
 
 The mode does not change what a cell holds: a fluid and an amount from 0 to 255,
 whatever the mode.
@@ -72,7 +75,7 @@ module is built, with the file, the line, and the column:
 | --- | --- |
 | `NRC310` | A viscosity, a flow distance, a density, or a fog distance is out of its range. |
 | `NFLD001` | A color is not written `#RRGGBB`. |
-| `NFLD002` | A fluid whose mode is not `Levels` has a flow distance. |
+| `NFLD002` | A fluid whose mode is not `Levels` has a flow distance, or tells whether it forms sources. |
 | `NFLD003` | A density or a fog distance is 0. |
 
 The other codes are those of [the resource

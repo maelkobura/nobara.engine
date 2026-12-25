@@ -12,6 +12,12 @@ The service of nStorage that inserts, extracts, and moves items over whole
 know neither their sections nor their slots: `IItemTransfers`. See [the
 nStorage module sheet](../../src/nStorage/README.md#access-api).
 
+### Active cell
+
+A cell whose [fluid](#fluid) may change, which nFluid updates at the next step of
+the fluid. Every other cell sleeps, and costs nothing. See
+[fluids](fluids.md#active-cells).
+
 ### Ambient occlusion
 
 The darkening of the corners where blocks meet, computed by the mesher for
@@ -819,6 +825,11 @@ by a [`Fluid` resource](../reference/formats/fluid.md).
 What every cell of a [grid](#grid) holds of a [fluid](#fluid): a
 [dense channel](#dense-channel) of the chunks, which nFluid writes. See [the nFluid
 module sheet](../../src/nFluid/README.md).
+
+### Flow distance
+
+The number of blocks that a [fluid](#fluid) of the mode `Levels` runs from its
+[source](#source) on flat ground. See [fluids](fluids.md#levels).
 
 ### Frame
 
@@ -2213,7 +2224,8 @@ limit of instances). See [the `Sound` reference](../reference/formats/sound.md).
 ### Source
 
 A cell from which a [fluid](#fluid) of the mode `Levels` runs, marked in the [fluid
-layer](#fluid-layer). It becomes an ordinary cell when fluid is taken from it.
+layer](#fluid-layer). It becomes an ordinary cell when fluid is taken from it. See
+[fluids](fluids.md#the-rule).
 
 ### SPIR-V
 

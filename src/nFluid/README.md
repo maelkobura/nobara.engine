@@ -12,6 +12,10 @@ up to the [capacity](../../docs/explanation/glossary.md#capacity) that its block
 leaves. A module reads, fills, and drains it, and hears what changed. The layer
 is saved with the chunks, and sent to the clients with them.
 
+On the server, nFluid moves the fluids of the terrain whose mode is `Levels`:
+they fall, run toward the nearest drop, and dry up without their source.
+[Fluids](../../docs/explanation/fluids.md) explains the rule and its cost.
+
 ## Status
 
 `experimental`
@@ -34,24 +38,32 @@ throws.
 | `nobara.context` | `^1.0` | Required |
 | `nobara.game` | `^1.0` | Required |
 | `nobara.voxel` | `^1.0` | Required |
+| `nobara.debug` | `^1.0` | Optional |
+| `nobara.graphics` | `^1.0` | Optional |
+| `nobara.network` | `^1.0` | Optional |
+| `nobara.renderer` | `^1.0` | Optional |
 <!-- nobara:generated:end -->
 
 ## Entry points
 
-On the server, nFluid joins the `Late` stage of the simulation tick with the
-system `nobara.fluid.changes`, which tells the changes of the tick.
+On the server, nFluid joins the simulation tick with two systems:
+`nobara.fluid.flow`, in the stage `World`, after `nobara.voxel.random_ticks`, moves
+the fluids; `nobara.fluid.changes`, in the stage `Late`, tells the changes of the
+tick.
 
 | Service | Side | Use |
 | --- | --- | --- |
 | `IFluidRegistry` | Both | The fluids and their tags, from the initialization of the modules that depend on nFluid. |
 | `IFluidLayer` | Both | What the cells hold. Writes and notifications on the server only. |
+| `IFluidSimulation` | Both | The active cells, the delay on the budget, and the directions of a flow. The first two are zero on a client. |
 
 | Type | Use |
 | --- | --- |
-| `Fluid` | A fluid: mode, viscosity, flow distance, density, appearance, and its resource. |
+| `Fluid` | A fluid: mode, viscosity, flow distance, forming of sources, density, appearance, and its resource. |
 | `FluidCell` | What a cell holds, in 16 bits: the fluid, an amount from 0 to 255, and whether it is a [source](../../docs/explanation/glossary.md#source) or part of a [reservoir](../../docs/explanation/glossary.md#reservoir). |
 | `FluidCapacity` | What a block leaves: the largest amount, and the openings of each face. |
 | `FluidWrite` | A cell and its content, for writes in a batch. |
+| `FluidActivity`, `FluidBacklog` | The cells that the simulation follows, and how late it is on its budget. |
 | `FluidChanges`, `DisplacedFluid` | The cells of a chunk that changed during a tick, and the volumes that blocks pushed out. |
 
 ### Reading and writing
@@ -97,7 +109,39 @@ block change it, per state if needed:
 | Property | Type | Effect |
 | --- | --- | --- |
 | `<RefusesFluids>` | bool | The cell holds no fluid, whatever the shape leaves. |
-| `<DestroyedByFluids>` | bool | A fluid that flows destroys the block. `FluidCapacity.IsDestroyedByFluids` gives it; nothing flows yet. |
+| `<DestroyedByFluids>` | bool | A fluid that flows destroys the block. `FluidCapacity.IsDestroyedByFluids` gives it; nothing destroys the block yet, and the fluid runs through it. |
+
+### Simulation
+
+Pour a source, and the fluid runs; take it away, and the flow dries up. Nothing
+has to be called: a write to the layer, a change of a block, and a chunk that
+loads wake the cells around.
+
+```csharp
+IFluidSimulation simulation = context.Resolve<IFluidSimulation>();
+int full = layer.GetCapacity(terrain, position).Amount;
+layer.Set(terrain, position, new FluidCell(water, full, isSource: true));
+
+bool isAtRest = simulation.Activity.Chunks == 0;                     // false: the water starts at the next tick
+ulong delay = simulation.Backlog.OldestTicks;                        // 0 within the budget
+int faces = simulation.GetDirections(terrain, position);             // a bit per BlockFace
+```
+
+- Only the terrain is simulated. The fluid of another grid stays where it is.
+- A chunk runs its fluids when a ticket makes it active, and at the
+  `voxel.reducedTickInterval` when it is active at a reduced rate.
+- A cell of a fluid that runs is computed from its neighbors: an amount written
+  there without a source goes away at the next step.
+- The changes of a flow are told by `IFluidLayer.Subscribe`, as the others are.
+
+### Debug window
+
+With nDebug and nNetwork, a client has the window "Fluids": the active cells, the
+cells that wait for a chunk, the operations and the time of the busiest tick, the
+delay, and the most active chunks. With nRenderer, it draws the amounts and the
+directions of the 2,048 nearest cells, up to 12 blocks around the player. The
+server computes these values and sends them only while the window is open, and only
+in [development mode](../../docs/explanation/glossary.md#development-mode).
 
 ### Blocks and fluids
 
@@ -129,13 +173,21 @@ fluid is not told.
 
 ## Configuration
 
-None.
+<!-- nobara:generated:begin configuration -->
+| Key | Scope | Type | Default | Values | Side |
+| --- | --- | --- | --- | --- | --- |
+| `fluid.operationsPerTick` | distribution | int | `16384` | 1024 to … | both |
+<!-- nobara:generated:end -->
+
+| Key | Effect |
+| --- | --- |
+| `fluid.operationsPerTick` | The updates of cells that the simulation may do in a tick. The nearest chunks to the players go first, and the rest waits for the next tick. |
 
 ## Resources
 
 | Type | Prefix | Content |
 | --- | --- | --- |
-| [`Fluid`](../../docs/reference/formats/fluid.md) | `fluid:` | Mode, viscosity, flow distance, density, and appearance. |
+| [`Fluid`](../../docs/reference/formats/fluid.md) | `fluid:` | Mode, viscosity, flow distance, forming of sources, density, and appearance. |
 
 ## Constraints
 
@@ -164,9 +216,32 @@ None.
   | `IFluidLayer.Set`, cell by cell, with the capacity and the changes | 1.8 ms |
   | Serialize the channel | 0.03 ms |
 
+- Time for 100,000 updates of cells in a world of 9 × 9 chunks, on a desktop
+  computer with 12 threads, once warm:
+
+  | Operation | One worker | Every worker |
+  | --- | --- | --- |
+  | Sources poured on flat ground and from 20 blocks high | 32 ms | 18 ms |
+  | The same flows, without their sources | 22 ms | 13 ms |
+  | Blocks changed among flows, directions computed again | 38 ms | 22 ms |
+
+  A tick that uses the whole default budget takes 5 ms with one worker, 2 to 3 ms
+  with every one. The look at a chunk that loads with fluid takes 0.05 ms, and counts for
+  256 operations.
+- A chunk without active cells costs nothing. One where a fluid runs takes 80
+  KiB on the server and the room of its writes, from a pool, until it is at rest. A
+  flow allocates nothing once warm.
+
 ## Known limitations
 
-- Fluids do not flow, react, or act on what they touch, and nothing draws them.
+- Fluids of the mode `Volume` do not move. No fluid reacts, destroys a block, or acts
+  on an entity, and nothing draws them, apart from the debug window.
+- The fluids of a grid that is not the terrain do not move.
+- When a terrain keeps its chunks, a flow does not enter a chunk that does not exist:
+  it waits at its edge.
+- After `IChunkLoading.Reload` replaced the content of a chunk on a server, a flow
+  that turned toward it in another chunk may keep its way until something wakes it.
+  A reload that changes the fluid and no block wakes nothing.
 - A client receives the fluid of a chunk with the chunk. A write that comes later
   reaches it only with the next change of the block of the same cell, or when the
   chunk is sent again.
