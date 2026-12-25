@@ -102,6 +102,9 @@ internal sealed class HeightmapWorld : IDisposable
     /// <summary>Compiles the module of <c>Samples/worlds.nof</c>.</summary>
     public static CompiledModule Worlds(params (string Old, string New)[] changes) => Module("example.worlds", Sample("worlds.nof", changes));
 
+    /// <summary>Compiles the module of <c>Samples/features.nof</c>, which adds features to the biomes of the other sample.</summary>
+    public static CompiledModule Features(CompiledModule worlds) => Module("example.features", Sample("features.nof"), worlds);
+
     /// <summary>The change that takes the caves away.</summary>
     public static (string Old, string New) NoCaves => ("<Caves threshold=\"0.08\"/>", string.Empty);
 

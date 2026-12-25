@@ -69,6 +69,35 @@ public sealed class ResourceCompilationTests
     public void AnInvalidBiomeIsReportedAtItsLine(string content, string code) => Assert.Equal(3, Error(Compile("example.worlds", Biome(content)), code).Line);
 
     [Theory]
+    [InlineData("<Placement count=\"1\"/><Generator>generator:example.overworld</Generator>", "NWLD010")]
+    [InlineData("<Tree log=\"block:nobara.air\" minHeight=\"5\" maxHeight=\"4\"/><Placement count=\"1\"/><Generator>generator:example.overworld</Generator>", "NWLD010")]
+    [InlineData("<Tree log=\"block:nobara.air\" minHeight=\"5\" maxHeight=\"25\"/><Placement count=\"1\"/><Generator>generator:example.overworld</Generator>", "NRC310")]
+    [InlineData("<Boulder block=\"block:nobara.air\" minRadius=\"2\" maxRadius=\"1\"/><Placement count=\"1\"/><Generator>generator:example.overworld</Generator>", "NWLD010")]
+    [InlineData("<Vein block=\"block:nobara.air\" size=\"8\"/><Placement count=\"1\"/><Generator>generator:example.overworld</Generator>", "NWLD010")]
+    [InlineData("<Custom type=\"crystal\"/><Placement count=\"1\"/><Generator>generator:example.overworld</Generator>", "NWLD005")]
+    [InlineData("<Plant block=\"block:nobara.air\"/><Placement count=\"1\"/>", "NWLD012")]
+    [InlineData("<Plant block=\"block:nobara.air\"/><Placement count=\"1\"/><BiomeTag>cold</BiomeTag>", "NWLD012")]
+    [InlineData("<Plant block=\"block:nobara.air\"/><Placement count=\"1\"/><BiomeTag>#block:example.cold</BiomeTag>", "NWLD012")]
+    [InlineData("<Plant block=\"block:nobara.air\"/><Placement count=\"1\"/><Biome>biome:example.unknown</Biome>", "NRC401")]
+    [InlineData("<Plant block=\"block:nobara.air\"/><Generator>generator:example.overworld</Generator>", "NRC308")]
+    [InlineData("<Plant block=\"block:nobara.air\"/><Placement count=\"257\"/><Generator>generator:example.overworld</Generator>", "NRC310")]
+    [InlineData("<Plant block=\"block:nobara.air\"/><Placement count=\"1\" min=\"5\" max=\"4\"/><Generator>generator:example.overworld</Generator>", "NWLD011")]
+    [InlineData("<Plant block=\"block:nobara.air\"/><Placement count=\"1\"><Support/></Placement><Generator>generator:example.overworld</Generator>", "NWLD011")]
+    [InlineData("<Plant block=\"block:nobara.air\"/><Placement count=\"1\"><Replace block=\"block:nobara.air\" tag=\"#example.soil\"/></Placement><Generator>generator:example.overworld</Generator>", "NWLD011")]
+    [InlineData("<Plant block=\"block:nobara.air\"/><Placement count=\"1\"><Support tag=\"soil\"/></Placement><Generator>generator:example.overworld</Generator>", "NWLD011")]
+    public void AnInvalidFeatureIsReportedAtItsLine(string content, string code) =>
+        Assert.Equal(3, Error(Compile("example.worlds", $"{Header}<Feature><Name>Fern</Name>\n<Content>{content}</Content></Feature>{Overworld}</Nobara>"), code).Line);
+
+    [Fact]
+    public void AFeatureMayNameTheTagsOfAnyModule()
+    {
+        const string Content = "<Plant block=\"block:nobara.air\"/><Placement count=\"0.5\"><Support tag=\"#block:other.soil\"/></Placement><BiomeTag>#other.cold</BiomeTag>";
+        CompilationResult result = Compile("example.worlds", $"{Header}<Feature><Name>Fern</Name><Content>{Content}</Content></Feature></Nobara>");
+
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+    }
+
+    [Theory]
     [InlineData("<Target><Axis name=\"heat\"/></Target>", "NWLD007")]
     [InlineData("<Target><Axis name=\"heat\" value=\"1\" min=\"0\"/></Target>", "NWLD007")]
     [InlineData("<Target><Axis name=\"heat\" min=\"1\" max=\"0\"/></Target>", "NWLD007")]

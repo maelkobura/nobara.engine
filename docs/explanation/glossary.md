@@ -839,6 +839,19 @@ chunk geometry by its direction: the top is brightest and the bottom
 darkest, so the shape of the terrain reads before there is lighting. See
 [the render pipelines](render-pipelines.md#why-chunk-faces-are-shaded-by-their-direction).
 
+### Feature
+
+Something that generation places many times in a world, such as a tree, a vein of ore, a
+boulder, or a plant: a resource that says its shape, how often it is there, on which
+blocks, and in which [biomes](#biome). One that crosses several chunks is whole. See [the
+`Feature` resource](../reference/formats/feature.md).
+
+### Feature extent
+
+How far a [feature](#feature) may place blocks around its origin, at most 32 blocks in
+each direction. Each chunk looks for the features that start this far from it. See [the
+nWorld module sheet](../../src/nWorld/README.md#features).
+
 ### Fixed phase
 
 A phase of the loop that runs once per tick due rather than once per frame,

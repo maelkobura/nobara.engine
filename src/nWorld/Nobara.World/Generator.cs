@@ -152,6 +152,14 @@ public sealed class Generator
 
     internal ImmutableArray<StageEntry> StageEntries { get; private set; } = [];
 
+    /// <summary>
+    /// Gets the features that may grow in the generator, from the one that
+    /// wins over all the others: by priority, then by identifier. They are
+    /// placed only when the type of the generator has a stage for them
+    /// (<see cref="StageList.AddFeatures"/>).
+    /// </summary>
+    public ImmutableArray<Feature> Features { get; private set; } = [];
+
     /// <summary>Gets the compiled resources that decide what it generates, sorted by identifier; empty while its type is not available.</summary>
     internal ImmutableArray<Schemas.GenerationResource> Resources { get; private set; } = [];
 
@@ -177,6 +185,18 @@ public sealed class Generator
 
     /// <summary>Gives the generator the content that it was built from, once.</summary>
     internal void SetResources(ImmutableArray<Schemas.GenerationResource> resources) => Resources = resources;
+
+    /// <summary>
+    /// Gets the features that a stage of the generator places. The others
+    /// change nothing in the world, and do not count in its settings.
+    /// </summary>
+    internal ImmutableArray<Feature> PlacedFeatures { get; private set; } = [];
+
+    /// <summary>Tells the generator which features its stages place, once.</summary>
+    internal void SetPlacedFeatures(string stage, ImmutableArray<Feature> features) => PlacedFeatures = IsStageEnabled(stage) ? features : [];
+
+    /// <summary>Gives the generator its features, once.</summary>
+    internal void SetFeatures(ImmutableArray<Feature> features) => Features = features;
 
     /// <summary>Gives the generator what chooses its biomes, once.</summary>
     internal void SetSelector(IBiomeSelector selector) => BiomeSelector = selector;

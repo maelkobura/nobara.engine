@@ -33,3 +33,11 @@ message HillsSettings {
   string generator = 1 [(nobara.ref) = "generator", (nobara.required) = true];
   double steepness = 2;
 }
+
+message CrystalSettings {
+  option (nobara.resource_type) = "crystalsettings";
+
+  string feature = 1 [(nobara.ref) = "feature", (nobara.required) = true];
+  string block = 2 [(nobara.ref) = "block", (nobara.required) = true];
+  int32 length = 3 [(nobara.required) = true, (nobara.min) = 1, (nobara.max) = 32];
+}

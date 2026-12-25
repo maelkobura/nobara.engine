@@ -5,6 +5,7 @@
 using Nobara.Blocks;
 using Nobara.Core;
 using Nobara.Core.Resources;
+using Nobara.Voxel;
 
 [assembly: ModuleEntry(typeof(Nobara.World.WorldModule))]
 [assembly: DeterministicGeneration]
@@ -13,8 +14,8 @@ namespace Nobara.World;
 
 /// <summary>
 /// The module of world generation: it provides the calculations that a
-/// generator is written with, and defines the resource types <c>Biome</c> and
-/// <c>Generator</c>. It publishes <see cref="IBiomeRegistry"/> and
+/// generator is written with, and defines the resource types <c>Biome</c>,
+/// <c>Generator</c>, and <c>Feature</c>. It publishes <see cref="IBiomeRegistry"/> and
 /// <see cref="IBiomeMaps"/>, and, on the server, <see cref="IGeneratorRegistry"/> and <see cref="IWorldGeneration"/>,
 /// with which it generates the chunks that nVoxel asks for.
 /// </summary>
@@ -29,6 +30,9 @@ public sealed class WorldModule : IModule
     /// <summary>The type prefix of the identifiers of generators: <c>generator</c>.</summary>
     public const string GeneratorType = "generator";
 
+    /// <summary>The type prefix of the identifiers of features: <c>feature</c>.</summary>
+    public const string FeatureType = "feature";
+
     private BiomeRegistry? _biomes;
     private BiomeMaps? _maps;
     private GeneratorRegistry? _generators;
@@ -40,8 +44,10 @@ public sealed class WorldModule : IModule
         _biomes = new BiomeRegistry();
         context.Resources.RegisterDecoder(BiomeType, BiomeDefinition.Decode);
         context.Resources.RegisterDecoder(GeneratorType, GeneratorDefinition.Decode);
+        context.Resources.RegisterDecoder(FeatureType, FeatureDefinition.Decode);
         context.Resources.RegisterReloadHandler(BiomeType, KeepSettings);
         context.Resources.RegisterReloadHandler(GeneratorType, KeepSettings);
+        context.Resources.RegisterReloadHandler(FeatureType, KeepSettings);
         context.Publish<IBiomeRegistry>(_biomes);
         _maps = new BiomeMaps(context, _biomes);
         context.Publish<IBiomeMaps>(_maps);
@@ -77,7 +83,13 @@ public sealed class WorldModule : IModule
     {
         if (_generators is not null)
         {
-            _generators.Build(context, context.Resources.GetAll<GeneratorDefinition>(GeneratorType), _biomes!, context.Resolve<IBlockRegistry>());
+            _generators.Build(
+                context,
+                context.Resources.GetAll<GeneratorDefinition>(GeneratorType),
+                context.Resources.GetAll<FeatureDefinition>(FeatureType),
+                _biomes!,
+                context.Resolve<IBlockRegistry>(),
+                context.Resolve<IMultiBlockRegistry>());
             context.Logger.Info($"The generator registry holds {_generators.Generators.Count} generators.");
         }
     }

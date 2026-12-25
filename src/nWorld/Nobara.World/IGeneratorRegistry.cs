@@ -64,6 +64,15 @@ public interface IGeneratorRegistry
     /// <exception cref="InvalidOperationException">The generators are already built.</exception>
     BiomeSelectorRegistration RegisterSelector(ModuleContext module, string name, Func<Generator, IBiomeSelector?> create);
 
+    /// <summary>Registers a type of feature, which the <c>&lt;Custom&gt;</c> of any <c>Feature</c> resource may then name.</summary>
+    /// <param name="module">The module that provides it.</param>
+    /// <param name="type">The type.</param>
+    /// <returns>The registration, which withdraws the type.</returns>
+    /// <remarks>While the error policy keeps the module off, new chunks are generated without its features.</remarks>
+    /// <exception cref="ArgumentException">The name is not that of the module, a dot, and a name in lowercase, or it is already registered.</exception>
+    /// <exception cref="InvalidOperationException">The generators are already built.</exception>
+    FeatureTypeRegistration RegisterFeatureType(ModuleContext module, FeatureType type);
+
     /// <summary>Gets a generator by its object identifier.</summary>
     /// <param name="objectId">The identifier: <c>generator:example.worlds.overworld</c>.</param>
     /// <returns>The generator.</returns>

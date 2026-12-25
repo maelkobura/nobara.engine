@@ -746,7 +746,8 @@ internal sealed class ChunkGenerator : IChunkContentProvider
     {
         while (_failures.TryDequeue(out StageFailure? failure))
         {
-            (failure.Stage.Module ?? _module).ReportFault(new GenerationStageException(failure.Stage.Name, failure.Chunk, failure.Exception));
+            // A feature that another module provides is not a mistake of the generator that places it.
+            ((failure.Exception as FeatureBuildException)?.Module ?? failure.Stage.Module ?? _module).ReportFault(new GenerationStageException(failure.Stage.Name, failure.Chunk, failure.Exception));
         }
     }
 
