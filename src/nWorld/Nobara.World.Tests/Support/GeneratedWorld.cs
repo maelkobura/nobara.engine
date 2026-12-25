@@ -85,6 +85,10 @@ internal sealed class GeneratedWorld : IDisposable
 
     public IWorldSessions Sessions => Context.Resolve<IWorldSessions>();
 
+    public IBiomeMaps Maps => Context.Resolve<IBiomeMaps>();
+
+    public IBiomeRegistry Biomes => Context.Resolve<IBiomeRegistry>();
+
     public IChunkLoading Loading => Context.Resolve<IChunkLoading>();
 
     public IHeightMaps Heights => Context.Resolve<IHeightMaps>();
@@ -148,6 +152,16 @@ internal sealed class GeneratedWorld : IDisposable
         Assert.True(point.Result.Succeeded, point.Result.Message);
         return point.Result;
     }
+
+    /// <summary>Gets the biomes of a chunk in memory.</summary>
+    public BiomeMap Map(ChunkCoordinate chunk)
+    {
+        Assert.True(Maps.TryGetMap(DimensionId.Default, chunk, out BiomeMap? map));
+        return map;
+    }
+
+    /// <summary>Gets the identifier of the biome of each cell of a chunk.</summary>
+    public string[] BiomeIds(ChunkCoordinate chunk) => [.. Enumerable.Range(0, BiomeMap.CellCount).Select(Map(chunk).GetObjectId)];
 
     public uint[] States(ChunkCoordinate chunk)
     {

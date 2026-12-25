@@ -21,7 +21,7 @@ of a resource is described in [the `.nof` reference](nof.md).
         <Axis name="temperature">
           <Noise type="Simplex"><Frequency>0.002</Frequency><Octaves>4</Octaves></Noise>
         </Axis>
-        <Axis name="depth"><Depth/></Axis>
+        <Axis name="depth"><Depth from="64"/></Axis>
       </Selector>
       <Stage name="example.terrain.caves" enabled="false"/>
     </Content>
@@ -49,17 +49,33 @@ a player builds.
 
 ### Selector
 
-A `<Selector>` has one `<Axis>` at least. Its attribute `type` names the
-selector; it is `nobara.world.nearest` when absent, for which the biome whose
-target is the nearest wins.
+A `<Selector>` has from 1 to 32 `<Axis>`. Its attribute `type` names the
+selector:
+
+| `type` | Choice |
+| --- | --- |
+| `nobara.world.nearest`, when absent | The biome whose [target](#target) is the nearest to the values of the position. |
+| `nobara.world.thresholds` | A single axis cut into slices. The target of each biome gives only `min`, the lowest value of its slice, which ends where the next one starts. Under every `min`, the lowest slice goes on. |
+| Another name | A selector that a module registers in code. |
 
 Each `<Axis>` has a `name` of lowercase letters, digits, and underscores, once
 per selector, and one source for its value at a position:
 
 | Source | Value |
 | --- | --- |
-| [`<Noise>`](noise.md) | A noise, for a climate that varies over the world. |
-| `<Depth/>` | The depth of the position, for the biomes of caves. |
+| [`<Noise>`](noise.md) | A noise in two dimensions, for a climate that varies over the world. It is the same at every height. |
+| `<Depth from="…"/>` | The number of blocks from the height `from`, 0 when absent, down to the position, for the biomes of caves. It is negative above. It does not follow the surface of the ground. |
+
+For `nobara.world.nearest`, the distance to a target adds the squares of the
+distances on each axis: 0 inside a range, otherwise the distance to its nearest
+bound. The attribute `weight` of an `<Axis>`, above 0, multiplies the distance on
+this axis. When it is absent, it is 1 divided by the amplitude for a noise, so
+that every noise counts alike, and 1 for a depth, so that one block too deep
+counts as much as a whole amplitude. At the same distance, the first biome by the
+identifier of its parameters wins.
+
+A biome covers whole cells of 4 × 4 × 4 blocks: the axes are read at the middle of
+the cell.
 
 ## Settings of a type
 
@@ -115,7 +131,10 @@ axis of the generator, once, with either:
 - `value`, for a point;
 - `min`, `max`, or both, for a range. A side that is absent has no limit.
 
-An axis that is not written plays no part in the choice of the biome.
+An axis that is not written plays no part in the choice of the biome. A biome of
+the surface therefore needs a `max` on the depth, or it competes with the biomes
+of the caves. A biome without a `<Target>` is never chosen by the selectors of
+nWorld.
 
 ## Order
 
@@ -135,7 +154,7 @@ report these errors when the module is built, with the file and the line:
 | `NWLD001` | The noise of an axis is not valid; see [the `<Noise>` reference](noise.md#errors). |
 | `NWLD004` | The band holds no block: `min` is above `max`. |
 | `NWLD005` | The name of a type, of a selector, or of a stage is not valid, or a stage is written twice. |
-| `NWLD006` | An axis of the selector has a name that is not valid or used twice, or no source. |
+| `NWLD006` | The selector has no axis or more than 32, or an axis has a name that is not valid or used twice, no source, or a weight that is not above 0. |
 | `NWLD007` | An axis of a target has a name that is not valid or used twice, or neither a value nor a range. |
 | `NWLD008` | Two biomes of a generator have the same target. |
 | `NWLD009` | A target names an axis that the generator does not have. |
@@ -145,8 +164,8 @@ inside them. The build leaves both to the game for a resource that an override
 changes.
 
 The same rules apply again when the game starts, overrides applied. These are
-errors at that time too: a type of generator that no active module registers,
-two settings for the same generator, and parameters that name a generator of
+errors at that time too: a type of generator or a selector that no active module
+registers, axes or targets that do not suit the selector, two settings for the same generator, and parameters that name a generator of
 another type. Each error names the resource, and the context does not start. Two
 modules that give the same target to two biomes only cause a warning: the first
 one, by the identifier of its parameters, hides the other.

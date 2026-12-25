@@ -73,6 +73,9 @@ internal sealed class ProtoChunk
         get => (uint[])Values[Pipeline.BlockSlot]!;
     }
 
+    /// <summary>Gets the biome of each cell, empty when no stage chooses them.</summary>
+    public ReadOnlySpan<ushort> Biomes => Pipeline.BiomeSlot >= 0 ? (ushort[])Values[Pipeline.BiomeSlot]! : [];
+
     public ReadOnlySpan<sbyte> Tops => (sbyte[])Values[Pipeline.TopSlot]!;
 
     public void Reset()

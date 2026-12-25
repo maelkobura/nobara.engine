@@ -102,6 +102,13 @@ public sealed class DimensionGeneration
     public int MaxY { get; }
 
     /// <summary>
+    /// Gets the biomes that the generator chooses and the values of its axes,
+    /// at any position, or <see langword="null"/> when it has no
+    /// <see cref="Generator.Selector"/> or no biome to choose.
+    /// </summary>
+    public BiomeSampler? Biomes { get; internal set; }
+
+    /// <summary>
     /// Gets the fingerprint of the settings, in lowercase hexadecimal: the
     /// SHA-256 of the band, of the names of the stages, and of the compiled
     /// generator, biomes, and settings, overrides applied. It depends neither

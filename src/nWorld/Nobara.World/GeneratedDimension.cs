@@ -13,8 +13,9 @@ internal sealed class GeneratedDimension
     private readonly Stack<ProtoChunk> _spareChunks = new();
     private readonly Stack<Array>[] _spareValues;
 
-    public GeneratedDimension(DimensionGeneration generation, Grid grid, ChunkPipeline? pipeline, string? failure)
+    public GeneratedDimension(DimensionGeneration generation, Grid grid, ChunkPipeline? pipeline, string? failure, MapBiome[] biomes)
     {
+        Biomes = biomes;
         Generation = generation;
         Grid = grid;
         Pipeline = pipeline;
@@ -32,6 +33,9 @@ internal sealed class GeneratedDimension
 
     /// <summary>Gets why the dimension cannot be generated.</summary>
     public string? Failure { get; }
+
+    /// <summary>Gets the biomes of the generator, in its order, then the placeholder.</summary>
+    public MapBiome[] Biomes { get; }
 
     public Dictionary<ChunkCoordinate, ProtoChunk> Chunks { get; } = [];
 

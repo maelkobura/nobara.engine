@@ -1,0 +1,23 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// The biomes of a chunk: the section "biomes" that nWorld keeps with each chunk
+// of a saved world. No resource uses it.
+syntax = "proto3";
+
+package nobara.world;
+
+option csharp_namespace = "Nobara.World.Schemas";
+
+message BiomeMapRecord {
+  // The object identifiers of the biomes of the chunk, 512 at most:
+  // biome:example.biomes.plains.
+  repeated string biomes = 1;
+
+  // For each of the 512 cells of 4 x 4 x 4 blocks, X first, then Z, then Y, the
+  // place of its biome in the list. Each takes 1, 2, 4, 8, or 16 bits, the
+  // least that suits the length of the list, packed from the lowest bits of
+  // little-endian 64-bit words. Empty when there is a single biome.
+  repeated fixed64 cells = 2;
+}
