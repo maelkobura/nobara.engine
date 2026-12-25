@@ -151,6 +151,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
     private int _providerSequence;
     private long _tick;
     private int _chunksPerTick = 1;
+    private int _unloadsPerTick = 1;
 
     // The chunks applied at this tick, which count toward the budget.
     private int _applied;
@@ -618,6 +619,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
         RandomTicksPerChunk = _module.Settings.GetInt(VoxelSettings.RandomTicksPerChunk);
         ReducedTickInterval = _module.Settings.GetInt(VoxelSettings.ReducedTickInterval);
         _chunksPerTick = _module.Settings.GetInt(VoxelSettings.ChunksPerTick);
+        _unloadsPerTick = _module.Settings.GetInt(VoxelSettings.UnloadsPerTick);
         _loadingTask = session.Loading.Add("chunks of the simulation area", 1);
     }
 
@@ -1096,7 +1098,9 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
 
     private void Unload()
     {
-        for (int i = _candidates.Count - 1; i >= 0; i--)
+        // Players who leave together release many chunks at once: over the limit, the others wait for a later tick, unless a ticket takes them back.
+        int left = _unloadsPerTick;
+        for (int i = _candidates.Count - 1; i >= 0 && left > 0; i--)
         {
             ChunkEntry entry = _candidates[i];
             if (entry.Total > 0 || entry.State != ChunkLoadState.Loaded)
@@ -1110,6 +1114,7 @@ internal sealed class ChunkLoader : IChunkLoading, IChunkResidencyObserver, IVox
             entry.IsCandidate = false;
             RemoveCandidate(i);
             UnloadEntry(entry);
+            left--;
         }
     }
 

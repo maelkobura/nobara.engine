@@ -50,6 +50,40 @@ public sealed class FluidInspectionTests
     }
 
     [Fact]
+    public void AReportCountsTheVolumeTheResidueAndTheReservoirs()
+    {
+        using var world = new FluidWorld(FluidHarness.Water + FluidHarness.Oil);
+        (IFluidLayer layer, Fluid oil) = (world.Harness.Layer, world.Harness.Fluid("oil"));
+        layer.Fill(world.Terrain, world.At(0, 0, 0), oil, 5);
+        layer.Fill(world.Terrain, world.At(20, 0, 20), oil, 255);
+        world.Set(null, (-20, -1, 0), (-19, -1, 0));
+        layer.Set(world.Terrain, world.At(-20, -1, 0), new FluidCell(oil, 255, isReservoir: true));
+        world.Settle();
+
+        FluidReport report = world.Simulation.Report(world.Terrain, default, withCells: false);
+        Assert.Empty(report.Cells);
+        Assert.Equal(new FluidBalance(5, 0, 255, 0), report.Balance);
+        Assert.Equal((510, 1), (report.Volume, report.Reservoirs));
+
+        // A chunk that changes is counted again; the others are not.
+        layer.Drain(world.Terrain, world.At(-19, -1, 0), 100, out _);
+        layer.Set(world.Terrain, world.At(-20, -1, 0), FluidCell.Empty);
+        report = world.Simulation.Report(world.Terrain, default);
+        Assert.Equal((410, 0), (report.Volume, report.Reservoirs));
+
+        // A block that empties a cell without a write to the layer counts too.
+        layer.Set(world.Terrain, world.At(-20, -1, 0), new FluidCell(oil, 255, isReservoir: true));
+        Assert.Equal(1, world.Simulation.Report(world.Terrain, default).Reservoirs);
+        world.Set("stone", (-20, -1, 0));
+        report = world.Simulation.Report(world.Terrain, default);
+        Assert.Equal(0, report.Reservoirs);
+
+        FluidReport? read = FluidReport.Read(report.ToBytes());
+        Assert.Equal((report.Balance, report.Volume, report.Reservoirs), (read!.Balance, read.Volume, read.Reservoirs));
+        Assert.Equal((0, 0), (world.Simulation.Report(null, default).Volume, world.Simulation.Report(null, default).Reservoirs));
+    }
+
+    [Fact]
     public void AReportHoldsTheNearestCellsAndFitsInAMessage()
     {
         using var world = new FluidWorld();

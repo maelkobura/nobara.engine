@@ -41,6 +41,9 @@ internal sealed class FluidLayer : IFluidLayer, ITickSystem
     /// <summary>Gets or sets what hears each cell that changes, except those that the simulation writes.</summary>
     internal Action<Grid, Chunk, int>? Written { [HotPath] get; set; }
 
+    /// <summary>Gets or sets what takes a volume that left its cell, to put it elsewhere; <see langword="false"/> when it does not take it, and the volume is told as lost.</summary>
+    internal Func<Grid, Chunk, DisplacedFluid, bool>? Displacing { get; set; }
+
     /// <summary>Gets the writer of the channel, for the work that nFluid does in jobs.</summary>
     internal DenseChannelWriter Writer { [HotPath] get => _writer; }
 
@@ -241,7 +244,7 @@ internal sealed class FluidLayer : IFluidLayer, ITickSystem
             ChunkChanges changes = Mark(replaced.Grid, replaced.Chunk, change.LocalIndex);
             changes.HasEmptied |= after.IsEmpty;
             if (left || before.IsReservoir || before.Amount == after.Amount || _fluids.Get(before) is not { Mode: FluidMode.Volume } fluid) continue;
-            changes.Displaced.Add(new DisplacedFluid(change.LocalIndex, fluid, before.Amount - after.Amount));
+            Displace(replaced.Grid, replaced.Chunk, changes, new DisplacedFluid(change.LocalIndex, fluid, before.Amount - after.Amount));
         }
     }
 
@@ -250,8 +253,16 @@ internal sealed class FluidLayer : IFluidLayer, ITickSystem
     {
         FluidCell cell = FluidCell.FromRaw(value);
         if (cell.IsReservoir || _fluids.Get(cell) is not { Mode: FluidMode.Volume } fluid) return;
-        Mark(grid, chunk, index).Displaced.Add(new DisplacedFluid(index, fluid, cell.Amount));
+        Displace(grid, chunk, Mark(grid, chunk, index), new DisplacedFluid(index, fluid, cell.Amount));
     }
+
+    private void Displace(Grid grid, Chunk chunk, ChunkChanges changes, DisplacedFluid volume)
+    {
+        if (Displacing?.Invoke(grid, chunk, volume) != true) changes.Displaced.Add(volume);
+    }
+
+    /// <summary>Tells a volume that found no room, with the changes of the tick.</summary>
+    internal void TellLost(Grid grid, Chunk chunk, DisplacedFluid volume) => Track(grid, chunk).Displaced.Add(volume);
 
     [HotPath]
     private void Write(Grid grid, Chunk chunk, int index, FluidCell cell)

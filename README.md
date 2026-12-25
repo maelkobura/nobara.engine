@@ -18,8 +18,9 @@ first platform modules, [nEvent](src/nEvent/README.md),
 [nDebug](src/nDebug/README.md), [nEntity](src/nEntity/README.md), [nVoxel](src/nVoxel/README.md),
 [nLighting](src/nLighting/README.md), [nAudio](src/nAudio/README.md), [nPhysics](src/nPhysics/README.md),
 [nSave](src/nSave/README.md), [nStorage](src/nStorage/README.md),
-[nWorld](src/nWorld/README.md), [nFluid](src/nFluid/README.md), [Motion](src/Motion/README.md), and the render pipeline
-[UNGP](src/UNGP/README.md), exist;
+[nWorld](src/nWorld/README.md), [nFluid](src/nFluid/README.md), [Motion](src/Motion/README.md), the render pipeline
+[UNGP](src/UNGP/README.md), and the world generator
+[Heightmap](src/Heightmap/README.md), exist;
 there is no release yet. Start with [the architecture
 overview](docs/explanation/architecture.md).
 

@@ -46,7 +46,9 @@ public readonly ref struct FluidChanges
     /// <summary>
     /// Gets what blocks pushed out of their cells, and what a merge of grids
     /// found no room for: these volumes are in no cell any more, and are lost
-    /// unless something puts them elsewhere. A cell may come more than once.
+    /// unless the handler puts them elsewhere. In the terrain, the simulation
+    /// looks for room first, and only what found none is here. A cell may come
+    /// more than once.
     /// </summary>
     public ReadOnlySpan<DisplacedFluid> Displaced { [HotPath] get; }
 

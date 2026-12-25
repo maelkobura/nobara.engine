@@ -245,6 +245,9 @@ reference](../reference/formats/generator.md#selector). [Read the biome of a
 position](read-the-biome-of-a-position.md) shows how a stage uses the biomes and
 mixes them near their borders.
 
+[Heightmap](../../src/Heightmap/README.md) is a whole generator written this way, with
+its resources: relief, layers, and caves.
+
 ## Check the generator
 
 - Generate the same area twice, in two orders, and compare the blocks: a stage

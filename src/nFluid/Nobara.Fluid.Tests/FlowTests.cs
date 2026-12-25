@@ -248,22 +248,24 @@ public sealed class FlowTests
     }
 
     [Fact]
-    public void AFluidOfAnotherModeAndAGridThatIsNotTheTerrainStayAsTheyAre()
+    public void AFluidOfAnotherModeStopsALevelAndAGridThatIsNotTheTerrainStaysAsItIs()
     {
         using var world = new FluidWorld(FluidHarness.Water + FluidHarness.Oil);
         FluidHarness harness = world.Harness;
         Grid ship = harness.CreateGrid();
         var cell = new BlockCoordinate(0, 0, 0);
         harness.Layer.Set(ship, cell, new FluidCell(harness.Fluid("water"), 255, isSource: true));
-        harness.Layer.Set(world.Terrain, new BlockCoordinate(3, 5, 0), new FluidCell(harness.Fluid("oil"), 200));
+        harness.Layer.Set(ship, new BlockCoordinate(0, 0, 9), new FluidCell(harness.Fluid("oil"), 200));
+        harness.Layer.Set(world.Terrain, new BlockCoordinate(3, 5, 0), new FluidCell(harness.Fluid("oil"), 200, isReservoir: true));
+        world.Set("stone", (3, 4, 0), (2, 5, 0), (3, 5, -1), (3, 5, 1));
         world.Pour("water", 4, 5, 0);
         harness.Tick(60);
         world.Settle();
 
         Assert.True(harness.Layer.Get(ship, new BlockCoordinate(1, 0, 0)).IsEmpty);
         Assert.True(harness.Layer.Get(ship, new BlockCoordinate(0, -1, 0)).IsEmpty);
-        Assert.Equal(new FluidCell(harness.Fluid("oil"), 200), world.Get(3, 5, 0));
-        Assert.True(world.Get(2, 5, 0).IsEmpty);
+        Assert.Equal(200, harness.Layer.Get(ship, new BlockCoordinate(0, 0, 9)).Amount);
+        Assert.Equal(200, world.Get(3, 5, 0).Amount);
         Assert.Equal(255, world.Get(4, 0, 0).Amount);
     }
 

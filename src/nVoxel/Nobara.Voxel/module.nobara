@@ -27,6 +27,7 @@
     <Setting key="voxel.reducedTickInterval" scope="distribution" type="int" min="2" max="64" default="4" />
     <Setting key="voxel.unloadDelay" scope="distribution" type="int" min="0" max="72000" default="300" />
     <Setting key="voxel.chunksPerTick" scope="distribution" type="int" min="1" max="65536" default="64" />
+    <Setting key="voxel.unloadsPerTick" scope="distribution" type="int" min="1" max="65536" default="512" />
     <Setting key="voxel.freezeInactiveDimensions" scope="distribution" type="bool" default="true" />
     <Setting key="voxel.chunkLimit" scope="distribution" type="int" min="1000" max="100000000" default="250000" />
   </Settings>

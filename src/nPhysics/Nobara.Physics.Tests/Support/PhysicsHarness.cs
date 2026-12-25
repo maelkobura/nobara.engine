@@ -294,6 +294,7 @@ internal sealed class PhysicsHarness : IDisposable
         (VoxelSettings.ReducedTickInterval, F.SettingDeclaration.Types.Type.Int, "4"),
         (VoxelSettings.UnloadDelay, F.SettingDeclaration.Types.Type.Int, "300"),
         (VoxelSettings.ChunksPerTick, F.SettingDeclaration.Types.Type.Int, "64"),
+        (VoxelSettings.UnloadsPerTick, F.SettingDeclaration.Types.Type.Int, "512"),
         (VoxelSettings.FreezeInactiveDimensions, F.SettingDeclaration.Types.Type.Bool, "true"),
     ];
 }

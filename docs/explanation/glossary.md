@@ -111,6 +111,12 @@ alignment to bytes, such as a boolean on one bit and a value from 0 to 15 on
 four. nNetwork writes all network data this way. See [the nNetwork module
 sheet](../../src/nNetwork/README.md#wire-format).
 
+### Blend radius
+
+How far a [biome](#biome) weighs on the height of the ground around it, so that two
+biomes meet on a slope and not on a cliff. See [the `HeightmapSettings`
+resource](../reference/formats/heightmap-settings.md).
+
 ### Blob
 
 Bytes stored under a key of the storage contract, opaque to the backend that
@@ -430,6 +436,12 @@ worlds](voxel-worlds.md#block-ticks-and-frozen-dimensions).
 
 For a column of chunks, the highest opaque block known in each of its 32 × 32
 columns of blocks. See [voxel worlds](voxel-worlds.md#height-maps-and-queries).
+
+### Heightmap
+
+The module of the reference [generator](#generator), whose ground has one height for
+each column of blocks. Not to be confused with the [height map](#height-map) of a
+column. See [its module sheet](../../src/Heightmap/README.md).
 
 ### Client clock lead
 
@@ -2017,7 +2029,13 @@ has a single holder.
 ### Reservoir
 
 Cells of [fluid](#fluid) that give without emptying, such as an ocean, each marked
-in the [fluid layer](#fluid-layer).
+in the [fluid layer](#fluid-layer). See [fluids](fluids.md#reservoirs).
+
+### Residue
+
+An amount of a [fluid](#fluid) of the mode `Volume` too small to stay alone in a cell:
+under 8 units out of 255. nFluid removes it, and counts it. See
+[fluids](fluids.md#residue).
 
 ### Resource
 
