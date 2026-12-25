@@ -272,6 +272,9 @@ public sealed class BlockCause : IEquatable<BlockCause>
     /// <summary>Gets a grid merge.</summary>
     public static BlockCause Merge { get; } = new("merge");
 
+    /// <summary>Gets a fluid that destroys a block, or that turns into one.</summary>
+    public static BlockCause Fluid { get; } = new("fluid");
+
     /// <summary>Gets the name.</summary>
     public string Name { get; }
 
