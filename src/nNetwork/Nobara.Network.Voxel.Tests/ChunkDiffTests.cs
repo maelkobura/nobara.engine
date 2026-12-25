@@ -269,6 +269,74 @@ public sealed class ChunkDiffTests
     }
 
     [Fact]
+    public void Names_what_the_values_of_a_channel_stand_for_when_the_indices_of_the_client_differ()
+    {
+        var sent = new DenseChannelDefinition("example.game.liquid", DenseChannelBits.Sixteen) { IsReplicated = true, Identities = new Names("oil", "water") };
+        var received = new DenseChannelDefinition("example.game.liquid", DenseChannelBits.Sixteen) { IsReplicated = true, Identities = new Names("acid", "lava", "water", "oil") };
+        using var pair = new StreamPair(
+            server: world => world.Context.Resolve<IChunkSerialization>().Declare(world.Context, sent),
+            client: world => world.Context.Resolve<IChunkSerialization>().Declare(world.Context, received));
+        StreamEngine client = Ready(pair);
+        World server = pair.Server.World;
+        (BlockCoordinate water, BlockCoordinate oil, BlockCoordinate none) = (new(5, -20, 7), new(6, -20, 7), new(7, -20, 7));
+        Assert.True(client.World.Terrain.Storage.TryGetChunk(new ChunkCoordinate(0, -1, 0), out Chunk? held));
+
+        server.Batches.WriteMetadata(server.Terrain, default, BlockCause.Command,
+        [
+            CellMetadataWrite.SetChannel(water, sent, 2 | (200 << 3)),
+            CellMetadataWrite.SetChannel(oil, sent, 1 | (100 << 3)),
+            CellMetadataWrite.SetChannel(none, sent, 50 << 3),
+        ]);
+        pair.RunUntil(() => held!.GetChannel(received, VoxelCoordinates.ToIndex(water)) != 0, "the channel on the client");
+
+        Assert.Equal(3u | (200 << 3), held!.GetChannel(received, VoxelCoordinates.ToIndex(water)));
+        Assert.Equal(4u | (100 << 3), held.GetChannel(received, VoxelCoordinates.ToIndex(oil)));
+        Assert.Equal(50u << 3, held.GetChannel(received, VoxelCoordinates.ToIndex(none)));
+        Assert.False(Assert.Single(client.World.Received.Diffs).IsFull);
+    }
+
+    [Fact]
+    public void Sends_no_chunk_again_for_a_channel_written_in_place_yet_gives_it_to_the_next_client()
+    {
+        DenseChannelWriter writer = null!;
+        using var pair = new StreamPair(
+            server: world =>
+            {
+                Declare(world);
+                writer = world.Context.Resolve<IChunkSerialization>().ClaimWriter(world.Context, Crack);
+            },
+            client: Declare);
+        StreamEngine first = Ready(pair);
+        World server = pair.Server.World;
+        long chunks = pair.Statistics(first).ChunksSent;
+        Assert.True(server.Terrain.Storage.TryGetChunk(new ChunkCoordinate(0, 0, 0), out Chunk? chunk));
+        for (int round = 0; round < 5; round++)
+        {
+            writer.Set(chunk!, VoxelCoordinates.ToIndex(Cell), 10 + (uint)round);
+            pair.Settle();
+        }
+
+        // A block next to the cell is a difference of one cell, not the chunk again.
+        uint stone = server.Blocks.Get(StreamEngine.StoneId).DefaultState;
+        var beside = new BlockCoordinate(Cell.X + 1, Cell.Y, Cell.Z);
+        server.Batches.Place(server.Terrain, BlockActor.OfCommand("test"), BlockCause.Hand, [new BlockPlacement(beside, stone)]);
+        pair.RunUntil(() => first.World.Terrain.GetBlock(beside) == stone, "the block on the client");
+        writer.Set(chunk!, VoxelCoordinates.ToIndex(Cell), 77);
+        pair.Settle();
+
+        DiffSeen diff = Assert.Single(first.World.Received.Diffs);
+        Assert.False(diff.IsFull);
+        Assert.Equal(1, diff.CellCount());
+        Assert.Equal(chunks, pair.Statistics(first).ChunksSent);
+        Assert.Equal(0, pair.Statistics(first).Diffs.Resends);
+
+        // The record kept for the next client is encoded again, since the channel moved.
+        StreamEngine second = pair.Connect("Bob");
+        pair.Settle();
+        pair.RunUntil(() => second.World.Terrain.Storage.TryGetChunk(new ChunkCoordinate(0, 0, 0), out Chunk? c) && c!.GetChannel(Crack, VoxelCoordinates.ToIndex(Cell)) == 77, "the channel on the second client");
+    }
+
+    [Fact]
     public void Sends_the_difference_to_the_clients_that_hold_the_chunk_only()
     {
         using var pair = new StreamPair();
@@ -509,6 +577,22 @@ public sealed class ChunkDiffTests
         }
 
         Assert.Equal(0, allocated);
+    }
+
+    private sealed class Names(params string[] names) : IChannelIdentities
+    {
+        private readonly byte[][] _names = [.. names.Select(System.Text.Encoding.UTF8.GetBytes)];
+
+        public int Bits { [HotPath] get; } = 3;
+
+        [HotPath]
+        public ReadOnlySpan<byte> GetName(uint identity) => _names[identity - 1];
+
+        public bool TryGetIdentity(string name, out uint identity)
+        {
+            identity = (uint)(Array.IndexOf(names, name) + 1);
+            return identity != 0;
+        }
     }
 
     /// <summary>Readies a client with every chunk of its area held and loaded.</summary>

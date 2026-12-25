@@ -404,15 +404,17 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
             entry = _entries.Rent();
             _cache.Add(key, entry);
             entry.Version = chunk.Version;
+            entry.ChannelVersion = chunk.ChannelVersion;
             entry.QueuedTick = 0;
             entry.IsReady = false;
         }
 
         entry.LastUsed = _tick;
-        bool fresh = entry.Version == chunk.Version && (entry.IsReady || entry.QueuedTick == _tick);
+        bool fresh = entry.Version == chunk.Version && entry.ChannelVersion == chunk.ChannelVersion && (entry.IsReady || entry.QueuedTick == _tick);
         if (!fresh)
         {
             entry.Version = chunk.Version;
+            entry.ChannelVersion = chunk.ChannelVersion;
             entry.IsReady = false;
         }
 
@@ -837,6 +839,9 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         public int Length;
         public int RawLength;
         public uint Version;
+
+        /// <summary>The version of the channels written in place, which no difference follows: the record is encoded again when it moves, and nobody is sent the chunk again for it.</summary>
+        public uint ChannelVersion;
         public bool IsReady;
         public ulong QueuedTick;
         public ulong LastUsed;
@@ -848,6 +853,7 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
             Length = 0;
             RawLength = 0;
             Version = 0;
+            ChannelVersion = 0;
             IsReady = false;
             QueuedTick = 0;
             LastUsed = 0;

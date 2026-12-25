@@ -113,8 +113,10 @@ internal readonly struct ChunkDiffHeader
 /// index plus one, 0 for none, and its generation on 16 bits when there is one),
 /// the number of cells changed and up to <see cref="MaxEventCells"/> of them
 /// (index, state before, state after) as examples. The body of a list is the
-/// table of names of the block data and channels it carries when it has any,
-/// the number of cells, then for each cell 16 bits (the local index on 15 bits,
+/// table of names of the block data and channels it carries when it has any (a
+/// channel whose values hold indices, <see cref="DenseChannelDefinition.Identities"/>,
+/// is followed by the names that stand for them, and its values hold their
+/// positions, from 1 on), the number of cells, then for each cell 16 bits (the local index on 15 bits,
 /// and a bit that tells whether the cell carries metadata), its state, and its
 /// metadata. The body of a whole chunk is a chunk record. States are indices
 /// of the session table of the block states.

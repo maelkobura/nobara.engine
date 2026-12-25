@@ -361,7 +361,7 @@ internal sealed partial class ChunkReceiver
     private bool TryParseList(ref DiffReader reader, in ChunkDiffHeader header, ParsedDiff into, out string? reason)
     {
         var types = new List<IBlockDataType>();
-        var channels = new List<DenseChannelDefinition>();
+        var channels = new List<ReceivedChannel>();
         if (header.HasMetadata)
         {
             ulong typeCount = reader.ReadVarUInt();
@@ -399,7 +399,14 @@ internal sealed partial class ChunkReceiver
                     return false;
                 }
 
-                channels.Add(channel);
+                uint[]? identities = null;
+                if (channel.Identities is { } names && !TryReadIdentities(ref reader, names, out identities))
+                {
+                    reason = $"the names of the channel '{name}' are malformed, or one cannot be held";
+                    return false;
+                }
+
+                channels.Add(new ReceivedChannel(channel, identities));
             }
         }
 
@@ -441,7 +448,30 @@ internal sealed partial class ChunkReceiver
         return true;
     }
 
-    private static bool TryParseMetadata(ref DiffReader reader, int index, List<IBlockDataType> types, List<DenseChannelDefinition> channels, ParsedDiff into, out string? reason)
+    /// <summary>Reads the table of names of a channel: the index that each position stands for on this client; the position 0 stands for no name.</summary>
+    private static bool TryReadIdentities(ref DiffReader reader, IChannelIdentities names, out uint[]? identities)
+    {
+        identities = null;
+        ulong count = reader.ReadVarUInt();
+        if (reader.HasError || count >= 1UL << names.Bits || count > (ulong)reader.Remaining)
+        {
+            return false;
+        }
+
+        var read = new uint[(int)count + 1];
+        for (int i = 1; i < read.Length; i++)
+        {
+            if (reader.ReadString(ChunkDiffWire.MaxNameBytes) is not { Length: > 0 } name || !names.TryGetIdentity(name, out read[i]))
+            {
+                return false;
+            }
+        }
+
+        identities = read;
+        return true;
+    }
+
+    private static bool TryParseMetadata(ref DiffReader reader, int index, List<IBlockDataType> types, List<ReceivedChannel> channels, ParsedDiff into, out string? reason)
     {
         ulong dataCount = reader.ReadVarUInt();
         if (reader.HasError || dataCount > (ulong)types.Count)
@@ -499,11 +529,24 @@ internal sealed partial class ChunkReceiver
                 return false;
             }
 
-            DenseChannelDefinition channel = channels[(int)nameIndex];
+            (DenseChannelDefinition channel, uint[]? identities) = channels[(int)nameIndex];
             if (value > uint.MaxValue || (channel.Bits != DenseChannelBits.ThirtyTwo && value >= 1UL << (int)channel.Bits))
             {
                 reason = $"the value of the channel '{channel.Name}' does not fit its width";
                 return false;
+            }
+
+            if (identities is not null)
+            {
+                uint mask = (1u << channel.Identities!.Bits) - 1;
+                uint position = (uint)value & mask;
+                if (position >= (uint)identities.Length)
+                {
+                    reason = $"a value of the channel '{channel.Name}' uses a name beyond its table";
+                    return false;
+                }
+
+                value = ((uint)value & ~mask) | identities[position];
             }
 
             into.Channels.Add(new ParsedChannel(index, channel, (uint)value));
@@ -662,6 +705,9 @@ internal sealed partial class ChunkReceiver
     private readonly record struct ParsedData(int Index, IBlockDataType Type, object Value);
 
     private readonly record struct ParsedChannel(int Index, DenseChannelDefinition Channel, uint Value);
+
+    /// <summary>A channel of the table of a list, with what the positions of its names stand for on this client.</summary>
+    private readonly record struct ReceivedChannel(DenseChannelDefinition Channel, uint[]? Identities);
 
     /// <summary>A difference read and checked, in the states of the client.</summary>
     private sealed class ParsedDiff

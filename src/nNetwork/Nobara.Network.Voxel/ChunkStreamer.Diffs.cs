@@ -46,6 +46,9 @@ internal sealed partial class ChunkStreamer
     private readonly int _compressionThreshold;
     private readonly List<IBlockDataType> _replicatedData = [];
     private readonly List<DenseChannelDefinition> _replicatedChannels = [];
+
+    /// <summary>The names that the values of each replicated channel use in the list being written; <see langword="null"/> for a channel without names.</summary>
+    private readonly List<ChannelIdentityTable?> _identityTables = [];
     private readonly INetworkEntities _networkEntities;
     private readonly IPlayerEntities _playerEntities;
     private bool _replicatedKnown;
@@ -299,7 +302,7 @@ internal sealed partial class ChunkStreamer
     /// <summary>Estimates the size of the whole chunk: the compressed record when it is cached at this version, an upper bound of it otherwise.</summary>
     [HotPath]
     private int EstimateWhole(Grid grid, Chunk chunk) =>
-        _cache.TryGetValue(new CacheKey(grid, chunk.Coordinate), out CacheEntry? entry) && entry.IsReady && entry.Version == chunk.Version
+        _cache.TryGetValue(new CacheKey(grid, chunk.Coordinate), out CacheEntry? entry) && entry.IsReady && entry.Version == chunk.Version && entry.ChannelVersion == chunk.ChannelVersion
             ? ChunkWire.MaxHeaderSize + entry.Length
             : Estimate(chunk);
 
@@ -330,6 +333,11 @@ internal sealed partial class ChunkStreamer
     private void WriteList(DiffPlan plan, Chunk chunk, ChunkDirty dirty)
     {
         _cells.Clear();
+        for (int i = 0; i < _identityTables.Count; i++)
+        {
+            _identityTables[i]?.Clear();
+        }
+
         bool metadata = false;
         ulong[] mask = dirty.Mask;
         for (int word = 0; word < mask.Length; word++)
@@ -364,6 +372,17 @@ internal sealed partial class ChunkStreamer
             for (int i = 0; i < _replicatedChannels.Count; i++)
             {
                 payload.WriteString(_replicatedChannels[i].Name);
+                if (_identityTables[i] is not { } names)
+                {
+                    continue;
+                }
+
+                payload.WriteVarUInt((uint)names.Count);
+                for (int name = 0; name < names.Count; name++)
+                {
+                    payload.WriteVarUInt((uint)names.GetName(name).Length);
+                    payload.WriteBytes(names.GetName(name));
+                }
             }
         }
 
@@ -438,7 +457,7 @@ internal sealed partial class ChunkStreamer
             if (value != _replicatedChannels[i].DefaultValue)
             {
                 _cells.WriteVarUInt((uint)i);
-                _cells.WriteVarUInt(value);
+                _cells.WriteVarUInt(_identityTables[i]?.ToStored(value) ?? value);
             }
         }
     }
@@ -463,9 +482,14 @@ internal sealed partial class ChunkStreamer
             if (channels[i].IsReplicated)
             {
                 _replicatedChannels.Add(channels[i]);
+                _identityTables.Add(CreateIdentityTable(channels[i]));
             }
         }
     }
+
+    [AllocatingWork("One table per replicated channel with names, made once.")]
+    private static ChannelIdentityTable? CreateIdentityTable(DenseChannelDefinition channel) =>
+        channel.Identities is { } identities ? new ChannelIdentityTable(identities) : null;
 
     /// <summary>Completes the differences of the tick, once the chunks they send whole are encoded, and sends them.</summary>
     [HotPath]
