@@ -62,8 +62,8 @@ the block, and the lava stays:
 ```
 
 The two first reactions also apply to lava above water. The `<Priority>` says that this
-one happens instead. Without it, the build fails with `NFLD006`, which names the
-reactions.
+one happens instead. Without it, the first identifier in alphabetical order wins, and the
+build gives the warning `NFLD006`, which names the reactions.
 
 ## 3. Make blocks react
 

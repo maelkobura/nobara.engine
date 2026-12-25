@@ -189,6 +189,23 @@ public sealed class ReactionTests
         }
     }
 
+    [Fact]
+    public void TheFirstIdentifierWinsAContactThatTwoReactionsClaim()
+    {
+        // Neither the order of the resources nor the side from which each one is written counts.
+        string first = Reaction("A", "water", "lava", WithBecomes("red"));
+        string second = Reaction("B", "lava", "water", Becomes("blue"));
+        foreach (string reactions in new[] { first + second, second + first })
+        {
+            using var world = new FluidWorld(Fluids + reactions);
+            Trough(world, 0, 1);
+            world.Pour("lava", 0, 0, 0);
+            world.Pour("water", 1, 0, 0);
+            world.Settle();
+            Assert.Equal("red", Block(world, 0, 0, 0));
+        }
+    }
+
     [Theory]
     [InlineData("lava")]
     [InlineData("oil")]

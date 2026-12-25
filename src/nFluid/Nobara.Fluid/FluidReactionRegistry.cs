@@ -4,6 +4,7 @@
 
 using Nobara.Blocks;
 using Nobara.Core;
+using Nobara.Core.Logging;
 using Nobara.Core.Resources;
 using Nobara.Fluid.Schemas;
 
@@ -16,7 +17,7 @@ internal sealed record FluidReactionDefinition(ResourceData Resource, Schemas.Fl
 }
 
 /// <summary>The reactions of a context: those of the resources, then those that modules register until nFluid starts.</summary>
-internal sealed class FluidReactionRegistry : IFluidReactions
+internal sealed class FluidReactionRegistry(Logger logger) : IFluidReactions
 {
     private readonly Dictionary<string, FluidReaction> _byId = new(StringComparer.Ordinal);
     private FluidReaction[]? _reactions;
@@ -95,14 +96,16 @@ internal sealed class FluidReactionRegistry : IFluidReactions
         if (problems.Count > 0) throw new FluidLoadException(problems);
     }
 
-    /// <summary>Fixes the reactions, and compiles their table.</summary>
-    /// <exception cref="FluidLoadException">A reaction cannot happen as written, or two claim the same contact.</exception>
+    /// <summary>Fixes the reactions, and compiles their table. Two reactions of the same priority that claim the same contact give a warning.</summary>
+    /// <exception cref="FluidLoadException">A reaction cannot happen as written.</exception>
     public ReactionTable Build(IBlockRegistry blocks)
     {
         FluidReaction[] reactions = [.. _byId.Values.OrderByDescending(r => r.Priority).ThenBy(r => r.Id, StringComparer.Ordinal)];
         var problems = new List<FluidProblem>();
-        var table = new ReactionTable(reactions, blocks, problems);
+        var warnings = new List<FluidProblem>();
+        var table = new ReactionTable(reactions, blocks, problems, warnings);
         if (problems.Count > 0) throw new FluidLoadException(problems);
+        foreach (FluidProblem warning in warnings) logger.Warning(warning.ToString());
         _reactions = reactions;
         return table;
     }

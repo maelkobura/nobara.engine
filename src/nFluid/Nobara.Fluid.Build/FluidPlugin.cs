@@ -75,7 +75,7 @@ public sealed class FluidReactionPlugin : ResourcePlugin
     /// <summary>The diagnostic of a result that is not a block, a fluid, or nothing, or of a reaction without a result.</summary>
     public const string InvalidResult = FluidReactionRules.InvalidResult;
 
-    /// <summary>The diagnostic of two reactions of the same priority for the same contact.</summary>
+    /// <summary>The warning about two reactions of the same priority for the same contact, which the first identifier wins.</summary>
     public const string SameContact = FluidReactionRules.SameContact;
 
     /// <inheritdoc/>
@@ -103,7 +103,8 @@ public sealed class FluidReactionPlugin : ResourcePlugin
                 (SetResource first, SetResource second) = (reactions[i].Resource, reactions[j].Resource);
                 if ((!first.IsOwn && !second.IsOwn) || !FluidReactionRules.Overlap(reactions[i].Content, reactions[j].Content)) continue;
                 (SetResource at, SetResource other) = second.IsOwn ? (second, first) : (first, second);
-                context.Error(SameContact, $"'{at}' and '{other}' both happen for the same contact: give one of them a higher <Priority>", at);
+                SetResource winner = string.CompareOrdinal(at.ObjectId, other.ObjectId) < 0 ? at : other;
+                context.Warning(SameContact, $"'{at}' and '{other}' claim the same contact with the same priority: '{winner}' wins, by its identifier; give one of them a higher <Priority>", at);
             }
         }
     }

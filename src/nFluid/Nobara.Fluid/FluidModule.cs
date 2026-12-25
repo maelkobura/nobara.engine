@@ -44,7 +44,7 @@ public sealed class FluidModule : IModule
     public void Register(ModuleContext context)
     {
         _fluids = new FluidRegistry(context.Logger);
-        _reactions = new FluidReactionRegistry();
+        _reactions = new FluidReactionRegistry(context.Logger);
         _capacities = new CapacityTable(context);
         _layer = new FluidLayer(_fluids, _capacities, context.Side == Side.Server);
         _simulation = new FluidSimulation(context, _layer, _capacities, _fluids);
