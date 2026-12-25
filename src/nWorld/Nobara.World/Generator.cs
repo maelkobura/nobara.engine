@@ -12,8 +12,10 @@ namespace Nobara.World;
 
 /// <summary>An axis on which a selector places the biomes of a generator.</summary>
 /// <param name="Name">The name: <c>temperature</c>.</param>
-/// <param name="Noise">The noise that gives the value at a position, or <see langword="null"/> for the depth.</param>
-public sealed record BiomeAxis(string Name, NoiseSettings? Noise)
+/// <param name="Noise">The noise that gives the value at a position, whatever its height, or <see langword="null"/> for the depth.</param>
+/// <param name="Weight">What a distance of 1 on the axis counts for, for a selector that measures distances.</param>
+/// <param name="DepthFrom">The height of the depth 0: the depth of a block is this height minus its own. 0 for a noise.</param>
+public sealed record BiomeAxis(string Name, NoiseSettings? Noise, double Weight = 1, int DepthFrom = 0)
 {
     /// <summary>Gets whether the value is the depth of the position, rather than a noise.</summary>
     [MemberNotNullWhen(false, nameof(Noise))]
@@ -27,12 +29,18 @@ public sealed class BiomeSelectorSettings
     /// <summary>The selector of a generator that does not name one: the biome whose target is the nearest wins.</summary>
     public const string DefaultType = "nobara.world.nearest";
 
+    /// <summary>The selector that cuts a single axis into slices: each biome gives the lowest value of its own.</summary>
+    public const string ThresholdsType = "nobara.world.thresholds";
+
+    /// <summary>The largest number of axes.</summary>
+    public const int MaxAxes = 32;
+
     internal BiomeSelectorSettings(Schemas.BiomeSelector content)
     {
         Type = content.Type.Length > 0 ? content.Type : DefaultType;
         Axes = [.. content.Axis
             .OrderBy(a => a.Name, StringComparer.Ordinal)
-            .Select(a => new BiomeAxis(a.Name, a.Noise is { } noise ? NoiseSettings.Convert(noise) : null))];
+            .Select(ReadAxis)];
     }
 
     /// <summary>Gets the name of the selector.</summary>
@@ -40,6 +48,14 @@ public sealed class BiomeSelectorSettings
 
     /// <summary>Gets the axes, sorted by name: an override that adds one does not depend on the order in which the modules load.</summary>
     public ImmutableArray<BiomeAxis> Axes { get; }
+
+    // The values of a noise go from minus its amplitude to its amplitude: by default, every noise counts alike.
+    private static BiomeAxis ReadAxis(Schemas.SelectorAxis axis)
+    {
+        NoiseSettings? noise = axis.Noise is { } content ? NoiseSettings.Convert(content) : null;
+        double weight = axis.HasWeight ? axis.Weight : noise is { Amplitude: not 0 } ? 1 / Math.Abs(noise.Amplitude) : 1;
+        return new BiomeAxis(axis.Name, noise, weight, axis.Depth?.From ?? 0);
+    }
 }
 
 /// <summary>A biome of a generator.</summary>
@@ -58,6 +74,8 @@ public readonly record struct GeneratorBiome(Biome Biome, IBiomeParameters Param
 public sealed class Generator
 {
     private readonly GeneratorTypeRegistration? _registration;
+    private readonly BiomeSelectorRegistration? _selectorRegistration;
+    private readonly bool _lacksSelector;
     private readonly ImmutableSortedSet<string> _disabledStages;
 
     internal Generator(
@@ -66,6 +84,7 @@ public sealed class Generator
         Schemas.Generator content,
         BlockType? fill,
         GeneratorTypeRegistration? registration,
+        BiomeSelectorRegistration? selectorRegistration,
         IGeneratorSettings? settings,
         ImmutableArray<GeneratorBiome> biomes)
     {
@@ -79,6 +98,8 @@ public sealed class Generator
         Settings = settings;
         Biomes = biomes;
         _registration = registration;
+        _selectorRegistration = selectorRegistration;
+        _lacksSelector = Selector is not null && selectorRegistration is null;
         _disabledStages = [.. content.Stage.Where(s => !s.Enabled).Select(s => s.Name).ToImmutableSortedSet(StringComparer.Ordinal)];
     }
 
@@ -97,8 +118,8 @@ public sealed class Generator
     /// <summary>Gets the name of its type of generator: <c>example.terrain.hills</c>.</summary>
     public string TypeName { get; }
 
-    /// <summary>Gets whether its type can generate: <see langword="false"/> once the type is withdrawn or its module is off.</summary>
-    public bool IsAvailable => _registration is { IsActive: true };
+    /// <summary>Gets whether it can generate: <see langword="false"/> once its type or its biome selector is withdrawn, or the module of one of them is off.</summary>
+    public bool IsAvailable => _registration is { IsActive: true } && !_lacksSelector && _selectorRegistration is not { IsActive: false };
 
     /// <summary>Gets the height of the lowest blocks that the generator fills.</summary>
     public int MinY { get; }
@@ -139,6 +160,12 @@ public sealed class Generator
 
     internal ModuleContext? Module => _registration?.Module;
 
+    /// <summary>Gets what chooses the biomes, or <see langword="null"/> when nothing does.</summary>
+    internal IBiomeSelector? BiomeSelector { get; private set; }
+
+    /// <summary>Gets the module of the selector.</summary>
+    internal ModuleContext? SelectorModule => _selectorRegistration?.Module;
+
     /// <summary>Tells whether the resource leaves a stage on.</summary>
     /// <param name="name">The name of the stage: <c>example.terrain.caves</c>.</param>
     /// <returns><see langword="false"/> when the resource turns the stage off.</returns>
@@ -150,6 +177,9 @@ public sealed class Generator
 
     /// <summary>Gives the generator the content that it was built from, once.</summary>
     internal void SetResources(ImmutableArray<Schemas.GenerationResource> resources) => Resources = resources;
+
+    /// <summary>Gives the generator what chooses its biomes, once.</summary>
+    internal void SetSelector(IBiomeSelector selector) => BiomeSelector = selector;
 
     /// <summary>Gives the generator its stages, once, before any other module sees it.</summary>
     internal void SetStages(IEnumerable<StageEntry> stages)

@@ -51,6 +51,8 @@ public sealed class WorldModule : IModule
         {
             _generators = new GeneratorRegistry();
             _generation = new WorldGeneration(context);
+            _generators.RegisterSelector(context, BiomeSelectorSettings.DefaultType, NearestSelector.Create);
+            _generators.RegisterSelector(context, BiomeSelectorSettings.ThresholdsType, ThresholdSelector.Create);
             context.Publish<IGeneratorRegistry>(_generators);
             context.Publish<IWorldGeneration>(_generation);
         }
