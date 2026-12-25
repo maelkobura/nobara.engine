@@ -58,6 +58,7 @@ public sealed class WorldModule : IModule
     {
         _biomes!.Build(context.Resources.GetAll<BiomeDefinition>(BiomeType), context.Resources.GetTags(BiomeType), context.Resolve<IBlockRegistry>());
         _generation?.Initialize();
+        if (_generation is not null && context.IsModuleActive(SavedGeneration.SaveModuleId)) _generation.Follow(SavedGeneration.Follow(context, _generation.OnWorldOpened));
 
         context.Logger.Info($"The biome registry holds {_biomes.Biomes.Count} biomes and {_biomes.Tags.Count} tags.");
     }

@@ -4,6 +4,9 @@
 
 using Nobara.Blocks;
 using Nobara.Context;
+using Nobara.Core.Logging;
+using Nobara.Save;
+using Nobara.Save.Tests.Support;
 using Nobara.Voxel;
 using Nobara.World.Tests.Support;
 
@@ -23,14 +26,30 @@ public sealed class DunesTests
         foreach (ChunkCoordinate chunk in chunks.Reverse()) Assert.Equal(expected[chunk], second.Load(chunk)[chunk]);
     }
 
-    private static GeneratedWorld Start() => new(w =>
+    [Fact]
+    public void TheGameOfTheGuideTellsThatAModuleWithAStageWentAway()
+    {
+        var backend = new MemoryStorageBackend();
+        using (GeneratedWorld first = Start(backend: backend)) first.Save();
+        using GeneratedWorld second = Start(hasOres: false, backend);
+        Assert.Contains(second.Harness.Log.Entries, e => e.Level == LogLevel.Warning && e.ToString().Contains("Changed: example.play.ores.", StringComparison.Ordinal));
+    }
+
+    private static GeneratedWorld Start(bool hasOres = true, MemoryStorageBackend? backend = null) => new(w =>
     {
         w.TypeName = "example.terrain.dunes";
         w.Harness.OnInitialize = context => context.Resolve<IGeneratorRegistry>().RegisterType(context, Dunes.CreateType(context.Resolve<IBlockRegistry>()));
-        w.Harness.OnPlayInitialize = context => Ores.Insert(context, w.Harness.Context.Resolve<IBlockRegistry>());
+        w.Harness.Backend = backend;
+        w.Harness.OnPlayInitialize = context =>
+        {
+            if (hasOres) Ores.Insert(context, w.Harness.Context.Resolve<IBlockRegistry>());
+        };
         w.Harness.OnEnter = context =>
         {
             w.Generation = context.Resolve<IWorldGeneration>();
+            DuneWorld.Warn(context);
+            if (backend is not null && backend.WorldExists("Dunes")) context.Resolve<IWorldSaves>().OpenInNextSession("Dunes");
+            else if (backend is not null) context.Resolve<IWorldSaves>().CreateInNextSession("Dunes");
             DuneWorld.Start(context, w.Sessions, GeneratedWorld.Seed);
         };
     });

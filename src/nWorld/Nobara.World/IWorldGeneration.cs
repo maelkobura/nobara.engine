@@ -16,7 +16,8 @@ namespace Nobara.World;
 /// <remarks>
 /// Use it on the loop thread of the context. Once the session starts, nWorld
 /// generates the chunks of the terrain that no other source of chunks holds,
-/// such as a save.
+/// such as a save. With nSave, a world keeps the seed and the settings that it
+/// was generated with, and nSave keeps the chunks: a chunk is generated once.
 /// </remarks>
 /// <example>
 /// <code>
@@ -29,13 +30,23 @@ namespace Nobara.World;
 /// </example>
 public interface IWorldGeneration
 {
-    /// <summary>Gets the seed of the world: that of the session, or the one set for the next session; <see langword="null"/> when there is neither.</summary>
+    /// <summary>
+    /// Gets the seed of the world: that of the session, or the one set for
+    /// the next session; <see langword="null"/> when there is neither. It is
+    /// known once the session starts, or once its world is open when the
+    /// session opens a saved one.
+    /// </summary>
     GenerationSeed? WorldSeed { get; }
 
     /// <summary>Gets what the generation keeps and has done in the session.</summary>
     WorldGenerationStatistics Statistics { get; }
 
-    /// <summary>Sets the seed of the world of the next session, such as the one a player typed. Without it, nWorld draws one at random when the session starts.</summary>
+    /// <summary>
+    /// Sets the seed of the world of the next session, such as the one a
+    /// player typed. Without it, nWorld draws one at random when the session
+    /// starts. A saved world that was generated keeps its own seed, and this
+    /// one is left out.
+    /// </summary>
     /// <param name="seed">The seed.</param>
     /// <exception cref="InvalidOperationException">A world session exists.</exception>
     void SetWorldSeed(GenerationSeed seed);
@@ -53,8 +64,19 @@ public interface IWorldGeneration
     /// <summary>Gets how a dimension is generated in the session.</summary>
     /// <param name="dimension">The dimension.</param>
     /// <param name="generation">Its generator, seed, and band, or <see langword="null"/>.</param>
-    /// <returns><see langword="false"/> outside a session, and for a dimension without a generator.</returns>
+    /// <returns><see langword="false"/> outside a session, while a saved world opens, and for a dimension without a generator.</returns>
     bool TryGet(DimensionId dimension, [NotNullWhen(true)] out DimensionGeneration? generation);
+
+    /// <summary>
+    /// Calls a handler when a saved world opens with other generation
+    /// settings than those it was last generated with, once for each
+    /// dimension that changed. The new settings are recorded at the next
+    /// save point: without one, the handler is called again the next time.
+    /// </summary>
+    /// <param name="module">The module of the handler, to which an exception is reported.</param>
+    /// <param name="handler">The handler, called on the loop thread while the session starts, before any chunk is generated.</param>
+    /// <returns>The subscription.</returns>
+    GenerationSettingsSubscription SubscribeSettingsChanged(ModuleContext module, Action<GenerationSettingsChange> handler);
 }
 
 /// <summary>What the generation of a session keeps outside the world, and what it has done.</summary>
@@ -71,7 +93,7 @@ public readonly record struct WorldGenerationStatistics(int PendingChunks, int P
 /// <summary>What a dimension changes in its generator.</summary>
 public sealed class DimensionGeneratorOptions
 {
-    /// <summary>Gets the seed of the dimension; without it, the seed derives from that of the world and from the number of the dimension.</summary>
+    /// <summary>Gets the seed of the dimension; without it, the seed derives from that of the world and from the number of the dimension. A dimension of a saved world that was generated keeps its own.</summary>
     public GenerationSeed? Seed { get; init; }
 
     /// <summary>Gets the lowest height that the stages fill, instead of <see cref="Generator.MinY"/>.</summary>

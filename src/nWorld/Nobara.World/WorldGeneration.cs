@@ -9,6 +9,7 @@ using Nobara.Context;
 using Nobara.Core;
 using Nobara.Game;
 using Nobara.Voxel;
+using Nobara.World.Schemas;
 
 namespace Nobara.World;
 
@@ -20,6 +21,9 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
     private readonly ModuleContext _module;
     private readonly List<DimensionGeneratorHandle> _generators = [];
     private readonly List<GeneratedDimension> _dimensions = [];
+    private readonly List<GenerationSettingsSubscription> _settingsChanged = [];
+    private IGenerationStore? _store;
+    private WorldSession? _session;
     private GenerationSeed? _nextSeed;
     private GenerationSeed? _seed;
     private ImmutableArray<bool> _opaque = [];
@@ -55,6 +59,24 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
         _sessions.SubscribeStarting(module, OnStarting);
         _sessions.SubscribeEnded(module, OnEnded);
         _sessions.RegisterWorldStateCounter(module, "chunks being generated", () => Generator.Held);
+    }
+
+    /// <summary>Takes what keeps the generation of saved worlds.</summary>
+    public void Follow(IGenerationStore store) => _store = store;
+
+    /// <summary>Starts the generation, once the world that the session opened tells how it was generated.</summary>
+    public void OnWorldOpened()
+    {
+        if (_session is { } session) Begin(session);
+    }
+
+    public GenerationSettingsSubscription SubscribeSettingsChanged(ModuleContext module, Action<GenerationSettingsChange> handler)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(handler);
+        var subscription = new GenerationSettingsSubscription(module, handler);
+        _settingsChanged.Add(subscription);
+        return subscription;
     }
 
     public void SetWorldSeed(GenerationSeed seed)
@@ -106,12 +128,25 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
 
     private void OnStarting(WorldSession session)
     {
+        // Until the world is open, nSave keeps the chunks waiting.
+        _session = session;
+        if (_store is not { IsOpening: true }) Begin(session);
+    }
+
+    private void Begin(WorldSession session)
+    {
         if (_generators.Count == 0) return;
-        _seed = _nextSeed ?? new GenerationSeed(session.RandomSeed);
+        DimensionGeneratorHandle[] generators = [.. _generators.OrderBy(g => g.Dimension)];
+        GenerationSeed? savedSeed = _worlds.Dimensions
+            .Order()
+            .Select(d => _store?.Find(d) is { } record ? new GenerationSeed(record.WorldSeed) : (GenerationSeed?)null)
+            .FirstOrDefault(s => s is not null);
+        _seed = savedSeed ?? _nextSeed ?? new GenerationSeed(session.RandomSeed);
         _nextSeed = null;
         if (_opaque.IsEmpty) _opaque = [.. Enumerable.Range(0, _blocks.StateCount).Select(s => _heights.IsOpaque((uint)s))];
         Generator.Start(_module.Settings.GetInt(WorldSettings.ProtoChunkLimit), _module.Settings.GetInt(WorldSettings.JobsPerWorker));
-        foreach (DimensionGeneratorHandle handle in _generators.OrderBy(g => g.Dimension))
+        var changes = new List<GenerationSettingsChange>();
+        foreach (DimensionGeneratorHandle handle in generators)
         {
             if (!IsActive(handle.Owner))
             {
@@ -129,15 +164,39 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
             var generation = new DimensionGeneration(
                 handle.Dimension,
                 generator,
-                handle.Options.Seed ?? _seed.Value.Derive(DimensionSeed).Derive(handle.Dimension.Value),
+                _store?.FindSeed(handle.Dimension) ?? handle.Options.Seed ?? _seed.Value.Derive(DimensionSeed).Derive(handle.Dimension.Value),
                 handle.Options.MinY ?? generator.MinY,
                 handle.Options.MaxY ?? generator.MaxY);
             GeneratedDimension dimension = Build(generation, terrain);
             _dimensions.Add(dimension);
             Generator.Add(dimension);
 
-            // Its stages are known only now.
-            if (dimension.Pipeline is { } pipeline) generation.Fingerprint = SettingsRecords.FingerprintOf(SettingsRecords.Create(_seed.Value, generation, pipeline.StageNames));
+            // A generator that cannot run leaves the record of the save as it is.
+            if (dimension.Pipeline is null) continue;
+            GenerationRecord record = SettingsRecords.Create(_seed.Value, generation, dimension.Pipeline.StageNames);
+            generation.Fingerprint = SettingsRecords.FingerprintOf(record);
+            if (_store?.Find(handle.Dimension) is { } saved && SettingsRecords.Compare(handle.Dimension, saved, record) is { } change) changes.Add(change);
+            _store?.Record(generation, record);
+        }
+
+        foreach (GenerationSettingsChange change in changes) Publish(change);
+    }
+
+    private void Publish(GenerationSettingsChange change)
+    {
+        _module.Logger.Info($"The generation settings of the dimension {change.Dimension.Value} changed since its world was generated ({change.OldFingerprint} to {change.NewFingerprint}): {string.Join(", ", change.Resources.Concat(change.Stages).DefaultIfEmpty("its band or the order of its stages"))}. The chunks that the save holds stay as they are.");
+        _settingsChanged.RemoveAll(static s => !s.IsActive);
+        foreach (GenerationSettingsSubscription subscription in _settingsChanged.ToArray())
+        {
+            if (!subscription.IsActive || !IsActive(subscription.Module)) continue;
+            try
+            {
+                subscription.Handler(change);
+            }
+            catch (Exception exception) when (exception is not (OutOfMemoryException or EngineStopException))
+            {
+                subscription.Module.ReportFault(exception);
+            }
         }
     }
 
@@ -145,7 +204,10 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
     {
         Generator.Stop();
         _dimensions.Clear();
+        _store?.Clear();
+        _session = null;
         _seed = null;
+        _nextSeed = null;
     }
 
     private bool IsActive(ModuleContext module) => _module.IsModuleActive(module.Module.Id);
