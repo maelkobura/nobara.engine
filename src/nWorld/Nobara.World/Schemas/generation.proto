@@ -46,7 +46,8 @@ message GenerationResource {
   string id = 1;
 
   // The compiled content, the overrides applied: the message of its type,
-  // followed for a structure by the SHA-256 of each of its templates. For
+  // without the colors for a biome, and followed for a structure by the
+  // SHA-256 of each of its templates. For
   // a tag, the identifiers of its members, one per line, in UTF-8.
   bytes content = 2;
 }

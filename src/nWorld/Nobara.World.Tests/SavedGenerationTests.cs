@@ -66,6 +66,35 @@ public sealed class SavedGenerationTests
     }
 
     [Fact]
+    public void TheColorsOfABiomeAreNotSettingsOfTheGenerationAndItsClimateIs()
+    {
+        string plain = FingerprintWith(string.Empty);
+
+        Assert.Equal(plain, FingerprintWith("<Tints grass=\"#112233\"><Block block=\"block:example.worlds.bedrock\" color=\"#445566\"/></Tints>"));
+        Assert.NotEqual(plain, FingerprintWith("<Climate temperature=\"0.9\"/>"));
+
+        static string FingerprintWith(string content)
+        {
+            using var world = new GeneratedWorld(w =>
+            {
+                w.Band = BiomeWorlds.Band();
+                w.Mods.Add(WorldHarness.Module(
+                    "example.biomes",
+                    $"""
+                    <Nobara version="1.0.0" namespace="Example/Biomes">
+                    <Biome><Name>Plains</Name><Content>{content}</Content></Biome>
+                    <HillsBiome><Name>Plains</Name><Content>
+                      <Biome>biome:example.biomes.plains</Biome><Generator>{GeneratedWorld.GeneratorId}</Generator><Target><Axis name="heat" max="0"/></Target>
+                    </Content></HillsBiome>
+                    </Nobara>
+                    """,
+                    GeneratedWorld.Worlds(BiomeWorlds.Band())));
+            });
+            return Current(world).Fingerprint;
+        }
+    }
+
+    [Fact]
     public void AfterACrashBeforeTheFirstPointOfTheGameTheChunksAreMadeAgainTheSame()
     {
         ChunkCoordinate[] area = GeneratedWorld.Box(1, -1, 1);

@@ -530,9 +530,9 @@ the save holds before it builds the dimensions:
   seed of the world, which is kept too;
 - the **generation settings** are in the section `nobara.world/generation` of the
   dimension: the band, the names of the stages that run, and the compiled content
-  of the generator, of its settings, of its biomes with their parameters, of its
-  features with their settings, of its structures with the fingerprints of their
-  templates, and the members of the tags that they name.
+  of the generator, of its settings, of its biomes with their parameters and without
+  their colors, of its features with their settings, of its structures with the
+  fingerprints of their templates, and the members of the tags that they name.
 
 The settings have a
 [fingerprint](../../docs/explanation/glossary.md#settings-fingerprint),
@@ -680,8 +680,6 @@ The schemas of other modules may import
   loads.
 - Only the terrain has biomes, not the other grids.
 - The colors of two biomes do not blend at their border.
-- The colors of a biome count in the generation settings that a save keeps: after a
-  change of one, the next opening of the world tells that the settings changed.
 - `DeterministicMath` has no tangent, no inverse trigonometric function, and no
   hyperbolic function.
 - `Noise.FillChunk` uses no SIMD instructions.
