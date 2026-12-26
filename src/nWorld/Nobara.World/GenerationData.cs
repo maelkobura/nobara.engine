@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+using System.Runtime.InteropServices;
 using Nobara.Core;
 using Nobara.Voxel;
 
@@ -49,6 +50,9 @@ public abstract class GenerationData
 
     internal abstract Array CreateValues();
 
+    /// <summary>Gets the bytes of an array that <see cref="CreateValues"/> made.</summary>
+    internal abstract ReadOnlySpan<byte> AsBytes(Array values);
+
     /// <summary>Returns the name.</summary>
     /// <returns>The name.</returns>
     public override string ToString() => Name;
@@ -74,4 +78,6 @@ public sealed class GenerationData<T> : GenerationData
     }
 
     internal override Array CreateValues() => new T[Length];
+
+    internal override ReadOnlySpan<byte> AsBytes(Array values) => MemoryMarshal.AsBytes<T>((T[])values);
 }

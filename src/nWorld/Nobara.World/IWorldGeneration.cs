@@ -5,6 +5,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Nobara.Core;
 using Nobara.Game;
+using Nobara.Voxel;
 
 namespace Nobara.World;
 
@@ -66,6 +67,21 @@ public interface IWorldGeneration
     /// <param name="generation">Its generator, seed, and band, or <see langword="null"/>.</param>
     /// <returns><see langword="false"/> outside a session, while a saved world opens, and for a dimension without a generator.</returns>
     bool TryGet(DimensionId dimension, [NotNullWhen(true)] out DimensionGeneration? generation);
+
+    /// <summary>
+    /// Generates a chunk again to check that its generation is deterministic,
+    /// and compares it. Nothing in the world changes: the chunk is generated
+    /// twice, apart, with new instances of the stages, and the results of each
+    /// stage are compared, then the natural blocks of the chunk in memory. It
+    /// serves development: it takes the time of two chunks, with all those
+    /// around that they need. A stage that cannot be created is reported to its
+    /// module, as in the world.
+    /// </summary>
+    /// <param name="dimension">A dimension with a generator.</param>
+    /// <param name="chunk">A chunk of its band, in memory or not.</param>
+    /// <returns>What differs. The task completes out of the loop thread, and is canceled when the session ends.</returns>
+    /// <exception cref="ArgumentException">The dimension has no generator that runs, or the chunk is out of its band.</exception>
+    Task<ChunkRegeneration> RegenerateAsync(DimensionId dimension, ChunkCoordinate chunk);
 
     /// <summary>
     /// Calls a handler when a saved world opens with other generation

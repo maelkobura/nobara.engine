@@ -242,6 +242,9 @@ internal sealed class PipelineStage
 
     public SlotPreparation[] Preparations { get; }
 
+    /// <summary>Gets the slots that the stage writes.</summary>
+    public IEnumerable<int> WriteSlots => _writes.Where(s => s >= 0);
+
     [HotPath]
     public int WriteSlotOf(GenerationData data)
     {
