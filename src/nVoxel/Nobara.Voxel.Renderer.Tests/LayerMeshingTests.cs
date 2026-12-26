@@ -6,6 +6,7 @@ using System.Collections.Concurrent;
 using System.Numerics;
 using Nobara.Core;
 using Nobara.Renderer;
+using Nobara.Voxel.Renderer.Tests.Samples;
 using Nobara.Voxel.Renderer.Tests.Support;
 
 namespace Nobara.Voxel.Renderer.Tests;
@@ -135,6 +136,29 @@ public sealed class LayerMeshingTests : IDisposable
         Assert.False(_registration.IsActive);
         Assert.Equal(0, _harness.Meshing.Statistics.Sections);
         Assert.Throws<InvalidOperationException>(() => _harness.Meshing.RegisterLayerMesher(_harness.Probe.Context, _mist));
+    }
+
+    [Fact]
+    public void TheFrostOfTheGuideCoversABlockAtTheTopOfItsChunk()
+    {
+        using var harness = new MeshingHarness();
+        var frost = new Frost();
+        harness.Configure = probe => frost.Initialize(probe.Context);
+        harness.Start();
+        frost.Start(harness.Probe.Context);
+        ChunkVertex[] vertices = [];
+        harness.Remesher.Applied = (_, chunk, output) => vertices = chunk == new ChunkCoordinate(0, -1, 0) ? output.Vertices.ToArray() : vertices;
+        harness.Settle();
+        int ground = vertices.Length;
+
+        frost.Set(harness.Terrain, new BlockCoordinate(4, -1, 5), 128);
+        harness.Settle();
+        Assert.Equal(ground + 4, vertices.Length);
+        Assert.All(vertices[ground..], v => Assert.Equal(32.125f, v.Position.Y));
+
+        frost.Set(harness.Terrain, new BlockCoordinate(4, -1, 5), 0);
+        harness.Settle();
+        Assert.Equal(ground, vertices.Length);
     }
 
     private readonly Dictionary<ChunkCoordinate, ChunkVertex[]> _applied = [];
