@@ -74,7 +74,7 @@ internal static class SettingsRecords
         if (generator.Settings is { } settings) Add(settings.ObjectId);
         foreach (GeneratorBiome biome in generator.Biomes)
         {
-            contents[biome.Biome.ObjectId] = ByteString.CopyFrom(biome.Biome.Resource.Content.Span);
+            contents[biome.Biome.ObjectId] = WithoutColors(biome.Biome.Resource);
             Add(biome.Parameters.ObjectId);
         }
 
@@ -145,6 +145,14 @@ internal static class SettingsRecords
         .Select(v => $"{v.Template.File}\n{v.Template.Hash}\n")
         .Distinct(StringComparer.Ordinal)
         .Order(StringComparer.Ordinal)));
+
+    // The colors of a biome decide how its blocks look, and none of them.
+    private static ByteString WithoutColors(ResourceData biome)
+    {
+        Schemas.Biome content = Schemas.Biome.Parser.ParseFrom(biome.Content.Span);
+        content.Tints = null;
+        return content.ToByteString();
+    }
 
     // The order of the pieces decides their draws: only the places are sorted.
     private static ByteString Sorted(Schemas.Structure content)
