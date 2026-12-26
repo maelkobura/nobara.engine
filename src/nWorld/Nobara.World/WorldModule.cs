@@ -43,6 +43,7 @@ public sealed class WorldModule : IModule
     private IDisposable? _export;
     private IDisposable? _exportWindow;
     private IDisposable? _view;
+    private IDisposable? _viewWindow;
 
     /// <inheritdoc/>
     public void Register(ModuleContext context)
@@ -96,6 +97,7 @@ public sealed class WorldModule : IModule
         {
             bool hasRenderer = context.IsModuleActive(TemplateExportWindow.RendererModuleId);
             _exportWindow = AddExportWindow(context, _export, hasRenderer);
+            _viewWindow = AddViewWindow(context, _view, hasRenderer);
         }
 
         context.Logger.Info($"The biome registry holds {_biomes.Biomes.Count} biomes and {_biomes.Tags.Count} tags.");
@@ -124,6 +126,7 @@ public sealed class WorldModule : IModule
     public void Release(ModuleContext context)
     {
         _exportWindow?.Dispose();
+        _viewWindow?.Dispose();
         _export?.Dispose();
         _view?.Dispose();
     }
@@ -135,10 +138,12 @@ public sealed class WorldModule : IModule
         {
             _exportWindow?.Dispose();
             _exportWindow = null;
+            _viewWindow?.Dispose();
+            _viewWindow = null;
         }
         else if (dependency.Id == TemplateExportWindow.RendererModuleId && _exportWindow is not null)
         {
-            DropDrawing(_exportWindow);
+            DropDrawing(_exportWindow, _viewWindow);
         }
 
         if (dependency.Id == TemplateExportLink.NetworkModuleId)
@@ -160,7 +165,13 @@ public sealed class WorldModule : IModule
 
     private static IDisposable? LinkView(ModuleContext context, WorldGeneration? generation) => GenerationViewLink.Create(context, generation);
 
-    private static void DropDrawing(IDisposable window) => (window as TemplateExportWindow)?.DropDrawing();
+    private static IDisposable? AddViewWindow(ModuleContext context, IDisposable? link, bool hasRenderer) => GenerationWindow.Add(context, link as GenerationViewLink, hasRenderer);
+
+    private static void DropDrawing(IDisposable export, IDisposable? view)
+    {
+        (export as TemplateExportWindow)?.DropDrawing();
+        (view as GenerationWindow)?.DropDrawing();
+    }
 
     // New settings in an open world would leave seams between its chunks.
     private static void KeepSettings(ResourceReload reload)
