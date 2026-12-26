@@ -378,17 +378,79 @@ public sealed class MesherTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void FacesOfAStateWithSeveralTintsByPositionDoNotMerge()
+    {
+        MeshInput input = Air();
+        Fill(input, 0, 0, 0, 32, 1, 32, Dirt);
+        input.Tints = new HalfTints(Dirt);
+        BlockVisuals visuals = Visuals();
+        visuals.TintIndices[Dirt] = 3 | BlockVisuals.PositionBit;
+
+        _mesher.Mesh(input, visuals, _output);
+        ChunkVertex[] top = [.. _output.Vertices.ToArray().Where(v => v.Normal == ChunkNormal.PositiveY)];
+
+        // Tint 5 up to X = 12, and the tint of the state after it.
+        Assert.Equal(8, top.Length);
+        Assert.Equal([0f, 12f], top.Where(v => v.Tint == 5).Select(v => v.Position.X).Distinct().Order());
+        Assert.Equal([12f, 32f], top.Where(v => v.Tint == 3).Select(v => v.Position.X).Distinct().Order());
+
+        // Out of a world with such tints, the state has its own everywhere.
+        input.Tints = null;
+        _mesher.Mesh(input, visuals, _output);
+        Assert.Equal(24, _output.VertexCount);
+        Assert.All(_output.Vertices.ToArray(), v => Assert.Equal(3, v.Tint));
+    }
+
+    [Theory]
+    [InlineData(Statue)]
+    [InlineData(Custom)]
+    public void OtherShapesHaveTheTintOfTheirCell(uint state)
+    {
+        MeshInput input = Air();
+        Set(input, 2, 0, 0, state);
+        Set(input, 20, 0, 0, state);
+        input.Tints = new HalfTints(state);
+        BlockVisuals visuals = Visuals();
+        visuals.TintIndices[state] = 3 | BlockVisuals.PositionBit;
+
+        _mesher.Mesh(input, visuals, _output);
+
+        Assert.All(_output.Vertices.ToArray(), v => Assert.Equal(v.Position.X < 12 ? 5 : 3, v.Tint));
+        Assert.Equal(2, _output.Vertices.ToArray().Select(v => v.Tint).Distinct().Count());
+    }
+
+    [Fact]
+    public void ATintOutOfThePaletteIsThatOfTheState()
+    {
+        MeshInput input = Air();
+        Set(input, 2, 0, 0, Dirt);
+        input.Tints = new HalfTints(Dirt, 128);
+        BlockVisuals visuals = Visuals();
+        visuals.TintIndices[Dirt] = 3 | BlockVisuals.PositionBit;
+
+        _mesher.Mesh(input, visuals, _output);
+
+        Assert.All(_output.Vertices.ToArray(), v => Assert.Equal((3, new TextureLocation(0, 2)), (v.Tint, v.Texture)));
+    }
+
+    [Fact]
     public void TheTimeOfMeshingATypicalChunkIsMeasured()
     {
-        foreach (bool light in new[] { false, true })
+        foreach ((bool light, bool placed) in new[] { (false, false), (true, false), (false, true) })
         {
             MeshInput input = Surface(light);
+            BlockVisuals visuals = Visuals();
+            if (placed)
+            {
+                visuals.TintIndices[Dirt] = 3 | BlockVisuals.PositionBit;
+                input.Tints = new HalfTints(Dirt);
+            }
 
             // Warm up for half a second, then let the runtime finish compiling the optimized code.
             var warmup = Stopwatch.StartNew();
             while (warmup.ElapsedMilliseconds < 500)
             {
-                Mesh(input);
+                _mesher.Mesh(input, visuals, _output);
             }
 
             Thread.Sleep(200);
@@ -396,12 +458,23 @@ public sealed class MesherTests(ITestOutputHelper output)
             var watch = Stopwatch.StartNew();
             for (int i = 0; i < Runs; i++)
             {
-                Mesh(input);
+                _mesher.Mesh(input, visuals, _output);
             }
 
             watch.Stop();
-            output.WriteLine($"A surface chunk {(light ? "with" : "without")} light: {watch.Elapsed.TotalMilliseconds / Runs:F3} ms per remesh, {_output.TriangleCount} triangles, {_output.VertexCount} vertices.");
+            output.WriteLine($"A surface chunk {(light ? "with" : "without")} light{(placed ? ", with tints by position" : string.Empty)}: {watch.Elapsed.TotalMilliseconds / Runs:F3} ms per remesh, {_output.TriangleCount} triangles, {_output.VertexCount} vertices.");
             Assert.True(_output.TriangleCount > 0);
+        }
+    }
+
+    /// <summary>One tint for a state up to X = 12, and its own after it.</summary>
+    private sealed class HalfTints(uint tinted, int tint = 5) : ChunkTints
+    {
+        [HotPath]
+        public override int GetTint(uint state, LocalBlockCoordinate cell)
+        {
+            if (state != tinted) throw new InvalidOperationException("Only the states that depend on their position are asked for.");
+            return cell.X < 12 ? tint : Own;
         }
     }
 

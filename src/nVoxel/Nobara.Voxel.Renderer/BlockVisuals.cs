@@ -79,6 +79,9 @@ internal sealed class BlockVisuals
     /// <summary>The bit of <see cref="Occludes"/> for a state whose shape depends on its block data.</summary>
     public const byte InstanceBit = 0x80;
 
+    /// <summary>The bit of <see cref="PlacedTintOf"/> for a state whose tint depends on its position.</summary>
+    public const int PositionBit = 0x80;
+
     /// <summary>The six faces, in the order of <see cref="ChunkNormal"/>.</summary>
     public const byte AllFaces = 0x3F;
 
@@ -186,8 +189,13 @@ internal sealed class BlockVisuals
     [HotPath]
     public ChunkCategory CategoryOf(uint state) => state < (uint)Categories.Length ? (ChunkCategory)Categories[state] : ChunkCategory.Opaque;
 
+    /// <summary>Gets the tint of a state of its own, whatever its position.</summary>
     [HotPath]
-    public int TintOf(uint state) => state < (uint)TintIndices.Length ? TintIndices[state] : 0;
+    public int TintOf(uint state) => PlacedTintOf(state) & ~PositionBit;
+
+    /// <summary>Gets the tint of a state of its own, with <see cref="PositionBit"/> when another one may replace it where the block is.</summary>
+    [HotPath]
+    public int PlacedTintOf(uint state) => state < (uint)TintIndices.Length ? TintIndices[state] : 0;
 
     [HotPath]
     public int TypeOf(uint state) => state < (uint)TypeIndices.Length ? TypeIndices[state] : -1;

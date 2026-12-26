@@ -32,3 +32,17 @@ public interface ITintPalette
     /// <param name="problem">The problem, with its file and line.</param>
     void AddProblem(string problem);
 }
+
+/// <summary>The tints of the blocks of one chunk, frozen for the job that meshes it.</summary>
+public abstract class ChunkTints
+{
+    /// <summary>The value of <see cref="GetTint"/> for a block that has its own tint.</summary>
+    public const int Own = -1;
+
+    /// <summary>Gets the tint of a state in a cell. It runs in the job, for each visible face: it reads nothing that changes.</summary>
+    /// <param name="state">The state, one that depends on its position.</param>
+    /// <param name="cell">The cell.</param>
+    /// <returns>The index in the palette, or <see cref="Own"/>.</returns>
+    [HotPath]
+    public abstract int GetTint(uint state, LocalBlockCoordinate cell);
+}
