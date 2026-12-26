@@ -158,6 +158,38 @@ public sealed class OpenGLChunkTests(ITestOutputHelper output) : IDisposable
         Assert.Empty(_harness.Errors);
     }
 
+    [Fact]
+    public void TheTextureOfASurfaceThatFlowsGoesByWithTheTimeAndTheOthersStayStill()
+    {
+        Start();
+        TextureLocation stripes = Texture("texture:example.scene.stripes");
+
+        // On the left, a face that flows at one texture per second; on the right, the same one, still. V grows upward.
+        var faces = new ChunkFaces()
+            .Flowing(stripes, 28, 28, 32, 36, 26, 4)
+            .Front(ChunkCategory.Opaque, stripes, 32, 28, 36, 36, 26);
+        _harness.Render.AddExtractor(_harness.Context, new TestExtractor
+        {
+            Next = e => e.Chunks.AddSection(e.Chunks.CreateGroup(WorldTransform.Identity), new SectionOrigin(-1, -1, -1), faces.Geometry),
+        });
+
+        byte[] before = Draw(frames: 3);
+        byte[] after = Draw(frames: 30);
+
+        // The first half of the texture is red: half a second later, it is half a face higher.
+        AssertColor(Encode(Shaded(UngpHarness.Red)), before, 24, 26, "the bottom of the face that flows, at first");
+        AssertColor(Encode(Shaded(UngpHarness.Leaf)), before, 24, 40, "the top of the face that flows, at first");
+        AssertColor(Encode(Shaded(UngpHarness.Leaf)), after, 24, 24, "the bottom of the face that flows, half a second later");
+        AssertColor(Encode(Shaded(UngpHarness.Red)), after, 24, 38, "the top of the face that flows, half a second later");
+        foreach (byte[] pixels in new[] { before, after })
+        {
+            AssertColor(Encode(Shaded(UngpHarness.Red)), pixels, 40, 26, "the bottom of the still face");
+            AssertColor(Encode(Shaded(UngpHarness.Leaf)), pixels, 40, 40, "the top of the still face");
+        }
+
+        Assert.Empty(_harness.Errors);
+    }
+
     // A wall in two halves facing the camera: on the left, lit by the sky only; on the right, by blocks only.
     private void AddLitWall(WorldTransform transform, ChunkLight? around)
     {

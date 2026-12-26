@@ -176,6 +176,7 @@ internal sealed class UngpHarness : IDisposable
         Directory.CreateDirectory(Path.Combine(resources, "Meshes"));
         File.WriteAllBytes(Path.Combine(resources, "Meshes", "quad.glb"), Glb.Quad());
         File.WriteAllBytes(Path.Combine(resources, "Textures", "red.png"), Png.Solid(4, 4, Red.R, Red.G, Red.B, 255));
+        File.WriteAllBytes(Path.Combine(resources, "Textures", "stripes.png"), Png.Image(4, 4, (_, y) => y < 2 ? (Red.R, Red.G, Red.B, (byte)255) : (Leaf.R, Leaf.G, Leaf.B, (byte)255)));
         File.WriteAllBytes(Path.Combine(resources, "Textures", "pure-red.png"), Png.Solid(4, 4, 255, 0, 0, 255));
         File.WriteAllBytes(Path.Combine(resources, "Textures", "glass.png"), Png.Solid(4, 4, 100, 100, 255, 128));
 
@@ -183,6 +184,7 @@ internal sealed class UngpHarness : IDisposable
         File.WriteAllBytes(Path.Combine(resources, "Textures", "leaf.png"), Png.Image(4, 4, (x, _) => x < 2 ? (Leaf.R, Leaf.G, Leaf.B, (byte)255) : ((byte)0, (byte)0, (byte)0, (byte)0)));
         File.WriteAllText(Path.Combine(resources, "game.nof"), """
             <Nobara version="1.0.0" namespace="Example/Scene">
+              <Texture><Name>Stripes</Name><Content><File>Textures/stripes.png</File></Content></Texture>
               <Texture><Name>Red</Name><Content><File>Textures/red.png</File></Content></Texture>
               <Texture><Name>PureRed</Name><Content><File>Textures/pure-red.png</File></Content></Texture>
               <Texture><Name>Leaf</Name><Content><File>Textures/leaf.png</File></Content></Texture>

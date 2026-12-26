@@ -227,7 +227,11 @@ The chunk shader follows this contract, which UNGP binds:
 - it declares the uniform block `View` (`<Uniform name="View">`), at a
   binding of its choice, which holds `mat4 ViewProjection`, then
   `vec4 SkyLight`, the day and night multiplier of the view
-  (`RenderView.SkyLight`), in its first three components;
+  (`RenderView.SkyLight`), in its first three components, then `vec4 Time`,
+  whose first component is the time of the frame (`RenderView.Time`). It gives
+  that time to `nobara_chunkTexCoord` for the texture coordinates of a vertex; a
+  shader that does not still draws every face, and shows fluids that flow without
+  their motion;
 - it declares `uniform sampler2DArray BlockTextures[16]` at binding 0, which
   takes the bindings 0 to 15; the `Shader` resource does not declare these
   textures, which the pass binds itself;
