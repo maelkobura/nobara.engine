@@ -126,7 +126,12 @@ public readonly struct FluidCell : IEquatable<FluidCell>
     /// <returns>For example <c>3: 255/255 source</c>.</returns>
     public override string ToString() => IsEmpty ? "empty" : $"{FluidIndex}: {Amount}/{Full}{(IsSource ? " source" : string.Empty)}{(IsReservoir ? " reservoir" : string.Empty)}";
 
-    /// <summary>Reads a value of the channel. A value without a fluid or without an amount, which only a faulty server sends, is an empty cell.</summary>
+    /// <summary>
+    /// Reads a value of the channel of the fluid layer (<see cref="IFluidLayer.Channel"/>), for a module that copies the channel itself.
+    /// A value without a fluid or without an amount, which only a faulty server sends, is an empty cell.
+    /// </summary>
+    /// <param name="value">The value.</param>
+    /// <returns>The cell.</returns>
     [HotPath]
-    internal static FluidCell FromRaw(uint value) => (value & TypeMask) == 0 || (value & (Full << TypeBits)) == 0 ? default : new FluidCell((ushort)value);
+    public static FluidCell FromRaw(uint value) => (value & TypeMask) == 0 || (value & (Full << TypeBits)) == 0 ? default : new FluidCell((ushort)value);
 }
