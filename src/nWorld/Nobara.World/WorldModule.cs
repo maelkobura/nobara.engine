@@ -53,7 +53,7 @@ public sealed class WorldModule : IModule
         context.Resources.RegisterDecoder(GeneratorType, GeneratorDefinition.Decode);
         context.Resources.RegisterDecoder(FeatureType, FeatureDefinition.Decode);
         context.Resources.RegisterDecoder(StructureType, StructureDefinition.Decode);
-        context.Resources.RegisterReloadHandler(BiomeType, KeepSettings);
+        context.Resources.RegisterReloadHandler(BiomeType, reload => ReloadBiomes(context, reload));
         context.Resources.RegisterReloadHandler(GeneratorType, KeepSettings);
         context.Resources.RegisterReloadHandler(FeatureType, KeepSettings);
         context.Resources.RegisterReloadHandler(StructureType, KeepSettings);
@@ -173,13 +173,19 @@ public sealed class WorldModule : IModule
         (view as GenerationWindow)?.DropDrawing();
     }
 
+    // The colors of a biome decide no block: they change at once, on both sides.
+    private void ReloadBiomes(ModuleContext context, ResourceReload reload)
+    {
+        foreach (string id in reload.Added.Select(r => r.ObjectId).Concat(reload.Removed).Concat(reload.ChangedTags)) reload.Refuse(id, WorldRules.KeptSettings);
+        _ = _biomes!.ReloadColors(reload, context.Resources.GetAll<BiomeDefinition>(BiomeType), context.Resolve<IBlockRegistry>());
+    }
+
     // New settings in an open world would leave seams between its chunks.
     private static void KeepSettings(ResourceReload reload)
     {
-        const string Reason = "an open world keeps its generation settings; restart the context to use the new ones";
         foreach (string id in reload.Added.Concat(reload.Changed).Select(r => r.ObjectId).Concat(reload.Removed).Concat(reload.ChangedTags))
         {
-            reload.Refuse(id, Reason);
+            reload.Refuse(id, WorldRules.KeptSettings);
         }
     }
 }

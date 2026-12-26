@@ -5,6 +5,7 @@
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using Nobara.Blocks;
+using Nobara.Core;
 using Nobara.Core.Resources;
 
 namespace Nobara.World;
@@ -104,6 +105,56 @@ internal sealed class BiomeRegistry : IBiomeRegistry
             _tagsById.Add(tag.Id, tag);
         }
     }
+
+    /// <summary>Applies the new colors of the biomes that a hot reload changed, and refuses the rest.</summary>
+    /// <param name="reload">The reload.</param>
+    /// <param name="definitions">The biomes in their new form.</param>
+    /// <param name="blocks">The blocks.</param>
+    /// <returns><see langword="true"/> when a color changed.</returns>
+    public bool ReloadColors(ResourceReload reload, IReadOnlyList<BiomeDefinition> definitions, IBlockRegistry blocks)
+    {
+        bool changed = false;
+        foreach (ResourceData resource in reload.Changed)
+        {
+            // A biome that an earlier reload added is not in the registry.
+            BiomeDefinition? definition = definitions.FirstOrDefault(d => string.Equals(d.Resource.ObjectId, resource.ObjectId, StringComparison.Ordinal));
+            if (definition is null || !_byId.TryGetValue(resource.ObjectId, out Biome? biome))
+            {
+                reload.Refuse(resource.ObjectId, WorldRules.KeptSettings);
+                continue;
+            }
+
+            var broken = new List<WorldRuleProblem>();
+            var problems = new List<WorldProblem>();
+            WorldRules.CheckBiome(definition.Content, broken);
+            ImmutableArray<BlockTint> tints = ReadBlockTints(resource, definition.Content, blocks, problems);
+            if (broken.Count + problems.Count > 0)
+            {
+                reload.Refuse(resource.ObjectId, string.Join("; ", broken.Select(p => p.Message).Concat(problems.Select(p => p.Message))));
+                continue;
+            }
+
+            changed |= biome.SetColors(BiomeColors.Read(definition.Content, tints));
+            if (Biome.ReadClimate(definition.Content) != (biome.Temperature, biome.Humidity) || !HaveSameProperties(resource, biome.Resource))
+            {
+                reload.Refuse(resource.ObjectId, $"only the colors of a biome change while the game runs: {WorldRules.KeptSettings}");
+            }
+        }
+
+        return changed;
+    }
+
+    private static bool HaveSameProperties(ResourceData a, ResourceData b) =>
+        a.Properties.Count == b.Properties.Count
+        && a.Properties.Zip(b.Properties).All(p => p.First.Qualifier == p.Second.Qualifier && p.First.Name == p.Second.Name && IsSame(p.First.Value, p.Second.Value));
+
+    // The positions in the file are left out: they move with every edit.
+    private static bool IsSame(GenericElement a, GenericElement b) =>
+        a.Name == b.Name
+        && a.Value?.Text == b.Value?.Text
+        && a.Attributes.Select(x => (x.Name, x.Value.Text)).SequenceEqual(b.Attributes.Select(x => (x.Name, x.Value.Text)))
+        && a.Children.Count == b.Children.Count
+        && a.Children.Zip(b.Children).All(c => IsSame(c.First, c.Second));
 
     private static ImmutableArray<BlockTint> ReadBlockTints(ResourceData resource, Schemas.Biome content, IBlockRegistry blocks, List<WorldProblem> problems)
     {

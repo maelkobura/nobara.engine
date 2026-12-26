@@ -14,23 +14,40 @@ namespace Nobara.World;
 /// <param name="Color">The color.</param>
 public readonly record struct BlockTint(BlockType Block, BiomeColor Color);
 
+/// <summary>The colors of a biome, <see langword="null"/> for those that it does not give.</summary>
+internal sealed record BiomeColors(BiomeColor? Grass, BiomeColor? Foliage, BiomeColor? Water, ImmutableArray<BlockTint> Blocks)
+{
+    public static BiomeColors Read(Schemas.Biome content, ImmutableArray<BlockTint> blocks) =>
+        new(Read(content.Tints?.Grass), Read(content.Tints?.Foliage), Read(content.Tints?.Water), blocks);
+
+    // An ImmutableArray compares its reference: the colors of the blocks are compared one by one.
+    public bool Equals(BiomeColors? other) =>
+        other is not null && (Grass, Foliage, Water) == (other.Grass, other.Foliage, other.Water) && Blocks.AsSpan().SequenceEqual(other.Blocks.AsSpan());
+
+    public override int GetHashCode() => HashCode.Combine(Grass, Foliage, Water, Blocks.Length);
+
+    private static BiomeColor? Read(string? text) => BiomeColor.TryParse(text, out BiomeColor color) ? color : null;
+}
+
 /// <summary>
 /// A biome: what every module may know of it, whatever the generator that
 /// places it. It comes from a <c>Biome</c> resource, with its overrides.
 /// </summary>
-/// <remarks>Instances are immutable, and there is one per biome in a context.</remarks>
+/// <remarks>
+/// There is one instance per biome in a context. Nothing in it changes, except
+/// its colors after a hot reload in development mode.
+/// </remarks>
 public sealed class Biome
 {
+    // Any thread may read the colors while a reload replaces them as a whole.
+    private volatile BiomeColors _colors;
+
     internal Biome(int index, ResourceData resource, Schemas.Biome content, ImmutableArray<BlockTint> blockTints)
     {
         Index = index;
         Resource = resource;
-        GrassColor = ReadColor(content.Tints?.Grass);
-        FoliageColor = ReadColor(content.Tints?.Foliage);
-        WaterColor = ReadColor(content.Tints?.Water);
-        BlockTints = blockTints;
-        Temperature = content.Climate is { HasTemperature: true } warm ? warm.Temperature : 0.5f;
-        Humidity = content.Climate is { HasHumidity: true } wet ? wet.Humidity : 0.5f;
+        _colors = BiomeColors.Read(content, blockTints);
+        (Temperature, Humidity) = ReadClimate(content);
     }
 
     /// <summary>Gets the object identifier: <c>biome:example.biomes.plains</c>.</summary>
@@ -47,16 +64,16 @@ public sealed class Biome
     public ResourceData Resource { get; }
 
     /// <summary>Gets the color of the grass; white when the biome does not give one.</summary>
-    public BiomeColor GrassColor { get; }
+    public BiomeColor GrassColor => _colors.Grass ?? BiomeColor.White;
 
     /// <summary>Gets the color of the foliage; white when the biome does not give one.</summary>
-    public BiomeColor FoliageColor { get; }
+    public BiomeColor FoliageColor => _colors.Foliage ?? BiomeColor.White;
 
     /// <summary>Gets the color of the water; white when the biome does not give one.</summary>
-    public BiomeColor WaterColor { get; }
+    public BiomeColor WaterColor => _colors.Water ?? BiomeColor.White;
 
     /// <summary>Gets the colors of single types of blocks, which replace the three others, sorted by the identifier of the block.</summary>
-    public ImmutableArray<BlockTint> BlockTints { get; }
+    public ImmutableArray<BlockTint> BlockTints => _colors.Blocks;
 
     /// <summary>Gets the temperature, from the coldest, 0, to the hottest, 1; 0.5 when the biome does not give one.</summary>
     public float Temperature { get; }
@@ -68,7 +85,18 @@ public sealed class Biome
     /// <returns>The object identifier.</returns>
     public override string ToString() => ObjectId;
 
-    private static BiomeColor ReadColor(string? text) => BiomeColor.TryParse(text, out BiomeColor color) ? color : BiomeColor.White;
+    /// <summary>Reads the climate, with the values of a biome that does not give one.</summary>
+    internal static (float Temperature, float Humidity) ReadClimate(Schemas.Biome content) =>
+        (content.Climate is { HasTemperature: true } warm ? warm.Temperature : 0.5f, content.Climate is { HasHumidity: true } wet ? wet.Humidity : 0.5f);
+
+    /// <summary>Replaces the colors, after a hot reload.</summary>
+    /// <returns><see langword="true"/> when one of them changed.</returns>
+    internal bool SetColors(BiomeColors colors)
+    {
+        if (_colors.Equals(colors)) return false;
+        _colors = colors;
+        return true;
+    }
 }
 
 /// <summary>A tag of biomes, resolved: every member, nested tags expanded.</summary>

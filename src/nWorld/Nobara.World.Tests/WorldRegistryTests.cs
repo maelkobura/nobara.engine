@@ -292,7 +292,7 @@ public sealed class WorldRegistryTests : IDisposable
     }
 
     [Fact]
-    public void AReloadKeepsTheSettingsOfTheOpenWorldAndSaysSo()
+    public void AReloadKeepsTheSettingsOfTheOpenWorldAndSaysSoButChangesTheColors()
     {
         using Engine engine = _harness.With(Worlds, Mod("another.desert", Desert)).Start();
         Generator overworld = Generators.Get(Overworld);
@@ -303,11 +303,47 @@ public sealed class WorldRegistryTests : IDisposable
         engine.MainContext.RunFrame();
 
         Assert.Same(dunes, Biomes.Get("biome:another.desert.dunes"));
-        Assert.Equal("#BFB755", dunes.GrassColor.ToString());
+        Assert.Equal("#000000", dunes.GrassColor.ToString());
         Assert.Same(overworld, Generators.Get(Overworld));
         Assert.Equal(0.5, overworld.Biomes[0].Parameters.Target.Axes[0].Min);
-        Assert.True(Warned("biome:another.desert.dunes", "an open world keeps its generation settings"));
+        Assert.False(Warned("biome:another.desert.dunes", "an open world keeps its generation settings"));
         Assert.True(Warned("hillsbiome"));
+    }
+
+    [Theory]
+    [InlineData("<Climate temperature=\"0.9\"/>", "")]
+    [InlineData("", "<Fog>thick</Fog>")]
+    public void AReloadOfABiomeAppliesItsColorsAndRefusesTheRest(string climate, string properties)
+    {
+        const string Before = "<Biome><Name>Dunes</Name><Content><Tints grass=\"#BFB755\"/></Content></Biome>";
+        using Engine engine = _harness.With(Worlds, Mod("another.desert", Nof("Another/Desert", Before))).Start();
+        Biome dunes = Biomes.Get("biome:another.desert.dunes");
+        string after = $"<Biome><Name>Dunes</Name><Content><Tints grass=\"#110000\"/>{climate}</Content><Properties>{properties}</Properties></Biome>";
+
+        engine.ReloadResources("another.desert", Mod("another.desert", Nof("Another/Desert", after)).Resources.ToByteArray());
+        _harness.Clock.Advance(TimeSpan.FromSeconds(1.0 / 30));
+        engine.MainContext.RunFrame();
+
+        Assert.Equal(("#110000", 0.5f), (dunes.GrassColor.ToString(), dunes.Temperature));
+        Assert.Empty(dunes.Resource.Properties);
+        Assert.True(Warned("biome:another.desert.dunes", "only the colors of a biome change"));
+    }
+
+    [Fact]
+    public void AReloadedColorThatBreaksARuleIsRefused()
+    {
+        using Engine engine = _harness.With(Worlds, Override("#112233")).Start();
+
+        engine.ReloadResources("another.mod", Override("#1").Resources.ToByteArray());
+        _harness.Clock.Advance(TimeSpan.FromSeconds(1.0 / 30));
+        engine.MainContext.RunFrame();
+
+        Assert.Equal("#112233", Biomes.Get("biome:example.worlds.plains").GrassColor.ToString());
+        Assert.True(Warned("biome:example.worlds.plains", "'#1' is not a color"));
+
+        static CompiledModule Override(string color) => Mod("another.mod", Nof("Example/Worlds", $"""
+            <Biome override="true"><Name>Plains</Name><Content><Query field="grass" value="#79C05A"><Set field="grass" value="{color}"/></Query></Content></Biome>
+            """));
     }
 
     [Theory]
