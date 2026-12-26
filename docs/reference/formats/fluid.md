@@ -63,11 +63,13 @@ The fluid registry accepts [tags](nof.md#tags): `#example.drinkable`, or
 `#fluid:example.drinkable` in full. Values for other modules are [free
 properties](nof.md#free-properties), which a module reads from `Fluid.Resource`.
 
-nFluid.Renderer declares one:
+Modules of the engine read these:
 
 | Property | Type | Effect |
 | --- | --- | --- |
-| `RenderBiomeTint` | `grass`, `foliage`, or `water` | With nWorld, the fluid takes that [color of the biome](biome.md) of each cell instead of its `color`, where the biome gives one. Another value stops the client. |
+| `LightEmission` | One level from 0 to 15, or three levels (red, green, blue) | With nLighting, the [light](../../../src/nFluid/README.md#light) that a cell of the fluid emits: `15 8 2` for lava. |
+| `LightFilter` | The same | With nLighting, the levels that a cell takes from the light that enters it, on top of the level that light loses at each block. |
+| `RenderBiomeTint` | `grass`, `foliage`, or `water` | With nFluid.Renderer and nWorld, the fluid takes that [color of the biome](biome.md) of each cell instead of its `color`, where the biome gives one. Another value stops the client. |
 
 What a fluid does where it touches another one, or a block, is a resource of its own: see
 [`FluidReaction`](fluid-reaction.md).
@@ -91,7 +93,8 @@ module is built, with the file, the line, and the column:
 The other codes are those of [the resource
 compiler](../../../tools/Nobara.ResourceCompiler/README.md#diagnostics).
 
-The same rules apply again when the game starts, overrides applied. Each error
+The same rules apply again when the game starts, overrides applied, and so do those of
+`LightEmission` and `LightFilter`, which only nLighting reads. Each error
 names the fluid, and the context does not start. A distribution with more than 63
 fluids does not start either.
 

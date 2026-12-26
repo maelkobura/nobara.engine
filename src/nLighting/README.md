@@ -18,6 +18,8 @@ operations per tick, nearest the points of interest first. It tells its
 subscribers which chunks changed, gives frozen copies of the light of a chunk
 that a job may read, such as a mesher, samples the light of the terrain
 around each other grid for the renderer, and answers the brightness query.
+Another module may add what it keeps beside the blocks, such as the fluids of
+[nFluid](../nFluid/README.md#light), to the sources and filters.
 On the client, [nVoxel.Renderer](../nVoxel/README.md) draws this light.
 
 ## Status
@@ -54,8 +56,9 @@ of that target then fails with a missing required dependency.
 
 | Member | Use |
 | --- | --- |
-| `ILighting` | Whether the block channel has color, the chunks whose light changed (`SubscribeChanges`), frozen copies of the light of a chunk (`CopyFrozen`), the brightness query (`TryGetBrightness`), the terrain light sample of a grid (`TryGetTerrainSample`), the points of interest (`AddFocus`), the job data of the light (`LightAccess`), statistics, and the work left (`Backlog`). |
-| `ILightSources` | The states that emit light, and the emission, the filter, and the open faces of each state; the component of the dynamic lights, and the dynamic lights of a dimension. |
+| `ILighting` | Whether the block channel has color, the chunks whose light changed (`SubscribeChanges`), frozen copies of the light of a chunk (`CopyFrozen`), the brightness query (`TryGetBrightness`), the terrain light sample of a grid (`TryGetTerrainSample`), the points of interest (`AddFocus`), the job data of the light (`LightAccess`), statistics, the work left (`Backlog`), and the layers that other modules add (`AddLayer`). |
+| `ILightSources` | The states that emit light, and the emission, the filter, and the open faces of each state; the component of the dynamic lights, and the dynamic lights of a dimension; the emission and the filter of a resource that is not a block (`TryReadEffect`). |
+| `LightLayer`, `ILightLayerSource`, `LightEffect` | A [light layer](#light-layers), what gives the kind of its cells, and what a kind does to light. |
 | `Brightness` | The light at a block, channel by channel: sky, block, and dynamic. |
 | `DynamicLight`, `DynamicLightSource` | The component `nobara.lighting.dynamic_light` (a color and a radius), and a dynamic light as the last tick read it. |
 | `TerrainLightSample` | The average light of the terrain around a grid that is not the terrain. |
@@ -130,6 +133,34 @@ The tick system reads them once per tick; `ILightSources.GetDynamicSources`
 gives those of a dimension. A dynamic light is not spread through the
 blocks, so moving it costs nothing, and the stored light does not change.
 
+### Light layers
+
+A module that keeps something beside the blocks, cell by cell, gives it to the
+light with `ILighting.AddLayer`, while it initializes. nLighting does not know
+what the layer holds. Each cell has a kind, from 0 to 255, and each kind an
+effect: an emission and a filter. The kind 0 does nothing.
+
+```csharp
+ILightSources sources = context.Resolve<ILightSources>();
+if (!sources.TryReadEffect(resource, out LightEffect smoke, out string? problem)) throw new InvalidDataException(problem);
+_layer = context.Resolve<ILighting>().AddLayer(context, _source, [default, smoke]);   // _source: an ILightLayerSource
+// later, on the loop thread, one bit per cell that may have changed:
+_layer.Update(grid, chunk, cells);
+```
+
+- A cell emits the brightest of its block and of its layers, component by
+  component. Its filters add up, to 15 at most.
+- The sky stops being direct at the highest cell of a column whose layers take
+  light from it: from there down, it loses one level per block and the filter,
+  as it does sideways. The height maps of nVoxel do not change.
+- nLighting keeps the kind of each cell and compares it: a cell marked in
+  `Update` whose kind has the same effect starts nothing. A module may thus mark
+  every cell that moved.
+- A chunk that loads is read whole (`CopyKinds`), and needs no `Update`. So is a
+  chunk whose content `IChunkLoading.Reload` replaced, when a block of it changed.
+- A tick system that calls `Update` runs before `nobara.lighting.propagation`, so
+  that the light follows in the same tick.
+
 ### Grids and the terrain
 
 Each grid has its own light, in its own frame: its sources and its own sky,
@@ -159,7 +190,8 @@ can come from are loaded, it is the one that their blocks give:
 
 Light is computed as for a new chunk when the save has none, when the blocks
 changed without nLighting, when the light properties of a block of the chunk
-changed since, or when color was turned on or off. The message, `LightRecord`,
+changed since, when its light layers do something else to light than they did, or
+when color was turned on or off. The message, `LightRecord`,
 is in `Schemas/light.proto`.
 
 `lighting.save` turns this off: the light that a world holds is then ignored,
@@ -199,7 +231,9 @@ that enter and leave memory. On the loop thread, as they come:
   its sources no longer give (all of it when its faces change), which then
   leaves the blocks it reached, and its sources and its neighbors spread
   again;
-- a block that moves the height of its column changes the sky of the blocks
+- a cell of a light layer whose effect changes does the same;
+- a block, or a cell that takes light from the sky in a layer, that moves the
+  height of its column changes the sky of the blocks
   between the old and the new height, in every loaded chunk of the column;
 - a chunk that loads takes the sky above the height of its columns, the
   light of its sources, and the light that waits on the faces of its loaded
@@ -295,6 +329,9 @@ from the block data of each block.
   their buffers have grown.
 - An instance-dependent shape is evaluated in those jobs: its `Evaluate`
   reads only its block data.
+- A light layer is added before nLighting starts, and stays until it is
+  disposed or the context is released. Disposing it takes its light and its
+  filters away.
 - A light front that reaches a chunk that is not loaded stops; it goes on
   when that chunk loads, from the face of the loaded chunk.
 
@@ -302,7 +339,8 @@ from the block data of each block.
 
 Per chunk, without color: 0 bytes of native memory when the light is
 uniform, such as full sky without block light; 32,768 bytes once it varies.
-With color: 0 or 65,536 bytes. The managed object of a chunk takes about 150
+With color: 0 or 65,536 bytes. A chunk where a light layer does something takes
+32 KiB more for each such layer. The managed object of a chunk takes about 150
 bytes. A pass takes about 55 KiB of buffers per chunk it works on, from a pool
 that keeps them, and about 200 KiB of queues for each worker thread that runs
 it, kept once used.
@@ -324,6 +362,10 @@ release build.
 
 ## Known limitations
 
+- A filter of a block does not shade the open sky above the height of its column:
+  under a roof of tinted glass, the sky channel is 15. Only a light layer does.
+- A light layer in a chunk that is not loaded does not shade what is under it: a
+  pocket of air below is lit as in the open until that chunk loads.
 - Saved light that came from a chunk that is not loaded stays until that chunk
   loads, even when that chunk changed since.
 - The faces of an instance-dependent shape come from code: when its `Evaluate`

@@ -1379,13 +1379,13 @@ lighting](voxel-lighting.md#two-channels-per-block).
 
 ### Light emission
 
-The light that a block emits, declared by the free property
-`<LightEmission>` of its type, and changed by state through variants. See
+The light that a block or a fluid emits, declared by the free property
+`<LightEmission>` of its type, and changed by block state through variants. See
 [voxel lighting](voxel-lighting.md#sources-and-filters).
 
 ### Light filter
 
-The levels that a block takes from the light that crosses it, on top of the
+The levels that a block or a fluid takes from the light that crosses it, on top of the
 level lost at each block, declared by the free property `<LightFilter>`;
 with color, each component on its own. See [voxel
 lighting](voxel-lighting.md#sources-and-filters).
@@ -1396,6 +1396,12 @@ A point of interest of nLighting, such as the camera of a client: when the
 [propagation budget](#propagation-budget) does not cover a change in one
 tick, the chunks nearest the points of interest are lit first. See [voxel
 lighting](voxel-lighting.md#a-budget-per-tick).
+
+### Light layer
+
+What a module keeps beside the blocks and that emits or filters light, such as
+the fluids of nFluid, added to nLighting as one kind per cell. See [voxel
+lighting](voxel-lighting.md#what-is-beside-the-blocks).
 
 ### Listener
 
@@ -2290,7 +2296,8 @@ module sheet](../../src/nNetwork/README.md#entity-replication).
 ### Sky light
 
 The light channel that tells how much a block is exposed to the sky, from 0
-to 15: 15 above the highest opaque block of its column, and spread from there
+to 15: 15 above the highest opaque block of its column, or above the highest
+cell of a [light layer](#light-layer) that filters it, and spread from there
 under it. It does not follow the time of day. See [voxel
 lighting](voxel-lighting.md#the-sky).
 
