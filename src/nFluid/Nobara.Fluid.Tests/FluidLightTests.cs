@@ -16,14 +16,18 @@ public sealed class FluidLightTests
     private const string Slime = "<Fluid><Name>Slime</Name><Content><Mode>Volume</Mode><Viscosity>1</Viscosity></Content><Properties><LightEmission>10</LightEmission><LightFilter>2</LightFilter></Properties></Fluid>";
     private const string Fluids = Water + Lava + Slime + FluidHarness.Oil;
 
-    [Fact]
-    public void LavaLightsItsCaveAsItAdvancesAndTheDarkComesBackBehindIt()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void LavaLightsItsCaveAsItAdvancesAndTheDarkComesBackBehindIt(int wait)
     {
         using var world = new FluidWorld(Fluids, lights: true);
 
         // A closed gallery of 24 blocks in the ground, far enough under it.
         world.Set(null, Box(0, 23, -8, -6, 4, 6));
-        world.Harness.Tick();
+        world.Harness.Tick(1 + wait);
         SortedDictionary<ChunkCoordinate, LightLevel[]> dark = Light(world.Harness, world.Terrain);
         Assert.Equal(0, Block(world, 10, -7, 5));
 
@@ -31,7 +35,10 @@ public sealed class FluidLightTests
         world.Harness.Tick(2);
         Assert.Equal(14, Block(world, 2, -8, 5));
         Assert.Equal(13, Block(world, 2, -7, 5));
-        Assert.Equal(6, Block(world, 10, -8, 5));
+
+        // The fluid runs one tick in four: by now, it may be one block further.
+        int front = world.Get(3, -8, 5).IsEmpty ? 2 : 3;
+        Assert.Equal(14 - (10 - front), Block(world, 10, -8, 5));
 
         // Five blocks further, where the flow ends, the light goes five blocks further.
         world.Settle();
