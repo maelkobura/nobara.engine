@@ -171,6 +171,13 @@ internal sealed class WorldSaves : IWorldSaves
         if (_world.SetGenerator(dimension, generator)) _ = RequestPoint();
     }
 
+    public void FindSavedChunks(DimensionId dimension, ReadOnlySpan<ChunkCoordinate> chunks, Span<bool> saved)
+    {
+        if (chunks.Length != saved.Length) throw new ArgumentException("There must be one answer for each chunk.", nameof(saved));
+        saved.Clear();
+        _world?.FindSaved(dimension, chunks, saved);
+    }
+
     public Task<SavePointResult> RequestPoint()
     {
         if (_world is null) throw new InvalidOperationException("No world is open: a save point saves the world that the session opened.");

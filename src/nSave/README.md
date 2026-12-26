@@ -98,7 +98,7 @@ library. No other module sees its types. nSave.Disk uses nothing but .NET.
 
 | Service | Use |
 | --- | --- |
-| `IWorldSaves` | A game module chooses the world that the next session opens or creates, asks for save points, and duplicates worlds. The module that generates reads and records the generator of each dimension once the world is open. |
+| `IWorldSaves` | A game module chooses the world that the next session opens or creates, asks for save points, and duplicates worlds. The module that generates reads and records the generator of each dimension once the world is open, and finds which chunks the save holds. |
 | `SavePointResult` | How a point ended: success or the reason of the failure, the tick, the time, the freeze, what was captured, and the bytes written. |
 | `ISaveParticipants`, `ISaveParticipant<TState, TMessage>` | Modules save data that is neither a component nor in a chunk, for the world, a dimension, or a player. |
 | `IChunkContributor<TContent, TMessage>` | Modules save data with each chunk of the terrain, such as its light. |
@@ -414,6 +414,10 @@ data, and decompresses it. Three outcomes:
   are created all the same;
 - it holds a record that cannot be read, such as a damaged one: the chunk fails
   with the reason, and no generator replaces it.
+
+`IWorldSaves.FindSavedChunks` tells which chunks the save holds without loading
+them, in a background job of the caller: a generator that prepares an area skips
+those.
 
 The entities of a chunk are created at the start of the next frame, from their
 definition and their persistent components, with their persistent id. They leave

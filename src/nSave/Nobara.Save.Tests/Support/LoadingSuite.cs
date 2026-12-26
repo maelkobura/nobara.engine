@@ -315,6 +315,43 @@ public abstract class LoadingSuite
     }
 
     [Fact]
+    public async Task TheChunksThatTheSaveHoldsAreFoundWithoutLoadingThem()
+    {
+        var pig = new ChunkCoordinate(0, 5, 0);
+        ChunkCoordinate[] chunks = [Origin, Next, pig, Far];
+        var generator = new Generator();
+        using (SaveGame game = Start(create: true, configure: WithGenerator(generator)))
+        {
+            Assert.Equal([false, false, false, false], Find(game));
+
+            // In the cache, before any point, then in the point; a chunk with only an entity holds no blocks.
+            game.Load([Origin, Far]);
+            game.SpawnPig(WorldPosition.FromBlocks(1, 161, 1), 6);
+            game.Tick(2);
+            game.UnloadAll();
+            Assert.Equal([true, false, false, true], Find(game));
+            Assert.True(game.Save().Succeeded);
+            Assert.Equal([true, false, false, true], Find(game));
+            Assert.Throws<ArgumentException>(() => game.Saves.FindSavedChunks(DimensionId.Default, chunks, new bool[3]));
+        }
+
+        using SaveGame second = Start(create: false, configure: WithGenerator(generator));
+        generator.Reset();
+        bool[] found = await Task.Run(() => Find(second));
+        Assert.Equal([true, false, false, true], found);
+        Assert.Equal((0, 0), (generator.Produced, second.Context.Resolve<IChunkLoading>().LoadedChunks));
+        second.EndSession();
+        Assert.Equal([false, false, false, false], Find(second));
+
+        bool[] Find(SaveGame game)
+        {
+            bool[] saved = [true, true, true, true];
+            game.Saves.FindSavedChunks(DimensionId.Default, chunks, saved);
+            return saved;
+        }
+    }
+
+    [Fact]
     public void AChunkThatChangesWhileItIsWrittenAsItWasMadeIsSavedAsItChanged()
     {
         var generator = new Generator();

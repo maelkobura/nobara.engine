@@ -5,6 +5,7 @@
 using Nobara.Context;
 using Nobara.Core;
 using Nobara.Game;
+using Nobara.Voxel;
 
 namespace Nobara.Save;
 
@@ -191,6 +192,19 @@ public interface IWorldSaves
     /// <exception cref="ArgumentException">The identifier is empty, or nVoxel does not know the dimension.</exception>
     /// <exception cref="InvalidOperationException">No world is open.</exception>
     void SetGenerator(DimensionId dimension, SavedGenerator generator);
+
+    /// <summary>
+    /// Tells which chunks of the terrain of a dimension the open world holds,
+    /// without loading them: a module that generates an area in advance skips
+    /// those. What left memory or was generated since the last save point
+    /// counts; a chunk that changed in memory only does not.
+    /// </summary>
+    /// <param name="dimension">The dimension.</param>
+    /// <param name="chunks">The chunks.</param>
+    /// <param name="saved">Receives, for each chunk, whether its blocks are in the save, even if they cannot be read; <see langword="false"/> everywhere when no world is open.</param>
+    /// <remarks>Any thread calls it. It reads the record of each chunk: call it from a background job.</remarks>
+    /// <exception cref="ArgumentException">The spans have different lengths.</exception>
+    void FindSavedChunks(DimensionId dimension, ReadOnlySpan<ChunkCoordinate> chunks, Span<bool> saved);
 
     /// <summary>
     /// Asks for a save point of the open world. Before the next tick, the
