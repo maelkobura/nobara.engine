@@ -242,6 +242,11 @@ var content = new ChunkContent();
 bool read = serialization.TryRead(buffer.WrittenSpan, content, default, out string? error);   // false and a reason for a malformed input
 ```
 
+Blocks that are in no grid, such as a model kept in a file, are written from a
+`ChunkContent` in the same form, without scheduled ticks, which belong to a
+dimension. `ChunkContent.GetBlockData` lists the block data that a read found, and
+`Chunk.GetBlockData` that of a chunk.
+
 Block data and dense channels of a cell that keeps its block change through
 `IVoxelBatches.WriteMetadata`, a technical batch like the others: it applies
 on the next World tick, runs no hook, and gives each chunk it changed one

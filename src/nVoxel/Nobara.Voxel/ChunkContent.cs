@@ -6,6 +6,12 @@ using Nobara.Core;
 
 namespace Nobara.Voxel;
 
+/// <summary>A value of block data and the cell that it is attached to.</summary>
+/// <param name="LocalIndex">The local index of the cell in its chunk.</param>
+/// <param name="Type">The type of the data.</param>
+/// <param name="Value">The value.</param>
+public readonly record struct CellBlockData(int LocalIndex, IBlockDataType Type, object Value);
+
 /// <summary>
 /// Everything a chunk holds, apart from where it is: its block states, and
 /// optionally its version, natural flags, dense channels, block data,
@@ -250,6 +256,15 @@ public sealed class ChunkContent
         RequireCell(localIndex);
         if (!type.DataType.IsInstanceOfType(value)) throw new ArgumentException($"A value of block data '{type.Name}' is a {type.DataType.Name}.", nameof(value));
         _blockData.Add(new BlockDataValue(type, localIndex, value));
+    }
+
+    /// <summary>Gets a value of block data, in the order in which they were added.</summary>
+    /// <param name="index">The number of the value, from 0 to <see cref="BlockDataCount"/> excluded.</param>
+    /// <returns>The value: not a copy, so do not change it.</returns>
+    public CellBlockData GetBlockData(int index)
+    {
+        BlockDataValue value = _blockData[index];
+        return new CellBlockData(value.LocalIndex, value.Type, value.Value);
     }
 
     /// <summary>Schedules a tick of a cell, on the clock of the dimension, as <see cref="IBlockTicks.Schedule"/> does once the chunk is loaded.</summary>
