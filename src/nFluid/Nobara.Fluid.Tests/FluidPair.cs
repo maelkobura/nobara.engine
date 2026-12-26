@@ -27,10 +27,17 @@ internal sealed class FluidPair : IDisposable
 
     private readonly LinkHub _hub = new();
     private readonly string _fluids;
+    private readonly bool _lights;
 
     public FluidPair(string fluids = FluidHarness.Water + FluidWorld.Lava, params (string Key, string Value)[] settings)
+        : this(false, fluids, settings)
+    {
+    }
+
+    public FluidPair(bool lights, string fluids, params (string Key, string Value)[] settings)
     {
         _fluids = fluids;
+        _lights = lights;
         Server = new FluidWorld(
             fluids,
             hub: _hub,
@@ -44,7 +51,8 @@ internal sealed class FluidPair : IDisposable
             [
                 (NetworkSettings.Encryption, "false"), (VoxelSettings.ViewRadius, "2"), (VoxelSettings.ViewHeight, "1"),
                 (VoxelSettings.SimulationRadius, "1"), (VoxelSettings.SimulationHeight, "1"), .. settings,
-            ]);
+            ],
+            lights: lights);
         Network.Listen(TestLink.TransportName, Address);
     }
 
@@ -66,7 +74,7 @@ internal sealed class FluidPair : IDisposable
     /// <param name="embody">Whether its player has an entity, so that it may place blocks.</param>
     public FluidHarness Connect(string name = "Alice", bool embody = false)
     {
-        FluidHarness client = FluidHarness.Start(_fluids, side: Side.Client, hub: _hub, initialize: context => Measure(context, TickStages.World, "nobara.network.voxel.updates"), streaming: [(NetworkSettings.Encryption, "false"), (NetworkSettings.PlayerName, name)]);
+        FluidHarness client = FluidHarness.Start(_fluids, side: Side.Client, hub: _hub, initialize: context => Measure(context, TickStages.World, "nobara.network.voxel.updates"), streaming: [(NetworkSettings.Encryption, "false"), (NetworkSettings.PlayerName, name)], lights: _lights);
         Clients.Add(client);
         client.Context.Resolve<INetwork>().Connect(Address, TestLink.TransportName);
         client.Context.Resolve<IWorldSessions>().Start();

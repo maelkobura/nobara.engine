@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using System.Collections.ObjectModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Nobara.Blocks;
@@ -21,11 +22,11 @@ namespace Nobara.Lighting;
 /// </summary>
 /// <remarks>
 /// The static sources are the block states whose <c>&lt;LightEmission&gt;</c>
-/// is not zero, variants applied: the propagation reads nothing else. Their
-/// tables are built when nLighting starts; read them on any thread
-/// afterward. The dynamic sources are the entities that carry
-/// <see cref="DynamicLight"/>, read once per tick; read them on the loop
-/// thread.
+/// is not zero, variants applied. What modules keep beside the blocks is not
+/// here: see <see cref="ILighting.AddLayer"/>. The tables are built when
+/// nLighting starts; read them on any thread afterward. The dynamic sources
+/// are the entities that carry <see cref="DynamicLight"/>, read once per
+/// tick; read them on the loop thread.
 /// </remarks>
 public interface ILightSources
 {
@@ -75,6 +76,17 @@ public interface ILightSources
     /// <exception cref="ArgumentOutOfRangeException">The state is unknown.</exception>
     /// <exception cref="InvalidOperationException">nLighting did not start.</exception>
     bool IsOpen(uint state, BlockFace face);
+
+    /// <summary>
+    /// Reads the free properties <c>&lt;LightEmission&gt;</c> and
+    /// <c>&lt;LightFilter&gt;</c> of a resource that is not a block, for the
+    /// effects of a <see cref="LightLayer"/>. Any thread may call it.
+    /// </summary>
+    /// <param name="resource">The resource.</param>
+    /// <param name="effect">The effect; without the properties, it is none.</param>
+    /// <param name="problem">What is wrong with a value, in a sentence.</param>
+    /// <returns><see langword="false"/> when a value is not a level from 0 to 15, or three levels.</returns>
+    bool TryReadEffect(ResourceData resource, out LightEffect effect, [NotNullWhen(false)] out string? problem);
 }
 
 /// <summary>What a state does to light: its emission, its filter, and its closed faces, packed for the propagation.</summary>
@@ -215,13 +227,6 @@ internal sealed class LightSourceRegistry : ILightSources
             if (type.IsAir) continue;
             ushort emission = Read(emissions[state], "LightEmission", type, problems);
             ushort filter = Read(filters[state], "LightFilter", type, problems);
-            if (!colored)
-            {
-                // One level: a source emits its brightest component, and a filter lets the most permissive one through.
-                emission = (ushort)Math.Max(emission >> 8, Math.Max((emission >> 4) & 15, emission & 15));
-                filter = (ushort)Math.Min(filter >> 8, Math.Min((filter >> 4) & 15, filter & 15));
-            }
-
             byte faces = 0;
             byte flags = 0;
             if (blocks.GetOpacity(state) == BlockOpacity.Opaque && !string.Equals(type.Shape, ModelShape, StringComparison.Ordinal))
@@ -237,10 +242,8 @@ internal sealed class LightSourceRegistry : ILightSources
                 }
             }
 
-            // The sky is white light: a filter takes its smallest component from it, as without color.
-            int skyFilter = Math.Min(filter >> 8, Math.Min((filter >> 4) & 15, filter & 15));
-            if (!colored) skyFilter = filter & 15;
-            states[state] = new StateLight(emission, (ushort)(filter | (skyFilter << 12)), faces, flags);
+            emission = PackEmission(emission);
+            states[state] = new StateLight(emission, PackFilter(filter), faces, flags);
             if (emission != 0) sources.Add(state);
         }
 
@@ -249,6 +252,37 @@ internal sealed class LightSourceRegistry : ILightSources
         _sources = Array.AsReadOnly(sources.ToArray());
         _blocks = blocks;
     }
+
+    public bool TryReadEffect(ResourceData resource, out LightEffect effect, [NotNullWhen(false)] out string? problem)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        effect = default;
+        _emission.TryGet(resource, out GenericElement? emitted);
+        _filter.TryGet(resource, out GenericElement? filtered);
+        if (!TryRead(emitted, _emission.Name, out ushort emission, out problem) || !TryRead(filtered, _filter.Name, out ushort filter, out problem)) return false;
+        effect = new LightEffect(Unpack(emission), Unpack(filter));
+        return true;
+    }
+
+    /// <summary>Packs three components as a block channel with color.</summary>
+    internal static ushort Pack(LightColor color) => (ushort)((color.Red << 8) | (color.Green << 4) | color.Blue);
+
+    /// <summary>Gets an emission for this context, from its three components: without color, the brightest one.</summary>
+    internal ushort PackEmission(ushort emission) =>
+        IsColored ? emission : (ushort)Math.Max(emission >> 8, Math.Max((emission >> 4) & 15, emission & 15));
+
+    /// <summary>
+    /// Gets a filter for this context, from its three components: the part of
+    /// the sky, which is white light, is the smallest one. Without color, that
+    /// one alone filters the block channel too.
+    /// </summary>
+    internal ushort PackFilter(ushort filter)
+    {
+        int least = Math.Min(filter >> 8, Math.Min((filter >> 4) & 15, filter & 15));
+        return (ushort)((IsColored ? filter : least) | (least << 12));
+    }
+
+    private static LightColor Unpack(ushort packed) => new((packed >> 8) & 15, (packed >> 4) & 15, packed & 15);
 
     public LightColor GetEmission(uint state) => ToColor(Get(state).Emission);
 
@@ -284,14 +318,22 @@ internal sealed class LightSourceRegistry : ILightSources
     }
 
     private LightColor ToColor(ushort packed) =>
-        IsColored ? new LightColor((packed >> 8) & 15, (packed >> 4) & 15, packed & 15) : new LightColor(packed & 15, packed & 15, packed & 15);
+        IsColored ? Unpack(packed) : new LightColor(packed & 15, packed & 15, packed & 15);
 
     private static InvalidOperationException NotStarted() => new("The light sources are read after nLighting starts.");
 
-    // Reads "14" (the three components at once) or "15 8 2" (red, green, blue), each from 0 to 15.
     private static ushort Read(GenericElement? element, string name, BlockType type, List<BlockProblem> problems)
     {
-        if (element?.Value is null) return 0;
+        if (!TryRead(element, name, out ushort level, out string? problem)) problems.Add(new BlockProblem(type.ObjectId, problem, element!.Source));
+        return level;
+    }
+
+    // Reads "14" (the three components at once) or "15 8 2" (red, green, blue), each from 0 to 15.
+    private static bool TryRead(GenericElement? element, string name, out ushort packed, [NotNullWhen(false)] out string? problem)
+    {
+        packed = 0;
+        problem = null;
+        if (element?.Value is null) return true;
         string[] parts = element.Value.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         Span<int> levels = stackalloc int[3];
         if (parts.Length is 1 or 3)
@@ -305,11 +347,12 @@ internal sealed class LightSourceRegistry : ILightSources
             if (valid)
             {
                 if (parts.Length == 1) levels[1] = levels[2] = levels[0];
-                return (ushort)((levels[0] << 8) | (levels[1] << 4) | levels[2]);
+                packed = (ushort)((levels[0] << 8) | (levels[1] << 4) | levels[2]);
+                return true;
             }
         }
 
-        problems.Add(new BlockProblem(type.ObjectId, $"<{name}> '{element.Value.Text}' is not a level from 0 to 15, or three levels (red, green, blue).", element.Source));
-        return 0;
+        problem = $"<{name}> '{element.Value.Text}' is not a level from 0 to 15, or three levels (red, green, blue).";
+        return false;
     }
 }

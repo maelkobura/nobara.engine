@@ -35,4 +35,9 @@ message LightRecord {
   // The faces across which light may have come from another chunk, one bit per
   // face: north, east, south, west, up, down, from the lowest bit.
   uint32 faces = 6;
+
+  // A number from what the light layers, such as fluids, do to light in the
+  // cells of the chunk; 0 without any. When the chunk gives another one, the
+  // light is computed again.
+  fixed64 layers = 7;
 }

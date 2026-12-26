@@ -330,6 +330,15 @@ both and the time of the change, and the two chunks of a border would have to st
 same time, or the surface would open between them. The updates are close enough, and the
 threshold small enough, for the steps to be small.
 
+## The light of a fluid
+
+A fluid may emit light or filter it, with the same free properties as a block. nFluid
+gives its cells to nLighting as a [light layer](glossary.md#light-layer): the server and
+each client compute the light of the layer that they hold, and nothing is sent. While a
+fluid runs, the light of a client is as late as its fluid. At rest, both layers are equal,
+and so is the light. [Voxel lighting](voxel-lighting.md#what-is-beside-the-blocks) explains
+why a cell counts in full or not at all.
+
 ## Fluids made by generation
 
 A generated chunk brings its fluids, and nFluid looks at it as at any chunk that loads.

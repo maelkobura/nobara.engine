@@ -48,8 +48,28 @@ six, a bottom slab only its bottom. A block closed on its six faces lets its
 own light out and no light in, so that a glowing cube shines.
 
 nLighting reads these properties once, when it starts, into a table indexed
-by block state. The propagation reads nothing else: the table is the registry
-of the light sources.
+by block state. For the blocks, the propagation reads nothing else: the table is
+the registry of the light sources.
+
+## What is beside the blocks
+
+A cell may hold more than its block, such as lava or water. nLighting does not
+know fluids: a module that keeps something of its own in the cells adds it as a
+[light layer](glossary.md#light-layer). It gives each cell a kind, a small
+number, and says once what each kind emits and filters. The cell then emits the
+brightest of its block and of its layers, and their filters add up. The rule
+below does not change, since it reads an emission and a filter wherever they
+come from.
+
+A fluid that runs changes thousands of amounts per second, and almost none of
+them matters to light. nLighting therefore keeps the kind of each cell, one byte,
+and compares: only a cell whose emission or filter differs starts the
+propagation. It is also why the effect of a fluid is all or nothing from a small
+amount on. A filter in proportion to the amount would start the light again at
+each step of a flow, over the whole depth of a lake.
+
+A chunk where no layer does anything keeps nothing, and its light costs what it
+did without layers.
 
 ## The rule
 
@@ -120,6 +140,14 @@ blocks: a cave lit by its opening holds 14 just inside, 13 one block
 further, and goes dark when the opening closes. A filter takes its smallest
 component from the sky, which is white light.
 
+A light layer that filters the sky, such as water, makes the light under it
+indirect. From its highest cell down, a column is no longer exposed: the sky
+enters that cell from above by the rule, one level and the filter less per
+block. The bottom of a lake is thus darker than its shore, and light also comes
+in from the sides, near a glass wall. The height map of nVoxel knows opaque
+blocks only and does not move; nLighting raises its own copy of the heights.
+Filters of blocks do not do this: the sky stays full under tinted glass.
+
 The sky channel is a stored value: the time of day never starts the
 propagation again. A day and night cycle scales the sky channel when it is
 drawn, and a gameplay module that needs the real brightness combines the
@@ -160,6 +188,11 @@ light, through the removal queue; one that can light the other side joins the
 addition queue. Where the height of a column changed while the chunk was away,
 the sky is corrected in the same way. A face that agrees costs its comparison,
 and no propagation.
+
+The fluids of a chunk are saved beside its light, by another module, and may
+change without it. The light is thus saved with a number computed from what the
+layers did to it, cell by cell. When the chunk that loads gives another number,
+its light is computed again.
 
 ## Grids
 

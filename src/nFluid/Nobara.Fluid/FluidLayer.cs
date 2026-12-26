@@ -23,6 +23,9 @@ internal sealed class FluidLayer : IFluidLayer, ITickSystem
     /// <summary>The name of the system of nNetwork.Voxel that sends the chunks.</summary>
     private const string StreamSystemName = "nobara.network.voxel.stream";
 
+    /// <summary>The name of the system of nLighting that spreads the light.</summary>
+    private const string LightSystemName = "nobara.lighting.propagation";
+
     private readonly FluidRegistry _fluids;
     private readonly CapacityTable _capacities;
     private readonly DenseChannelDefinition _channel;
@@ -61,8 +64,8 @@ internal sealed class FluidLayer : IFluidLayer, ITickSystem
         _writer = serialization.ClaimWriter(context, _channel);
         context.Resolve<ITickSchedule>().AddSystem(context, SystemName, TickStages.Late, this, new TickSystemOptions
         {
-            // What the clients receive follows the changes of the tick.
-            Before = [StreamSystemName],
+            // What the clients receive, and the light, follow the changes of the tick.
+            Before = [StreamSystemName, LightSystemName],
             Writes = [context.Resolve<IVoxelWorlds>().ChunkAccess],
         });
         context.Resolve<IWorldSessions>().SubscribeEnded(context, _ => Clear(_changes));

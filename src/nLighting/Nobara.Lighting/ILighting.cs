@@ -93,6 +93,22 @@ public interface ILighting
     /// <param name="handler">The handler.</param>
     /// <returns>The handle that ends the subscription.</returns>
     LightChangeSubscription SubscribeChanges(ModuleContext module, Action<LightChunkChange> handler);
+
+    /// <summary>
+    /// Adds what a module keeps beside the blocks to the sources and the
+    /// filters of light, until the layer is disposed. Call it while the module
+    /// initializes.
+    /// </summary>
+    /// <param name="module">The module that keeps the layer.</param>
+    /// <param name="source">What gives the kind of each cell.</param>
+    /// <param name="effects">
+    /// The effect of each kind, by index, <see cref="LightLayer.MaxKinds"/> at
+    /// most. The first one, of the kind 0, is none.
+    /// </param>
+    /// <returns>The layer, which the module tells the cells that change.</returns>
+    /// <exception cref="InvalidOperationException">nLighting started.</exception>
+    /// <exception cref="ArgumentException">There are too many effects, or the first one is not none.</exception>
+    LightLayer AddLayer(ModuleContext module, ILightLayerSource source, IReadOnlyList<LightEffect> effects);
 }
 
 /// <summary>A chunk whose light changed in a propagation pass.</summary>

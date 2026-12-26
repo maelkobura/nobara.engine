@@ -20,6 +20,8 @@ Fluids react with each other and with blocks, as the
 sweep away the blocks that they destroy.
 [Fluids](../../docs/explanation/fluids.md) explains these rules and their cost.
 
+With nLighting, a fluid may [emit light and filter it](#light).
+
 The client extension nFluid.Renderer draws the fluids.
 
 ## Status
@@ -58,6 +60,7 @@ Platform module, on the client.
 | `nobara.voxel` | `^1.0` | Required |
 | `nobara.debug` | `^1.0` | Optional |
 | `nobara.graphics` | `^1.0` | Optional |
+| `nobara.lighting` | `^1.0` | Optional |
 | `nobara.network` | `^1.0` | Optional |
 | `nobara.network.voxel` | `^1.0` | Optional |
 | `nobara.renderer` | `^1.0` | Optional |
@@ -95,7 +98,8 @@ On the server, nFluid joins the simulation tick with three systems:
   the blocks that the last tick decided to change;
 - `nobara.fluid.flow`, in the stage `World`, after `nobara.voxel.random_ticks`, moves
   the fluids;
-- `nobara.fluid.changes`, in the stage `Late`, tells the changes of the tick.
+- `nobara.fluid.changes`, in the stage `Late`, tells the changes of the tick, before
+  `nobara.lighting.propagation`.
 
 A client has the last one, and `nobara.fluid.settled`, in the stage `World` after
 `nobara.voxel.batches`, which shows again the fluid of a cell once the server
@@ -195,6 +199,21 @@ int faces = simulation.GetDirections(terrain, position);             // a bit pe
   [reservoir](../../docs/explanation/fluids.md#reservoirs) or to end it.
 - `GetDirections` is for the mode `Levels`: it gives 0 for a volume.
 - The changes of a flow are told by `IFluidLayer.Subscribe`, as the others are.
+
+### Light
+
+With nLighting active, nFluid gives it the fluids whose resource has one of the free
+properties of a block: `<LightEmission>` and `<LightFilter>`, [written the same
+way](../nLighting/README.md#resources). Lava lights its cave, and the bottom of a lake is
+darker than its shore. Each context does it for its own layer, server or client.
+
+- A cell counts in full from an amount of 8, the least that a volume at rest leaves in a
+  cell of air, and not at all below. A flow whose amounts vary starts no propagation: only a
+  cell that crosses that amount, or gets another fluid, does.
+- A filter that takes something from every component dims the sky from the surface down:
+  one level per block, and the filter. With `<LightFilter>1</LightFilter>`, the sky is 13
+  in the first cell of water, 11 in the next, and none from the eighth on.
+- Without such a fluid, nFluid adds nothing to the light, and its cost is none.
 
 ### Reactions
 
@@ -382,7 +401,8 @@ that is received again while it is in memory is told as a whole.
 - The layer is the dense channel `nobara.fluid.cells` of nVoxel, which nFluid
   alone writes, [in place](../nVoxel/README.md#channels-written-in-place). A
   write raises `Chunk.ChannelVersion` and not `Chunk.Version`: the chunk is saved
-  again, and is neither meshed nor lit again.
+  again, and is neither meshed nor lit again for that. What follows the fluids
+  subscribes to the changes that nFluid tells.
 - A tick system that writes the layer declares the write access to
   `IVoxelWorlds.ChunkAccess`; one that reads it, the read access. A job may call
   the methods that take a `Chunk`, with the read access.
@@ -446,6 +466,19 @@ that is received again while it is in memory is told as a whole.
   | `Levels`, 5, 8 (default) | 2.4 KiB/s | 2.6 KiB/s | 8.0 |
   | `Levels`, 10, 8 | 3.4 KiB/s | 4.0 KiB/s | 5.2 |
 
+- The light, in a release build on a desktop computer with 12 threads. Lava falls from 49
+  sources, and lights 22 ticks until it holds 9,000 cells. A volume is poured in 25 places
+  for 400 ticks, and runs for 800 more, 13,000 cells in the end. The peak of the volume that
+  emits is the one of a warm process: the first runs reach 13 ms while methods compile.
+
+  | Fluid, property | Operations of propagation | Time of the light, in all | Most in a tick |
+  | --- | --- | --- | --- |
+  | Lava, emission 14 | 1,011,000 | 34 ms in 22 ticks | 3.3 ms |
+  | Lava, filter 1 | 100,000 | 8 ms in 21 ticks | 0.7 ms |
+  | Volume, emission 14 | 1,545,000 | 250 ms in 1,190 ticks | 1.9 ms |
+  | Volume, filter 1 | 231,000 | 266 ms in 1,190 ticks | 0.5 ms |
+
+  A chunk of a sea that loads takes about 0.09 ms more with a filter.
 - A server keeps 80 KiB, and the last messages, per chunk whose fluid changes and that a
   client holds, until ten updates after the last change: two seconds by default. They come from a pool, and sending and applying the
   updates allocate nothing once warm.
@@ -468,7 +501,7 @@ that is received again while it is in memory is told as a whole.
 - After `IChunkLoading.Reload` replaced the content of a chunk on a server, a flow
   that turned toward it in another chunk may keep its way until something wakes it.
   A reload that changes the fluid and no block wakes nothing, and the clients that hold
-  the chunk are not told.
+  the chunk are not told. The light does not follow it either.
 - A client receives the fluid of a grid that is not the terrain with its chunks. A
   write that comes later reaches it only with the next change of the block of the same
   cell, or when the chunk is sent again.
