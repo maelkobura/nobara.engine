@@ -18,6 +18,11 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
+  <!-- Modules that draw a layer of the chunks run their tests on the same harness. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Nobara.Fluid.Renderer.Tests" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />

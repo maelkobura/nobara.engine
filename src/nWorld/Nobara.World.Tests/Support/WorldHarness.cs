@@ -141,6 +141,9 @@ internal sealed class WorldHarness : IDisposable
     /// <summary>Gets or sets whether the client meshes its chunks, with nVoxel.Renderer on a window and a graphics backend that show nothing.</summary>
     public bool WithRenderer { get; set; }
 
+    /// <summary>Gets the modules that a test adds to the distribution, on which the content modules depend.</summary>
+    public List<(string Id, Type Type, Func<IModule> Create)> Modules { get; } = [];
+
     /// <summary>Gets or sets where nSave keeps the worlds; without it, nSave is not there.</summary>
     public IStorageBackend? Backend { get; set; }
 
@@ -230,7 +233,7 @@ internal sealed class WorldHarness : IDisposable
         }
 
         distribution.ErrorPolicy.Modules.Add(new F.ModulePolicy { Module = PlayId, Policy = PlayPolicy });
-        foreach (string id in RealModules.Select(m => m.Id).Where(id => (WithLighting || id != "nobara.lighting") && (Backend is not null || id != SaveId) && (Hub is not null || !id.StartsWith("nobara.network", StringComparison.Ordinal))).Concat(WithRenderer ? [WindowId, GraphicsId, .. RenderModules.Select(m => m.Id)] : []).Append(PlayId).Append(TerrainId).Concat(_content.Select(c => c.Id)))
+        foreach (string id in RealModules.Select(m => m.Id).Where(id => (WithLighting || id != "nobara.lighting") && (Backend is not null || id != SaveId) && (Hub is not null || !id.StartsWith("nobara.network", StringComparison.Ordinal))).Concat(WithRenderer ? [WindowId, GraphicsId, .. RenderModules.Select(m => m.Id)] : []).Concat(Modules.Select(m => m.Id)).Append(PlayId).Append(TerrainId).Concat(_content.Select(c => c.Id)))
         {
             distribution.Modules.Add(new F.DistributionModule { Id = id, Version = "1.0.0", Hash = ByteString.CopyFrom(new byte[32]) });
         }
@@ -328,14 +331,21 @@ internal sealed class WorldHarness : IDisposable
         return manifest;
     }
 
-    private static (string Id, Type Type, Func<IModule> Create) FindReal(string id) => RealModules.Concat(RenderModules).FirstOrDefault(m => m.Id == id);
+    // Optional: a module of the client alone cannot be required on both sides.
+    private F.ModuleManifest WithModules(F.ModuleManifest manifest)
+    {
+        manifest.Dependencies.Add(Modules.Select(m => new F.Dependency { Id = m.Id, Range = "^1.0", Optional = true }));
+        return manifest;
+    }
+
+    private (string Id, Type Type, Func<IModule> Create) FindReal(string id) => RealModules.Concat(RenderModules).Concat(Modules).FirstOrDefault(m => m.Id == id);
 
     private sealed class Source(WorldHarness harness) : IModuleSource
     {
         public ModuleImage Discover(ExpectedModule module)
         {
             byte[] manifest;
-            if (FindReal(module.Id).Type is { } type)
+            if (harness.FindReal(module.Id).Type is { } type)
             {
                 using Stream stream = type.Assembly.GetManifestResourceStream("nobara/module.pb")!;
                 using var copy = new MemoryStream();
@@ -369,11 +379,11 @@ internal sealed class WorldHarness : IDisposable
                 if (harness.WithRenderer) play.Dependencies.Add(((string[])["nobara.renderer", "nobara.voxel.renderer"]).Select(id => new F.Dependency { Id = id, Range = "^1.0", Optional = true }));
                 if (harness.Backend is not null) play.BackendOf = SaveId;
                 play.States.Add(new F.StateDeclaration { Id = PlayState });
-                manifest = play.ToByteArray();
+                manifest = harness.WithModules(play).ToByteArray();
             }
             else
             {
-                manifest = Manifest(module.Id, "nobara.world", "nobara.blocks", TerrainId).ToByteArray();
+                manifest = harness.WithModules(Manifest(module.Id, "nobara.world", "nobara.blocks", TerrainId)).ToByteArray();
             }
 
             return new ModuleImage(module.Id, "memory:" + module.Id, manifest);
@@ -381,7 +391,7 @@ internal sealed class WorldHarness : IDisposable
 
         public LoadedModule Load(ModuleImage image)
         {
-            (string Id, Type Type, Func<IModule> Create) real = FindReal(image.Id);
+            (string Id, Type Type, Func<IModule> Create) real = harness.FindReal(image.Id);
             if (real.Type is not null)
             {
                 return new LoadedModule(real.Type.Assembly, () =>

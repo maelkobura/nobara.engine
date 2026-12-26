@@ -1,0 +1,40 @@
+<!--
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+  </ItemGroup>
+
+  <!--
+    The tests run the real modules of a client on the harness of the tests of
+    nVoxel.Renderer, without nWorld, and those of the colors of the biomes on
+    the server and the client of the tests of nWorld.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\Nobara.Fluid.Renderer\Nobara.Fluid.Renderer.csproj" />
+    <ProjectReference Include="..\Nobara.Fluid.Build\Nobara.Fluid.Build.csproj" />
+    <ProjectReference Include="..\..\nVoxel\Nobara.Voxel.Renderer.Tests\Nobara.Voxel.Renderer.Tests.csproj" />
+    <ProjectReference Include="..\..\nWorld\Nobara.World.Tests\Nobara.World.Tests.csproj" />
+    <ProjectReference Include="..\..\..\tools\Nobara.ResourceCompiler\Nobara.ResourceCompiler.csproj" />
+  </ItemGroup>
+
+</Project>
