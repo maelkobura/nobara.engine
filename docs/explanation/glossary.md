@@ -1872,6 +1872,12 @@ trip for the server to move it. The client keeps what it predicted for each
 tick, to compare with the states of the server. See [Make a player
 controller predictable](../guides/make-a-player-controller-predictable.md).
 
+### Pregenerated area
+
+Chunks of a saved world that nWorld generates before a player goes there, by default while no
+player is connected, such as the surroundings of the spawn. See [Generate an area
+before anyone goes there](../guides/pregenerate-an-area.md).
+
 ### Process bridge
 
 The one object that the contexts of a process share, such as a client and

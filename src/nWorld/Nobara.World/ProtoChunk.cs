@@ -155,7 +155,7 @@ internal readonly struct StageJob(ProtoChunk chunk, PipelineStage stage, JobsUnd
                 else Array.Clear(values);
             }
 
-            using ProfilerScope scope = _stage.Marker is { } marker ? marker.Begin() : default;
+            using ProfilerScope scope = _stage.Marker.Begin();
             _stage.Stage.Run(new StageChunk(_chunk, _stage));
         }
         catch (Exception exception)

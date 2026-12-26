@@ -1,0 +1,158 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// The messages of the generation window, between the debug tools of a client
+// and a server in development mode.
+syntax = "proto3";
+
+package nobara.world;
+
+option csharp_namespace = "Nobara.World.Schemas";
+
+// What the generation window of a client asks of a server in development mode.
+message GenerationViewRequest {
+  oneof request {
+    // Sent again and again while the window is open: the server stops a few seconds after the last one.
+    GenerationViewWatch watch = 1;
+
+    // The chunk to generate again, apart from the world.
+    GenerationViewChunk regenerate = 2;
+  }
+}
+
+message GenerationViewWatch {
+  // A cut along X and Y instead of a view from above.
+  bool vertical = 1;
+
+  // The blocks between two points of the picture.
+  uint32 step = 2;
+
+  // 0 for the biomes, or the number of an axis, from 1.
+  uint32 layer = 3;
+
+  // The block in the middle; the player when absent.
+  GenerationViewBlock middle = 4;
+}
+
+message GenerationViewBlock {
+  sint32 x = 1;
+  sint32 y = 2;
+  sint32 z = 3;
+}
+
+message GenerationViewChunk {
+  sint32 x = 1;
+  sint32 y = 2;
+  sint32 z = 3;
+}
+
+message GenerationViewReply {
+  oneof reply {
+    GenerationViewStatus status = 1;
+    GenerationViewPicture picture = 2;
+    GenerationViewRegeneration regeneration = 3;
+  }
+}
+
+// What the generation does, sent twice per second. The seed is not in it.
+message GenerationViewStatus {
+  // Why there is nothing to show; the other fields are then empty.
+  string problem = 1;
+
+  uint32 dimension = 2;
+  string generator = 3;
+
+  // Where the player is, and what the selector gives there.
+  GenerationViewBlock player = 4;
+  string biome = 5;
+  repeated GenerationViewAxis axes = 6;
+
+  uint32 pending_chunks = 7;
+  uint32 proto_chunks = 8;
+  uint32 columns = 9;
+  uint64 stages_scheduled = 10;
+
+  // In order. The times are there while the profiler of the server is on.
+  repeated GenerationViewStage stages = 11;
+  bool is_profiled = 12;
+
+  // One byte for each chunk of a square around the middle, in the plane of the
+  // picture, first the lowest X, then the top: 0 for nothing, 1 for a chunk
+  // that waits, 2 + the number of the last stage done, 254 for a chunk that
+  // failed, 255 for a chunk in memory.
+  bytes chunks = 13;
+  GenerationViewChunk middle = 14;
+  bool vertical = 15;
+
+  repeated GenerationViewArea areas = 16;
+}
+
+message GenerationViewAxis {
+  string name = 1;
+  double value = 2;
+}
+
+message GenerationViewStage {
+  string name = 1;
+  uint64 runs = 2;
+  double total_milliseconds = 3;
+  double max_milliseconds = 4;
+}
+
+// An area generated in advance.
+message GenerationViewArea {
+  uint32 dimension = 1;
+  string state = 2;
+  uint64 total = 3;
+  uint64 generated = 4;
+  uint64 skipped = 5;
+  uint64 failed = 6;
+}
+
+// The biomes or an axis, as the selector gives them, and the structures.
+message GenerationViewPicture {
+  bool vertical = 1;
+  uint32 step = 2;
+  uint32 layer = 3;
+
+  // The block of the first point: the lowest X, then the lowest Z, or the highest Y.
+  GenerationViewBlock corner = 4;
+
+  // One byte for each point, line after line: a place in `biomes`, or from 0
+  // for `min` to 254 for `max`; 255 for nothing.
+  bytes points = 5;
+  repeated string biomes = 6;
+  double min = 7;
+  double max = 8;
+
+  repeated string structures = 9;
+  repeated GenerationViewBox boxes = 10;
+
+  // Why there are no points, or not every structure.
+  string problem = 11;
+}
+
+// A box of a structure in the plane of the picture, in blocks, both ends included.
+message GenerationViewBox {
+  uint32 structure = 1;
+
+  // A piece of the structure, not the whole.
+  bool is_piece = 2;
+  sint32 min_x = 3;
+  sint32 max_x = 4;
+
+  // Along Z, or along Y in a cut.
+  sint32 min_v = 5;
+  sint32 max_v = 6;
+}
+
+message GenerationViewRegeneration {
+  GenerationViewChunk chunk = 1;
+  bool is_identical = 2;
+  string stage = 3;
+  GenerationViewChunk stage_chunk = 4;
+  bool is_loaded = 5;
+  uint32 different_blocks = 6;
+  string problem = 7;
+}

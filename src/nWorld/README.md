@@ -74,7 +74,8 @@ higher, is asked first.
 | `IBiomeMaps` | Both | The biome of a block, the [biomes of a chunk](#biomes-of-the-chunks), and their changes. On the server, changes them. |
 | `IGeneratorRegistry` | Server | Registers a type of generator, a type of feature, or a biome selector, and inserts stages while modules initialize; gives the generators from their start. |
 | `IStructures` | Server | Finds the structures at a place, in a box, or the nearest one, without generating a chunk, and calls the handlers of their [markers](#markers). |
-| `IWorldGeneration` | Server | Gives a generator to a dimension and the seed to the world, before the session starts; tells how a dimension is generated during the session, and when the settings of a saved world changed. |
+| `IWorldGeneration` | Server | Gives a generator to a dimension and the seed to the world, before the session starts; tells how a dimension is generated during the session, and when the settings of a saved world changed. [Generates a chunk again](#check-of-a-chunk) to check it. |
+| `IPregeneration` | Server | Generates [areas](#pregenerated-areas) of a saved world, by default while no player is connected. |
 
 A generator uses the other types directly:
 
@@ -423,6 +424,58 @@ turns off a module that inserts stages, the new chunks are generated without
 them, with a warning. If it turns off the generator module, or the one of
 the biome selector, the new chunks are refused.
 
+### Pregenerated areas
+
+`IPregeneration.Start` generates the chunks of a vertical cylinder, from its center
+outward and each column from the top. [Generate an area before anyone goes
+there](../../docs/guides/pregenerate-an-area.md) goes through one.
+
+The chunks take the way of those of a player: nWorld holds a ticket of nVoxel on
+256 of them at most, and nSave keeps each finished one. A visit gives the same
+blocks, whether it comes before or after. The rest protects the server:
+
+- nSave tells which chunks the save holds, 1,024 at a time in a job, and they are
+  skipped without being loaded;
+- no other chunk is asked for while 8,192 generated ones wait for nVoxel to unload them,
+  so the memory does not depend on the area. A chunk that something else holds does not count;
+- with nNetwork, a connection suspends the area as soon as its handshake starts, and the
+  end of the last one resumes it. The tickets are released at the next tick;
+- nWorld asks nSave for a save point every 8,192 chunks and at the end of an area, unless
+  `PregenerationArea.RequestsSavePoints` is `false`.
+  nSave writes nothing by itself, and its cache would otherwise grow with the area.
+
+Whoever runs the server chooses when areas go on, with `world.pregeneration`: `off`,
+`withoutPlayers`, or `withPlayers`. A module changes it during the session with
+`IPregeneration.SetMode`, such as to generate while every player is away from the
+keyboard, unless `world.modulesManagePregeneration` is `false`. With players, the areas do not look at the load of the
+server, but nVoxel asks for the chunks around the players first.
+
+After 64 chunks that fail, a save point that fails, or when a module that takes part in
+the generation is turned off, the area is given up, and `Pregeneration.Problem` says why.
+
+On a desktop computer, an area without a limit generates about 210 chunks per second with
+the small generator of the tests, whose ticks have a median of 0.7 ms. With one player
+connected and `withPlayers`, the longest tick in ten seconds is 6 ms.
+
+### Check of a chunk
+
+`IWorldGeneration.RegenerateAsync` generates a chunk twice, apart from the world and
+from its proto-chunks, with new instances of the stages. The second time, the chunks
+that a stage needs go through it in the opposite order. The results of each stage are
+compared in each chunk: the first stage that differs is in
+`ChunkRegeneration.DivergentStage`. When the two are the same, the
+[natural](../../docs/explanation/glossary.md#natural-channel) blocks of the chunk in
+memory are compared with them, which finds a change of settings or of code.
+
+### Generation window
+
+With nDebug and nNetwork, a client has the window "Generation": [a map of the biomes, of
+the axes, and of the structures, the stage of each chunk, and the time of the
+stages](../../docs/guides/debug-windows.md#look-at-the-generation-of-a-world). Only a
+server in development mode answers, twice per second while the window is open; it draws
+the map in a job, and sends it when it changes. The messages have no field for the
+seed.
+
 ### Seeds
 
 The seed of the world is the one of `IWorldGeneration.SetWorldSeed`, or a random
@@ -481,6 +534,8 @@ were added, removed, or changed.
 | --- | --- | --- | --- |
 | `world.protoChunkLimit` | distribution | 1024 | Proto-chunks kept at once, from 64 to 65,536. Each takes 128 KiB for its blocks, twice that while a stage that reads around rewrites them, and what its stages add. Too few of them, and chunks at the border of the area under way are generated several times. |
 | `world.jobsPerWorker` | distribution | 32 | Stage jobs under way for each worker thread from which no other chunk starts, from 1 to 1,024. The jobs that one chunk needs are scheduled together, so the count may go over. |
+| `world.pregeneration` | user, on a server | `withoutPlayers` | When [pregenerated areas](#pregenerated-areas) go on: `off`, `withoutPlayers`, or `withPlayers`. |
+| `world.modulesManagePregeneration` | user, on a server | `true` | Whether modules may change that mode during a session. |
 
 One chunk that needs more proto-chunks than the limit is generated all the same.
 
@@ -529,6 +584,8 @@ The schemas of other modules may import
   stage or the game changed.
 - The radii add up from one stage to the next. With a horizontal radius of 1 in
   two stages, one chunk alone needs a square of 5 × 5 columns at the first one.
+- `IPregeneration` and its areas are used on the loop thread, during a session that
+  keeps its world.
 - `IWorldGeneration` is used on the loop thread. The generator of a dimension
   cannot change during a session.
 - Evaluating, deriving, and drawing allocate nothing. Creating a `Noise`
@@ -565,6 +622,15 @@ The schemas of other modules may import
   the session. The next session compares its own settings with that one.
 - The fingerprint does not see a change in the code of a stage, nor in a resource
   that a stage reads by itself.
+- An area generated in advance does not depend on the load of the server, only on its
+  connections. The player of a solo game is one: an area goes on there only in
+  the mode `withPlayers`.
+- The chunks under the band are not generated in advance. A visit that goes there looks
+  for the heights of their column, and may run stages again.
+- Nothing remembers an area after its session: the game starts it again.
+- The check of a chunk runs on one thread at a time: it does not see a stage that fails
+  only when two threads run it.
+- The generation window shows the dimension of the player only.
 - nVoxel starts at most two chunks for each worker thread in one tick, which
   limits how fast short stages fill an area.
 - The heights of a column need its chunks from the top of the band: in a high

@@ -42,6 +42,8 @@ public sealed class WorldModule : IModule
     private WorldGeneration? _generation;
     private IDisposable? _export;
     private IDisposable? _exportWindow;
+    private IDisposable? _view;
+    private IDisposable? _viewWindow;
 
     /// <inheritdoc/>
     public void Register(ModuleContext context)
@@ -70,6 +72,7 @@ public sealed class WorldModule : IModule
             context.Publish<IGeneratorRegistry>(_generators);
             context.Publish<IWorldGeneration>(_generation);
             context.Publish<IStructures>(_generation.Structures);
+            context.Publish<IPregeneration>(_generation.Pregenerator);
         }
     }
 
@@ -87,8 +90,16 @@ public sealed class WorldModule : IModule
             _generation.Follow(SavedGeneration.Follow(context, _generation.OnWorldOpened));
         }
 
+        if (_generation is not null && context.IsModuleActive(TemplateExportLink.NetworkModuleId)) _generation.Pregenerator.HasPlayers = FollowPlayers(context);
         if (context.IsModuleActive(TemplateExportLink.NetworkModuleId)) _export = LinkExport(context, _generation?.Structures);
-        if (context.IsModuleActive(TemplateExportWindow.DebugModuleId)) _exportWindow = AddExportWindow(context, _export, context.IsModuleActive(TemplateExportWindow.RendererModuleId));
+        if (context.IsModuleActive(TemplateExportLink.NetworkModuleId)) _view = LinkView(context, _generation);
+        if (context.IsModuleActive(TemplateExportWindow.DebugModuleId))
+        {
+            bool hasRenderer = context.IsModuleActive(TemplateExportWindow.RendererModuleId);
+            _exportWindow = AddExportWindow(context, _export, hasRenderer);
+            _viewWindow = AddViewWindow(context, _view, hasRenderer);
+        }
+
         context.Logger.Info($"The biome registry holds {_biomes.Biomes.Count} biomes and {_biomes.Tags.Count} tags.");
     }
 
@@ -115,7 +126,9 @@ public sealed class WorldModule : IModule
     public void Release(ModuleContext context)
     {
         _exportWindow?.Dispose();
+        _viewWindow?.Dispose();
         _export?.Dispose();
+        _view?.Dispose();
     }
 
     /// <inheritdoc/>
@@ -125,25 +138,40 @@ public sealed class WorldModule : IModule
         {
             _exportWindow?.Dispose();
             _exportWindow = null;
+            _viewWindow?.Dispose();
+            _viewWindow = null;
         }
         else if (dependency.Id == TemplateExportWindow.RendererModuleId && _exportWindow is not null)
         {
-            DropDrawing(_exportWindow);
+            DropDrawing(_exportWindow, _viewWindow);
         }
 
         if (dependency.Id == TemplateExportLink.NetworkModuleId)
         {
             _export?.Dispose();
             _export = null;
+            _view?.Dispose();
+            _view = null;
+            if (_generation is not null) _generation.Pregenerator.HasPlayers = null;
         }
     }
 
     // Methods of their own, so that the types of the optional dependencies load only when they run.
+    private static Func<bool>? FollowPlayers(ModuleContext context) => ConnectedPlayers.Follow(context);
+
     private static IDisposable? LinkExport(ModuleContext context, IStructures? structures) => TemplateExportLink.Create(context, structures);
 
     private static IDisposable? AddExportWindow(ModuleContext context, IDisposable? link, bool hasRenderer) => TemplateExportWindow.Add(context, link as TemplateExportLink, hasRenderer);
 
-    private static void DropDrawing(IDisposable window) => (window as TemplateExportWindow)?.DropDrawing();
+    private static IDisposable? LinkView(ModuleContext context, WorldGeneration? generation) => GenerationViewLink.Create(context, generation);
+
+    private static IDisposable? AddViewWindow(ModuleContext context, IDisposable? link, bool hasRenderer) => GenerationWindow.Add(context, link as GenerationViewLink, hasRenderer);
+
+    private static void DropDrawing(IDisposable export, IDisposable? view)
+    {
+        (export as TemplateExportWindow)?.DropDrawing();
+        (view as GenerationWindow)?.DropDrawing();
+    }
 
     // New settings in an open world would leave seams between its chunks.
     private static void KeepSettings(ResourceReload reload)
