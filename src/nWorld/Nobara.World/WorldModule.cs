@@ -42,6 +42,7 @@ public sealed class WorldModule : IModule
     private WorldGeneration? _generation;
     private IDisposable? _export;
     private IDisposable? _exportWindow;
+    private IDisposable? _view;
 
     /// <inheritdoc/>
     public void Register(ModuleContext context)
@@ -90,7 +91,13 @@ public sealed class WorldModule : IModule
 
         if (_generation is not null && context.IsModuleActive(TemplateExportLink.NetworkModuleId)) _generation.Pregenerator.HasPlayers = FollowPlayers(context);
         if (context.IsModuleActive(TemplateExportLink.NetworkModuleId)) _export = LinkExport(context, _generation?.Structures);
-        if (context.IsModuleActive(TemplateExportWindow.DebugModuleId)) _exportWindow = AddExportWindow(context, _export, context.IsModuleActive(TemplateExportWindow.RendererModuleId));
+        if (context.IsModuleActive(TemplateExportLink.NetworkModuleId)) _view = LinkView(context, _generation);
+        if (context.IsModuleActive(TemplateExportWindow.DebugModuleId))
+        {
+            bool hasRenderer = context.IsModuleActive(TemplateExportWindow.RendererModuleId);
+            _exportWindow = AddExportWindow(context, _export, hasRenderer);
+        }
+
         context.Logger.Info($"The biome registry holds {_biomes.Biomes.Count} biomes and {_biomes.Tags.Count} tags.");
     }
 
@@ -118,6 +125,7 @@ public sealed class WorldModule : IModule
     {
         _exportWindow?.Dispose();
         _export?.Dispose();
+        _view?.Dispose();
     }
 
     /// <inheritdoc/>
@@ -137,6 +145,8 @@ public sealed class WorldModule : IModule
         {
             _export?.Dispose();
             _export = null;
+            _view?.Dispose();
+            _view = null;
             if (_generation is not null) _generation.Pregenerator.HasPlayers = null;
         }
     }
@@ -147,6 +157,8 @@ public sealed class WorldModule : IModule
     private static IDisposable? LinkExport(ModuleContext context, IStructures? structures) => TemplateExportLink.Create(context, structures);
 
     private static IDisposable? AddExportWindow(ModuleContext context, IDisposable? link, bool hasRenderer) => TemplateExportWindow.Add(context, link as TemplateExportLink, hasRenderer);
+
+    private static IDisposable? LinkView(ModuleContext context, WorldGeneration? generation) => GenerationViewLink.Create(context, generation);
 
     private static void DropDrawing(IDisposable window) => (window as TemplateExportWindow)?.DropDrawing();
 

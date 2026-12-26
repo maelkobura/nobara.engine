@@ -278,7 +278,7 @@ internal sealed class WorldHarness : IDisposable
     {
         FileDescriptorSet set = FileDescriptorSet.Parser.ParseFrom(CompiledModule.FromAssembly(typeof(WorldModule).Assembly.Location)!.Schemas);
         FileDescriptor schema = HillsReflection.Descriptor;
-        foreach (FileDescriptorProto file in set.File.Where(f => f.Name is "biome.proto" or "biome_map.proto" or "generator.proto" or "generation.proto" or "feature.proto" or "structure.proto" or "structure_template.proto" or "started_structure.proto" or "template_export.proto").ToList())
+        foreach (FileDescriptorProto file in set.File.Where(f => f.Name is "biome.proto" or "biome_map.proto" or "generator.proto" or "generation.proto" or "feature.proto" or "structure.proto" or "structure_template.proto" or "started_structure.proto" or "template_export.proto" or "generation_view.proto").ToList())
         {
             set.File.Remove(file);
         }

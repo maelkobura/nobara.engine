@@ -36,7 +36,8 @@ internal sealed class ChunkPipeline
     /// <param name="fillState">The state of everything under the band.</param>
     /// <param name="opaque">Whether each state stops the sky.</param>
     /// <param name="outputs">What enters the world with the blocks.</param>
-    public ChunkPipeline(DimensionGeneration dimension, IReadOnlyList<(StageEntry Entry, IGenerationStage Stage)> stages, ModuleContext? selectorModule, uint fillState, ImmutableArray<bool> opaque, IEnumerable<GenerationOutput> outputs)
+    /// <param name="profiler">What measures the stages of nWorld itself.</param>
+    public ChunkPipeline(DimensionGeneration dimension, IReadOnlyList<(StageEntry Entry, IGenerationStage Stage)> stages, ModuleContext? selectorModule, uint fillState, ImmutableArray<bool> opaque, IEnumerable<GenerationOutput> outputs, ModuleProfiler profiler)
     {
         Dimension = dimension;
         FillState = fillState;
@@ -87,7 +88,7 @@ internal sealed class ChunkPipeline
                 writers[i] = index;
             }
 
-            Stages[index] = new PipelineStage(this, index, name, module, options.HorizontalRadius, options.VerticalRadius, run, _data, reads, writes, [.. preparations]);
+            Stages[index] = new PipelineStage(this, index, name, module, (module?.Profiler ?? profiler).CreateMarker(PipelineStage.MarkerPrefix + name), options.HorizontalRadius, options.VerticalRadius, run, _data, reads, writes, [.. preparations]);
         }
 
         Slots = [.. kinds];
@@ -200,6 +201,9 @@ internal sealed class PipelineStage
     /// <summary>The slot of values that the stage does not declare.</summary>
     public const int Undeclared = -2;
 
+    /// <summary>What the name of the marker of a stage starts with in the profiler.</summary>
+    public const string MarkerPrefix = "generation stage ";
+
     /// <summary>The slot of values that no stage wrote yet.</summary>
     public const int NeverWritten = -1;
 
@@ -207,7 +211,7 @@ internal sealed class PipelineStage
     private readonly int[] _reads;
     private readonly int[] _writes;
 
-    public PipelineStage(ChunkPipeline pipeline, int index, string name, ModuleContext? module, int horizontal, int vertical, IGenerationStage stage, GenerationData[] data, int[] reads, int[] writes, SlotPreparation[] preparations)
+    public PipelineStage(ChunkPipeline pipeline, int index, string name, ModuleContext? module, ProfilerMarker marker, int horizontal, int vertical, IGenerationStage stage, GenerationData[] data, int[] reads, int[] writes, SlotPreparation[] preparations)
     {
         Pipeline = pipeline;
         Index = index;
@@ -217,7 +221,7 @@ internal sealed class PipelineStage
         VerticalRadius = vertical;
         Stage = stage;
         Preparations = preparations;
-        Marker = module?.Profiler.CreateMarker("generation stage " + name);
+        Marker = marker;
         _data = data;
         _reads = reads;
         _writes = writes;
@@ -238,7 +242,7 @@ internal sealed class PipelineStage
 
     public IGenerationStage Stage { get; }
 
-    public ProfilerMarker? Marker { get; }
+    public ProfilerMarker Marker { get; }
 
     public SlotPreparation[] Preparations { get; }
 

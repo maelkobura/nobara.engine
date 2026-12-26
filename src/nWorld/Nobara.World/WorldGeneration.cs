@@ -56,6 +56,9 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
 
     public ChunkGenerator Generator { get; }
 
+    /// <summary>Raised when a session ends, on the loop thread.</summary>
+    public event Action? Ended;
+
     public WorldGenerationStatistics Statistics => Generator.Statistics;
 
     public GenerationSeed? WorldSeed => _seed ?? _nextSeed;
@@ -253,6 +256,7 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
     {
         Pregenerator.End();
         _regenerator.End();
+        Ended?.Invoke();
         Generator.Stop();
         _dimensions.Clear();
         _store?.Clear();
@@ -353,7 +357,7 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
         }
 
         ModuleContext? selectorModule = ReferenceEquals(generator.SelectorModule, _module) ? null : generator.SelectorModule;
-        return new GeneratedDimension(generation, terrain, new ChunkPipeline(generation, stages, selectorModule, generator.Fill?.DefaultState ?? 0, _opaque, _registry.Outputs), null, biomes);
+        return new GeneratedDimension(generation, terrain, new ChunkPipeline(generation, stages, selectorModule, generator.Fill?.DefaultState ?? 0, _opaque, _registry.Outputs, _module.Profiler), null, biomes);
 
         GeneratedDimension Fail(string reason) => new(generation, terrain, null, reason, biomes);
     }
