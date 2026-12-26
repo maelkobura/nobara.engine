@@ -2364,6 +2364,26 @@ Decoding a sound in blocks while it plays, in background jobs, instead of
 decoding it whole when it loads; for music and long ambiences. See
 [the nAudio module sheet](../../src/nAudio/README.md#decoding).
 
+### Structure
+
+A building that generation places, larger than a [chunk](#chunk) or not, such as a ruin
+or a village: a resource that says how far apart, at which height, in which
+[biomes](#biome), and of which [templates](#structure-template) it is made. It is decided
+whole before any of its chunks is generated. See [the `Structure`
+resource](../reference/formats/structure.md).
+
+### Structure marker
+
+A cell of a [structure template](#structure-template) that code finishes, such as a chest
+to fill: a name that a module handles, once, when the chunk is generated. See [the nWorld
+module sheet](../../src/nWorld/README.md#markers).
+
+### Structure template
+
+A box of blocks with their data, in a `.nbst` file, that a [structure](#structure) places in
+any of the four directions. A cell may leave the world as it is, which is not the same as
+air. See [its format](../reference/formats/structure-template.md).
+
 ### Subscription
 
 The link between a [replicated object](#replicated-object) and a connection

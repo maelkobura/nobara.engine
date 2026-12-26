@@ -1,0 +1,124 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// The resource type Structure: a building made of templates, larger than a
+// chunk or not, such as structure:example.worlds.ruin: how far apart, at which
+// height, in which biomes, and its pieces. The plugin Nobara.World.Build checks
+// what this schema cannot declare, and nobara.world checks it again when it
+// loads the structures, overrides applied, along with the templates.
+syntax = "proto3";
+
+package nobara.world;
+
+import "nobara/options.proto";
+
+option csharp_namespace = "Nobara.World.Schemas";
+
+message Structure {
+  option (nobara.resource_type) = "structure";
+
+  // How often, and at which places.
+  StructurePlacement placement = 1 [(nobara.required) = true];
+
+  // The height of the origin.
+  oneof height {
+    StructureSurface surface = 2;
+    StructureBuried buried = 3;
+    StructureFixed fixed = 4;
+  }
+
+  // What it is made of. The pieces never overlap.
+  repeated StructurePiece piece = 5 [(nobara.required) = true];
+
+  // Where: in these biomes, in those of these tags (#example.cold), and
+  // everywhere in these generators. At least one of the three.
+  repeated string biome = 6 [(nobara.ref) = "biome"];
+  repeated string biome_tag = 7;
+  repeated string generator = 8 [(nobara.ref) = "generator"];
+
+  // Where two structures meet, the one with the highest priority wins; 0 when absent.
+  int32 priority = 9;
+}
+
+// <Placement spacing="384" separation="96" chance="0.5" min="1" max="60"/>
+message StructurePlacement {
+  // The world is divided into squares of this many blocks, each with one
+  // structure at most.
+  int32 spacing = 1 [(nobara.required) = true, (nobara.min) = 16, (nobara.max) = 65536];
+
+  // The blocks between the origins of two neighbors, at least: enough for the
+  // structures not to meet.
+  int32 separation = 2 [(nobara.required) = true, (nobara.min) = 0, (nobara.max) = 65535];
+
+  // The part of the squares that have one; 1 when absent.
+  optional double chance = 3 [(nobara.min) = 0, (nobara.max) = 1];
+
+  // The name of a draw that structures share, whatever their dimension: with
+  // the same spacing and separation, they are at the same X and Z. Without it,
+  // the draw is that of the structure in its dimension.
+  string seed = 4;
+
+  // The lowest and the highest origin; no limit but the band when absent.
+  optional int32 min = 5;
+  optional int32 max = 6;
+
+  // Whether the whole structure is turned by a random number of quarter turns;
+  // true when absent.
+  optional bool rotate = 7;
+}
+
+// <Surface offset="-1"/>: over the ground at the origin.
+message StructureSurface {
+  // Added to the height of the block over the ground.
+  int32 offset = 1 [(nobara.min) = -256, (nobara.max) = 256];
+}
+
+// <Buried minDepth="10" maxDepth="30"/>
+message StructureBuried {
+  // The blocks from the ground at the origin down to the origin.
+  int32 min_depth = 1 [(nobara.required) = true, (nobara.min) = 1, (nobara.max) = 4096];
+  int32 max_depth = 2 [(nobara.required) = true, (nobara.min) = 1, (nobara.max) = 4096];
+}
+
+// <Fixed y="-40"/>
+message StructureFixed {
+  int32 y = 1;
+}
+
+// <Piece x="-8" z="4" turns="1">
+message StructurePiece {
+  // The lowest corner of the piece, turned, from the origin of the structure.
+  int32 x = 1 [(nobara.min) = -2048, (nobara.max) = 2048];
+  int32 y = 2 [(nobara.min) = -2048, (nobara.max) = 2048];
+  int32 z = 3 [(nobara.min) = -2048, (nobara.max) = 2048];
+
+  // Its clockwise quarter turns, seen from above.
+  int32 turns = 4 [(nobara.min) = 0, (nobara.max) = 3];
+
+  // The variants, one of which is drawn.
+  repeated StructureVariant template = 5 [(nobara.required) = true];
+}
+
+// <Template file="Structures/house.nbst" weight="2">
+message StructureVariant {
+  // A .nbst file, whose content is in structure_template.proto.
+  string file = 1 [(nobara.file) = true, (nobara.required) = true];
+
+  // Its chances against the other variants; 1 when absent.
+  optional float weight = 2;
+
+  // The cells that code finishes, such as a chest to fill.
+  repeated StructureMarker marker = 3;
+}
+
+// <Marker name="example.loot.chest" x="3" y="1" z="2"/>
+message StructureMarker {
+  // The name that a module handles.
+  string name = 1 [(nobara.required) = true];
+
+  // The cell in the template, as the file holds it, before any turn.
+  int32 x = 2 [(nobara.min) = 0, (nobara.max) = 255];
+  int32 y = 3 [(nobara.min) = 0, (nobara.max) = 255];
+  int32 z = 4 [(nobara.min) = 0, (nobara.max) = 255];
+}

@@ -18,6 +18,9 @@
     <Module id="nobara.save" version="^1.0" optional="true" />
     <Module id="nobara.network" version="^1.0" optional="true" />
     <Module id="nobara.network.voxel" version="^1.0" optional="true" />
+    <Module id="nobara.debug" version="^1.0" optional="true" />
+    <Module id="nobara.renderer" version="^1.0" optional="true" />
+    <Module id="nobara.graphics" version="^1.0" optional="true" />
   </Dependencies>
 
   <Settings>

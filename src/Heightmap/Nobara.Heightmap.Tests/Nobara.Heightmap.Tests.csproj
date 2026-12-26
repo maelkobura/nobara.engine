@@ -26,7 +26,7 @@
 
   <!-- The resources that the tests compile, and the reference fingerprints. -->
   <ItemGroup>
-    <None Include="Samples/*.nof;fingerprints.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Samples/*.nof;Samples/*.nbst;fingerprints.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

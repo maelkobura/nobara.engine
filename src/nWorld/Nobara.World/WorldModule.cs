@@ -33,10 +33,15 @@ public sealed class WorldModule : IModule
     /// <summary>The type prefix of the identifiers of features: <c>feature</c>.</summary>
     public const string FeatureType = "feature";
 
+    /// <summary>The type prefix of the identifiers of structures: <c>structure</c>.</summary>
+    public const string StructureType = "structure";
+
     private BiomeRegistry? _biomes;
     private BiomeMaps? _maps;
     private GeneratorRegistry? _generators;
     private WorldGeneration? _generation;
+    private IDisposable? _export;
+    private IDisposable? _exportWindow;
 
     /// <inheritdoc/>
     public void Register(ModuleContext context)
@@ -45,9 +50,11 @@ public sealed class WorldModule : IModule
         context.Resources.RegisterDecoder(BiomeType, BiomeDefinition.Decode);
         context.Resources.RegisterDecoder(GeneratorType, GeneratorDefinition.Decode);
         context.Resources.RegisterDecoder(FeatureType, FeatureDefinition.Decode);
+        context.Resources.RegisterDecoder(StructureType, StructureDefinition.Decode);
         context.Resources.RegisterReloadHandler(BiomeType, KeepSettings);
         context.Resources.RegisterReloadHandler(GeneratorType, KeepSettings);
         context.Resources.RegisterReloadHandler(FeatureType, KeepSettings);
+        context.Resources.RegisterReloadHandler(StructureType, KeepSettings);
         context.Publish<IBiomeRegistry>(_biomes);
         _maps = new BiomeMaps(context, _biomes);
         context.Publish<IBiomeMaps>(_maps);
@@ -55,12 +62,14 @@ public sealed class WorldModule : IModule
         // A client never generates: a call that needs a generator fails there instead of giving another world.
         if (context.Side == Side.Server)
         {
-            _generators = new GeneratorRegistry();
-            _generation = new WorldGeneration(context, _maps, _generators);
+            var structures = new StructureRegistry();
+            _generators = new GeneratorRegistry(structures);
+            _generation = new WorldGeneration(context, _maps, _generators, structures);
             _generators.RegisterSelector(context, BiomeSelectorSettings.DefaultType, NearestSelector.Create);
             _generators.RegisterSelector(context, BiomeSelectorSettings.ThresholdsType, ThresholdSelector.Create);
             context.Publish<IGeneratorRegistry>(_generators);
             context.Publish<IWorldGeneration>(_generation);
+            context.Publish<IStructures>(_generation.Structures);
         }
     }
 
@@ -72,8 +81,14 @@ public sealed class WorldModule : IModule
         if (context.IsModuleActive(SavedGeneration.SaveModuleId)) SavedBiomes.Add(context, _maps);
         if (context.IsModuleActive(SentBiomes.ChunksModuleId)) BiomeAttachment.Add(context, _biomes, _maps);
         _generation?.Initialize();
-        if (_generation is not null && context.IsModuleActive(SavedGeneration.SaveModuleId)) _generation.Follow(SavedGeneration.Follow(context, _generation.OnWorldOpened));
+        if (_generation is not null && context.IsModuleActive(SavedGeneration.SaveModuleId))
+        {
+            _generation.Follow(SavedStructures.Follow(context));
+            _generation.Follow(SavedGeneration.Follow(context, _generation.OnWorldOpened));
+        }
 
+        if (context.IsModuleActive(TemplateExportLink.NetworkModuleId)) _export = LinkExport(context, _generation?.Structures);
+        if (context.IsModuleActive(TemplateExportWindow.DebugModuleId)) _exportWindow = AddExportWindow(context, _export, context.IsModuleActive(TemplateExportWindow.RendererModuleId));
         context.Logger.Info($"The biome registry holds {_biomes.Biomes.Count} biomes and {_biomes.Tags.Count} tags.");
     }
 
@@ -87,12 +102,48 @@ public sealed class WorldModule : IModule
                 context,
                 context.Resources.GetAll<GeneratorDefinition>(GeneratorType),
                 context.Resources.GetAll<FeatureDefinition>(FeatureType),
+                context.Resources.GetAll<StructureDefinition>(StructureType),
                 _biomes!,
                 context.Resolve<IBlockRegistry>(),
-                context.Resolve<IMultiBlockRegistry>());
+                context.Resolve<IMultiBlockRegistry>(),
+                context.Resolve<IChunkSerialization>());
             context.Logger.Info($"The generator registry holds {_generators.Generators.Count} generators.");
         }
     }
+
+    /// <inheritdoc/>
+    public void Release(ModuleContext context)
+    {
+        _exportWindow?.Dispose();
+        _export?.Dispose();
+    }
+
+    /// <inheritdoc/>
+    public void OnDependencyDisabled(ModuleContext context, ModuleInfo dependency)
+    {
+        if (dependency.Id is TemplateExportWindow.DebugModuleId or TemplateExportLink.NetworkModuleId)
+        {
+            _exportWindow?.Dispose();
+            _exportWindow = null;
+        }
+        else if (dependency.Id == TemplateExportWindow.RendererModuleId && _exportWindow is not null)
+        {
+            DropDrawing(_exportWindow);
+        }
+
+        if (dependency.Id == TemplateExportLink.NetworkModuleId)
+        {
+            _export?.Dispose();
+            _export = null;
+        }
+    }
+
+    // Methods of their own, so that the types of the optional dependencies load only when they run.
+    private static IDisposable? LinkExport(ModuleContext context, IStructures? structures) => TemplateExportLink.Create(context, structures);
+
+    private static IDisposable? AddExportWindow(ModuleContext context, IDisposable? link, bool hasRenderer) => TemplateExportWindow.Add(context, link as TemplateExportLink, hasRenderer);
+
+    private static void DropDrawing(IDisposable window) => (window as TemplateExportWindow)?.DropDrawing();
 
     // New settings in an open world would leave seams between its chunks.
     private static void KeepSettings(ResourceReload reload)

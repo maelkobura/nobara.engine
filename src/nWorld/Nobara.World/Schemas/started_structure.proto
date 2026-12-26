@@ -1,0 +1,57 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// The structures that a dimension has started: the section "structures" that
+// nWorld keeps for each dimension of a saved world. No resource uses it.
+syntax = "proto3";
+
+package nobara.world;
+
+option csharp_namespace = "Nobara.World.Schemas";
+
+message StartedStructures {
+  repeated StartedStructure structures = 1;
+}
+
+// A structure that at least one chunk holds a part of: the other chunks get
+// the rest, whatever became of the settings.
+message StartedStructure {
+  // The object identifier: structure:example.worlds.ruin.
+  string id = 1;
+
+  // The origin.
+  sint32 x = 2;
+  sint32 y = 3;
+  sint32 z = 4;
+
+  // The quarter turns of the whole.
+  uint32 turns = 5;
+
+  // Its own seed, from which that of each marker derives.
+  fixed64 seed = 6;
+
+  repeated StartedPiece pieces = 7;
+}
+
+message StartedPiece {
+  // The file of the template, as the resource names it.
+  string file = 1;
+
+  // The lowest corner in the world, once turned.
+  sint32 x = 2;
+  sint32 y = 3;
+  sint32 z = 4;
+
+  // The quarter turns, those of the structure included.
+  uint32 turns = 5;
+
+  // The size, once turned.
+  uint32 size_x = 6;
+  uint32 size_y = 7;
+  uint32 size_z = 8;
+
+  // The place of the template among the variants of the piece of the same
+  // place: two variants may share a file, with other markers.
+  uint32 variant = 9;
+}

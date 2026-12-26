@@ -472,6 +472,16 @@ public sealed class Chunk : IDisposable
         return entries is null ? BlockDataView.Empty : new BlockDataView([.. entries]);
     }
 
+    /// <summary>Adds every value of block data of the chunk to a list, in no particular order.</summary>
+    /// <param name="values">Receives the values: not copies, so do not change them.</param>
+    public void GetBlockData(ICollection<CellBlockData> values)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        RequireAlive();
+        _access?.CheckRead();
+        foreach ((BlockDataKey key, object value) in _blockData) values.Add(new CellBlockData(key.LocalIndex, key.Type, value));
+    }
+
     /// <summary>
     /// Attaches block data to a cell at once, on the loop thread, when the
     /// cell has none of that type: for a value that a module makes at its

@@ -24,7 +24,9 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
     private readonly List<DimensionGeneratorHandle> _generators = [];
     private readonly List<GeneratedDimension> _dimensions = [];
     private readonly List<GenerationSettingsSubscription> _settingsChanged = [];
+    private readonly StructureRegistry _structures;
     private IGenerationStore? _store;
+    private IStructureStore? _startedStructures;
     private WorldSession? _session;
     private GenerationSeed? _nextSeed;
     private GenerationSeed? _seed;
@@ -36,13 +38,17 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
     private IHeightMaps _heights = null!;
     private IBlockRegistry _blocks = null!;
 
-    public WorldGeneration(ModuleContext module, BiomeMaps biomes, GeneratorRegistry registry)
+    public WorldGeneration(ModuleContext module, BiomeMaps biomes, GeneratorRegistry registry, StructureRegistry structures)
     {
         _registry = registry;
+        _structures = structures;
+        Structures = new StructureService(module, this, structures);
         _module = module;
         _biomes = biomes;
-        Generator = new ChunkGenerator(module, biomes);
+        Generator = new ChunkGenerator(module, biomes) { StructuresDelivered = OnStructuresDelivered };
     }
+
+    public StructureService Structures { get; }
 
     public ChunkGenerator Generator { get; }
 
@@ -64,10 +70,14 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
         _sessions.SubscribeEnded(module, OnEnded);
         _sessions.RegisterWorldStateCounter(module, "chunks being generated", () => Generator.Held);
         _biomes.Generate = ChooseBiomes;
+        Structures.Initialize();
     }
 
     /// <summary>Takes what keeps the generation of saved worlds.</summary>
     public void Follow(IGenerationStore store) => _store = store;
+
+    /// <summary>Takes what keeps the structures of saved worlds.</summary>
+    public void Follow(IStructureStore store) => _startedStructures = store;
 
     /// <summary>Starts the generation, once the world that the session opened tells how it was generated.</summary>
     public void OnWorldOpened()
@@ -171,7 +181,11 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
                 generator,
                 _store?.FindSeed(handle.Dimension) ?? handle.Options.Seed ?? _seed.Value.Derive(DimensionSeed).Derive(handle.Dimension.Value),
                 handle.Options.MinY ?? generator.MinY,
-                handle.Options.MaxY ?? generator.MaxY);
+                handle.Options.MaxY ?? generator.MaxY)
+            {
+                WorldSeed = _seed.Value,
+                StartedStructures = () => ReadStarted(handle.Dimension),
+            };
             GeneratedDimension dimension = Build(generation, terrain);
             _dimensions.Add(dimension);
             Generator.Add(dimension);
@@ -210,9 +224,42 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
         Generator.Stop();
         _dimensions.Clear();
         _store?.Clear();
+        _startedStructures?.Clear();
+        Structures.End();
         _session = null;
         _seed = null;
         _nextSeed = null;
+    }
+
+    // A chunk that enters the world with a part of a structure starts it.
+    private void OnStructuresDelivered(DimensionId dimension, DeliveredStructures delivered)
+    {
+        foreach (StructurePlan plan in delivered.Plans) _startedStructures?.Add(dimension, plan);
+        Structures.Add(delivered.Markers);
+    }
+
+    // The structures that the save started, as they were decided then.
+    private ImmutableArray<StructurePlan> ReadStarted(DimensionId dimension)
+    {
+        if (_startedStructures is null) return [];
+        var plans = ImmutableArray.CreateBuilder<StructurePlan>();
+        var lost = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (StartedStructure record in _startedStructures.Find(dimension))
+        {
+            Structure? structure = _structures.Structures.FirstOrDefault(s => string.Equals(s.ObjectId, record.Id, StringComparison.Ordinal));
+            if (structure is not null && StructurePlan.Read(record, structure) is { } plan)
+            {
+                plans.Add(plan);
+                lost.UnionWith(plan.Pieces.Where(p => p.Variant is null).Select(p => $"{record.Id} ({p.File})"));
+            }
+            else
+            {
+                lost.Add(record.Id);
+            }
+        }
+
+        if (lost.Count > 0) _module.Logger.Warning($"The dimension {dimension.Value} started structures that no longer exist: {string.Join(", ", lost)}. Their chunks that are not generated yet go without them.");
+        return plans.ToImmutable();
     }
 
     private bool IsActive(ModuleContext module) => _module.IsModuleActive(module.Module.Id);

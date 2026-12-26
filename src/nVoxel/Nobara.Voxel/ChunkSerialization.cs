@@ -12,7 +12,7 @@ using Nobara.Core;
 
 namespace Nobara.Voxel;
 
-/// <summary>The parts of a chunk that <see cref="IChunkSerialization.Write"/> writes.</summary>
+/// <summary>The parts of a chunk that <see cref="IChunkSerialization.Write(Grid, Chunk, ChunkBuffer, in ChunkWriteOptions)"/> writes.</summary>
 [Flags]
 public enum ChunkSections
 {
@@ -46,7 +46,7 @@ public interface IChunkStateMap
     /// <summary>Gives the identity of a state of the context, as it is written.</summary>
     /// <param name="state">The index of the state in the block registry.</param>
     /// <returns>The value that is written.</returns>
-    /// <remarks>Called once for each entry of the palette of a chunk, from <see cref="IChunkSerialization.Write"/>: it allocates nothing.</remarks>
+    /// <remarks>Called once for each entry of the palette of a chunk, from <see cref="IChunkSerialization.Write(Grid, Chunk, ChunkBuffer, in ChunkWriteOptions)"/>: it allocates nothing.</remarks>
     [HotPath]
     uint ToStored(uint state);
 
@@ -60,7 +60,7 @@ public interface IChunkStateMap
     /// <param name="original">The number of the state it was saved with (<see cref="IOriginalStates"/>).</param>
     /// <param name="state">The state it holds, which the map writes when it keeps no original state, as it does by default.</param>
     /// <returns>The value that is written.</returns>
-    /// <remarks>Called once for each pair of a chunk, from <see cref="IChunkSerialization.Write"/>, as <see cref="ToStored"/>.</remarks>
+    /// <remarks>Called once for each pair of a chunk, from <see cref="IChunkSerialization.Write(Grid, Chunk, ChunkBuffer, in ChunkWriteOptions)"/>, as <see cref="ToStored"/>.</remarks>
     [HotPath]
     uint ToStoredOriginal(uint original, uint state) => ToStored(state);
 
@@ -74,7 +74,7 @@ public interface IChunkStateMap
     uint GetOriginal(uint stored) => 0;
 }
 
-/// <summary>What <see cref="IChunkSerialization.Write"/> writes, and how.</summary>
+/// <summary>What <see cref="IChunkSerialization.Write(Grid, Chunk, ChunkBuffer, in ChunkWriteOptions)"/> writes, and how.</summary>
 /// <param name="Sections">The parts of the chunk to write besides its blocks.</param>
 /// <param name="ReplicatedOnly">
 /// Whether only what travels to the clients of a server is written: the
@@ -292,7 +292,20 @@ public interface IChunkSerialization
     void Write(Grid grid, Chunk chunk, ChunkBuffer destination, in ChunkWriteOptions options);
 
     /// <summary>
-    /// Reads a chunk written by <see cref="Write"/> into a content, such as
+    /// Writes a content as a chunk that holds it, for blocks that are in no
+    /// grid, such as a model that a module keeps in a file.
+    /// <see cref="TryRead"/> reads it.
+    /// </summary>
+    /// <param name="content">The content. Its scheduled ticks belong to a dimension and cannot be written.</param>
+    /// <param name="destination">The buffer.</param>
+    /// <param name="options">The parts to write, and how.</param>
+    /// <remarks>It copies the content into a chunk of its own, which allocates. Any thread may call it.</remarks>
+    /// <exception cref="InvalidOperationException">nVoxel has not started, or the content holds a channel or block data type that is not declared.</exception>
+    /// <exception cref="ArgumentException"><paramref name="options"/> names an unknown section, or <see cref="ChunkSections.ScheduledTicks"/>.</exception>
+    void Write(ChunkContent content, ChunkBuffer destination, in ChunkWriteOptions options);
+
+    /// <summary>
+    /// Reads a chunk written by <see cref="Write(Grid, Chunk, ChunkBuffer, in ChunkWriteOptions)"/> into a content, such as
     /// one that a content provider fills (<see cref="IChunkContentProvider"/>).
     /// Every value is checked: a malformed input is refused, never thrown.
     /// </summary>
@@ -425,6 +438,14 @@ internal sealed class ChunkSerialization : IChunkSerialization
         ArgumentNullException.ThrowIfNull(grid);
         ArgumentNullException.ThrowIfNull(chunk);
         ArgumentNullException.ThrowIfNull(destination);
+        WriteSections(chunk, destination, options);
+        if ((options.Sections & ChunkSections.ScheduledTicks) != 0) WriteTicks(grid, chunk, destination);
+    }
+
+    // Every part but the scheduled ticks, which come last.
+    [HotPath]
+    private void WriteSections(Chunk chunk, ChunkBuffer destination, in ChunkWriteOptions options)
+    {
         if (_blocks is null) throw new InvalidOperationException("Chunks are written once nVoxel has started.");
         ChunkSections sections = options.Sections;
         if ((sections & ~ChunkSections.All) != 0) throw new ArgumentException("The options name an unknown chunk section.", nameof(options));
@@ -450,7 +471,18 @@ internal sealed class ChunkSerialization : IChunkSerialization
 
         if ((sections & ChunkSections.Channels) != 0) WriteChannels(chunk, destination, replicatedOnly);
         if ((sections & ChunkSections.BlockData) != 0) WriteBlockData(chunk, destination, replicatedOnly);
-        if ((sections & ChunkSections.ScheduledTicks) != 0) WriteTicks(grid, chunk, destination);
+    }
+
+    public void Write(ChunkContent content, ChunkBuffer destination, in ChunkWriteOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        ArgumentNullException.ThrowIfNull(destination);
+        if ((options.Sections & ChunkSections.ScheduledTicks) != 0) throw new ArgumentException("Scheduled ticks belong to a dimension: a content alone is written without them.", nameof(options));
+        using var chunk = new Chunk(default);
+        chunk.Fill(content.States, null);
+        chunk.ReplaceMetadata(content);
+        chunk.SetVersion(content.Version ?? 0);
+        WriteSections(chunk, destination, options);
     }
 
     public bool TryRead(ReadOnlySpan<byte> source, ChunkContent destination, in ChunkReadOptions options, out string? error)

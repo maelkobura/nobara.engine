@@ -92,6 +92,9 @@ internal sealed class ChunkGenerator : IChunkContentProvider
 
     public ChunkProviderHandle Handle { get; set; } = null!;
 
+    /// <summary>Gets or sets what is told, on the loop thread, the structures of a chunk that enters the world.</summary>
+    public Action<DimensionId, DeliveredStructures>? StructuresDelivered { get; set; }
+
     /// <summary>Gets what the generator keeps of the world of the session: nothing once it has ended.</summary>
     public long Held => _chunkCount + _columnCount + _demands.Count + _targets.Count + _deliveries.Count;
 
@@ -226,8 +229,8 @@ internal sealed class ChunkGenerator : IChunkContentProvider
             if (delivery.Chunk is { } chunk) chunk.Blocks.CopyTo(content.States);
             else if (delivery.FillState != 0) content.States.Fill(delivery.FillState);
             content.SetGeneratedColumnHeights(delivery.Column!.Heights);
-            GiveBiomes(delivery, content);
-            if (delivery.Chunk is { } made) GiveOutputs(delivery, made, content);
+            GiveRest(delivery, content);
+            if (delivery.Chunk is { } made && content.Refusal is null) GiveOutputs(delivery, made, content);
         }
 
         delivery.IsTaken = true;
@@ -852,25 +855,47 @@ internal sealed class ChunkGenerator : IChunkContentProvider
         content.Refuse($"the values of '{output.Data}' could not enter the chunk: {exception.Message}");
     }
 
-    // Done in the job; the map enters the world with the blocks, on the loop thread.
-    [AllocatingWork("The map of a chunk lives as long as the chunk.")]
-    private void GiveBiomes(ChunkDelivery delivery, ChunkContent content)
+    // Done in the job; what is found enters the world with the blocks, on the loop thread.
+    [AllocatingWork("The map of a chunk lives as long as the chunk, and few chunks have a structure.")]
+    private void GiveRest(ChunkDelivery delivery, ChunkContent content)
     {
         GeneratedDimension dimension = delivery.Dimension;
-        BiomeMap? map;
+        ChunkCoordinate coordinate = delivery.Coordinate;
+        BiomeMap? map = FindBiomes(delivery);
+        DeliveredStructures? structures = null;
+        if (delivery.Chunk is not null && dimension.Generation.Structures is { IsEmpty: false } planner)
+        {
+            try
+            {
+                structures = DeliveredStructures.Take(planner, dimension.Grid, coordinate, content);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                content.Refuse($"the block data of its structures cannot be placed: {exception.Message}");
+                return;
+            }
+        }
+
+        if (map is null && structures is null) return;
+        content.Applied = () =>
+        {
+            if (map is not null) _biomes.Set(dimension.Grid, coordinate, map);
+            if (structures is not null) StructuresDelivered?.Invoke(dimension.Generation.Dimension, structures);
+        };
+    }
+
+    private BiomeMap? FindBiomes(ChunkDelivery delivery)
+    {
+        GeneratedDimension dimension = delivery.Dimension;
         try
         {
-            map = delivery.Chunk is { } chunk ? MakeMap(dimension, chunk.Biomes) : ChooseBiomes(dimension, delivery.Coordinate);
+            return delivery.Chunk is { } chunk ? MakeMap(dimension, chunk.Biomes) : ChooseBiomes(dimension, delivery.Coordinate);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             // The loop thread asks the selector again as the chunk loads, and reports the failure to its module.
-            return;
+            return null;
         }
-
-        if (map is null) return;
-        ChunkCoordinate coordinate = delivery.Coordinate;
-        content.Applied = () => _biomes.Set(dimension.Grid, coordinate, map);
     }
 
     /// <summary>Makes the biomes of a chunk that no stage generates, as its generator chooses them.</summary>
