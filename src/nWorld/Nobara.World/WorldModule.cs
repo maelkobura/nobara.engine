@@ -70,6 +70,7 @@ public sealed class WorldModule : IModule
             context.Publish<IGeneratorRegistry>(_generators);
             context.Publish<IWorldGeneration>(_generation);
             context.Publish<IStructures>(_generation.Structures);
+            context.Publish<IPregeneration>(_generation.Pregenerator);
         }
     }
 
@@ -87,6 +88,7 @@ public sealed class WorldModule : IModule
             _generation.Follow(SavedGeneration.Follow(context, _generation.OnWorldOpened));
         }
 
+        if (_generation is not null && context.IsModuleActive(TemplateExportLink.NetworkModuleId)) _generation.Pregenerator.HasPlayers = FollowPlayers(context);
         if (context.IsModuleActive(TemplateExportLink.NetworkModuleId)) _export = LinkExport(context, _generation?.Structures);
         if (context.IsModuleActive(TemplateExportWindow.DebugModuleId)) _exportWindow = AddExportWindow(context, _export, context.IsModuleActive(TemplateExportWindow.RendererModuleId));
         context.Logger.Info($"The biome registry holds {_biomes.Biomes.Count} biomes and {_biomes.Tags.Count} tags.");
@@ -135,10 +137,13 @@ public sealed class WorldModule : IModule
         {
             _export?.Dispose();
             _export = null;
+            if (_generation is not null) _generation.Pregenerator.HasPlayers = null;
         }
     }
 
     // Methods of their own, so that the types of the optional dependencies load only when they run.
+    private static Func<bool>? FollowPlayers(ModuleContext context) => ConnectedPlayers.Follow(context);
+
     private static IDisposable? LinkExport(ModuleContext context, IStructures? structures) => TemplateExportLink.Create(context, structures);
 
     private static IDisposable? AddExportWindow(ModuleContext context, IDisposable? link, bool hasRenderer) => TemplateExportWindow.Add(context, link as TemplateExportLink, hasRenderer);

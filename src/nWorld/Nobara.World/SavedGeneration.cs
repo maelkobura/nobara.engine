@@ -3,8 +3,10 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using Nobara.Core;
+using Nobara.Core.Mathematics;
 using Nobara.Game;
 using Nobara.Save;
+using Nobara.Voxel;
 using Nobara.World.Schemas;
 
 namespace Nobara.World;
@@ -14,6 +16,19 @@ internal interface IGenerationStore
 {
     /// <summary>Gets whether the session is opening a world, whose generation is not known yet.</summary>
     bool IsOpening { get; }
+
+    /// <summary>Gets whether a world is open, which keeps the chunks.</summary>
+    bool HasWorld { get; }
+
+    /// <summary>Tells which chunks of a dimension the world holds, on any thread.</summary>
+    void FindSaved(DimensionId dimension, ReadOnlySpan<ChunkCoordinate> chunks, Span<bool> saved);
+
+    /// <summary>Asks for a save point, after the one under way if there is one: that one may not hold the last chunks.</summary>
+    void RequestPoint();
+
+    /// <summary>Tells why the last point asked for failed, once.</summary>
+    /// <returns><see langword="null"/> while it is under way, and when it succeeded.</returns>
+    string? TakePointFailure();
 
     /// <summary>Finds how a dimension was generated until now.</summary>
     /// <returns>The record, or <see langword="null"/> for a dimension that nWorld never generated.</returns>
@@ -47,6 +62,7 @@ internal static class SavedGeneration
         private readonly Dictionary<DimensionId, GenerationRecord> _records = [];
         private readonly IWorldSaves _saves;
         private readonly SaveParticipant _participant;
+        private Task<SavePointResult>? _point;
 
         public Store(ModuleContext context, Action opened)
         {
@@ -56,6 +72,19 @@ internal static class SavedGeneration
         }
 
         public bool IsOpening => _saves.IsOpening;
+
+        public bool HasWorld => _saves.Current is not null;
+
+        public void FindSaved(DimensionId dimension, ReadOnlySpan<ChunkCoordinate> chunks, Span<bool> saved) => _saves.FindSavedChunks(dimension, chunks, saved);
+
+        public void RequestPoint() => _point = _saves.RequestPoint();
+
+        public string? TakePointFailure()
+        {
+            if (_point is not { IsCompleted: true } point) return null;
+            _point = null;
+            return point.IsCompletedSuccessfully && !point.Result.Succeeded ? point.Result.Message ?? point.Result.Failure.ToString() : null;
+        }
 
         public GenerationRecord? Find(DimensionId dimension) =>
             _records.TryGetValue(dimension, out GenerationRecord? record) && record.Settings is not null ? record : null;
@@ -75,7 +104,11 @@ internal static class SavedGeneration
             _saves.SetGenerator(generation.Dimension, new SavedGenerator(generation.Generator.ObjectId, generation.Seed.Value));
         }
 
-        public void Clear() => _records.Clear();
+        public void Clear()
+        {
+            _records.Clear();
+            _point = null;
+        }
 
         public GenerationRecord Capture(SaveDomain domain) => _records.GetValueOrDefault(domain.Dimension) ?? new GenerationRecord();
 

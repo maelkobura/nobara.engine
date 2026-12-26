@@ -43,12 +43,15 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
         _registry = registry;
         _structures = structures;
         Structures = new StructureService(module, this, structures);
+        Pregenerator = new Pregenerator(module, this);
         _module = module;
         _biomes = biomes;
         Generator = new ChunkGenerator(module, biomes) { StructuresDelivered = OnStructuresDelivered };
     }
 
     public StructureService Structures { get; }
+
+    public Pregenerator Pregenerator { get; }
 
     public ChunkGenerator Generator { get; }
 
@@ -69,12 +72,14 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
         _sessions.SubscribeStarting(module, OnStarting);
         _sessions.SubscribeEnded(module, OnEnded);
         _sessions.RegisterWorldStateCounter(module, "chunks being generated", () => Generator.Held);
+        _sessions.RegisterWorldStateCounter(module, "areas generated in advance", () => Pregenerator.Held);
         _biomes.Generate = ChooseBiomes;
         Structures.Initialize();
+        Pregenerator.Initialize();
     }
 
     /// <summary>Takes what keeps the generation of saved worlds.</summary>
-    public void Follow(IGenerationStore store) => _store = store;
+    public void Follow(IGenerationStore store) => _store = Pregenerator.Store = store;
 
     /// <summary>Takes what keeps the structures of saved worlds.</summary>
     public void Follow(IStructureStore store) => _startedStructures = store;
@@ -116,14 +121,19 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
 
     public bool TryGet(DimensionId dimension, [NotNullWhen(true)] out DimensionGeneration? generation)
     {
-        generation = _dimensions.Find(d => d.Generation.Dimension == dimension)?.Generation;
+        generation = Find(dimension)?.Generation;
         return generation is not null;
     }
+
+    /// <summary>Finds a dimension that is generated in the session.</summary>
+    public GeneratedDimension? Find(DimensionId dimension) => _dimensions.Find(d => d.Generation.Dimension == dimension);
 
     [HotPath]
     public void Run(in TickTime time)
     {
-        if (_dimensions.Count > 0) Update();
+        if (_dimensions.Count == 0) return;
+        Pregenerator.Update(time.Delta);
+        Update();
     }
 
     [AllocatingWork("Reuses what it allocates once as many chunks are under way as ever before; replacing the stages of a module that went off is rare.")]
@@ -221,6 +231,7 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
 
     private void OnEnded(WorldSession session)
     {
+        Pregenerator.End();
         Generator.Stop();
         _dimensions.Clear();
         _store?.Clear();
@@ -286,6 +297,7 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
             _module.Logger.Warning($"The dimension {old.Generation.Dimension.Value} goes on without what was withdrawn from its generation, or whose module is off: its new chunks may not match the others.");
         }
 
+        Pregenerator.GiveUp(old);
         Generator.Replace(old, replacement);
         if (!old.Generation.Generator.IsAvailable) old.Generation.Biomes = null;
         _dimensions[index] = replacement;

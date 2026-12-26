@@ -26,5 +26,7 @@
   <Settings>
     <Setting key="world.protoChunkLimit" scope="distribution" type="int" min="64" max="65536" default="1024" />
     <Setting key="world.jobsPerWorker" scope="distribution" type="int" min="1" max="1024" default="32" />
+    <Setting key="world.pregeneration" scope="user" type="enum" values="off,withoutPlayers,withPlayers" default="withoutPlayers" side="server" />
+    <Setting key="world.modulesManagePregeneration" scope="user" type="bool" default="true" side="server" />
   </Settings>
 </NobaraModule>
