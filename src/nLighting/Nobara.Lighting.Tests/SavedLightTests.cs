@@ -188,11 +188,55 @@ public sealed class SavedLightTests
         }
     }
 
+    [Fact]
+    public void LightIsTakenBackOnlyWhenTheLayersDoTheSameToIt()
+    {
+        var layer = new SavedLayer();
+        Dictionary<ChunkCoordinate, ushort[]> expected;
+        using (var game = new Game(_backend, create: true, layer: layer))
+        {
+            game.Load(Area);
+            game.Build(new Random(7), 200);
+
+            // A lake that filters over two chunks, in one of which something glows.
+            game.Set(layer, from x in Enumerable.Range(20, 24) from y in Enumerable.Range(3, 9) from z in Enumerable.Range(4, 20) select (new BlockCoordinate(x, y, z), (byte)1));
+            game.Set(layer, [(new BlockCoordinate(24, 5, 8), 2)]);
+            expected = game.Light();
+            Assert.True(game.Save().Succeeded);
+        }
+
+        using (var game = new Game(_backend, create: false, layer: layer))
+        {
+            long operations = 0;
+            game.Load(Area, () => operations += game.Lighting.Backlog.LastTickOperations);
+            AssertSame(expected, game.Light());
+            Assert.Equal(Area.Length, game.Lighting.RestoredChunks);
+            Assert.True(operations < 20_000, $"{operations} operations to load light that was saved.");
+        }
+
+        // One cell differs from what the light was computed for: only its chunk is computed again.
+        layer.Kinds[default][VoxelCoordinates.ToIndex(new BlockCoordinate(24, 5, 8))] = 1;
+        using (var game = new Game(_backend, create: false, layer: layer))
+        {
+            game.Load(Area);
+            Assert.Equal(Area.Length - 1, game.Lighting.RestoredChunks);
+            AssertSame(Compute(colored: false, layer: layer), game.Light());
+        }
+
+        // Without the layer, the light of the chunks that held it no longer fits.
+        using (var game = new Game(_backend, create: false))
+        {
+            game.Load(Area);
+            Assert.Equal(Area.Length - 2, game.Lighting.RestoredChunks);
+            AssertSame(Compute(colored: false), game.Light());
+        }
+    }
+
     // The light of the area in the save, computed from its blocks.
-    private Dictionary<ChunkCoordinate, ushort[]> Compute(bool colored, string blocks = LightingHarness.Blocks)
+    private Dictionary<ChunkCoordinate, ushort[]> Compute(bool colored, string blocks = LightingHarness.Blocks, SavedLayer? layer = null)
     {
         _backend.Copy("Alpha", "Copy");
-        using var game = new Game(_backend, create: false, colored: colored, save: false, blocks: blocks, world: "Copy");
+        using var game = new Game(_backend, create: false, colored: colored, save: false, blocks: blocks, world: "Copy", layer: layer);
         game.Load(Area);
         Assert.Equal(0, game.Lighting.RestoredChunks);
         return game.Light();
@@ -207,6 +251,26 @@ public sealed class SavedLightTests
         }
     }
 
+    /// <summary>A layer whose cells stay from game to game, as if they were saved: the kind 1 filters, and the kind 2 emits.</summary>
+    private sealed class SavedLayer : ILightLayerSource
+    {
+        public Dictionary<ChunkCoordinate, byte[]> Kinds { get; } = [];
+
+        public LightLayer Layer { get; private set; } = null!;
+
+        public void Add(ModuleContext context) =>
+            Layer = context.Resolve<ILighting>().AddLayer(context, this, [default, new LightEffect(LightColor.None, new LightColor(1, 1, 1)), new LightEffect(new LightColor(13, 13, 13), LightColor.None)]);
+
+        public byte GetKind(Chunk chunk, int localIndex) => Kinds.TryGetValue(chunk.Coordinate, out byte[]? kinds) ? kinds[localIndex] : (byte)0;
+
+        public bool CopyKinds(Chunk chunk, Span<byte> kinds)
+        {
+            if (!Kinds.TryGetValue(chunk.Coordinate, out byte[]? held)) return false;
+            held.CopyTo(kinds);
+            return true;
+        }
+    }
+
     /// <summary>A server that saves a small area of terrain, with or without nLighting.</summary>
     private sealed class Game : IDisposable
     {
@@ -214,7 +278,7 @@ public sealed class SavedLightTests
         private readonly Engine _engine;
         private readonly Dictionary<ChunkCoordinate, ChunkTicket> _tickets = [];
 
-        public Game(IStorageBackend backend, bool create, bool colored = false, bool save = true, bool lighting = true, string blocks = LightingHarness.Blocks, string world = "Alpha")
+        public Game(IStorageBackend backend, bool create, bool colored = false, bool save = true, bool lighting = true, string blocks = LightingHarness.Blocks, string world = "Alpha", SavedLayer? layer = null)
         {
             _harness = new SaveHarness { WithSession = true, Resources = SaveHarness.Compile(blocks) };
             _harness.Backends.Add(backend);
@@ -224,6 +288,7 @@ public sealed class SavedLightTests
                 _harness.Setting(LightingSettings.Color, colored ? "true" : "false").Setting(LightingSettings.Save, save ? "true" : "false");
             }
 
+            if (layer is not null) _harness.OnInitialize = layer.Add;
             _harness.Setting("voxel.unloadDelay", "0");
             _harness.ChooseWorld = saves =>
             {
@@ -298,6 +363,26 @@ public sealed class SavedLightTests
         public void Place(BlockCoordinate block, string name)
         {
             Place([new BlockPlacement(block, StateOf(name))]);
+            Settle();
+        }
+
+        public void Set(SavedLayer layer, IEnumerable<(BlockCoordinate Block, byte Kind)> cells)
+        {
+            foreach (IGrouping<ChunkCoordinate, (BlockCoordinate Block, byte Kind)> group in cells.GroupBy(c => VoxelCoordinates.ToChunk(c.Block)))
+            {
+                if (!layer.Kinds.TryGetValue(group.Key, out byte[]? kinds)) layer.Kinds.Add(group.Key, kinds = new byte[Chunk.Volume]);
+                ulong[] marks = new ulong[Chunk.Volume / 64];
+                foreach ((BlockCoordinate block, byte kind) in group)
+                {
+                    int index = VoxelCoordinates.ToIndex(block);
+                    kinds[index] = kind;
+                    marks[index >> 6] |= 1UL << (index & 63);
+                }
+
+                Assert.True(Terrain.Storage.TryGetChunk(group.Key, out Chunk? chunk));
+                layer.Layer.Update(Terrain, chunk!, marks);
+            }
+
             Settle();
         }
 

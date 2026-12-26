@@ -13,7 +13,8 @@ namespace Nobara.Lighting;
 /// <param name="floors">The lowest layer exposed to the sky in each column of blocks, when the light was saved.</param>
 /// <param name="values">The values, as <see cref="LightChunk.AsBytes"/> gave them.</param>
 /// <param name="faces">The faces across which light may have come from another chunk, one bit per face.</param>
-internal sealed class SavedLight(ReadOnlyMemory<byte> floors, ReadOnlyMemory<byte> values, int faces)
+/// <param name="layers">What <see cref="LayerCells.GetDigest"/> gave for the light layers of the chunk.</param>
+internal sealed class SavedLight(ReadOnlyMemory<byte> floors, ReadOnlyMemory<byte> values, int faces, ulong layers)
 {
     /// <summary>The identifier of nSave, an optional dependency.</summary>
     public const string SaveModuleId = "nobara.save";
@@ -23,6 +24,8 @@ internal sealed class SavedLight(ReadOnlyMemory<byte> floors, ReadOnlyMemory<byt
     public ReadOnlyMemory<byte> Values { get; } = values;
 
     public int Faces { get; } = faces;
+
+    public ulong Layers { get; } = layers;
 
     /// <summary>Gets or sets the chunk that receives it.</summary>
     public ChunkCoordinate Chunk { get; set; }

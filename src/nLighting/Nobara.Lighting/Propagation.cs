@@ -22,8 +22,9 @@ namespace Nobara.Lighting;
 /// its sources and of its neighbors' light minus one level and its filter",
 /// whatever the order of the rounds and of the cells: two contexts that apply
 /// the same changes hold the same light. Only integers are used. The sources
-/// are the emission of the block and, for the sky component, 15 above the
-/// highest opaque block of the column.
+/// are the emission of the cell and, for the sky component, 15 above the
+/// height of the column: its highest opaque block, or its highest cell where
+/// a light layer takes light from the sky.
 /// </para>
 /// <para>
 /// A pass may stop when its budget of operations runs out and go on at the
@@ -319,7 +320,7 @@ internal sealed class Propagator
     [HotPath]
     private void SpreadAgain(LightChunk chunk, WorkState work, int index)
     {
-        if (_sources.States[chunk.Blocks.GetState(index)].Emission != 0 && ClosedFaces(chunk, index) == 0x3F) work.MarkPending(index);
+        if (EmissionOf(chunk, index) != 0 && ClosedFaces(chunk, index) == 0x3F) work.MarkPending(index);
     }
 
     // A cell reached by a removal: each component dimmer than the removed one came from it and goes, the others spread again.
@@ -377,7 +378,7 @@ internal sealed class Propagator
                     uint state = chunk.Blocks.GetState(index);
                     ref readonly StateLight entered = ref _sources.States[state];
                     if ((Closed(chunk, index, state, entered) & (1 << face)) != 0) continue;
-                    Raise(chunk, scratch, index, Faces.Subtract(light, entered.Filter, 0));
+                    Raise(chunk, scratch, index, Faces.Subtract(light, LayerCells.AddFilter(chunk.Layers, index, entered.Filter), 0));
                 }
             }
 
@@ -426,7 +427,7 @@ internal sealed class Propagator
                     uint state = chunk.Blocks.GetState(neighbor);
                     ref readonly StateLight entered = ref _sources.States[state];
                     if ((Closed(chunk, neighbor, state, entered) & (1 << Faces.Opposite(face))) != 0) continue;
-                    Raise(chunk, scratch, neighbor, Faces.Subtract(light, entered.Filter, 1));
+                    Raise(chunk, scratch, neighbor, Faces.Subtract(light, LayerCells.AddFilter(chunk.Layers, neighbor, entered.Filter), 1));
                     continue;
                 }
 
@@ -450,17 +451,21 @@ internal sealed class Propagator
         scratch.PushAddition(index);
     }
 
-    /// <summary>Gets the light that a cell makes by itself: the emission of its state, and the full sky when the cell is exposed.</summary>
+    /// <summary>Gets the light that a cell makes by itself: its emission, and the full sky when the cell is exposed.</summary>
     [HotPath]
     internal ushort SourceOf(LightChunk chunk, int index)
     {
-        ushort emission = _sources.States[chunk.Blocks.GetState(index)].Emission;
+        ushort emission = EmissionOf(chunk, index);
         return chunk.IsExposed(index) ? (ushort)(emission | 0xF000) : emission;
     }
 
+    /// <summary>Gets the light that a cell emits: the brightest of its block and of its layers.</summary>
+    [HotPath]
+    internal ushort EmissionOf(LightChunk chunk, int index) => LayerCells.AddEmission(chunk.Layers, index, _sources.States[chunk.Blocks.GetState(index)].Emission);
+
     /// <summary>Gets what enters a cell through a face, from light that already lost the level of the step.</summary>
     internal ushort Entering(LightChunk chunk, int index, int face, ushort light) =>
-        IsOpen(chunk, index, face) ? Faces.Subtract(light, _sources.States[chunk.Blocks.GetState(index)].Filter, 0) : (ushort)0;
+        IsOpen(chunk, index, face) ? Faces.Subtract(light, LayerCells.AddFilter(chunk.Layers, index, _sources.States[chunk.Blocks.GetState(index)].Filter), 0) : (ushort)0;
 
     /// <summary>
     /// Tells whether the light of a cell comes from its sources or from the

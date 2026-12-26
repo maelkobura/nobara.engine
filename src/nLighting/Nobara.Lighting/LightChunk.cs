@@ -54,6 +54,9 @@ internal sealed unsafe class LightChunk : IDisposable
     /// <summary>Gets the coordinate along Y of the lowest layer of the chunk.</summary>
     public int BaseY { get; }
 
+    /// <summary>Gets or sets what the light layers hold in the chunk; <see langword="null"/> when none does anything to light there.</summary>
+    public LayerCells? Layers { [HotPath] get; set; }
+
     /// <summary>Gets or sets the squared distance to the nearest point of interest, which orders the work of a pass.</summary>
     public float Priority;
 
@@ -99,7 +102,7 @@ internal sealed unsafe class LightChunk : IDisposable
         return (ushort)(((packed & 0xF0) << 8) | (packed & 0x0F));
     }
 
-    /// <summary>Tells whether a cell is above the highest opaque block of its column, where the sky channel is 15.</summary>
+    /// <summary>Tells whether a cell is above the height of its column, where the sky channel is 15.</summary>
     [HotPath]
     public bool IsExposed(int index) => Column.Heights[index & 1023] < BaseY + (index >> 10);
 
@@ -316,6 +319,10 @@ internal static class Faces
         int blue = (value & 15) - (filter & 15) - loss;
         return (ushort)((Math.Max(sky, 0) << 12) | (Math.Max(red, 0) << 8) | (Math.Max(green, 0) << 4) | Math.Max(blue, 0));
     }
+
+    /// <summary>Adds two filters, component by component, up to 15.</summary>
+    public static ushort Add(ushort a, ushort b) =>
+        (ushort)(Math.Min((a & 0xF000) + (b & 0xF000), 0xF000) | Math.Min((a & 0xF00) + (b & 0xF00), 0xF00) | Math.Min((a & 0x0F0) + (b & 0x0F0), 0x0F0) | Math.Min((a & 0x00F) + (b & 0x00F), 0x00F));
 
     /// <summary>Keeps the brightest of each component.</summary>
     public static ushort Max(ushort a, ushort b) =>
