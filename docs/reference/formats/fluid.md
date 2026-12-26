@@ -53,7 +53,7 @@ whatever the mode.
 
 | Attribute or element | Content | Default |
 | --- | --- | --- |
-| `texture` | The [texture](texture.md) of the surface and of the sides. | None. |
+| `texture` | The [texture](texture.md) of the surface and of the sides. Its alpha is the opacity of the fluid: with one texel that is not opaque, the fluid is drawn transparent. Where the fluid flows, the texture runs from its top to its bottom. | None: the checker of a missing block. |
 | `color` | A color, written `#RRGGBB` in sRGB, that multiplies the texture. | White, which leaves the texture as it is. |
 | `<Fog color="…" distance="…"/>` | The fog seen from inside the fluid. `color` is required; `distance` is the number of blocks from which only the fog is seen, above 0. | None; the distance is 16. |
 
@@ -62,6 +62,12 @@ whatever the mode.
 The fluid registry accepts [tags](nof.md#tags): `#example.drinkable`, or
 `#fluid:example.drinkable` in full. Values for other modules are [free
 properties](nof.md#free-properties), which a module reads from `Fluid.Resource`.
+
+nFluid.Renderer declares one:
+
+| Property | Type | Effect |
+| --- | --- | --- |
+| `RenderBiomeTint` | `grass`, `foliage`, or `water` | With nWorld, the fluid takes that [color of the biome](biome.md) of each cell instead of its `color`, where the biome gives one. Another value stops the client. |
 
 What a fluid does where it touches another one, or a block, is a resource of its own: see
 [`FluidReaction`](fluid-reaction.md).

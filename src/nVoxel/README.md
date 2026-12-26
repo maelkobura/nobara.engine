@@ -838,6 +838,7 @@ nVoxel.Renderer:
 
 - Without nLighting in the distribution, every vertex is at full light, with ambient occlusion only.
 - A change of light remeshes the whole chunk, and its 26 neighbors when it touches its border, even when only a few cells changed. While a large change of light spreads over several ticks, the chunks it crosses are remeshed at each tick, and the remeshes still running are discarded.
+- A change of a layer, such as a flow of fluid, does the same: a chunk whose changes come faster than its remesh ends keeps its former look until they slow down.
 - Models and the shapes of other modules are lit evenly by their cell, without smooth light; a mesher cannot give a vertex its own light.
 - A cell of a neighboring chunk that is not loaded reads as full sky without light of blocks, as nLighting copies it.
 - Dynamic lights are not drawn.

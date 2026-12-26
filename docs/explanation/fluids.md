@@ -296,6 +296,40 @@ never keeps a cell where the block and the fluid contradict each other. The [mod
 sheet](../../src/nFluid/README.md#clients) gives the settings, and the traffic of a cave
 that is flooded.
 
+## The surface that a client draws
+
+nFluid.Renderer turns the layer of a client into geometry, in the
+[layer mesher](glossary.md#layer-mesher) that it gives to nVoxel.Renderer.
+
+**The height at a corner.** The amount of a cell gives the height of its surface: 128 of
+255 is half a block in air, and more beside a block that takes a part of the room,
+since the collision boxes of the block tell how much room there is at each height. Drawn
+flat, each cell would make a step with the next. So the height is computed at the corners:
+the mean of the cells around the corner that hold the same fluid, up to four. The cells
+without it do not count, or the edge of a pool would sink to nothing. Under a cell of the
+same fluid, the corner is at the top of the block, so that a fall joins the pool under it.
+
+**No gap between chunks.** Two cells that share a corner read the same four cells, in
+their chunk or in the border of the copy, and compute in whole steps of 1/1024 of a block. They
+find the same height, whichever chunk they are in. A corner is lifted only where a block
+holds it: over a slab, the surface does not go below the slab.
+
+**What is hidden.** No face is drawn between two cells of the same fluid, nor against an
+opaque block that covers it. A lake is thus its surface and nothing else, and where the
+surface is flat, still, and evenly lit, its cells join into large rectangles. The surface
+and the sides are seen from both sides, since a player may be in the fluid.
+
+**The current.** The texture runs toward the lower cells, and over the edge of a fall; on
+the sides of a fall, it runs downward. Nothing is meshed again for that: the vertex holds
+its rate, and the shader moves the texture with the time. A thick fluid runs slower. A
+surface whose slope is under 1/64 of a block, such as a volume that settles, is still.
+
+**No movement between two updates.** The height changes when an update of the server
+arrives, five times per second by default. To blend two heights, each vertex would hold
+both and the time of the change, and the two chunks of a border would have to start at the
+same time, or the surface would open between them. The updates are close enough, and the
+threshold small enough, for the steps to be small.
+
 ## Fluids made by generation
 
 A generated chunk brings its fluids, and nFluid looks at it as at any chunk that loads.

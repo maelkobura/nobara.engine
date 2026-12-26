@@ -429,7 +429,11 @@ The border between two biomes is sharp, and follows the cells of 4 × 4 × 4 blo
 A change of the biomes of a chunk remeshes that chunk. The colors that blocks may
 take count in the [palette of
 tints](../../docs/explanation/glossary.md#palette-of-tints), which holds 127: a color
-that several biomes share counts once, and one that no block asks for does not count.
+that several biomes share counts once, and one that no block and no fluid asks for does not
+count.
+
+A fluid takes a color of its biome with the same property: see [the `Fluid`
+resource](../../docs/reference/formats/fluid.md#tags-and-free-properties).
 
 ### Generation of a chunk
 

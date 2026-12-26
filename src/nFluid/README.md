@@ -20,6 +20,8 @@ Fluids react with each other and with blocks, as the
 sweep away the blocks that they destroy.
 [Fluids](../../docs/explanation/fluids.md) explains these rules and their cost.
 
+The client extension nFluid.Renderer draws the fluids.
+
 ## Status
 
 `experimental`
@@ -37,6 +39,12 @@ The extension `nobara.fluid.world` places fluids while a world is generated:
 
 <!-- nobara:generated:begin level nobara.fluid.world -->
 Platform module, on the client and on the server.
+<!-- nobara:generated:end -->
+
+The extension `nobara.fluid.renderer` draws the fluids:
+
+<!-- nobara:generated:begin level nobara.fluid.renderer -->
+Platform module, on the client.
 <!-- nobara:generated:end -->
 
 ## Dependencies
@@ -64,6 +72,19 @@ Those of the extension `nobara.fluid.world`:
 | `nobara.fluid` | `^1.0` | Required |
 | `nobara.voxel` | `^1.0` | Required |
 | `nobara.world` | `^1.0` | Required |
+<!-- nobara:generated:end -->
+
+Those of the extension `nobara.fluid.renderer`:
+
+<!-- nobara:generated:begin dependencies nobara.fluid.renderer -->
+| Module | Versions | Kind |
+| --- | --- | --- |
+| `nobara.blocks` | `^1.0` | Required |
+| `nobara.fluid` | `^1.0` | Required |
+| `nobara.renderer` | `^1.0` | Required |
+| `nobara.voxel` | `^1.0` | Required |
+| `nobara.voxel.renderer` | `^1.0` | Required |
+| `nobara.world` | `^1.0` | Optional |
 <!-- nobara:generated:end -->
 
 ## Entry points
@@ -266,6 +287,25 @@ reads it with the same `IFluidLayer`, and `Subscribe` tells it each chunk that c
 `INetworkChunks.TryGetUpdateStatistics("fluid.cells", connection, out …)` counts the
 updates and their bytes on both sides.
 
+### Drawing
+
+nFluid.Renderer has no service and no key: with it in the distribution, a client draws the
+fluids of every grid. [Fluids](../../docs/explanation/fluids.md#the-surface-that-a-client-draws)
+explains the surface, its smoothing, and its current.
+
+| What | From |
+| --- | --- |
+| Texture | `<Appearance texture="…">` of the [`Fluid`](../../docs/reference/formats/fluid.md#appearance), or the checker of a missing block, as for a fluid that no module defines. |
+| Opacity | The alpha of the texture. The fluid is drawn with the transparent faces of the chunks when a texel is not opaque, and with the opaque ones otherwise, such as lava. |
+| Color | `<Appearance color="…">`, or the color of the biome for a fluid with the property `<RenderBiomeTint>` when nWorld is there. The colors count in the [palette of tints](../../docs/explanation/glossary.md#palette-of-tints). |
+| Light | The light of the cell. |
+| Rate of the texture | Near 5 / viscosity times per second, among 1/8, 1/4, 1/2, 1, 2, 4, and 8. |
+
+The changes of a chunk mesh it again once per tick that brings some, so at the cadence of
+the updates, after the blocks that a player changed. Another renderer of fluids reads the
+channel of the layer, `IFluidLayer.Channel`, with a [layer mesher of its
+own](../../docs/guides/draw-a-layer-of-the-chunks.md).
+
 ### Debug window
 
 With nDebug and nNetwork, a client has the window "Fluids": the active cells, the
@@ -412,7 +452,7 @@ that is received again while it is in memory is told as a whole.
 
 ## Known limitations
 
-- No fluid acts on an entity, and nothing draws them, apart from the debug window.
+- No fluid acts on an entity.
 - A block does not react with the fluid of its own cell, such as a slab in water, and
   a block of several cells does not react at all.
 - A volume has no pressure: it does not rise in the other branch of a U-shaped tube.
@@ -452,3 +492,15 @@ that is received again while it is in memory is told as a whole.
 - `FluidPools` keeps pools from touching a fluid that an earlier stage placed, not from
   the one that a later stage adds.
 - A change of the `Fluid` and `FluidReaction` resources while the game runs is refused.
+
+nFluid.Renderer:
+
+- Nothing changes in the image when the camera is under a surface: `<Fog>` is not drawn.
+- The texture of a fluid is one image that moves. It has no frames of its own, and two
+  cells whose currents differ show a seam between their textures.
+- Two neighboring chunks whose remeshes end at different frames show a gap between them
+  until both are drawn, as high as the change at their border.
+- The surface crosses the shape of the block of its cell. In a block whose capacity depends
+  on its data, the height is the one of air.
+- Two cells of a fluid on both sides of a closed door count as one surface.
+- A surface that slopes, or that flows, is one quad per cell; so are the sides.
