@@ -103,6 +103,10 @@ message Pool {
 
   // Whether its cells give fluid and never empty.
   bool reservoir = 7;
+
+  // Whether a hollow with a hole in its bottom is filled too, and runs out
+  // through it once the world is loaded. Otherwise it stays dry.
+  bool can_leak = 8;
 }
 
 // <Caves threshold="0.08" min="-48" max="60" cover="6"><Noise>...</Noise></Caves>

@@ -39,6 +39,7 @@ internal static class FluidStages
                 MinY = pool.MinY,
                 MaxY = pool.MaxY,
                 IsReservoir = pool.IsReservoir,
+                CanLeak = pool.CanLeak,
             };
             FluidPool[] pools = [.. settings.Lakes.Select((p, i) => Create(p, i, "lakes", true)), .. settings.Pockets.Select((p, i) => Create(p, i, "pockets", false))];
             return new PoolStage(tools.CreatePools(stage.Dimension, pools, HeightmapStages.Heights));

@@ -65,6 +65,7 @@ public sealed class HeightmapSettings : IGeneratorSettings
         MinY = pool.HasMin ? pool.Min : null,
         MaxY = pool.HasMax ? pool.Max : null,
         IsReservoir = pool.Reservoir,
+        CanLeak = pool.CanLeak,
     };
 }
 
@@ -108,6 +109,9 @@ public sealed record PoolSettings(string FluidId, double Count)
 
     /// <summary>Gets the greatest height where it starts, or <see langword="null"/> for no limit but the band.</summary>
     public int? MaxY { get; init; }
+
+    /// <summary>Gets whether a hollow with a hole in its bottom, such as one over a cave, is filled too, and runs out through it. Otherwise it stays dry.</summary>
+    public bool CanLeak { get; init; }
 
     /// <summary>Gets whether its cells are a reservoir: they give fluid and never empty.</summary>
     public bool IsReservoir { get; init; }

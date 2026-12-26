@@ -165,6 +165,15 @@ public sealed class FluidTests
     }
 
     [Fact]
+    public void ALakeLeaksOnlyWhenItIsAsked()
+    {
+        using var world = new HeightmapWorld(content: HeightmapWorld.Worlds((Lake, Lake.Replace("/>", " canLeak=\"true\"/>"))));
+        var settings = Assert.IsType<HeightmapSettings>(world.Generation.Generator.Settings);
+        Assert.True(Assert.Single(settings.Lakes).CanLeak);
+        Assert.False(Assert.Single(settings.Pockets).CanLeak);
+    }
+
+    [Fact]
     public void AModuleTurnsTheFluidsOffByTheirStages()
     {
         using var world = new HeightmapWorld(content: HeightmapWorld.Worlds(("</Selector>", $"</Selector><Stage name=\"{HeightmapStages.Sea}\" enabled=\"false\"/><Stage name=\"{HeightmapStages.Pools}\" enabled=\"false\"/>")));

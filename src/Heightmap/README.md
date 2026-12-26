@@ -124,7 +124,8 @@ All of it is at rest when the world is generated, and runs when a player opens a
 - The sea covers the ground under its level. Either the caves stay dry, and none is
   carved in a block that touches the sea, or it floods all those under its level.
 - A lake and a pocket fill a closed hollow of the ground or of a cave, up to the lowest
-  point of its rim at most. Where the hollow is open, such as over a cave, there is none.
+  point of its rim at most. Where the hollow is open, such as over a cave, there is none,
+  unless its `canLeak` says to fill it all the same: it then runs into the cave.
 
 The fluids come after the features, so that they fit the blocks that are there. A tree
 grows on the bottom of the sea unless the `min` of its placement is above the level.

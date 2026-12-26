@@ -79,6 +79,7 @@ names it here.
 | `depth` | The most blocks between its origin and its surface, from 1 to 16. Each one draws its own. | 4 |
 | `min`, `max` | The heights of the lowest and of the highest origin. | The band. |
 | `reservoir` | Whether its cells are a reservoir. | `false` |
+| `canLeak` | Whether a hollow with a hole in its bottom, such as one over a cave, is filled too, from the origin up. Its fluid runs out once the chunks are loaded. Otherwise it stays dry. | `false` |
 
 Where two hollows are one, the highest surface wins, whatever the order. Otherwise,
 the order decides of the draws: add a new kind after the others, and these stay where
