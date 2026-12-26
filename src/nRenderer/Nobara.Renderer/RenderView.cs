@@ -51,6 +51,7 @@ public sealed class RenderView
     private Camera _current = new();
     private ulong _movedTick = ulong.MaxValue;
     private float _renderScale = 1;
+    private double _time;
     private ViewRect _viewport = ViewRect.Full;
     private ColorF _skyLight = new(1, 1, 1, 1);
 
@@ -133,6 +134,17 @@ public sealed class RenderView
             _skyLight = value with { A = 1 };
         }
     }
+
+    /// <summary>
+    /// Gets the time of the frame, in seconds, for what a shader moves by
+    /// itself, such as the texture of a fluid that flows. It follows the frames,
+    /// not the simulation, and goes back to 0 every <see cref="TimePeriod"/>
+    /// seconds, so that it stays precise in a shader.
+    /// </summary>
+    public float Time { get; private set; }
+
+    /// <summary>The period of <see cref="Time"/>, in seconds: a motion that repeats a whole number of times in it never jumps.</summary>
+    public const int TimePeriod = 256;
 
     /// <summary>Gets the width of the target, in pixels, for the frame.</summary>
     public int TargetWidth { get; private set; }
@@ -226,6 +238,14 @@ public sealed class RenderView
 
     /// <inheritdoc/>
     public override string ToString() => $"view '{Name}'";
+
+    /// <summary>Advances the time of the view.</summary>
+    [HotPath]
+    internal void Advance(TimeSpan delta)
+    {
+        _time = (_time + delta.TotalSeconds) % TimePeriod;
+        Time = (float)_time;
+    }
 
     /// <summary>Sets the sizes of the frame from the size of the target.</summary>
     /// <returns><see langword="false"/> when the target has no pixel.</returns>

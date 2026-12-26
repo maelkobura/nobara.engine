@@ -89,6 +89,12 @@ public readonly record struct ChunkLight(float Sky, float Red, float Green, floa
 /// <see cref="ChunkGeometry.SetTints"/>: 0 is white, which leaves the texture
 /// as it is.
 /// </para>
+/// <para>
+/// A vertex of a surface that flows (<see cref="Flowing"/>) has the value 7 in
+/// place of its normal. The three high bits of its U then hold the normal, and
+/// those of its V the rate of its flow, so its texture coordinates stop at
+/// <see cref="MaxFlowingTextureCoordinate"/>.
+/// </para>
 /// </remarks>
 [StructLayout(LayoutKind.Sequential)]
 public readonly struct ChunkVertex : IEquatable<ChunkVertex>
@@ -108,6 +114,12 @@ public readonly struct ChunkVertex : IEquatable<ChunkVertex>
     /// <summary>The highest texture coordinate, excluded.</summary>
     public const float MaxTextureCoordinate = 64;
 
+    /// <summary>The highest texture coordinate of a vertex that flows, excluded.</summary>
+    public const float MaxFlowingTextureCoordinate = 8;
+
+    /// <summary>The highest rate of a flow: its texture goes by 8 times per second.</summary>
+    public const int MaxFlow = 7;
+
     /// <summary>The highest index of a texture array.</summary>
     public const int MaxTextureArray = 31;
 
@@ -124,6 +136,8 @@ public readonly struct ChunkVertex : IEquatable<ChunkVertex>
     public const int MaxTint = 127;
 
     private const float Scale = 1024;
+    private const uint FlowingNormal = 7;
+    private const uint FlowingCoordinate = (1 << 13) - 1;
 
     /// <summary>Encodes a vertex.</summary>
     /// <param name="position">The position, in blocks from the corner of the chunk.</param>
@@ -164,6 +178,41 @@ public readonly struct ChunkVertex : IEquatable<ChunkVertex>
             | ((uint)tint << 25);
     }
 
+    /// <summary>
+    /// Encodes a vertex of a surface that flows, such as a river: its texture
+    /// goes toward +V as time passes, without a remesh. Lay the texture
+    /// coordinates so that V grows along the flow, and give the same rate and
+    /// the same normal to the vertices of a triangle.
+    /// </summary>
+    /// <param name="position">The position, in blocks from the corner of the chunk.</param>
+    /// <param name="textureCoordinates">The texture coordinates, from 0 to <see cref="MaxFlowingTextureCoordinate"/> (excluded).</param>
+    /// <param name="texture">The texture, from <see cref="RenderTexture.Location"/>.</param>
+    /// <param name="normal">The normal.</param>
+    /// <param name="light">The light.</param>
+    /// <param name="flow">The rate, from 1 to <see cref="MaxFlow"/>: the texture goes by 2 to the power (<paramref name="flow"/> - 4) times per second, from 1/8 to 8. 0 encodes a vertex that does not flow.</param>
+    /// <param name="ambientOcclusion">The ambient occlusion, from 0 (none) to <see cref="MaxAmbientOcclusion"/>.</param>
+    /// <param name="tint">The index of the tint in the palette, from 0 (white) to <see cref="MaxTint"/>.</param>
+    /// <returns>The vertex.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The rate is outside 0 to <see cref="MaxFlow"/>, or another value is refused as by the constructor.</exception>
+    [HotPath]
+    public static ChunkVertex Flowing(Vector3 position, Vector2 textureCoordinates, TextureLocation texture, ChunkNormal normal, ChunkLight light, int flow, int ambientOcclusion = 0, int tint = 0)
+    {
+        if ((uint)flow > MaxFlow)
+        {
+            throw new ArgumentOutOfRangeException(nameof(flow), "The rate of a flow is from 0 to 7.");
+        }
+
+        var still = new ChunkVertex(position, textureCoordinates, texture, normal, light, ambientOcclusion, tint);
+        if (flow == 0)
+        {
+            return still;
+        }
+
+        uint u = Math.Min(still.Word1 >> 16, FlowingCoordinate) | ((uint)normal << 13);
+        uint v = Math.Min(still.Word2 & 0xFFFF, FlowingCoordinate) | ((uint)flow << 13);
+        return new ChunkVertex(still.Word0, (still.Word1 & 0xFFFF) | (u << 16), (still.Word2 & 0xFFFF0000) | v, still.Word3 | FlowingNormal);
+    }
+
     [HotPath]
     private ChunkVertex(uint word0, uint word1, uint word2, uint word3)
     {
@@ -191,14 +240,18 @@ public readonly struct ChunkVertex : IEquatable<ChunkVertex>
 
     /// <summary>Gets the texture coordinates, as the shader decodes them.</summary>
     [HotPath]
-    public Vector2 TextureCoordinates => new(Decode(Word1 >> 16), Decode(Word2 & 0xFFFF));
+    public Vector2 TextureCoordinates => new(Decode((Word1 >> 16) & CoordinateMask), Decode(Word2 & CoordinateMask));
 
     /// <summary>Gets the texture: its array and its layer.</summary>
     public TextureLocation Texture => new((int)(Word2 >> 27), (int)((Word2 >> 16) & 0x7FF));
 
-    /// <summary>Gets the normal; the reserved value 7 reads as <see cref="ChunkNormal.None"/>.</summary>
+    /// <summary>Gets the normal.</summary>
     [HotPath]
-    public ChunkNormal Normal => (Word3 & 7) is var normal && normal <= (uint)ChunkNormal.None ? (ChunkNormal)normal : ChunkNormal.None;
+    public ChunkNormal Normal => (ChunkNormal)Math.Min(IsFlowing ? Word1 >> 29 : Word3 & 7, (uint)ChunkNormal.None);
+
+    /// <summary>Gets the rate of the flow, from 1 to <see cref="MaxFlow"/>, or 0 for a vertex that does not flow (<see cref="Flowing"/>).</summary>
+    [HotPath]
+    public int Flow => IsFlowing ? (int)((Word2 >> 13) & 7) : 0;
 
     /// <summary>Gets the ambient occlusion, from 0 to 3.</summary>
     [HotPath]
@@ -250,6 +303,12 @@ public readonly struct ChunkVertex : IEquatable<ChunkVertex>
     /// <param name="right">The second vertex.</param>
     /// <returns><see langword="true"/> when their words differ.</returns>
     public static bool operator !=(ChunkVertex left, ChunkVertex right) => !left.Equals(right);
+
+    [HotPath]
+    private bool IsFlowing => (Word3 & 7) == FlowingNormal;
+
+    [HotPath]
+    private uint CoordinateMask => IsFlowing ? FlowingCoordinate : 0xFFFF;
 
     [HotPath]
     private static uint EncodePosition(float value) => Quantize(value - MinPosition);

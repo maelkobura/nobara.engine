@@ -198,6 +198,10 @@ night cycle sets it from its clock, such as a pale blue at night. It changes
 the image at the next frame, without a remesh, and does not change the light
 that gameplay reads.
 
+`Time` is the time of the frame in seconds, for what a shader moves by itself. It
+goes back to 0 every 256 seconds (`TimePeriod`), so that it stays precise in a
+shader: a motion that repeats a whole number of times in that period never jumps.
+
 A `Camera` looks along its local -Z axis, with +Y up. Its projection reverses
 depth: the near plane has depth 1, the far plane, infinite by default, depth
 0. Clear depth to `Camera.ClearDepth` and test with `Camera.DepthCompare`
@@ -471,6 +475,11 @@ same steps), its `TextureLocation` (arrays 0 to 31, layers 0 to 2047), its
 ambient occlusion (0 to 3), and its tint (0 to 127). Values outside their
 range are clamped. The four words are documented on the type.
 
+`ChunkVertex.Flowing` makes a vertex of a surface that flows, such as a river:
+its texture goes toward +V as time passes, without a remesh, at one of seven
+rates, from 1/8 to 8 times per second. The rate takes no more room: it is in the
+high bits of the texture coordinates, which stop at 8 for these vertices.
+
 The tint of a vertex is an index into the palette of `SetTints`: 128 linear
 colors, white by default, that multiply the texture in the shader. Index 0
 stays white, the tint of vertices without one. The palette reaches the GPU
@@ -555,7 +564,9 @@ section, per instance), the storage buffer of the groups at binding 7
 (`ChunkGeometry.GroupsBinding`), and the storage buffer of the tints at
 binding 8 (`ChunkGeometry.TintsBinding`), which the resource set of
 `DrawLayout` binds. `nobara_decodeChunkVertex` decodes a vertex,
-`nobara_chunkTint` gives the color of its tint,
+`nobara_chunkTexCoord(vertex, time)` gives its texture coordinates at a time,
+which move for a surface that flows (`RenderView.Time`), `nobara_chunkTint` gives
+the color of its tint,
 `nobara_chunkPosition` gives a position relative to the camera, computed from
 whole chunk coordinates so that it is as precise a billion blocks from the
 origin as at the origin, `nobara_chunkNormal` turns a normal with its group,

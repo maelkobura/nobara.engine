@@ -62,6 +62,36 @@ public sealed class ChunkVertexTests
     }
 
     [Fact]
+    public void AVertexThatFlowsKeepsItsNormalAndItsRateBesideItsOtherFields()
+    {
+        foreach (ChunkNormal normal in Enum.GetValues<ChunkNormal>())
+        {
+            for (int flow = 1; flow <= ChunkVertex.MaxFlow; flow++)
+            {
+                var vertex = ChunkVertex.Flowing(new Vector3(-3.5f, 12.25f, 47.5f), new Vector2(1.75f, 7.0625f), new TextureLocation(17, 1234), normal, new ChunkLight(15, 2.5f, 7.5f, 15.5f), flow, 2, 101);
+
+                Assert.Equal((normal, flow), (vertex.Normal, vertex.Flow));
+                Assert.Equal(new Vector2(1.75f, 7.0625f), vertex.TextureCoordinates);
+                Assert.Equal(new Vector3(-3.5f, 12.25f, 47.5f), vertex.Position);
+                Assert.Equal(new TextureLocation(17, 1234), vertex.Texture);
+                Assert.Equal(new ChunkLight(15, 2.5f, 7.5f, 15.5f), vertex.Light);
+                Assert.Equal((2, 101), (vertex.AmbientOcclusion, vertex.Tint));
+            }
+        }
+    }
+
+    [Fact]
+    public void AVertexWithoutAFlowIsAnOrdinaryOneAndTheTextureCoordinatesOfAFlowAreClamped()
+    {
+        Assert.Equal(new ChunkVertex(default, new Vector2(20, 3), default, ChunkNormal.PositiveY, ChunkLight.Full), ChunkVertex.Flowing(default, new Vector2(20, 3), default, ChunkNormal.PositiveY, ChunkLight.Full, 0));
+
+        var clamped = ChunkVertex.Flowing(default, new Vector2(20, -3), default, ChunkNormal.PositiveY, ChunkLight.Full, 1);
+        Assert.Equal(new Vector2(ChunkVertex.MaxFlowingTextureCoordinate - ChunkVertex.PositionStep, 0), clamped.TextureCoordinates);
+        Assert.Throws<ArgumentOutOfRangeException>(() => ChunkVertex.Flowing(default, default, default, ChunkNormal.PositiveY, ChunkLight.Full, 8));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ChunkVertex.Flowing(default, default, default, ChunkNormal.PositiveY, ChunkLight.Full, -1));
+    }
+
+    [Fact]
     public void TheLayoutReadsTheFourWordsAtOneLocation()
     {
         Graphics.VertexBufferLayout layout = ChunkVertex.Layout(3);
