@@ -70,17 +70,18 @@ public sealed class NetworkVoxelModule : IModule
     {
         INetwork network = context.Resolve<INetwork>();
         Wire = new ChunkWire(network);
+        _chunks.Network = network;
         _chunks.Attachments.Attach(context, network);
         Grids = new GridReplication(context, context.Resolve<INetworkEntities>());
         if (context.Side == Side.Server)
         {
-            _chunks.Streamer = new ChunkStreamer(context, network, Wire, _chunks.Attachments);
+            _chunks.Streamer = new ChunkStreamer(context, network, Wire, _chunks.Attachments, _chunks.Updates);
             Grids.Streamer = _chunks.Streamer;
             _chunks.Requests = new BlockRequestServer(context, network, Wire, _chunks.Streamer);
         }
         else
         {
-            _chunks.Receiver = new ChunkReceiver(context, network, Wire, _chunks.Attachments, _chunks.Raise) { Grids = Grids };
+            _chunks.Receiver = new ChunkReceiver(context, network, Wire, _chunks.Attachments, _chunks.Updates, _chunks.Raise) { Grids = Grids };
             Grids.Receiver = _chunks.Receiver;
             _chunks.Router = new BlockRequestRouter(context, network, Wire, _chunks.Receiver, Grids);
         }

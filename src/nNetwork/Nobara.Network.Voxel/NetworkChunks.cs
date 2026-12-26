@@ -36,6 +36,26 @@ public interface INetworkChunks
     ChunkAttachment<TContent> AddAttachment<TContent>(ModuleContext module, string name, IChunkAttachmentHandler<TContent> handler)
         where TContent : class;
 
+    /// <summary>
+    /// Adds a kind of update of the chunks of the terrains, for the data that
+    /// a module writes in them without a batch of blocks, such as a channel
+    /// written in place. Call it on both sides, while the module initializes.
+    /// </summary>
+    /// <param name="module">The module that adds it, which the faults of the handler are charged to.</param>
+    /// <param name="name">The name of the message type of the updates, such as <c>fluid.cells</c>.</param>
+    /// <param name="handler">Sends the updates on a server, and applies them on a client.</param>
+    /// <returns>The updates, which the handler sends with.</returns>
+    /// <exception cref="ArgumentException">A message type has the name already.</exception>
+    /// <exception cref="InvalidOperationException">The context started: add updates while initializing.</exception>
+    ChunkUpdates AddUpdates(ModuleContext module, string name, IChunkUpdateHandler handler);
+
+    /// <summary>Gets what went through a kind of updates.</summary>
+    /// <param name="name">The name given to <see cref="AddUpdates"/>.</param>
+    /// <param name="connection">On a server, the connection of a client; on a client, the one to its server.</param>
+    /// <param name="statistics">Receives the measurements, or the default when the method returns <see langword="false"/>.</param>
+    /// <returns><see langword="false"/> when no module added such updates, and on a server when the connection has no area of interest.</returns>
+    bool TryGetUpdateStatistics(string name, NetworkConnection connection, out ChunkUpdateStatistics statistics);
+
     /// <summary>Gets, on a server, what it sent to one client so far.</summary>
     /// <param name="connection">The connection of the client.</param>
     /// <param name="statistics">Receives the measurements, or the default when the method returns <see langword="false"/>.</param>
@@ -198,6 +218,12 @@ internal sealed class NetworkChunks : INetworkChunks
     /// <summary>Gets the attachments that modules add to the chunks.</summary>
     public ChunkAttachmentRegistry Attachments { get; } = new();
 
+    /// <summary>Gets the kinds of updates that modules send, by <see cref="ChunkUpdates.Index"/>.</summary>
+    public List<ChunkUpdates> Updates { get; } = [];
+
+    /// <summary>Gets or sets the network of the context, once the extension initialized.</summary>
+    public INetwork? Network { get; set; }
+
     /// <summary>Gets or sets the streamer of a server, once the extension initialized.</summary>
     public ChunkStreamer? Streamer { get; set; }
 
@@ -256,6 +282,35 @@ internal sealed class NetworkChunks : INetworkChunks
     /// <inheritdoc/>
     public ChunkAttachment<TContent> AddAttachment<TContent>(ModuleContext module, string name, IChunkAttachmentHandler<TContent> handler)
         where TContent : class => Attachments.Add(module, name, handler);
+
+    /// <inheritdoc/>
+    public ChunkUpdates AddUpdates(ModuleContext module, string name, IChunkUpdateHandler handler)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(handler);
+        if (Attachments.Closed || Network is null) throw new InvalidOperationException($"Module '{module.Module.Id}' adds the chunk updates '{name}' outside its initialization: declare a dependency on '{NetworkVoxelModule.ModuleId}', and add them while the module initializes.");
+
+        // On the channel of the chunks, which keeps the updates in order with the records and the differences.
+        ByteMessageType type = Network.DeclareBytes(name, NetworkChannel.Chunks, MessageDirection.ServerToClient, ChunkUpdates.MaxMessageSize, MessageRate.Unlimited);
+        var updates = new ChunkUpdates(module, name, handler, type, Updates.Count) { Streamer = Streamer };
+        Updates.Add(updates);
+        Receiver?.Attach(updates);
+        return updates;
+    }
+
+    /// <inheritdoc/>
+    public bool TryGetUpdateStatistics(string name, NetworkConnection connection, out ChunkUpdateStatistics statistics)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(connection);
+        statistics = default;
+        if (Updates.Find(updates => updates.Name == name) is not { } found) return false;
+        if (Streamer is not null) return Streamer.TryGetUpdateStatistics(found, connection, out statistics);
+        if (Receiver is null) return false;
+        statistics = Receiver.GetUpdateStatistics(found);
+        return true;
+    }
 
     /// <inheritdoc/>
     public IDisposable SubscribeDisplayEvents(ModuleContext module, Action<ChunkDisplayEvent> handler)

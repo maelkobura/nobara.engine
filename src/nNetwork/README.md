@@ -158,6 +158,7 @@ The types used with them:
 | `NetworkVoxelModule`, `NetworkVoxelSettings`, `INetworkChunks`, `ChunkStreamStatistics`, `ChunkReceiveStatistics` (nNetwork.Voxel) | The identifier of the extension that streams chunks, its configuration keys, what a server sent to each client, and what a client received; see [Chunk streaming](#chunk-streaming). |
 | `INetworkChunks.SubscribeDisplayEvents`, `ChunkDisplayEvent`, `DisplayCell`, `DiffStreamStatistics`, `DiffReceiveStatistics` (nNetwork.Voxel) | The display events of the changes of a chunk on a client, and the measurements of the differences on both sides; see [Chunk differences](#chunk-differences). |
 | `INetworkChunks.AddAttachment`, `ChunkAttachment<TContent>`, `IChunkAttachmentHandler<TContent>` (nNetwork.Voxel) | Modules send their own data with each chunk; see [Chunk attachments](#chunk-attachments). |
+| `INetworkChunks.AddUpdates`, `ChunkUpdates`, `ChunkUpdateMessage`, `IChunkUpdateHandler`, `ChunkUpdateStatistics` (nNetwork.Voxel) | Modules send the changes of what they write in the chunks without a batch of blocks; see [Chunk updates](#chunk-updates). |
 | `INetworkChunks.TryGetRequestStatistics`, `BlockRequestStatistics` (nNetwork.Voxel) | What became of the block requests of the clients, on both sides; see [Block requests](#block-requests). |
 | `MemoryTransportModule`, `MemoryTransportSettings` (nNetwork.MemoryTransport) | The name of the memory transport, its conventional address, and its configuration keys; see [Transport in memory](#transport-in-memory). |
 | `INetworkInputs`, `InputType<T>` | The inputs of the players: their declaration, what a client submits at each tick, and what a server gives for the tick that runs; see [Inputs](#inputs). The guide [Declare the inputs of a player](../../docs/guides/declare-player-inputs.md) shows them. |
@@ -507,6 +508,38 @@ attachment does not read, the chunk loads without it, and the attachment is coun
 the server, or writes too much, is a fault of its module, and the chunk goes
 without the attachment. Only the terrains have attachments: the chunks of a [replicated
 grid](#replicated-grids) do not.
+
+### Chunk updates
+
+A module that writes a channel of the chunks [in
+place](../nVoxel/README.md#channels-written-in-place) changes no block, so no
+difference tells it to the clients. It sends updates of its own instead: while it
+initializes, on both sides, it calls `INetworkChunks.AddUpdates` with the name of a
+message type and an `IChunkUpdateHandler`.
+
+- On the server, `Send` runs at the end of each tick, after the records and the
+  differences, and before the answers to the block requests. The module chooses what to
+  send and when, asks which clients hold a chunk with `ChunkUpdates.GetHolders`, makes a
+  message once with `TryEncode`, and gives it to each of them with `Send`. The bytes count
+  in the rate of the chunks of the client.
+- On the client, `Apply` runs in a tick, in the system `nobara.network.voxel.updates`,
+  after `nobara.voxel.batches`. An update waits until its chunk is in memory and the
+  differences that came before it are applied. A new record of the chunk drops the
+  updates that wait, since it holds what they tell.
+- `Land` tells the client side of the module that a chunk took a whole record.
+
+An update carries values, not variations: a client may receive one whose values its
+record holds already. A message has the coordinate of the chunk, three
+variable-length integers, the length of the content before compression, or 0 when it is
+not compressed, then the content. It goes on the channel `Chunks`, in one piece: a content
+has 80 KiB at most, and `TryEncode` answers `false` for one that stays too long once
+compressed. Above `networkvoxel.diffCompressionThreshold`, it is compressed with LZ4 when
+that is shorter.
+
+When `Apply` answers `false`, because the bytes do not read, the client counts the update,
+logs it, and asks for the whole chunk again.
+`INetworkChunks.TryGetUpdateStatistics` gives the messages and the bytes of each kind of
+update on both sides. Only the terrains have updates.
 
 ### Chunk differences
 

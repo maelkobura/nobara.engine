@@ -290,6 +290,12 @@ the whole chunk when that is shorter. A client checks the version it
 continues from, and asks for the chunk again when it differs. See [chunk
 differences](../../src/nNetwork/README.md#chunk-differences).
 
+### Chunk update
+
+What a module sends to the clients that hold a [chunk](#chunk) when it changed the
+data of the chunk without changing a block, such as the [fluid layer](#fluid-layer).
+See [the nNetwork module sheet](../../src/nNetwork/README.md#chunk-updates).
+
 ### Fresh list
 
 A [chunk difference](#chunk-difference) of a replicated grid that names

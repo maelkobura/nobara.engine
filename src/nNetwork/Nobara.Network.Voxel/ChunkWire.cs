@@ -168,6 +168,13 @@ internal sealed class ChunkWire
         return LZ4Codec.Encode(source, destination, LZ4Level.L00_FAST);
     }
 
+    /// <summary>Decompresses an LZ4 block that comes from the network.</summary>
+    /// <param name="block">The block.</param>
+    /// <param name="destination">Receives the bytes, as many as were announced.</param>
+    /// <returns><see langword="false"/> when the block is not valid, or does not fill <paramref name="destination"/>.</returns>
+    [HotPath]
+    public static bool TryDecompress(ReadOnlySpan<byte> block, Span<byte> destination) => LZ4Codec.Decode(block, destination) == destination.Length;
+
     /// <summary>Reads and checks the header of a record received from a server.</summary>
     /// <param name="record">The whole record.</param>
     /// <param name="header">Receives the header.</param>
