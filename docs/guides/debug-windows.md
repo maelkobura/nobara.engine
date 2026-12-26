@@ -42,6 +42,33 @@ then pick the window in the `Windows` menu.
 The code of both steps is in [the module sheet of
 nDebug](../../src/nDebug/README.md#add-a-debug-window-to-a-module).
 
+## Look at the generation of a world
+
+nWorld has a window of its own, `Generation`, to write a
+[generator](write-a-generator.md) or to find out why chunks come late. The
+server generates and the client shows: the window needs nNetwork, and a server
+in development mode. While it is open, it asks the server for what it shows,
+and closing it stops everything on the server within 3 seconds.
+
+- **The map** shows the biomes, or one axis of the selector, from above or in a
+  vertical cut along X. The pointer gives the block, and its biome or its value.
+  `Scale` goes from 1 to 256 blocks for each point. The map is what the selector
+  chooses, not what a stage or the game changed afterward.
+- **The structures** are drawn over it, up to 32 blocks for each point: the
+  whole in red, its pieces in orange. They are plans: their chunks need not exist.
+- **The chunks** around the middle are drawn over it too: gray for one that
+  waits, from yellow to green stage after stage, white in memory, red for a
+  failure.
+- **Dimension** gives the biome and the value of each axis where the player is,
+  and the number of [proto-chunks](../explanation/glossary.md#proto-chunk) kept.
+- **Stages** gives the time of each stage. Turn the profiler of the server on
+  first, in the `Profiler` window of a solo game. The chunks generated again to be
+  checked count too.
+- **Generate a chunk again** generates one twice, apart, and tells whether the
+  results are the same, or which stage differs first. The world does not change.
+
+The seed never leaves the server.
+
 ## Check the result
 
 Start the game in development mode, press F1, and open the window. Open the
