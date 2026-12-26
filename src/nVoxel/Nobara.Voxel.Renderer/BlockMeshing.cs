@@ -254,6 +254,18 @@ public interface IVoxelMeshing
     /// <exception cref="InvalidOperationException">nVoxel.Renderer started.</exception>
     TintRegistration RegisterBlockTints(ModuleContext owner, IBlockTintSource source);
 
+    /// <summary>
+    /// Registers what draws a layer that a module keeps in the chunks beside
+    /// the blocks, such as fluids. Register it while the module registers or
+    /// initializes.
+    /// </summary>
+    /// <param name="owner">The module.</param>
+    /// <param name="mesher">The mesher.</param>
+    /// <returns>The registration, with which the module tells that the layer changed.</returns>
+    /// <exception cref="ArgumentException">The mesher reads no channel.</exception>
+    /// <exception cref="InvalidOperationException">nVoxel.Renderer started.</exception>
+    LayerMesherRegistration RegisterLayerMesher(ModuleContext owner, ILayerMesher mesher);
+
     /// <summary>Gets the visual of a block state, once nVoxel.Renderer started.</summary>
     /// <param name="state">The state.</param>
     /// <returns>The visual.</returns>

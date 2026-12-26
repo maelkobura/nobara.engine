@@ -26,6 +26,14 @@ internal sealed class MeshWork
     /// <summary>Gets or sets what holds the tints by position of the chunk; created at the first remesh with an <see cref="IBlockTintSource"/>.</summary>
     public ChunkTints? Tints { get; set; }
 
+    /// <summary>Gets the layers of the modules, in the order of their registrations; created at the first remesh that meets one.</summary>
+    public List<LayerWork> Layers { [HotPath] get; } = [];
+
+    public LayerMeshWriter LayerWriter { [HotPath] get; } = new();
+
+    /// <summary>Gets or sets whether the chunk has no block: only its layers are meshed.</summary>
+    public bool IsAir { [HotPath] get; set; }
+
     public BlockVisuals Visuals { get; set; } = null!;
 
     public ChunkEntry? Entry { get; set; }
@@ -47,7 +55,21 @@ internal sealed class MeshWork
             Light!.Expand(Input.Light);
         }
 
-        Mesher.Mesh(Input, Visuals, Output);
+        if (IsAir)
+        {
+            Output.Reset();
+        }
+        else
+        {
+            Mesher.Mesh(Input, Visuals, Output);
+        }
+
+        foreach (LayerWork layer in Layers)
+        {
+            if (!layer.IsActive) continue;
+            LayerWriter.Begin(Output);
+            layer.Mesher.Mesh(new LayerMeshContext(Input, Visuals, layer.Channels), LayerWriter);
+        }
     }
 }
 
@@ -121,6 +143,7 @@ internal sealed class ChunkRemesher : IRenderExtractor, IVoxelMeshing
     private readonly List<GridEntry> _gridScratch = [];
     private readonly DistanceOrder _order = new();
     private readonly Dictionary<string, IBlockMesher> _meshers = new(StringComparer.Ordinal);
+    private readonly List<LayerMesherRegistration> _layers = [];
     private IChunkLoading _loading = null!;
     private IShapeRegistry _shapes = null!;
     private Nobara.Blocks.IBlockRegistry _blocks = null!;
@@ -213,6 +236,55 @@ internal sealed class ChunkRemesher : IRenderExtractor, IVoxelMeshing
         Tints.Add(registration);
         return registration;
     }
+
+    public LayerMesherRegistration RegisterLayerMesher(ModuleContext owner, ILayerMesher mesher)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(mesher);
+        if (_started)
+        {
+            throw new InvalidOperationException("Meshers are registered before nVoxel.Renderer starts, while modules register or initialize.");
+        }
+
+        var registration = new LayerMesherRegistration(this, owner, mesher);
+        if (registration.Channels.Length == 0) throw new ArgumentException("A mesher of a layer reads one channel or more.", nameof(mesher));
+        _layers.Add(registration);
+        return registration;
+    }
+
+    /// <summary>Marks a chunk whose layer changed, and the neighbors that show the cells that changed.</summary>
+    internal void OnLayerChanged(LayerMesherRegistration layer, Grid grid, ChunkCoordinate chunk, LocalBlockCoordinate from, LocalBlockCoordinate to)
+    {
+        if (_visuals is null || !_grids.TryGetValue(grid, out GridEntry? entry) || !entry.Chunks.TryGetValue(chunk, out ChunkEntry? chunkEntry))
+        {
+            return;
+        }
+
+        Mark(chunkEntry, urgent: false);
+        const int Last = VoxelCoordinates.ChunkSize - 1;
+        MarkNeighbors(entry, chunk, from.X == 0 ? -1 : 0, from.Y == 0 ? -1 : 0, from.Z == 0 ? -1 : 0, to.X == Last ? 1 : 0, to.Y == Last ? 1 : 0, to.Z == Last ? 1 : 0, layer: layer);
+    }
+
+    /// <summary>Marks every chunk that holds something of a layer.</summary>
+    internal void OnLayerChanged(LayerMesherRegistration layer)
+    {
+        foreach (GridEntry grid in _grids.Values)
+        {
+            foreach (ChunkEntry entry in grid.Chunks.Values)
+            {
+                if (HasContent(entry, layer)) Mark(entry, urgent: false);
+            }
+        }
+    }
+
+    /// <summary>Forgets a mesher that was disposed.</summary>
+    internal void Remove(LayerMesherRegistration layer) => _layers.Remove(layer);
+
+    private static bool HasContent(ChunkEntry entry, LayerMesherRegistration layer) =>
+        !entry.Grid.Grid.IsDestroyed && entry.Grid.Grid.Storage.TryGetChunk(entry.Coordinate, out Chunk? chunk) && layer.HasContent(chunk!);
+
+    /// <summary>Gets the meshers of layers.</summary>
+    internal IReadOnlyList<LayerMesherRegistration> Layers => _layers;
 
     /// <summary>Gets the modules that share the palette of tints.</summary>
     internal TintUsers Tints { get; }
@@ -409,7 +481,7 @@ internal sealed class ChunkRemesher : IRenderExtractor, IVoxelMeshing
         }
     }
 
-    private void MarkNeighbors(GridEntry grid, ChunkCoordinate chunk, int minX, int minY, int minZ, int maxX, int maxY, int maxZ, bool urgent = false)
+    private void MarkNeighbors(GridEntry grid, ChunkCoordinate chunk, int minX, int minY, int minZ, int maxX, int maxY, int maxZ, bool urgent = false, LayerMesherRegistration? layer = null)
     {
         for (int dy = minY; dy <= maxY; dy++)
         {
@@ -423,7 +495,7 @@ internal sealed class ChunkRemesher : IRenderExtractor, IVoxelMeshing
                     }
 
                     var neighbor = new ChunkCoordinate(chunk.X + dx, chunk.Y + dy, chunk.Z + dz);
-                    if (grid.Chunks.TryGetValue(neighbor, out ChunkEntry? entry) && (entry.Meshed >= 0 || entry.Running is not null))
+                    if (grid.Chunks.TryGetValue(neighbor, out ChunkEntry? entry) && (entry.Meshed >= 0 || entry.Running is not null) && (layer is null || HasContent(entry, layer)))
                     {
                         Mark(entry, urgent);
                     }
@@ -561,6 +633,9 @@ internal sealed class ChunkRemesher : IRenderExtractor, IVoxelMeshing
                 {
                     Mark(entry, work.Urgent);
                 }
+
+                // A change of light or of a layer may have marked the chunk since: the block that a player changed still comes first.
+                entry.Urgent |= work.Urgent;
             }
             else
             {
@@ -673,8 +748,9 @@ internal sealed class ChunkRemesher : IRenderExtractor, IVoxelMeshing
         entry.Urgent = false;
         _startedCount++;
 
-        // A chunk of air has no geometry, whatever its neighbors: no job.
-        if (chunk!.Palette.IsUniform && chunk.Palette.GetEntry(0) == 0)
+        // A chunk of air without a layer has no geometry, whatever its neighbors: no job.
+        bool isAir = chunk!.Palette.IsUniform && chunk.Palette.GetEntry(0) == 0;
+        if (isAir && !HasLayer(chunk))
         {
             if (entry.Section.IsValid)
             {
@@ -694,6 +770,7 @@ internal sealed class ChunkRemesher : IRenderExtractor, IVoxelMeshing
         work.Generation = entry.Generation;
         work.Version = chunk.Version;
         work.Urgent = urgent;
+        work.IsAir = isAir;
         Copy(grid, entry.Coordinate, chunk, work.Input);
 
         // The light is copied with the blocks: a change of either marks the chunk again, which discards the result.
@@ -714,9 +791,87 @@ internal sealed class ChunkRemesher : IRenderExtractor, IVoxelMeshing
             if (source.TryFreeze(grid, entry.Coordinate, work.Tints)) work.Input.Tints = work.Tints;
         }
 
+        FreezeLayers(grid, entry.Coordinate, chunk, work);
         entry.Running = work;
         work.Handle = _context.Jobs.Schedule(new MeshJob(work), priority: JobPriority.Background);
         _running.Add(work);
+    }
+
+    private bool HasLayer(Chunk chunk)
+    {
+        foreach (LayerMesherRegistration layer in _layers)
+        {
+            if (layer.HasContent(chunk) && IsActive(layer)) return true;
+        }
+
+        return false;
+    }
+
+    private bool IsActive(LayerMesherRegistration layer) => _context.IsModuleActive(layer.Module.Module.Id);
+
+    // Copies the layers that hold something in the chunk.
+    private void FreezeLayers(Grid grid, ChunkCoordinate coordinate, Chunk chunk, MeshWork work)
+    {
+        for (int i = work.Layers.Count - 1; i >= 0; i--)
+        {
+            work.Layers[i].IsActive = false;
+
+            // A mesher that was disposed is not kept by the works that are used again.
+            if (!work.Layers[i].Registration.IsActive) work.Layers.RemoveAt(i);
+        }
+
+        foreach (LayerMesherRegistration registration in _layers)
+        {
+            if (!registration.HasContent(chunk) || !IsActive(registration)) continue;
+            LayerWork? layer = null;
+            foreach (LayerWork known in work.Layers)
+            {
+                if (ReferenceEquals(known.Registration, registration)) layer = known;
+            }
+
+            if (layer is null)
+            {
+                layer = new LayerWork(registration);
+                work.Layers.Add(layer);
+            }
+
+            layer.IsActive = layer.Mesher.TryFreeze(grid, coordinate);
+            if (!layer.IsActive) continue;
+            for (int i = 0; i < layer.Channels.Length; i++) CopyChannel(grid, coordinate, registration.Channels[i], layer.Channels[i]);
+        }
+    }
+
+    // The values of a channel in the cells of Copy.
+    internal static void CopyChannel(Grid grid, ChunkCoordinate coordinate, DenseChannelDefinition channel, uint[] values)
+    {
+        for (int cy = -1; cy <= 1; cy++)
+        {
+            for (int cz = -1; cz <= 1; cz++)
+            {
+                for (int cx = -1; cx <= 1; cx++)
+                {
+                    Range(cx, out int x0, out int x1);
+                    Range(cy, out int y0, out int y1);
+                    Range(cz, out int z0, out int z1);
+                    if (grid.Storage.TryGetChunk(new ChunkCoordinate(coordinate.X + cx, coordinate.Y + cy, coordinate.Z + cz), out Chunk? source))
+                    {
+                        source!.CopyChannel(
+                            channel,
+                            new LocalBlockCoordinate(x0 & 31, y0 & 31, z0 & 31),
+                            new LocalBlockCoordinate((x1 - 1) & 31, (y1 - 1) & 31, (z1 - 1) & 31),
+                            values.AsSpan(MeshInput.Index(x0, y0, z0)),
+                            MeshInput.Size,
+                            MeshInput.Size * MeshInput.Size);
+                        continue;
+                    }
+
+                    for (int y = y0; y < y1; y++)
+                    {
+                        for (int z = z0; z < z1; z++) values.AsSpan(MeshInput.Index(x0, y, z), x1 - x0).Fill(channel.DefaultValue);
+                    }
+                }
+            }
+        }
     }
 
     private void Recycle(MeshWork work)

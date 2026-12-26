@@ -63,6 +63,10 @@ public sealed class DenseChannelWriterTests : IDisposable
         uint[] read = new uint[Chunk.Volume];
         Assert.False(chunk.CopyChannel(definition, read));
         Assert.Equal(expected, read);
+        (LocalBlockCoordinate from, LocalBlockCoordinate to) = (new(3, 5, 7), new(31, 9, 8));
+        uint[] box = new uint[1000];
+        chunk.CopyChannel(definition, from, to, box, 40, 100);
+        CheckBox();
         for (int round = 0; round < 3; round++)
         {
             uint[] next = [.. expected];
@@ -89,7 +93,17 @@ public sealed class DenseChannelWriterTests : IDisposable
             }
 
             expected = next;
+            Array.Clear(box);
+            chunk.CopyChannel(definition, from, to, box, 40, 100);
+            CheckBox();
         }
+
+        void CheckBox() => Assert.All(Enumerable.Range(0, box.Length), i =>
+        {
+            (int x, int z, int y) = (i % 100 % 40, i % 100 / 40, i / 100);
+            bool inside = x < 29 && z < 2 && y < 5;
+            Assert.Equal(inside ? expected[VoxelCoordinates.ToIndex(new LocalBlockCoordinate(3 + x, 5 + y, 7 + z))] : 0, box[i]);
+        });
     }
 
     [Fact]
@@ -131,6 +145,9 @@ public sealed class DenseChannelWriterTests : IDisposable
         Assert.Throws<ArgumentException>(() => writer.WriteAll(chunk, new uint[10]));
         Assert.Throws<ArgumentException>(() => writer.WriteAll(chunk, new uint[Chunk.Volume], new ulong[1]));
         Assert.Throws<ArgumentException>(() => chunk.CopyChannel(_wet, new uint[1]));
+        Assert.Throws<ArgumentException>(() => chunk.CopyChannel(_wet, new LocalBlockCoordinate(2, 0, 0), new LocalBlockCoordinate(1, 0, 0), new uint[10], 10, 10));
+        Assert.Throws<ArgumentException>(() => chunk.CopyChannel(_wet, default, new LocalBlockCoordinate(1, 1, 1), new uint[7], 2, 4));
+        Assert.Throws<ArgumentException>(() => chunk.CopyChannel(_wet, default, new LocalBlockCoordinate(1, 1, 1), new uint[8], 1, 4));
     }
 
     [Fact]
