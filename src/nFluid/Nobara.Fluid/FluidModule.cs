@@ -35,10 +35,14 @@ public sealed class FluidModule : IModule
     private FluidLayer? _layer;
     private FluidSimulation? _simulation;
     private IDisposable? _inspection;
+    private IDisposable? _replication;
     private IDisposable? _debug;
 
     /// <summary>Gets what asks the server about its simulation; <see langword="null"/> without nNetwork.</summary>
     internal IDisposable? Inspection => _inspection;
+
+    /// <summary>Gets what sends the changes to the clients, or receives them; <see langword="null"/> without nNetwork.Voxel.</summary>
+    internal IDisposable? Replication => _replication;
 
     /// <inheritdoc/>
     public void Register(ModuleContext context)
@@ -66,6 +70,7 @@ public sealed class FluidModule : IModule
         _layer!.Initialize(context);
         _simulation!.Initialize();
         if (context.IsModuleActive(FluidInspection.NetworkModuleId)) _inspection = Inspect(context, _simulation);
+        if (context.IsModuleActive(FluidReplication.ModuleId)) _replication = Replicate(context, _layer, _fluids);
         if (context.IsModuleActive(FluidDebugWindow.DebugModuleId)) _debug = AddDebugWindow(context, _inspection, _fluids, context.IsModuleActive(FluidDebugWindow.RendererModuleId));
         context.Logger.Info($"The fluid registry holds {_fluids.Fluids.Count} fluids.");
     }
@@ -82,6 +87,7 @@ public sealed class FluidModule : IModule
     public void Release(ModuleContext context)
     {
         _debug?.Dispose();
+        _replication?.Dispose();
         _inspection?.Dispose();
     }
 
@@ -98,6 +104,12 @@ public sealed class FluidModule : IModule
             DropDrawing(_debug);
         }
 
+        if (dependency.Id is FluidReplication.ModuleId or FluidInspection.NetworkModuleId)
+        {
+            _replication?.Dispose();
+            _replication = null;
+        }
+
         if (dependency.Id == FluidInspection.NetworkModuleId)
         {
             _inspection?.Dispose();
@@ -107,6 +119,8 @@ public sealed class FluidModule : IModule
 
     // Methods of their own, so that the types of the optional dependencies load only when they run.
     private static IDisposable? Inspect(ModuleContext context, FluidSimulation simulation) => FluidInspection.Create(context, simulation);
+
+    private static IDisposable Replicate(ModuleContext context, FluidLayer layer, FluidRegistry fluids) => FluidReplication.Create(context, layer, fluids);
 
     private static IDisposable? AddDebugWindow(ModuleContext context, IDisposable? inspection, FluidRegistry fluids, bool hasRenderer) =>
         FluidDebugWindow.Add(context, inspection as FluidInspection, fluids, hasRenderer);

@@ -103,9 +103,17 @@ internal sealed partial class ChunkReceiver
 
         _held.Clear();
         _landed.Clear();
+        _updated.Clear();
     }
 
     private void DropQueue(HeldChunk held)
+    {
+        DropDiffs(held);
+        held.Attachments.Clear();
+        DropUpdates(held);
+    }
+
+    private void DropDiffs(HeldChunk held)
     {
         for (int i = 0; i < held.Queue.Count; i++)
         {
@@ -113,7 +121,6 @@ internal sealed partial class ChunkReceiver
         }
 
         held.Queue.Clear();
-        held.Attachments.Clear();
     }
 
     /// <summary>Stops applying differences to a chunk whose record did not read, until another record comes.</summary>
@@ -201,6 +208,8 @@ internal sealed partial class ChunkReceiver
             foreach ((ChunkAttachment attachment, object? content) in held.Attachments) LoadAttachment(attachment, terrain, chunk, content);
             held.Attachments.Clear();
         }
+
+        TellLanded(terrain, chunk);
     }
 
     /// <summary>Applies the differences that waited for a record that landed, in the order they came.</summary>
@@ -233,7 +242,8 @@ internal sealed partial class ChunkReceiver
                 }
             }
 
-            DropQueue(held);
+            // The updates stay: they apply in the next tick, after these differences.
+            DropDiffs(held);
         }
 
         _landed.Clear();
@@ -686,6 +696,7 @@ internal sealed partial class ChunkReceiver
     }
 
     /// <summary>Drops what the client holds of a chunk's changes and asks the server for the whole chunk, once until it comes.</summary>
+    [AllocatingWork("Only what does not agree with the server is asked again, once per chunk.")]
     private void Resync(ChunkCoordinate chunk, string reason)
     {
         if (!_held.TryGetValue(chunk, out HeldChunk? held))
@@ -727,6 +738,9 @@ internal sealed partial class ChunkReceiver
 
         /// <summary>The attachments that came alone, waiting for the record to land.</summary>
         public readonly List<(ChunkAttachment Attachment, object? Content)> Attachments = [];
+
+        /// <summary>The updates of the data that modules write in the chunk, waiting for the differences that came before them.</summary>
+        public readonly List<ReceivedUpdate> Updates = [];
     }
 
     private readonly record struct ParsedCell(int Index, uint State);

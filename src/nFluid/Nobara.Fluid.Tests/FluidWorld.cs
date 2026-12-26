@@ -24,9 +24,9 @@ internal sealed class FluidWorld : IDisposable
     private readonly BlockCoordinate _origin;
     private readonly List<IDisposable> _tickets = [];
 
-    public FluidWorld(string fluids = FluidHarness.Water + Lava, int budget = 1_000_000, int? workers = null, int radius = 1, BlockCoordinate origin = default, bool developmentMode = true, bool holds = true, Nobara.Network.Entities.Tests.Support.LinkHub? hub = null, string? addon = null, Action<ModuleContext>? initialize = null)
+    public FluidWorld(string fluids = FluidHarness.Water + Lava, int budget = 1_000_000, int? workers = null, int radius = 1, BlockCoordinate origin = default, bool developmentMode = true, bool holds = true, Nobara.Network.Entities.Tests.Support.LinkHub? hub = null, string? addon = null, Action<ModuleContext>? initialize = null, (string Key, string Value)[]? streaming = null)
     {
-        Harness = FluidHarness.Start(fluids, developmentMode, budget: budget, workers: workers, hub: hub, addon: addon, initialize: initialize);
+        Harness = FluidHarness.Start(fluids, developmentMode, budget: budget, workers: workers, hub: hub, addon: addon, initialize: initialize, streaming: streaming);
         _origin = origin;
         Terrain = Harness.Worlds.TryGetTerrain(DimensionId.Default, out Grid? terrain) ? terrain! : throw new InvalidOperationException("No terrain.");
         _provider = new Provider(Harness.State("stone"), Harness.Context.Resolve<IChunkSerialization>());

@@ -107,9 +107,11 @@ internal sealed partial class ChunkReceiver : IChunkContentProvider, IDisposable
     /// <param name="network">The network of the context.</param>
     /// <param name="wire">The message types of the extension.</param>
     /// <param name="attachments">What modules add to the chunks.</param>
+    /// <param name="updates">The kinds of updates that modules send, which come later (<see cref="Attach"/>).</param>
     /// <param name="raise">Hands a display event to the subscribers.</param>
-    public ChunkReceiver(ModuleContext context, INetwork network, ChunkWire wire, ChunkAttachmentRegistry attachments, Action<ChunkDisplayEvent> raise)
+    public ChunkReceiver(ModuleContext context, INetwork network, ChunkWire wire, ChunkAttachmentRegistry attachments, List<ChunkUpdates> updates, Action<ChunkDisplayEvent> raise)
     {
+        _updates = updates;
         _attachments = attachments;
         _raise = raise;
         _context = context;
@@ -136,6 +138,13 @@ internal sealed partial class ChunkReceiver : IChunkContentProvider, IDisposable
         _subscriptions.Add(_loading.SubscribeResidency(context, OnResidency));
         _subscriptions.Add(_sessions.SubscribeStarting(context, OnStarting));
         _subscriptions.Add(_sessions.SubscribeEnding(context, _ => Forget()));
+        _subscriptions.Add(context.Resolve<ITickSchedule>().AddSystem(context, UpdatesSystemName, TickStages.World, this, new TickSystemOptions
+        {
+            // The batches write the differences that came before the updates.
+            After = ["nobara.voxel.batches"],
+            Writes = [_worlds.ChunkAccess],
+            Side = Side.Client,
+        }));
     }
 
     /// <summary>Gets the number of chunks whose ticket the receiver holds; internal for the tests.</summary>
@@ -599,6 +608,7 @@ internal sealed partial class ChunkReceiver : IChunkContentProvider, IDisposable
             _attachmentTable = _attachments.GetTable(connection);
             _attachmentsReceived = 0;
             _attachmentsRejected = 0;
+            ClearUpdateStatistics();
             _measured = true;
             _chunksReceived = 0;
             _bytesReceived = 0;

@@ -17,7 +17,9 @@ using Nobara.Game;
 using Nobara.Items;
 using Nobara.Items.Build;
 using Nobara.Network;
+using Nobara.Network.Entities;
 using Nobara.Network.Entities.Tests.Support;
+using Nobara.Network.Voxel;
 using Nobara.ResourceCompiler;
 using Nobara.ResourceCompiler.Nof;
 using Nobara.Voxel;
@@ -47,6 +49,7 @@ internal sealed class FluidHarness : IDisposable
         """;
 
     private const string PlayState = "state:example.game.play";
+    private const string IdleState = "state:example.game.idle";
 
     private static readonly (string Id, Type Type, Func<IModule> Create)[] RealModules =
     [
@@ -61,15 +64,25 @@ internal sealed class FluidHarness : IDisposable
 
     private static readonly (string Id, Type Type, Func<IModule> Create) NetworkedModule = ("nobara.network", typeof(NetworkModule), () => new NetworkModule());
 
+    /// <summary>The modules that send the chunks to clients.</summary>
+    private static readonly (string Id, Type Type, Func<IModule> Create)[] StreamingModules =
+    [
+        ("nobara.network.entities", typeof(NetworkEntitiesModule), () => new NetworkEntitiesModule()),
+        (NetworkVoxelModule.ModuleId, typeof(NetworkVoxelModule), () => new NetworkVoxelModule()),
+    ];
+
     private readonly string _root = Path.Combine(Path.GetTempPath(), "nobara-fluid-tests", Guid.NewGuid().ToString("N"));
     private readonly ManualClock _clock = new();
     private readonly byte[] _resources;
     private readonly LinkHub? _hub;
     private readonly byte[]? _addon;
     private readonly Action<ModuleContext>? _initialize;
+    private readonly bool _streams;
+    private readonly (string Key, string Value)[] _settings;
     private Engine? _engine;
 
-    private FluidHarness(byte[] resources, LinkHub? hub, byte[]? addon, Action<ModuleContext>? initialize) => (_resources, _hub, _addon, _initialize) = (resources, hub, addon, initialize);
+    private FluidHarness(byte[] resources, LinkHub? hub, byte[]? addon, Action<ModuleContext>? initialize, (string Key, string Value)[]? settings) =>
+        (_resources, _hub, _addon, _initialize, _streams, _settings) = (resources, hub, addon, initialize, settings is not null, settings ?? []);
 
     /// <summary>Gets the free part of a tank, from 0 to 1: data of its block.</summary>
     public static BlockDataType<float> Room { get; } = new(
@@ -96,10 +109,13 @@ internal sealed class FluidHarness : IDisposable
 
     public IVoxelBatches Batches => Context.Resolve<IVoxelBatches>();
 
-    /// <summary>Gets the modules of the engine, with nNetwork when a hub links it to another one.</summary>
-    private IEnumerable<(string Id, Type Type, Func<IModule> Create)> Loaded => _hub is null ? RealModules : [NetworkedModule, .. RealModules];
+    /// <summary>Gets the transport, when a hub links the engine to another one.</summary>
+    public TestLink Link { get; private set; } = null!;
 
-    public static FluidHarness Start(string fluids = Water + Oil, bool developmentMode = true, Side side = Side.Server, int? budget = null, int? workers = null, LinkHub? hub = null, string? addon = null, Action<ModuleContext>? initialize = null)
+    /// <summary>Gets the modules of the engine, with nNetwork when a hub links it to another one, and nNetwork.Voxel when it has settings for it.</summary>
+    private IEnumerable<(string Id, Type Type, Func<IModule> Create)> Loaded => _hub is null ? RealModules : [NetworkedModule, .. RealModules, .. _streams ? StreamingModules : []];
+
+    public static FluidHarness Start(string fluids = Water + Oil, bool developmentMode = true, Side side = Side.Server, int? budget = null, int? workers = null, LinkHub? hub = null, string? addon = null, Action<ModuleContext>? initialize = null, (string Key, string Value)[]? streaming = null)
     {
         CompiledModule game = CompileGame(fluids);
         byte[]? added = null;
@@ -110,7 +126,7 @@ internal sealed class FluidHarness : IDisposable
             added = result.Bundle!.ToByteArray();
         }
 
-        var harness = new FluidHarness(game.Resources.ToByteArray(), hub, added, initialize);
+        var harness = new FluidHarness(game.Resources.ToByteArray(), hub, added, initialize, streaming);
         try
         {
             harness.Load(developmentMode, side, budget, workers);
@@ -183,6 +199,9 @@ internal sealed class FluidHarness : IDisposable
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
     }
 
+    /// <summary>Tells whether a key belongs to the user, of which a distribution gives the default only.</summary>
+    private static bool IsOfUser(string key) => key is VoxelSettings.ViewRadius or VoxelSettings.ViewHeight or NetworkSettings.PlayerName;
+
     private void Load(bool developmentMode, Side side, int? budget, int? workers)
     {
         var distribution = new F.DistributionManifest
@@ -193,7 +212,7 @@ internal sealed class FluidHarness : IDisposable
             Version = "0.1.0",
             ErrorPolicy = new F.ErrorPolicy { DefaultPolicy = F.Policy.Stop },
             Loop = new F.Loop { TickRate = 30 },
-            States = new F.InitialStates { Server = PlayState, Client = PlayState },
+            States = new F.InitialStates { Server = PlayState, Client = _streams ? IdleState : PlayState },
         };
         distribution.Loop.Phases.Add(new F.Phase { Name = "Input" });
         distribution.Loop.Phases.Add(new F.Phase { Name = "Simulation", Fixed = true });
@@ -204,6 +223,7 @@ internal sealed class FluidHarness : IDisposable
         }
 
         if (budget is { } operations) distribution.Settings.Add(new F.SettingValue { Operation = F.SettingValue.Types.Operation.Set, Key = FluidSettings.OperationsPerTick, Value = operations.ToString(System.Globalization.CultureInfo.InvariantCulture) });
+        foreach ((string key, string value) in _settings) distribution.Settings.Add(new F.SettingValue { Operation = IsOfUser(key) ? F.SettingValue.Types.Operation.Default : F.SettingValue.Types.Operation.Set, Key = key, Value = value });
         distribution.Settings.Add(new F.SettingValue { Operation = F.SettingValue.Types.Operation.Set, Key = VoxelSettings.UnloadDelay, Value = "0" });
         _engine = Engine.Load(new EngineOptions
         {
@@ -238,7 +258,11 @@ internal sealed class FluidHarness : IDisposable
 
             var game = new F.ModuleManifest { Format = 1, Id = module.Id, Version = "1.0.0", Level = F.Level.Game, Side = F.Side.Both };
             foreach (string dependency in harness.Loaded.Select(m => m.Id)) game.Dependencies.Add(new F.Dependency { Id = dependency, Range = "^1.0" });
-            if (module.Id == GameId) game.States.Add(new F.StateDeclaration { Id = PlayState });
+            if (module.Id == GameId)
+            {
+                game.States.Add(new F.StateDeclaration { Id = PlayState });
+                game.States.Add(new F.StateDeclaration { Id = IdleState });
+            }
             else game.Dependencies.Add(new F.Dependency { Id = GameId, Range = "^1.0" });
             return new ModuleImage(module.Id, "memory:" + module.Id, game.ToByteArray());
         }
@@ -264,7 +288,7 @@ internal sealed class FluidHarness : IDisposable
 
         public void Initialize(ModuleContext context)
         {
-            if (harness._hub is { } hub) context.Resolve<INetworkTransports>().Register(context, new TestLink(hub));
+            if (harness._hub is { } hub) context.Resolve<INetworkTransports>().Register(context, harness.Link = new TestLink(hub));
             IShapeRegistry shapes = context.Resolve<IShapeRegistry>();
             shapes.Register(context, new BoxShape("slab", _ => [new CollisionBox(Vector3.Zero, new Vector3(1, 0.5f, 1))]));
             shapes.Register(context, new BoxShape("stairs", _ => [new CollisionBox(Vector3.Zero, new Vector3(1, 0.5f, 1)), new CollisionBox(Vector3.Zero, new Vector3(1, 1, 0.5f))]));
@@ -272,6 +296,7 @@ internal sealed class FluidHarness : IDisposable
             shapes.Register(context, new TankShape());
             context.Resolve<IChunkSerialization>().Declare(context, Room);
             context.Resolve<IStateStack>().Register(context, PlayState, () => new Play(context.Resolve<IWorldSessions>()));
+            context.Resolve<IStateStack>().Register(context, IdleState, () => new Idle());
             harness._initialize?.Invoke(context);
         }
     }
@@ -280,6 +305,8 @@ internal sealed class FluidHarness : IDisposable
     {
         public override void Enter() => sessions.Start();
     }
+
+    private sealed class Idle : ApplicationState;
 
     private sealed class BoxShape(string name, Func<BlockShapeRequest, CollisionBox[]> boxes) : IBlockShape
     {

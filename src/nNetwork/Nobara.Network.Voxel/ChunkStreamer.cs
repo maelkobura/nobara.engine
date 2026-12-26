@@ -115,8 +115,10 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
     /// <param name="network">The network of the context.</param>
     /// <param name="wire">The message types of the extension.</param>
     /// <param name="attachments">What modules add to the chunks.</param>
-    public ChunkStreamer(ModuleContext context, INetwork network, ChunkWire wire, ChunkAttachmentRegistry attachments)
+    /// <param name="updates">The kinds of updates that modules send, which come later.</param>
+    public ChunkStreamer(ModuleContext context, INetwork network, ChunkWire wire, ChunkAttachmentRegistry attachments, List<ChunkUpdates> updates)
     {
+        _updates = updates;
         _attachments = attachments;
         _context = context;
         _network = network;
@@ -208,6 +210,7 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         if (_ordered.Count == 0)
         {
             _changedAttachments.Clear();
+            SendUpdates(time);
             return;
         }
 
@@ -242,6 +245,7 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         }
 
         SendGrids();
+        SendUpdates(time);
 
         // After every change of the tick: a client settles a request once the changes it caused are applied.
         Settled?.Invoke();
@@ -305,7 +309,7 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
 
     /// <summary>Rounds a length up to a power of two, so that reused buffers soon hold any chunk.</summary>
     [HotPath]
-    private static int RoundUp(int length) => length <= 1024 ? 1024 : (int)Math.Min(BitOperations.RoundUpToPowerOf2((uint)length), int.MaxValue);
+    internal static int RoundUp(int length) => length <= 1024 ? 1024 : (int)Math.Min(BitOperations.RoundUpToPowerOf2((uint)length), int.MaxValue);
 
     /// <summary>The key of a column of chunks in the table of the heights sent to a client.</summary>
     [HotPath]
@@ -1095,6 +1099,9 @@ internal sealed partial class ChunkStreamer : ITickSystem, IDisposable
         public long AttachmentsSent { get; set; }
 
         public long AttachmentBytes { get; set; }
+
+        /// <summary>What the client was sent of each kind of updates, by its index.</summary>
+        public List<ChunkUpdateStatistics> Updates { get; } = [];
 
         /// <summary>The replicated grids the client holds.</summary>
         public Dictionary<Grid, HeldGrid> Grids { get; } = [];

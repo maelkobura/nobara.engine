@@ -98,7 +98,7 @@ internal sealed partial class ChunkStreamer
 
     /// <summary>Tells whether a client was sent a chunk of the terrain and still follows it, such as in the margin of its area.</summary>
     [HotPath]
-    private bool IsHeld(Grid terrain, ChunkCoordinate chunk)
+    internal bool IsHeld(Grid terrain, ChunkCoordinate chunk)
     {
         var cell = new AreaCell(chunk.X, chunk.Y, chunk.Z);
         for (int i = 0; i < _ordered.Count; i++)

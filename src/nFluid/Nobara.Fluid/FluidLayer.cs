@@ -20,6 +20,9 @@ internal sealed class FluidLayer : IFluidLayer, ITickSystem
     /// <summary>The name of the system that tells the changes.</summary>
     public const string SystemName = "nobara.fluid.changes";
 
+    /// <summary>The name of the system of nNetwork.Voxel that sends the chunks.</summary>
+    private const string StreamSystemName = "nobara.network.voxel.stream";
+
     private readonly FluidRegistry _fluids;
     private readonly CapacityTable _capacities;
     private readonly DenseChannelDefinition _channel;
@@ -54,13 +57,22 @@ internal sealed class FluidLayer : IFluidLayer, ITickSystem
         IChunkSerialization serialization = context.Resolve<IChunkSerialization>();
         serialization.Declare(context, _channel);
         _writer = serialization.ClaimWriter(context, _channel);
-        if (!_isServer) return;
+        context.Resolve<ITickSchedule>().AddSystem(context, SystemName, TickStages.Late, this, new TickSystemOptions
+        {
+            // What the clients receive follows the changes of the tick.
+            Before = [StreamSystemName],
+            Writes = [context.Resolve<IVoxelWorlds>().ChunkAccess],
+        });
+        context.Resolve<IWorldSessions>().SubscribeEnded(context, _ => Clear(_changes));
+        if (!_isServer)
+        {
+            _writer.Replaced = OnReceived;
+            return;
+        }
 
         _writer.Replaced = OnReplaced;
         _writer.Moved = (grid, chunk, index) => Mark(grid, chunk, index).HasEmptied |= Get(chunk, index).IsEmpty;
         _writer.Lost = OnLost;
-        context.Resolve<ITickSchedule>().AddSystem(context, SystemName, TickStages.Late, this, new TickSystemOptions { Writes = [context.Resolve<IVoxelWorlds>().ChunkAccess] });
-        context.Resolve<IWorldSessions>().SubscribeEnded(context, _ => Clear(_changes));
     }
 
     [HotPath]
@@ -274,6 +286,37 @@ internal sealed class FluidLayer : IFluidLayer, ITickSystem
             Displace(replaced.Grid, replaced.Chunk, changes, new DisplacedFluid(change.LocalIndex, fluid, before.Amount - after.Amount));
         }
     }
+
+    /// <summary>On a client, tells the cells that a difference of the server gave another block or another fluid.</summary>
+    private void OnReceived(in ReplacedChannelCells replaced)
+    {
+        ChunkChanges changes = Track(replaced.Grid, replaced.Chunk);
+        changes.HasEmptied = true;
+        foreach (ReplacedChannelCell cell in replaced.Cells) changes.Cells[cell.LocalIndex >> 6] |= 1UL << (cell.LocalIndex & 63);
+    }
+
+    /// <summary>On a client, writes the cells that the server sent.</summary>
+    [HotPath]
+    internal void Adopt(Grid grid, Chunk chunk, ReadOnlySpan<DenseChannelWrite> writes)
+    {
+        Span<ulong> changed = stackalloc ulong[Chunk.Volume / 64];
+        changed.Clear();
+        if (_writer.Write(chunk, writes, changed) == 0) return;
+        ChunkChanges changes = Track(grid, chunk);
+        changes.HasEmptied = true;
+        for (int i = 0; i < changed.Length; i++) changes.Cells[i] |= changed[i];
+    }
+
+    /// <summary>On a client, writes what a cell shows, beside what the server sent.</summary>
+    [HotPath]
+    internal void Show(Grid grid, Chunk chunk, int index, FluidCell cell) => Write(grid, chunk, index, cell);
+
+    /// <summary>Notes that a cell may have changed.</summary>
+    [HotPath]
+    internal void MarkCell(Grid grid, Chunk chunk, int index) => Mark(grid, chunk, index);
+
+    /// <summary>Notes that every cell of a chunk may have changed.</summary>
+    internal void MarkAll(Grid grid, Chunk chunk) => Array.Fill(Track(grid, chunk).Cells, ulong.MaxValue);
 
     // The cell keeps its own fluid, or takes the one of the block that arrives: only the volume without a cell is told.
     private void OnLost(Grid grid, Chunk chunk, int index, uint value)

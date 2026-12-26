@@ -10,7 +10,7 @@ nFluid defines the resource type
 layer](../../docs/explanation/glossary.md#fluid-layer): what each cell contains,
 up to the [capacity](../../docs/explanation/glossary.md#capacity) that its block
 leaves. A module reads, fills, and drains it, and hears what changed. The layer
-is saved with the chunks, and sent to the clients with them.
+is saved with the chunks, sent to the clients with them, and kept up to date there.
 
 On the server, nFluid moves the fluids of the terrain. Those of the mode `Levels`
 fall, run toward the nearest drop, and dry up without their source. Those of the
@@ -51,6 +51,7 @@ Platform module, on the client and on the server.
 | `nobara.debug` | `^1.0` | Optional |
 | `nobara.graphics` | `^1.0` | Optional |
 | `nobara.network` | `^1.0` | Optional |
+| `nobara.network.voxel` | `^1.0` | Optional |
 | `nobara.renderer` | `^1.0` | Optional |
 <!-- nobara:generated:end -->
 
@@ -75,11 +76,15 @@ On the server, nFluid joins the simulation tick with three systems:
   the fluids;
 - `nobara.fluid.changes`, in the stage `Late`, tells the changes of the tick.
 
+A client has the last one, and `nobara.fluid.settled`, in the stage `World` after
+`nobara.voxel.batches`, which shows again the fluid of a cell once the server
+answered the request of a block there.
+
 | Service | Side | Use |
 | --- | --- | --- |
 | `IFluidRegistry` | Both | The fluids and their tags, from the initialization of the modules that depend on nFluid. |
 | `IFluidReactions` | Both | The reactions. A module may add some while it initializes. |
-| `IFluidLayer` | Both | What the cells hold. Writes and notifications on the server only. |
+| `IFluidLayer` | Both | What the cells hold. Writes on the server only. |
 | `IFluidSimulation` | Both | The active cells, the delay on the budget, the balance of the volumes, and the directions of a flow. All but the last are zero on a client. |
 
 | Type | Use |
@@ -234,6 +239,33 @@ has a sea, lakes, and pockets as resources.
 - What a later stage puts in a cell cuts its fluid. A later stage that opens a wall lets
   the fluid run once the chunk is loaded.
 
+### Clients
+
+With nNetwork.Voxel, a client holds the layer of its server and simulates nothing. It
+reads it with the same `IFluidLayer`, and `Subscribe` tells it each chunk that changed.
+
+- A chunk arrives with its fluid. The difference of a block carries the fluid of its
+  cell, so a block and what it leaves of the fluid change together.
+- The other changes go in [updates](../nNetwork/README.md#chunk-updates) named
+  `fluid.cells`, `fluid.updatesPerSecond` times per second, to the clients that hold the
+  chunk. An update has the cells that changed since the last one, in their last state:
+  their list, or the whole layer of the chunk when that is shorter once compressed.
+- While a cell still changes, it is left out as long as its fluid is the same and its
+  amount differs from the one sent by less than `fluid.updateThreshold`. A cell that
+  stopped for the time between two updates is sent as it is. The layer of a client is thus
+  the one of the server, unit by unit, once the fluids are at rest.
+- An update applies after the differences of blocks that the server sent before it, so
+  an older block never replaces a newer fluid.
+- Each client has a budget, `fluid.updateRate`. The nearest chunks go first, and the
+  others keep their cells for a later update. Each time a chunk waits, it counts as one
+  chunk nearer, so none waits forever.
+- A block that a player places in a fluid shows at once, and its cell then shows only
+  what the block leaves of the fluid. What the server sends for the cell meanwhile is kept
+  aside, and shown again if the server refuses the block.
+
+`INetworkChunks.TryGetUpdateStatistics("fluid.cells", connection, out …)` counts the
+updates and their bytes on both sides.
+
 ### Debug window
 
 With nDebug and nNetwork, a client has the window "Fluids": the active cells, the
@@ -273,7 +305,8 @@ it, and the save keeps its identifier until the module comes back.
 Emits no nEvent event. `IFluidLayer.Subscribe` calls a handler on the loop
 thread, once per chunk that changed during the tick, in the stage `Late`. What a
 handler writes is told on the next tick. A chunk that loads or unloads with its
-fluid is not told.
+fluid is not told. On a client, the changes are those that the server sent, and a chunk
+that is received again while it is in memory is told as a whole.
 
 ## Configuration
 
@@ -281,11 +314,17 @@ fluid is not told.
 | Key | Scope | Type | Default | Values | Side |
 | --- | --- | --- | --- | --- | --- |
 | `fluid.operationsPerTick` | distribution | int | `16384` | 1024 to … | both |
+| `fluid.updateRate` | distribution | int | `64` | 1 to 1048576 | server |
+| `fluid.updateThreshold` | distribution | int | `8` | 1 to 255 | server |
+| `fluid.updatesPerSecond` | distribution | int | `5` | 1 to 30 | server |
 <!-- nobara:generated:end -->
 
 | Key | Effect |
 | --- | --- |
 | `fluid.operationsPerTick` | The updates of cells that the simulation may do in a tick. The nearest chunks to the players go first, and the rest waits for the next tick. |
+| `fluid.updatesPerSecond` | How often a server sends the changes of the fluids, rounded to a whole number of ticks. More is smoother, and sends more. |
+| `fluid.updateThreshold` | The change of amount, out of 255, from which a cell that still changes is sent again. 1 sends every change. |
+| `fluid.updateRate` | The rate of these updates to a client, in KiB per second. What is left waits, the nearest chunks to the client first. |
 
 ## Resources
 
@@ -351,6 +390,26 @@ fluid is not told.
   of its writes. They come from a pool, until the chunk is at rest. A flow allocates
   nothing once warm.
 
+- A cave of 10,000 cells that is flooded, as one client receives it, through no more than
+  the chunks that hold it. A volume enters through 20 holes in the roof for a minute; a
+  fluid of the mode `Levels` fills every cell in two seconds. "Error" is the mean
+  difference between the amounts of the server and of the client while it runs:
+
+  | Fluid, updates per second, threshold | Mean | Worst second | Error |
+  | --- | --- | --- | --- |
+  | `Volume`, 2, 8 | 6.4 KiB/s | 8.0 KiB/s | 4.0 |
+  | `Volume`, 5, 1 | 17.3 KiB/s | 22.4 KiB/s | 4.4 |
+  | `Volume`, 5, 8 (default) | 13.3 KiB/s | 16.1 KiB/s | 4.4 |
+  | `Volume`, 5, 16 | 9.5 KiB/s | 12.7 KiB/s | 5.0 |
+  | `Volume`, 10, 8 | 25.1 KiB/s | 30.1 KiB/s | 3.0 |
+  | `Levels`, 2, 8 | 0.7 KiB/s | 0.8 KiB/s | 9.4 |
+  | `Levels`, 5, 8 (default) | 2.4 KiB/s | 2.6 KiB/s | 8.0 |
+  | `Levels`, 10, 8 | 3.4 KiB/s | 4.0 KiB/s | 5.2 |
+
+- A server keeps 80 KiB, and the last messages, per chunk whose fluid changes and that a
+  client holds, until ten updates after the last change: two seconds by default. They come from a pool, and sending and applying the
+  updates allocate nothing once warm.
+
 ## Known limitations
 
 - No fluid acts on an entity, and nothing draws them, apart from the debug window.
@@ -368,11 +427,12 @@ fluid is not told.
   it waits at its edge.
 - After `IChunkLoading.Reload` replaced the content of a chunk on a server, a flow
   that turned toward it in another chunk may keep its way until something wakes it.
-  A reload that changes the fluid and no block wakes nothing.
-- A client receives the fluid of a chunk with the chunk. A write that comes later
-  reaches it only with the next change of the block of the same cell, or when the
-  chunk is sent again.
-- Nothing is told on a client.
+  A reload that changes the fluid and no block wakes nothing, and the clients that hold
+  the chunk are not told.
+- A client receives the fluid of a grid that is not the terrain with its chunks. A
+  write that comes later reaches it only with the next change of the block of the same
+  cell, or when the chunk is sent again.
+- A client shows the amounts as they arrive, without a movement between two updates.
 - A cell loaded from a save keeps its amount when the capacity of its block became
   smaller since.
 - What a reaction or a break decided in the last tick is not saved. The load of the chunk
