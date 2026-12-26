@@ -24,7 +24,7 @@ public sealed class BiomeReplicationTests
     [Fact]
     public void AClientHasTheBiomesOfTheServerAndTheirChanges()
     {
-        using var pair = new Pair();
+        using var pair = new BiomePair();
         AssertSame(pair, minimum: 27);
 
         var chunk = new ChunkCoordinate(0, 0, 0);
@@ -43,7 +43,7 @@ public sealed class BiomeReplicationTests
     [Fact]
     public void AClientThatComesBackHasTheBiomesAgain()
     {
-        using var pair = new Pair();
+        using var pair = new BiomePair();
         IWorldSessions sessions = pair.Client.PlayContext.Resolve<IWorldSessions>();
         INetwork network = pair.Client.PlayContext.Resolve<INetwork>();
         network.Disconnect(network.Connections.Single());
@@ -70,7 +70,7 @@ public sealed class BiomeReplicationTests
             world.Save();
         }
 
-        using var pair = new Pair(w => (w.Harness.Backend, w.World) = (backend, "Swamps"));
+        using var pair = new BiomePair(w => (w.Harness.Backend, w.World) = (backend, "Swamps"));
         var chunk = new ChunkCoordinate(0, 0, 0);
         Assert.Contains("biome:another.swamps.swamp", pair.Server.BiomeIds(chunk));
         Assert.Contains(BiomeWorlds.Placeholder, pair.ClientIds(chunk));
@@ -104,7 +104,7 @@ public sealed class BiomeReplicationTests
     }
 
     // Every chunk that the client holds has the biomes of the server.
-    private static void AssertSame(Pair pair, int minimum)
+    private static void AssertSame(BiomePair pair, int minimum)
     {
         int compared = 0;
         foreach (ChunkCoordinate chunk in GeneratedWorld.Box(4, -3, 3))
@@ -117,72 +117,5 @@ public sealed class BiomeReplicationTests
         }
 
         Assert.True(compared >= minimum, $"{compared} chunks");
-    }
-
-    /// <summary>A server that generates a world, and a client that sees a part of it.</summary>
-    private sealed class Pair : IDisposable
-    {
-        private readonly LinkHub _hub = new();
-
-        public Pair(Action<GeneratedWorld>? configure = null)
-        {
-            Server = BiomeWorlds.Start(world =>
-            {
-                Configure(world.Harness);
-                configure?.Invoke(world);
-            });
-            INetwork network = Server.Context.Resolve<INetwork>();
-            network.Listen("link", "server");
-
-            Configure(Client);
-            Client.With(GeneratedWorld.Worlds(BiomeWorlds.Band()), BiomeWorlds.Default);
-            ClientEngine = Client.Start(Side.Client);
-            Join();
-        }
-
-        public void Join()
-        {
-            Client.PlayContext.Resolve<INetwork>().Connect("server", "link");
-            Client.PlayContext.Resolve<IWorldSessions>().Start();
-            RunUntil(() => GeneratedWorld.Box(1, -1, 1).All(c => ClientMaps.TryGetMap(DimensionId.Default, c, out _)));
-        }
-
-        public GeneratedWorld Server { get; }
-
-        public WorldHarness Client { get; } = new();
-
-        public Engine ClientEngine { get; }
-
-        public IBiomeMaps ClientMaps => Client.PlayContext.Resolve<IBiomeMaps>();
-
-        public string[] ClientIds(ChunkCoordinate chunk)
-        {
-            Assert.True(ClientMaps.TryGetMap(DimensionId.Default, chunk, out BiomeMap? map));
-            return [.. Enumerable.Range(0, BiomeMap.CellCount).Select(map.GetObjectId)];
-        }
-
-        public void RunUntil(Func<bool> condition) => Server.RunUntil(() =>
-        {
-            Client.Tick(ClientEngine);
-            return condition();
-        });
-
-        public void Dispose()
-        {
-            ClientEngine.Dispose();
-            Client.Dispose();
-            Server.Dispose();
-        }
-
-        private void Configure(WorldHarness harness)
-        {
-            harness.Hub = _hub;
-            harness.Defaults[NetworkSettings.Encryption] = "false";
-            harness.Defaults[NetworkSettings.PlayerName] = "Alice";
-            harness.Defaults[VoxelSettings.ViewRadius] = "3";
-            harness.Defaults[VoxelSettings.ViewHeight] = "1";
-            harness.Defaults[VoxelSettings.SimulationRadius] = "1";
-            harness.Defaults[VoxelSettings.SimulationHeight] = "1";
-        }
     }
 }
