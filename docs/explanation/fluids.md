@@ -279,6 +279,23 @@ on from where the chunk stopped, even when a chunk beside it changed meanwhile. 
 mass of sources whose sides are closed wakes nothing, and neither does a flat pool of
 a volume, apart from thin edges.
 
+## What a client sees
+
+A client simulates nothing: it could not agree with the server on a flow for long, since
+it does not hold every chunk that the flow depends on. It receives the layer, with each
+chunk first, then with the cells that changed, some times per second.
+
+A volume that levels moves a few units from cell to cell for a long time, which nobody
+sees. The server therefore leaves out a cell that still changes as long as it is close to
+what the client has, and sends the exact amount once it stops. The error of a client is
+small while a fluid runs, and none when it is at rest.
+
+The order matters more than the delay. A block that takes the place of the water, and the
+water that is gone, travel together; what comes after waits its turn behind it. The client
+never keeps a cell where the block and the fluid contradict each other. The [module
+sheet](../../src/nFluid/README.md#clients) gives the settings, and the traffic of a cave
+that is flooded.
+
 ## Fluids made by generation
 
 A generated chunk brings its fluids, and nFluid looks at it as at any chunk that loads.
