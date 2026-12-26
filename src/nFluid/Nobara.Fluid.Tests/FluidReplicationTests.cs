@@ -66,7 +66,10 @@ public sealed class FluidReplicationTests
         ChunkStreamStatistics after = pair.Stream(client);
         Assert.Equal((before.ChunksSent, 0L), (after.ChunksSent, after.Diffs.Resends));
         Assert.True(FluidPair.Received(client).Rejected == 0, string.Join(Environment.NewLine, client.Log.Entries.Where(e => e.Level >= Nobara.Core.Logging.LogLevel.Warning).Select(e => e.Message)));
-        Assert.Equal(pair.Sent(client).Messages, FluidPair.Received(client).Applied);
+        Assert.Equal(pair.Sent(client).Messages, FluidPair.Received(client).Messages);
+
+        // A batch may send a chunk whole. Its record is newer than the updates that still wait for the chunk, which are dropped.
+        if (after.Diffs.FullDiffs == before.Diffs.FullDiffs) Assert.Equal(FluidPair.Received(client).Messages, FluidPair.Received(client).Applied);
     }
 
     [Fact]
