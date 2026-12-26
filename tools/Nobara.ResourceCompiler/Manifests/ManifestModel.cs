@@ -230,6 +230,50 @@ public sealed class SettingDeclaration
     }
 }
 
+/// <summary>The path of an image that presents a module.</summary>
+public sealed class AboutImage
+{
+    /// <summary>Gets the path as written, relative to <c>module.nobara</c>.</summary>
+    public string Path { get; init; } = string.Empty;
+
+    /// <summary>Gets the position of the element.</summary>
+    public Location Location { get; init; } = null!;
+
+    /// <summary>Gets the full path of the image.</summary>
+    public string FullPath => System.IO.Path.GetFullPath(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(Location.File))!, Path));
+}
+
+/// <summary>The <c>&lt;About&gt;</c> block of <c>module.nobara</c>: what a list of modules shows.</summary>
+public sealed class ModuleAbout
+{
+    /// <summary>Gets the display name, or <see langword="null"/>.</summary>
+    public string? Name { get; init; }
+
+    /// <summary>Gets the description, or <see langword="null"/>.</summary>
+    public string? Description { get; init; }
+
+    /// <summary>Gets the logo, or <see langword="null"/>.</summary>
+    public AboutImage? Logo { get; init; }
+
+    /// <summary>Gets the banner, or <see langword="null"/>.</summary>
+    public AboutImage? Banner { get; init; }
+
+    /// <summary>Gets the names of the authors.</summary>
+    public IReadOnlyList<string> Authors { get; init; } = Array.Empty<string>();
+
+    /// <summary>Gets the license, an SPDX expression, or <see langword="null"/>.</summary>
+    public string? License { get; init; }
+
+    /// <summary>Gets the address of the website, or <see langword="null"/>.</summary>
+    public string? Website { get; init; }
+
+    /// <summary>Gets the address of the source code, or <see langword="null"/>.</summary>
+    public string? Source { get; init; }
+
+    /// <summary>Gets the address where problems are reported, or <see langword="null"/>.</summary>
+    public string? Issues { get; init; }
+}
+
 /// <summary>The content of a <c>module.nobara</c> file.</summary>
 public sealed class ModuleManifest
 {
@@ -250,6 +294,9 @@ public sealed class ModuleManifest
 
     /// <summary>Gets the sides where the module runs.</summary>
     public ModuleSide Side { get; init; }
+
+    /// <summary>Gets the presentation of the module, or <see langword="null"/>.</summary>
+    public ModuleAbout? About { get; init; }
 
     /// <summary>Gets the module dependencies.</summary>
     public IReadOnlyList<ModuleDependency> Dependencies { get; init; } = Array.Empty<ModuleDependency>();

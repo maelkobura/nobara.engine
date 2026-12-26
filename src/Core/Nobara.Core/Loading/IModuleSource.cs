@@ -47,6 +47,18 @@ public interface IModuleSource
     /// <exception cref="ModuleDiscoveryException">The module is missing, altered, or has no readable manifest.</exception>
     ModuleImage Discover(ExpectedModule module);
 
+    /// <summary>
+    /// Reads a data resource of a module without loading its code, such as its
+    /// logo (<see cref="ModuleAbout.LogoResource"/>). The core calls it when a
+    /// screen asks for the image, from any thread, for a module that runs or
+    /// not.
+    /// </summary>
+    /// <param name="image">A module returned by <see cref="Discover"/>.</param>
+    /// <param name="name">The name of the resource.</param>
+    /// <returns>The bytes, or <see langword="null"/> when the module has no resource of that name, as by default.</returns>
+    /// <exception cref="IOException">The module cannot be read any more.</exception>
+    byte[]? ReadResource(ModuleImage image, string name) => null;
+
     /// <summary>Loads the code of an accepted module.</summary>
     /// <param name="image">A module returned by <see cref="Discover"/>.</param>
     /// <returns>The loaded module.</returns>

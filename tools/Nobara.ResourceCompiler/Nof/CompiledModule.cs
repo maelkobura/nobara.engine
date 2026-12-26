@@ -25,6 +25,12 @@ public sealed class CompiledModule
     /// <summary>The manifest resource that holds the compiled resources.</summary>
     public const string ResourcesResource = "nobara/resources.pb";
 
+    /// <summary>The manifest resource that holds the logo of the module, a PNG image.</summary>
+    public const string LogoResource = "nobara/logo.png";
+
+    /// <summary>The manifest resource that holds the banner of the module, a PNG image.</summary>
+    public const string BannerResource = "nobara/banner.png";
+
     /// <summary>The prefix of the manifest resources of the embedded binary files.</summary>
     public const string FilesPrefix = "nobara/files/";
 

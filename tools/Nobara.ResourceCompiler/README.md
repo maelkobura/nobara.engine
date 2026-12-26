@@ -16,6 +16,7 @@ again while the engine runs. The formats are described in
 | `Resources/**/*.nof` | The `.proto` schemas of the module and of its dependencies | `nobara/resources.pb`, a `nobara.formats.ResourceBundle` |
 | Binary files referenced by resources | None | `nobara/files/<path>`, as they are |
 | `module.nobara` | Built in | `nobara/module.pb`, a `nobara.formats.ModuleManifest` |
+| The images that `<About>` names in `module.nobara` | None | `nobara/logo.png` and `nobara/banner.png`, as they are, when they exist and are valid |
 | `project.nobara` and `engine.nobara` | Built in | A `nobara.formats.DistributionManifest` |
 | `build.nobara` | Built in | Nothing: read only |
 
@@ -166,6 +167,7 @@ where NuGet copies it. The plugin loads it with
 `BuildManifestReader` read and validate the four files; `ManifestCompiler`
 compiles a module manifest and a distribution manifest. The module manifest
 reader is also compiled into `Nobara.Sdk`, so the format has one definition.
+`AboutImages` reads the logo and the banner of a module and checks them.
 
 `DistributionChecker.Check` takes the project, engine, and build files and
 the manifests of every module, and checks the distribution as a whole, for
@@ -215,10 +217,11 @@ Every diagnostic has a file, a line, and a column when they are known.
 | `NRC104` | Invalid identifier in a manifest: module, short name, state, key, namespace, or name. |
 | `NRC105` | Invalid semantic version. |
 | `NRC106` | Invalid version range. |
-| `NRC107` | Invalid value: level, side, scope, type, policy, boolean, number, or platform. |
+| `NRC107` | Invalid value: level, side, scope, type, policy, boolean, number, platform, license, address of a link, or path of an image. |
 | `NRC108` | Invalid configuration key declaration. |
 | `NRC109` | Inconsistent declaration: a dependency or conflict on itself, a side where the module does not run, or an invalid backend declaration. |
 | `NRC110` | Warning: a reserved feature, such as build variants. |
+| `NRC111` | Warning: the logo or the banner of a module is not a PNG image, has the wrong size, or cannot be read; it is left out. |
 | `NRC200` | A module entry without a manifest, or a module provided twice. |
 | `NRC201` | A required dependency is missing or not active. |
 | `NRC202` | A module or a dependency is outside its version range. |

@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Xml.Linq;
 
 namespace Nobara.ResourceCompiler.Manifests;
@@ -14,6 +15,13 @@ namespace Nobara.ResourceCompiler.Manifests;
 /// <summary>Reads and validates <c>module.nobara</c>.</summary>
 public static class ModuleManifestReader
 {
+    private enum LinkType
+    {
+        Website,
+        Source,
+        Issues,
+    }
+
     internal static readonly Dictionary<string, ModuleSide> Sides = new Dictionary<string, ModuleSide>
     {
         ["client"] = ModuleSide.Client,
@@ -48,9 +56,16 @@ public static class ModuleManifestReader
         ["enum"] = SettingType.Enum,
     };
 
+    private static readonly Dictionary<string, LinkType> LinkTypes = new Dictionary<string, LinkType>
+    {
+        ["website"] = LinkType.Website,
+        ["source"] = LinkType.Source,
+        ["issues"] = LinkType.Issues,
+    };
+
     private static readonly string[] RootElements =
     {
-        "Id", "ShortName", "Version", "Level", "Side", "Dependencies", "Libraries", "Conflicts",
+        "Id", "ShortName", "Version", "Level", "Side", "About", "Dependencies", "Libraries", "Conflicts",
         "Reserves", "States", "Settings", "RequiresBackend", "BackendOf",
     };
 
@@ -96,6 +111,7 @@ public static class ModuleManifestReader
         string? sideText = xml.ChildText(root, "Side", required: true);
         ModuleSide? side = sideText is null ? null : xml.Choice(root.Element("Side")!, "<Side>", sideText, Sides);
 
+        ModuleAbout? about = ReadAbout(xml, root);
         List<ModuleDependency> dependencies = ReadDependencies(xml, root, id);
         List<ModuleLibrary> libraries = ReadLibraries(xml, root);
         List<Declared> conflicts = ReadNames(xml, root, "Conflicts", "Module", "id", isModule: true, ownId: id);
@@ -118,6 +134,7 @@ public static class ModuleManifestReader
             Version = version!,
             Level = level!.Value,
             Side = side!.Value,
+            About = about,
             Dependencies = dependencies,
             Libraries = libraries,
             Conflicts = conflicts,
@@ -128,6 +145,123 @@ public static class ModuleManifestReader
             BackendOf = backendOf,
             Location = xml.At(root),
         };
+    }
+
+    private static ModuleAbout? ReadAbout(ManifestXml xml, XElement root)
+    {
+        XElement? about = xml.Single(root, "About", required: false);
+        if (about is null)
+        {
+            return null;
+        }
+
+        xml.Allow(about, Array.Empty<string>(), new[] { "Name", "Description", "Logo", "Banner", "Authors", "License", "Links" });
+        string? license = xml.ChildText(about, "License", required: false);
+        if (license is not null && !LicenseExpression.TryCheck(license, out string error))
+        {
+            xml.Error(ManifestCodes.InvalidValue, $"'{license}' is not an SPDX license expression, such as 'MPL-2.0' or 'LicenseRef-Proprietary': {error}", about.Element("License")!);
+        }
+
+        Dictionary<LinkType, string> links = ReadLinks(xml, about);
+        return new ModuleAbout
+        {
+            Name = xml.ChildText(about, "Name", required: false),
+            Description = xml.ChildText(about, "Description", required: false),
+            Logo = ReadImage(xml, about, "Logo"),
+            Banner = ReadImage(xml, about, "Banner"),
+            Authors = ReadAuthors(xml, about),
+            License = license,
+            Website = links.TryGetValue(LinkType.Website, out string? website) ? website : null,
+            Source = links.TryGetValue(LinkType.Source, out string? source) ? source : null,
+            Issues = links.TryGetValue(LinkType.Issues, out string? issues) ? issues : null,
+        };
+    }
+
+    // Only the path is read here: the resource compiler checks the image.
+    private static AboutImage? ReadImage(ManifestXml xml, XElement about, string name)
+    {
+        string? path = xml.ChildText(about, name, required: false);
+        if (path is null)
+        {
+            return null;
+        }
+
+        XElement element = about.Element(name)!;
+        if (path.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || Path.IsPathRooted(path))
+        {
+            xml.Error(ManifestCodes.InvalidValue, $"<{name}> is '{path}', expected a path relative to module.nobara", element);
+            return null;
+        }
+
+        return new AboutImage { Path = path, Location = xml.At(element) };
+    }
+
+    private static List<string> ReadAuthors(ManifestXml xml, XElement about)
+    {
+        var result = new List<string>();
+        XElement? list = xml.Single(about, "Authors", required: false);
+        if (list is null)
+        {
+            return result;
+        }
+
+        xml.Allow(list, Array.Empty<string>(), new[] { "Author" });
+        foreach (XElement element in list.Elements("Author"))
+        {
+            xml.Allow(element, new[] { "name" }, Array.Empty<string>());
+            string? name = xml.Attribute(element, "name", required: true);
+            if (name is null)
+            {
+                continue;
+            }
+
+            if (result.Contains(name))
+            {
+                xml.Error(ManifestCodes.Duplicate, $"author '{name}' is declared twice", element);
+                continue;
+            }
+
+            result.Add(name);
+        }
+
+        return result;
+    }
+
+    private static Dictionary<LinkType, string> ReadLinks(ManifestXml xml, XElement about)
+    {
+        var result = new Dictionary<LinkType, string>();
+        XElement? list = xml.Single(about, "Links", required: false);
+        if (list is null)
+        {
+            return result;
+        }
+
+        xml.Allow(list, Array.Empty<string>(), new[] { "Link" });
+        var seen = new HashSet<LinkType>();
+        foreach (XElement element in list.Elements("Link"))
+        {
+            xml.Allow(element, new[] { "type", "url" }, Array.Empty<string>());
+            LinkType? type = xml.Choice(xml.NodeOf(element, "type"), "the 'type' attribute", xml.Attribute(element, "type", required: true), LinkTypes);
+            string? url = xml.Attribute(element, "url", required: true);
+            if (type is LinkType known && !seen.Add(known))
+            {
+                xml.Error(ManifestCodes.Duplicate, $"the '{known.ToString().ToLowerInvariant()}' link is declared twice", element);
+                continue;
+            }
+
+            if (url is not null && !(Uri.TryCreate(url, UriKind.Absolute, out Uri? address) && address.Scheme == "https" && address.Host.Length > 0))
+            {
+                xml.Error(ManifestCodes.InvalidValue, $"'{url}' is not an absolute https address", element.Attribute("url")!);
+                continue;
+            }
+
+            if (type is not null && url is not null)
+            {
+                result.Add(type.Value, url);
+            }
+        }
+
+        return result;
     }
 
     private static List<ModuleDependency> ReadDependencies(ManifestXml xml, XElement root, string? ownId)

@@ -8,13 +8,14 @@ covers how the task is shipped and run. Modules do not use it directly:
 
 ## The task
 
-`CompileResources` reads `module.nobara`, the `.nof` files, the descriptor set
+`CompileResources` reads `module.nobara`, the images it names, the `.nof` files, the descriptor set
 of the schemas, the referenced assemblies, and the plugin assemblies. It
 writes to its output folder:
 
 | File | Content |
 | --- | --- |
 | `module.pb` | The compiled module manifest. |
+| `logo.png`, `banner.png` | The images of the module, copied once checked. |
 | `resources.pb` | The compiled resources. |
 | `files/` | Binary files changed by a plugin. |
 | `embedded.txt` | One line per manifest resource to embed: its name, a vertical bar, and its path. |

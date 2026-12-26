@@ -8,6 +8,9 @@
   <Version>1.0.0</Version>
   <Level>game</Level>
   <Side>both</Side>
+  <About>
+    <Logo>Assets/logo.png</Logo>
+  </About>
   <Conflicts>
     <Module id="example.base" />
   </Conflicts>

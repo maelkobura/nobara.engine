@@ -9,6 +9,11 @@
   <Version>1.0.0</Version>
   <Level>game</Level>
   <Side>both</Side>
+  <About>
+    <Name>Example Base</Name>
+    <Banner>Assets/banner.png</Banner>
+    <License>MPL-2.0</License>
+  </About>
   <Settings>
     <Setting key="base.greeting" scope="user" type="string" default="Hello" />
   </Settings>

@@ -267,4 +267,5 @@ internal static class ManifestCodes
     public const string InvalidSetting = "NRC108";
     public const string Inconsistent = "NRC109";
     public const string Reserved = "NRC110";
+    public const string InvalidImage = "NRC111";
 }

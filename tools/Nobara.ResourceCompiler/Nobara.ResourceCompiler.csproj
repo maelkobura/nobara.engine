@@ -36,6 +36,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Nobara.ResourceCompiler.Tests" />
+    <!-- The assembly of the command-line tool. -->
+    <InternalsVisibleTo Include="nobara" />
   </ItemGroup>
 
 </Project>

@@ -153,6 +153,21 @@ public sealed class AssemblyModuleSource : IModuleSource
     }
 
     /// <inheritdoc/>
+    public byte[]? ReadResource(ModuleImage image, string name)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        ArgumentNullException.ThrowIfNull(name);
+        try
+        {
+            return ReadManifestResource(File.ReadAllBytes(image.Location), name);
+        }
+        catch (Exception exception) when (exception is UnauthorizedAccessException or BadImageFormatException)
+        {
+            throw new IOException($"Module '{image.Id}': '{image.Location}' cannot be read: {exception.Message}", exception);
+        }
+    }
+
+    /// <inheritdoc/>
     public LoadedModule Load(ModuleImage image)
     {
         Assembly assembly;
@@ -195,8 +210,21 @@ public sealed class AssemblyModuleSource : IModuleSource
     /// <param name="image">The bytes of the assembly file.</param>
     /// <returns>The manifest, or <see langword="null"/> when the assembly has none.</returns>
     /// <exception cref="BadImageFormatException">The bytes are not a .NET assembly.</exception>
-    public static byte[]? ReadManifestResource(byte[] image)
+    public static byte[]? ReadManifestResource(byte[] image) => ReadManifestResource(image, ManifestResource);
+
+    /// <summary>
+    /// Reads a manifest resource from the image of an assembly, without
+    /// loading it: the manifest of a module, its logo, or its banner, even for
+    /// a module that is refused.
+    /// </summary>
+    /// <param name="image">The bytes of the assembly file.</param>
+    /// <param name="name">The name of the resource, such as <see cref="ModuleAbout.LogoResource"/>.</param>
+    /// <returns>The bytes of the resource, or <see langword="null"/> when the assembly has none of that name.</returns>
+    /// <exception cref="BadImageFormatException">The bytes are not a .NET assembly.</exception>
+    public static byte[]? ReadManifestResource(byte[] image, string name)
     {
+        ArgumentNullException.ThrowIfNull(image);
+        ArgumentNullException.ThrowIfNull(name);
         using var reader = new PEReader(new MemoryStream(image, writable: false));
         if (!reader.HasMetadata || reader.PEHeaders.CorHeader is null)
         {
@@ -207,7 +235,7 @@ public sealed class AssemblyModuleSource : IModuleSource
         foreach (ManifestResourceHandle handle in metadata.ManifestResources)
         {
             ManifestResource resource = metadata.GetManifestResource(handle);
-            if (!resource.Implementation.IsNil || !metadata.StringComparer.Equals(resource.Name, ManifestResource))
+            if (!resource.Implementation.IsNil || !metadata.StringComparer.Equals(resource.Name, name))
             {
                 continue;
             }
