@@ -20,6 +20,33 @@ The look of a block is in free properties of its resource:
 nBlocks applies the variants, so a lamp that is lit has a texture of its own
 without any code; the meshing reads a table per state, built once at start.
 
+## A mesher per layer
+
+A chunk also holds what modules keep in its cells beside the blocks, such as the fluid
+that fills the room around a fence. No block tells about it, and the cell is often one of
+air: a mesher called for each block would never see it. A module therefore registers
+a [layer mesher](glossary.md#layer-mesher), called once per chunk, which names the
+[dense channels](glossary.md#dense-channel) that it reads.
+
+- **When it runs.** Only for a chunk where one of its channels holds something. A chunk of
+  air, which has no geometry of its own, is then meshed for its layers alone, without a walk
+  through its blocks. A chunk without a layer costs what it cost before: one lookup.
+- **What it reads.** A copy of its channels, made at the same moment as the one of the
+  blocks and with the same border of one cell. What the mesher needs from elsewhere, such
+  as the biomes, it freezes at that moment too.
+- **What it writes.** Vertices and triangles in the categories of the blocks. They
+  are in the same sections, under the same culling and the same sorting, and a layer
+  adds no draw call.
+
+nFluid.Renderer draws the fluids this way: see [fluids](fluids.md#the-surface-that-a-client-draws).
+The other way, a geometry of its own for each layer, would draw each chunk twice, and
+would have to sort two sets of transparent faces together.
+
+A change of a layer marks the chunk as a change of light does: it does not go before the
+blocks that a player changed, even when both touch the same chunk. The module tells each
+change once per tick, with a box around the cells that changed, and only the neighbors
+that the box touches, and that hold something of the layer, are meshed again.
+
 ## Tints
 
 A vertex of a chunk has 7 bits for its tint, not a color: a whole color would

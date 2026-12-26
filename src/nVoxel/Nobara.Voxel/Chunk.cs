@@ -335,6 +335,38 @@ public sealed class Chunk : IDisposable
         return channel.IsAllocated;
     }
 
+    /// <summary>
+    /// Copies the values of a dense channel in a box of cells into a larger
+    /// block of values, such as the copy of a chunk with a border from its neighbors.
+    /// </summary>
+    /// <param name="definition">The channel.</param>
+    /// <param name="from">The lowest corner of the box.</param>
+    /// <param name="to">The highest corner of the box, included.</param>
+    /// <param name="values">Receives the values, from the one of <paramref name="from"/>: the default of the channel where it holds nothing.</param>
+    /// <param name="rowStride">The distance between two values that follow each other along Z.</param>
+    /// <param name="layerStride">The distance between two values that follow each other along Y.</param>
+    /// <exception cref="ArgumentException"><paramref name="to"/> is below <paramref name="from"/>, or the values do not have the room of the box.</exception>
+    [HotPath]
+    public void CopyChannel(DenseChannelDefinition definition, LocalBlockCoordinate from, LocalBlockCoordinate to, Span<uint> values, int rowStride, int layerStride)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        (int width, int depth, int height) = (to.X - from.X + 1, to.Z - from.Z + 1, to.Y - from.Y + 1);
+        if (width < 1 || depth < 1 || height < 1) throw new ArgumentException("The box goes from its lowest corner to its highest one.", nameof(to));
+        if (rowStride < width || layerStride < rowStride || ((height - 1) * (long)layerStride) + ((depth - 1) * (long)rowStride) + width > values.Length) throw new ArgumentException("The values do not have the room of the box.", nameof(values));
+        RequireAlive();
+        _access?.CheckRead();
+        DenseChannel? channel = ReferenceEquals(definition, NaturalChannel) ? _natural : _channels.GetValueOrDefault(definition);
+        for (int y = 0; y < height; y++)
+        {
+            for (int z = 0; z < depth; z++)
+            {
+                Span<uint> row = values.Slice((y * layerStride) + (z * rowStride), width);
+                if (channel is null) row.Fill(definition.DefaultValue);
+                else channel.CopyTo(VoxelCoordinates.ToIndex(new LocalBlockCoordinate(from.X, from.Y + y, from.Z + z)), row);
+            }
+        }
+    }
+
     /// <summary>Tells whether a channel has storage in this chunk: without it, every cell holds the default value.</summary>
     /// <param name="definition">The channel.</param>
     /// <returns><see langword="true"/> when it has.</returns>

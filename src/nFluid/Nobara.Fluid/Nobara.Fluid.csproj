@@ -13,6 +13,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Nobara.Fluid.Build" />
     <InternalsVisibleTo Include="Nobara.Fluid.Tests" />
+    <InternalsVisibleTo Include="Nobara.Fluid.Renderer.Tests" />
   </ItemGroup>
 
 </Project>

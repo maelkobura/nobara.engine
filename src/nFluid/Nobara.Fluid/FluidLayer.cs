@@ -52,6 +52,8 @@ internal sealed class FluidLayer : IFluidLayer, ITickSystem
     /// <summary>Gets the writer of the channel, for the work that nFluid does in jobs.</summary>
     internal DenseChannelWriter Writer { [HotPath] get => _writer; }
 
+    public DenseChannelDefinition Channel => _channel;
+
     public void Initialize(ModuleContext context)
     {
         IChunkSerialization serialization = context.Resolve<IChunkSerialization>();

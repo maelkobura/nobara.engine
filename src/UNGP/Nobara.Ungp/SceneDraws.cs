@@ -74,8 +74,9 @@ internal sealed class TransparentPass(SceneDraws scene, ChunkDraws chunks) : IRe
 /// from the camera as a <c>mat4</c> at locations 4 to 7, one per instance, and
 /// declares the uniform block <c>View</c>, which holds <c>mat4
 /// ViewProjection</c>, then <c>vec4 SkyLight</c>, the day and night
-/// multiplier of the view (<see cref="RenderView.SkyLight"/>), which a shader
-/// may leave out of its declaration.
+/// multiplier of the view (<see cref="RenderView.SkyLight"/>), then <c>vec4
+/// Time</c>, whose first component is <see cref="RenderView.Time"/>. A shader may
+/// leave the last members out of its declaration.
 /// </remarks>
 internal sealed class SceneDraws : IDisposable
 {
@@ -86,7 +87,7 @@ internal sealed class SceneDraws : IDisposable
     public const int ModelLocation = 4;
 
     private const int ModelSize = 64;
-    private const int ViewSize = 80;
+    private const int ViewSize = 96;
     private readonly ModuleContext _context;
     private readonly GraphicsDevice _device;
     private readonly VertexBufferLayout _modelLayout;
@@ -132,7 +133,7 @@ internal sealed class SceneDraws : IDisposable
         _preparedFrame = context.Frame;
         CommandBuffer commands = context.Commands;
         ColorF sky = context.View.SkyLight;
-        var view = new ViewBlock { ViewProjection = context.View.ViewProjectionMatrix, SkyLight = new Vector4(sky.R, sky.G, sky.B, 1) };
+        var view = new ViewBlock { ViewProjection = context.View.ViewProjectionMatrix, SkyLight = new Vector4(sky.R, sky.G, sky.B, 1), Time = new Vector4(context.View.Time, 0, 0, 0) };
         // The buffers of this slot were read by the frame that used the slot before; a new one was read by nothing.
         GpuBuffer viewBuffer = _viewBuffers.Current;
         commands.Barrier(viewBuffer, ResourceUsage.Uniform, ResourceUsage.CopyDestination);
@@ -394,5 +395,6 @@ internal sealed class SceneDraws : IDisposable
     {
         public Matrix4x4 ViewProjection;
         public Vector4 SkyLight;
+        public Vector4 Time;
     }
 }

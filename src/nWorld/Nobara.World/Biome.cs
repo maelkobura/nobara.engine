@@ -14,10 +14,10 @@ namespace Nobara.World;
 /// <param name="Color">The color.</param>
 public readonly record struct BlockTint(BlockType Block, BiomeColor Color);
 
-/// <summary>Which of the colors of a biome a block takes.</summary>
-internal enum BiomeTintKind
+/// <summary>Which of the colors of a biome a block or a fluid takes.</summary>
+public enum BiomeTintKind
 {
-    /// <summary>None: the block has its own tint.</summary>
+    /// <summary>None: it has its own tint.</summary>
     None,
 
     /// <summary><see cref="Biome.GrassColor"/>.</summary>
@@ -113,6 +113,11 @@ public sealed class Biome
         _colors = colors;
         return true;
     }
+
+    /// <summary>Gets a color of the biome, or that it gives none, for what then keeps a color of its own.</summary>
+    /// <param name="kind">Which color.</param>
+    /// <returns>The color, or <see langword="null"/>.</returns>
+    public BiomeColor? GetTint(BiomeTintKind kind) => GetTint(kind, null);
 
     /// <summary>Gets the color that a block takes in this biome: the one of its type, else the one that it asks for.</summary>
     /// <param name="kind">The color that the block asks for.</param>

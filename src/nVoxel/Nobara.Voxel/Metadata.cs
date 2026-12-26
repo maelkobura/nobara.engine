@@ -185,6 +185,26 @@ public sealed class DenseChannel : IDisposable
         }
     }
 
+    /// <summary>Copies the values of a run of cells.</summary>
+    [HotPath]
+    internal void CopyTo(int first, Span<uint> values)
+    {
+        if (_words is null)
+        {
+            values.Fill(_definition.DefaultValue);
+        }
+        else if (_definition.Bits == DenseChannelBits.Sixteen && BitConverter.IsLittleEndian)
+        {
+            // The values lie one after the other: the width of the layers that a renderer copies at each remesh.
+            ReadOnlySpan<ushort> source = MemoryMarshal.Cast<ulong, ushort>(_words.AsSpan()).Slice(first, values.Length);
+            for (int i = 0; i < source.Length; i++) values[i] = source[i];
+        }
+        else
+        {
+            for (int i = 0; i < values.Length; i++) values[i] = Get(first + i);
+        }
+    }
+
     /// <summary>Copies the value of every cell, by local index, for a channel of 16 bits at most.</summary>
     [HotPath]
     internal void CopyTo(Span<ushort> values)

@@ -134,6 +134,7 @@ nVoxel.Renderer:
 | `IVoxelMeshing` | The meshing of chunks: the registration of meshers and of tints, the visual of each state, the geometry of one block alone, whether a chunk is meshed, and statistics. |
 | `BlockGeometryPart` | The triangles of a block that share a texture, a category, and a tint, from `IVoxelMeshing.MeshBlock`. |
 | `IBlockMesher`, `BlockMeshContext`, `BlockMeshWriter` | The mesher of a shape added by a module: it receives a block of the frozen copy of its chunk, with its neighbors and its block data, and writes vertices and triangles. |
+| `ILayerMesher`, `ChunkLayerMesher`, `LayerMeshContext`, `LayerMeshWriter`, `LayerMesherRegistration` | The mesher of what a module keeps in dense channels beside the blocks, such as fluids: it receives the frozen copy of a chunk with its channels, and writes vertices and triangles. |
 | `ITintUser`, `ITintPalette`, `TintRegistration` | A module that needs colors in the palette of tints that the chunks share, and how it asks for them. |
 | `IBlockTintSource`, `ChunkTints` | A module that gives blocks a tint that depends on where they are, such as nWorld with its biomes. |
 | `BlockVisual` | The visual of a state: the texture of each face after its orientation, its tint, its category, and its orientation. |
@@ -502,6 +503,13 @@ frame, with the light that the propagation computed in the same tick: its
 remesh is waited for if needed. Light that spreads over more ticks, within
 the budget of nLighting, reaches the image as its chunks are remeshed.
 
+A module that draws a layer of the chunks registers a [layer
+mesher](../../docs/explanation/glossary.md#layer-mesher) at the same time, with
+`RegisterLayerMesher`: see [Draw a layer of the
+chunks](../../docs/guides/draw-a-layer-of-the-chunks.md). It runs for the chunks where one
+of its channels holds something, those of air included, and
+`LayerMesherRegistration.MarkChanged` meshes a chunk again when the layer changed.
+
 With nLighting, at every extraction, nVoxel.Renderer reads the terrain light
 sample of each grid that is not the terrain (`ILighting.TryGetTerrainSample`)
 and, when its version changed, gives it to the group of the grid
@@ -830,6 +838,7 @@ nVoxel.Renderer:
 
 - Without nLighting in the distribution, every vertex is at full light, with ambient occlusion only.
 - A change of light remeshes the whole chunk, and its 26 neighbors when it touches its border, even when only a few cells changed. While a large change of light spreads over several ticks, the chunks it crosses are remeshed at each tick, and the remeshes still running are discarded.
+- A change of a layer, such as a flow of fluid, does the same: a chunk whose changes come faster than its remesh ends keeps its former look until they slow down.
 - Models and the shapes of other modules are lit evenly by their cell, without smooth light; a mesher cannot give a vertex its own light.
 - A cell of a neighboring chunk that is not loaded reads as full sky without light of blocks, as nLighting copies it.
 - Dynamic lights are not drawn.

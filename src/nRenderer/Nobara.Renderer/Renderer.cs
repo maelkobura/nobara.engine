@@ -173,6 +173,7 @@ internal sealed class Renderer : IRenderer, IPhaseHandler
         }
 
         Debug.Advance(time.Delta);
+        _view.Advance(time.Delta);
         RemoveInactive();
         Extract(time);
         bool available = device.BeginFrame();

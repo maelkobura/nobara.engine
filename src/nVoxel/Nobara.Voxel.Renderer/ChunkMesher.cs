@@ -440,7 +440,7 @@ internal sealed class ChunkMesher
 
     // The light of a cell, for the shapes that are not cubes: its own light, at every vertex.
     [HotPath]
-    private static ChunkLight CellLight(MeshInput input, int cell)
+    internal static ChunkLight CellLight(MeshInput input, int cell)
     {
         if (!input.HasLight)
         {

@@ -1340,6 +1340,13 @@ an elevator or a scripted platform.
 The factor from the frequency of an [octave](#octave) of a [noise](#noise) to
 that of the next: at 2, each octave has shapes half the size.
 
+### Layer mesher
+
+The code that a module gives to nVoxel.Renderer to draw what it keeps in the cells of a
+chunk beside their blocks, such as fluids. It is called once per chunk, where a
+[mesher](#mesher) is called per block. See [the meshing of
+chunks](chunk-meshing.md#a-mesher-per-layer).
+
 ### Lazy reference
 
 A reference to a persistent entity by its [persistent id](#persistent-id), which

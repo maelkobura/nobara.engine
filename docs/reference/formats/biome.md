@@ -33,11 +33,12 @@ Every element is optional.
 
 | Attribute or element | Content | Default |
 | --- | --- | --- |
-| `grass`, `foliage`, `water` | A color, written `#RRGGBB` in sRGB. It multiplies the texture of the blocks that ask for it. | The blocks keep their own color. |
+| `grass`, `foliage`, `water` | A color, written `#RRGGBB` in sRGB. It multiplies the texture of the blocks and of the fluids that ask for it. | They keep their own color. |
 | `<Block block="…" color="…"/>`, repeated | The color of one type of block in this biome, instead of the three others. A block is written once. | None. |
 
 A block asks for one of the three with its free property
-[`RenderBiomeTint`](../../../src/nWorld/README.md#colors-of-the-blocks). In code, a
+[`RenderBiomeTint`](../../../src/nWorld/README.md#colors-of-the-blocks), and a fluid with
+[its own](fluid.md#tags-and-free-properties). In code, a
 color that the biome does not give reads as white (`Biome.GrassColor`).
 
 ### Climate

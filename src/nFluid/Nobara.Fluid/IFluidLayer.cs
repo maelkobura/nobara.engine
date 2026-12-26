@@ -34,6 +34,13 @@ public readonly record struct FluidWrite(BlockCoordinate Position, FluidCell Cel
 /// </remarks>
 public interface IFluidLayer
 {
+    /// <summary>
+    /// Gets the channel of nVoxel that holds the layer, for a module that
+    /// copies the channels of many chunks at once, such as a renderer. Read its values with
+    /// <see cref="FluidCell.FromRaw"/>. nFluid alone writes it.
+    /// </summary>
+    DenseChannelDefinition Channel { get; }
+
     /// <summary>Gets what a cell holds.</summary>
     /// <param name="grid">The grid.</param>
     /// <param name="position">The cell.</param>

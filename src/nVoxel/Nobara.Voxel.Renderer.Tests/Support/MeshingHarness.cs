@@ -21,6 +21,7 @@ using Nobara.Renderer;
 using Nobara.Renderer.Build;
 using Nobara.ResourceCompiler;
 using Nobara.ResourceCompiler.Nof;
+using Nobara.ResourceCompiler.Plugins;
 using F = Nobara.Formats;
 
 namespace Nobara.Voxel.Renderer.Tests.Support;
@@ -83,6 +84,12 @@ internal sealed class MeshingHarness : IDisposable
     /// <summary>Gets or sets the blocks of the test game; <see cref="StandardBlocks"/> by default.</summary>
     public string Blocks { get; set; } = StandardBlocks;
 
+    /// <summary>Gets the modules that a test adds to the distribution, between nVoxel.Renderer and the game, which depends on them.</summary>
+    public List<(string Id, Type Type, Func<IModule> Create)> Modules { get; } = [];
+
+    /// <summary>Gets the plugins that check the resources of these modules.</summary>
+    public List<ResourcePlugin> Plugins { get; } = [];
+
     /// <summary>Gets or sets whether nLighting is in the distribution; it is not by default, as before light existed.</summary>
     public bool Lighting { get; set; }
 
@@ -142,7 +149,7 @@ internal sealed class MeshingHarness : IDisposable
             distribution.Settings.Add(new F.SettingValue { Key = key, Operation = operation, Value = value });
         }
 
-        foreach (string id in Lighting ? [.. ModuleIds, "nobara.lighting"] : ModuleIds)
+        foreach (string id in (string[])[.. ModuleIds, .. Modules.Select(m => m.Id), .. Lighting ? ["nobara.lighting"] : Array.Empty<string>(), Game])
         {
             distribution.Modules.Add(new F.DistributionModule { Id = id, Version = "1.0.0", Hash = ByteString.CopyFrom(new byte[32]) });
         }
@@ -256,7 +263,7 @@ internal sealed class MeshingHarness : IDisposable
     [
         "nobara.game", "nobara.context", "nobara.entity", "nobara.items", "nobara.blocks", "nobara.voxel",
         "nobara.frames", "example.window", "nobara.graphics", "example.graphics", "nobara.renderer",
-        VoxelRendererModule.ModuleId, Game,
+        VoxelRendererModule.ModuleId,
     ];
 
     private static F.Loop Loop()
@@ -302,8 +309,9 @@ internal sealed class MeshingHarness : IDisposable
                 CompiledModule.FromAssembly(typeof(ItemsModule).Assembly.Location)!,
                 CompiledModule.FromAssembly(typeof(BlocksModule).Assembly.Location)!,
                 CompiledModule.FromAssembly(typeof(RendererModule).Assembly.Location)!,
+                .. Modules.Select(m => CompiledModule.FromAssembly(m.Type.Assembly.Location)!),
             ],
-            Plugins = [new ItemPlugin(), new BlockPlugin(), new RendererPlugin()],
+            Plugins = [new ItemPlugin(), new BlockPlugin(), new RendererPlugin(), .. Plugins],
         });
         CompilationResult result = compiler.Compile(Directory.EnumerateFiles(resources, "*.nof"));
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
@@ -338,11 +346,11 @@ internal sealed class MeshingHarness : IDisposable
         return manifest.ToByteArray();
     }
 
-    private static byte[] GameManifest()
+    private byte[] GameManifest()
     {
         var manifest = new F.ModuleManifest { Format = 1, Id = Game, Version = "1.0.0", Level = F.Level.Game, Side = F.Side.Client };
         manifest.Reserves.Add(GridTransformWriter.Reservation);   // the tests move grids, as the physics module does in a game
-        foreach (string dependency in new[] { "nobara.game", "nobara.context", "nobara.items", "nobara.blocks", "nobara.voxel", "nobara.graphics", "nobara.renderer", VoxelRendererModule.ModuleId })
+        foreach (string dependency in (string[])["nobara.game", "nobara.context", "nobara.items", "nobara.blocks", "nobara.voxel", "nobara.graphics", "nobara.renderer", VoxelRendererModule.ModuleId, .. Modules.Select(m => m.Id)])
         {
             manifest.Dependencies.Add(new F.Dependency { Id = dependency, Range = "^1.0" });
         }
@@ -370,7 +378,8 @@ internal sealed class MeshingHarness : IDisposable
                 "nobara.lighting" => Embedded(typeof(LightingModule)),
                 "example.window" => BackendManifest("example.window", "nobara.frames"),
                 "example.graphics" => BackendManifest("example.graphics", "nobara.graphics"),
-                _ => GameManifest(),
+                _ when harness.Modules.Find(m => m.Id == module.Id).Type is { } type => Embedded(type),
+                _ => harness.GameManifest(),
             };
             return new ModuleImage(module.Id, "memory:" + module.Id, manifest);
         }
@@ -390,6 +399,7 @@ internal sealed class MeshingHarness : IDisposable
             "nobara.lighting" => new LoadedModule(typeof(LightingModule).Assembly, () => new LightingModule()),
             "example.window" => new LoadedModule(null, () => new WindowBackendModule(harness.Windows)),
             "example.graphics" => new LoadedModule(null, () => new GraphicsBackendModule(harness.Backend)),
+            _ when harness.Modules.Find(m => m.Id == image.Id) is { Type: { } type } added => new LoadedModule(type.Assembly, added.Create),
             _ => new LoadedModule(null, () => harness.Probe = new WorldProbe(harness), Open),
         };
 

@@ -15,6 +15,8 @@ layout(std140, binding = 0) uniform View
     mat4 ViewProjection;
     // The day and night multiplier of the sky light, RenderView.SkyLight.
     vec4 SkyLight;
+    // RenderView.Time in the first component, which moves the texture of fluids that flow.
+    vec4 Time;
 };
 
 layout(location = 0) out vec2 vTexCoord;
@@ -34,7 +36,7 @@ const float OCCLUSION[4] = float[4](1.0, 0.8, 0.6, 0.4);
 void main()
 {
     NobaraChunkVertex v = nobara_chunkVertex();
-    vTexCoord = v.uv;
+    vTexCoord = nobara_chunkTexCoord(v, Time.x);
     vArray = v.textureArray;
     vLayer = v.textureLayer;
 

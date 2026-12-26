@@ -22,6 +22,19 @@ internal sealed class ChunkFaces
         return this;
     }
 
+    /// <summary>Adds an opaque square facing +Z, as <see cref="Front"/> does, whose texture flows toward its top, with V from 0 at y0 to 1 at y1.</summary>
+    public ChunkFaces Flowing(TextureLocation texture, float x0, float y0, float x1, float y1, float z, int flow)
+    {
+        uint first = (uint)_vertices.Count;
+        foreach ((float x, float y, float u, float v) in new[] { (x0, y0, 0f, 0f), (x1, y0, 1f, 0f), (x1, y1, 1f, 1f), (x0, y1, 0f, 1f) })
+        {
+            _vertices.Add(ChunkVertex.Flowing(new Vector3(x, y, z), new Vector2(u, v), texture, ChunkNormal.PositiveZ, ChunkLight.Full, flow));
+        }
+
+        _opaque.AddRange([first, first + 1, first + 2, first, first + 2, first + 3]);
+        return this;
+    }
+
     /// <summary>Adds the six faces of a box, from <paramref name="low"/> to <paramref name="high"/>, in blocks of the chunk.</summary>
     public ChunkFaces Box(ChunkCategory category, TextureLocation texture, Vector3 low, Vector3 high)
     {

@@ -51,7 +51,11 @@ struct NobaraChunkVertex
     vec3 normal;
     // 0 to 5 for -X, +X, -Y, +Y, -Z, +Z; 6 for no direction.
     uint face;
+    // As the vertex holds them: draw the texture at nobara_chunkTexCoord.
     vec2 uv;
+    // For a surface that flows, how many times its texture goes by per second,
+    // toward +V; 0 for any other vertex.
+    float flow;
     uint textureArray;
     uint textureLayer;
     // From 0 to 15.5.
@@ -71,9 +75,18 @@ NobaraChunkVertex nobara_decodeChunkVertex(uvec4 data)
     NobaraChunkVertex v;
     v.position = vec3(float(data.x & 0xFFFFu), float(data.x >> 16), float(data.y & 0xFFFFu)) * step - 16.0;
     v.uv = vec2(float(data.y >> 16), float(data.z & 0xFFFFu)) * step;
+    v.flow = 0.0;
+    v.face = data.w & 7u;
+    if (v.face == 7u)
+    {
+        // The high bits of the texture coordinates of a surface that flows hold its normal and its rate.
+        v.face = data.y >> 29;
+        v.flow = exp2(float((data.z >> 13) & 7u) - 4.0);
+        v.uv = vec2(float((data.y >> 16) & 0x1FFFu), float(data.z & 0x1FFFu)) * step;
+    }
+    v.face = min(v.face, 6u);
     v.textureLayer = (data.z >> 16) & 0x7FFu;
     v.textureArray = data.z >> 27;
-    v.face = min(data.w & 7u, 6u);
     const vec3 normals[7] = vec3[7](
         vec3(-1.0, 0.0, 0.0), vec3(1.0, 0.0, 0.0),
         vec3(0.0, -1.0, 0.0), vec3(0.0, 1.0, 0.0),
@@ -106,6 +119,14 @@ vec3 nobara_chunkPosition(uvec4 section, vec3 local)
 vec3 nobara_chunkNormal(uvec4 section, vec3 normal)
 {
     return normalize((nobara_chunkGroups[section.w].basis * vec4(normal, 0.0)).xyz);
+}
+
+// The texture coordinates of a vertex at a time, in seconds, whose rate and
+// origin are those of RenderView.Time: the texture of a surface that flows goes
+// toward +V. A shader that reads v.uv instead draws it still.
+vec2 nobara_chunkTexCoord(NobaraChunkVertex v, float time)
+{
+    return vec2(v.uv.x, v.uv.y - fract(v.flow * time));
 }
 
 // The tint of a vertex, a linear color that multiplies its texture.
