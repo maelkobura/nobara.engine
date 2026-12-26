@@ -131,9 +131,11 @@ nVoxel.Renderer:
 
 | Member | Use |
 | --- | --- |
-| `IVoxelMeshing` | The meshing of chunks: the registration of meshers, the visual of each state, the geometry of one block alone, whether a chunk is meshed, and statistics. |
+| `IVoxelMeshing` | The meshing of chunks: the registration of meshers and of tints, the visual of each state, the geometry of one block alone, whether a chunk is meshed, and statistics. |
 | `BlockGeometryPart` | The triangles of a block that share a texture, a category, and a tint, from `IVoxelMeshing.MeshBlock`. |
 | `IBlockMesher`, `BlockMeshContext`, `BlockMeshWriter` | The mesher of a shape added by a module: it receives a block of the frozen copy of its chunk, with its neighbors and its block data, and writes vertices and triangles. |
+| `ITintUser`, `ITintPalette`, `TintRegistration` | A module that needs colors in the palette of tints that the chunks share, and how it asks for them. |
+| `IBlockTintSource`, `ChunkTints` | A module that gives blocks a tint that depends on where they are, such as nWorld with its biomes. |
 | `BlockVisual` | The visual of a state: the texture of each face after its orientation, its tint, its category, and its orientation. |
 | `VoxelMeshingStatistics` | The chunks followed, waiting, and running, the sections, and the remeshes started, applied, and discarded. |
 | `BlockVisualException` | A visual that cannot be used, such as a texture that no module provides. |
@@ -520,6 +522,18 @@ completed and every chunk held by an active ticket is meshed. At
 sections leave the chunk geometry at the next frame. Its world state counter,
 "meshed chunks", counts the chunks it follows and its remeshes.
 
+A module that puts geometry in the chunks asks for its colors with
+`IVoxelMeshing.RegisterTints`, and one module may give blocks a tint by position,
+with `RegisterBlockTints`. Both register while modules initialize. nVoxel.Renderer
+fills the [palette of tints](../../docs/explanation/glossary.md#palette-of-tints)
+when it starts, with the `RenderTint` of the blocks first, then with what each module
+asks for, by the identifier of the module; equal colors share an index. A palette
+that needs more than 127 colors besides white stops the start, and the message names
+every module and what it asks for. `TintRegistration.Refresh` makes the palette again
+at the next frame, which increments `IVoxelMeshing.VisualVersion` and remeshes every
+chunk, and `TintRegistration.MarkChanged` remeshes a chunk whose blocks
+have other tints.
+
 nVoxel.Sound subscribes to the nBlocks hooks `Placed` and `Broken`, after
 a batch is applied, and to `PlacePredicted` and `BreakPredicted`, when a
 client connected to a server shows its action ahead: the sound plays at once,
@@ -620,7 +634,7 @@ declares, variants applied, when it starts:
 | `RenderTextureSide`, `RenderTextureTop`, `RenderTextureBottom` | the same | The texture of the four sides, of the top, or of the bottom, over `RenderTexture`. |
 | `RenderTextureNorth`, `RenderTextureEast`, `RenderTextureSouth`, `RenderTextureWest` | the same | The texture of one side, over `RenderTextureSide`. |
 | `RenderModel` | resource identifier of a `Mesh` | The model of a block of the shape `shape:nobara.model`. |
-| `RenderTint` | `#RRGGBB`, in sRGB | A color that multiplies the textures of the block; white without it. |
+| `RenderTint` | `#RRGGBB`, in sRGB | A color that multiplies the textures of the block; white without it. With nWorld, a block may take a [color of its biome](../nWorld/README.md#colors-of-the-blocks) instead. |
 
 Each property of a texture takes an optional attribute `turn`, `0`, `90`,
 `180`, or `270`: the texture is turned by that many degrees in the face,
@@ -754,7 +768,7 @@ nVoxel.Renderer:
 - Smooth light: each corner of a face of a cube takes the average of the light of the cells that its ambient occlusion reads (the cell in front of the face, the two beside the corner, and the one in the corner, which is left out when both sides are closed), leaving out the blocks that hide all their faces, as they hold no light. It is rounded to the half level, channel by channel: sky, then red, green, and blue of blocks, equal without color. Faces merge only when their light is the same at their four corners. A model, and a block of another shape, takes the light of its own cell at every vertex.
 - A chunk that nLighting does not hold yet is meshed at full light; the change of light that follows meshes it again.
 - A neighboring chunk that is not loaded hides the faces next to it, in a grid that loads its chunks with tickets; in other grids, an absent chunk is air.
-- Meshers are registered before nVoxel.Renderer starts. The visual of every state is built once, when it starts.
+- Meshers and tints are registered before nVoxel.Renderer starts. The visual of every state is built once, when it starts.
 
 nVoxel.Sound:
 
@@ -786,7 +800,8 @@ the objects that live as long as it does, light included.
 
 A remesh of a chunk of surface (hills of dirt on stone, 4,488 triangles) took
 1.1 to 1.2 ms in a release build, with its code compiled, and 1.5 ms with
-smooth light from a light that varies across the chunk.
+smooth light from a light that varies across the chunk. Tints by position cost
+nothing to the blocks that have none.
 
 ## Known limitations
 
@@ -820,7 +835,8 @@ nVoxel.Renderer:
 - Dynamic lights are not drawn.
 - The light of the terrain around a grid applies at once when it changes, without interpolation.
 - Models do not hide the faces of their neighbors and cast no ambient occlusion.
-- After a hot reload that adds or removes a tint, chunks may show the tint of another block until they are remeshed.
+- A color that a hot reload removes keeps its place in the palette while there is room. Once 127 colors were used since the start, a new one takes the place of a removed one, and chunks may show it until they are remeshed.
+- One module gives the tints by position. A block out of the world (`IVoxelMeshing.MeshBlock`) has its own tint.
 - A multi-block whose origin is in a chunk that is not loaded is not drawn.
 - When a chunk loads, its loaded neighbors are remeshed, so the chunks of an area that loads are remeshed several times.
 - Ambient occlusion is cast by blocks that hide all their faces; quads whose corners differ in occlusion or in light are not merged.

@@ -37,6 +37,9 @@ internal static class WorldRules
     public const string MissingPlace = "NWLD012";
     public const string InvalidStructure = "NWLD013";
 
+    /// <summary>Why a hot reload of a resource of world generation is refused.</summary>
+    public const string KeptSettings = "an open world keeps its generation settings; restart the context to use the new ones";
+
     public static void CheckBiome(Schemas.Biome content, List<WorldRuleProblem> problems)
     {
         if (content.Tints is { } tints)

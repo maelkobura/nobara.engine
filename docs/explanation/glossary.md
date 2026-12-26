@@ -323,6 +323,13 @@ The compact table of block state indices used by a chunk. Cells store an entry
 index, and the palette chooses the narrowest packed entry width that can represent
 its current values.
 
+### Palette of tints
+
+The 128 colors that the vertices of chunks name by an index, the first one white.
+nVoxel.Renderer fills it with the tints of the blocks, the colors of the
+[biomes](#biome), and those that other modules ask for. See [the meshing of
+chunks](chunk-meshing.md#tints).
+
 ### Dense channel
 
 A lazily allocated per-block array attached to a chunk, with a fixed width of

@@ -28,7 +28,7 @@ message Biome {
 
 // <Tints grass="#79C05A" foliage="#59AE30" water="#3F76E4"/>
 message Tints {
-  // Colors written #RRGGBB; white, which changes nothing, when absent.
+  // Colors written #RRGGBB, for the blocks that ask for them; when one is absent, they keep their own.
   string grass = 1;
   string foliage = 2;
   string water = 3;

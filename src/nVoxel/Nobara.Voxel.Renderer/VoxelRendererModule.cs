@@ -59,17 +59,14 @@ public sealed class VoxelRendererModule : IModule
         IShapeRegistry shapes = context.Resolve<IShapeRegistry>();
         IMultiBlockRegistry multiBlocks = context.Resolve<IMultiBlockRegistry>();
         IRenderResources resources = context.Resolve<IRenderResources>();
-        BlockVisuals Build() => BlockVisualBuilder.Build(context, blocks, shapes, multiBlocks, resources, _properties!, _remesher!.Meshers);
+        BlockVisuals Build() => _remesher!.Tints.Build(palette => BlockVisualBuilder.Build(context, blocks, shapes, multiBlocks, resources, _properties!, _remesher.Meshers, palette));
 
         BlockVisuals visuals = Build();
         renderer.Chunks.SetTints(visuals.Tints);
         _remesher!.Start(visuals);
-        if (context.DevelopmentMode)
-        {
-            // Before the remesher, so that a reload is remeshed in its frame.
-            _reload = renderer.AddExtractor(context, new VisualReload(context, blocks, resources, _remesher, Build));
-        }
 
+        // Before the remesher, so that a reload is remeshed in its frame.
+        _reload = renderer.AddExtractor(context, new VisualReload(context, blocks, resources, _remesher, Build, watchResources: context.DevelopmentMode));
         _extractor = renderer.AddExtractor(context, _remesher);
     }
 

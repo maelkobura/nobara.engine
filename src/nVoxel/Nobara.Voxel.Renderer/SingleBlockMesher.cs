@@ -56,6 +56,7 @@ internal static class SingleBlockMesher
         Array.Clear(input.States);
         input.Instances.Clear();
         input.HasLight = false;
+        input.Tints = null;
         if (multiBlocks.IsMultiBlock(state) && multiBlocks.IsOrigin(state))
         {
             StateProperty part = blocks.TypeOf(state).GetProperty("part");

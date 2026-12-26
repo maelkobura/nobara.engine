@@ -43,6 +43,8 @@ public sealed class WorldModule : IModule
     private IDisposable? _export;
     private IDisposable? _exportWindow;
     private IDisposable? _view;
+    private IDisposable? _tints;
+    private FreeProperty? _tintProperty;
     private IDisposable? _viewWindow;
 
     /// <inheritdoc/>
@@ -53,13 +55,15 @@ public sealed class WorldModule : IModule
         context.Resources.RegisterDecoder(GeneratorType, GeneratorDefinition.Decode);
         context.Resources.RegisterDecoder(FeatureType, FeatureDefinition.Decode);
         context.Resources.RegisterDecoder(StructureType, StructureDefinition.Decode);
-        context.Resources.RegisterReloadHandler(BiomeType, KeepSettings);
+        context.Resources.RegisterReloadHandler(BiomeType, reload => ReloadBiomes(context, reload));
         context.Resources.RegisterReloadHandler(GeneratorType, KeepSettings);
         context.Resources.RegisterReloadHandler(FeatureType, KeepSettings);
         context.Resources.RegisterReloadHandler(StructureType, KeepSettings);
         context.Publish<IBiomeRegistry>(_biomes);
         _maps = new BiomeMaps(context, _biomes);
         context.Publish<IBiomeMaps>(_maps);
+
+        if (context.Side == Side.Client) _tintProperty = context.Resources.DeclareProperty(BiomeTints.PropertyName, PropertyType.String);
 
         // A client never generates: a call that needs a generator fails there instead of giving another world.
         if (context.Side == Side.Server)
@@ -83,6 +87,7 @@ public sealed class WorldModule : IModule
         _maps!.Initialize();
         if (context.IsModuleActive(SavedGeneration.SaveModuleId)) SavedBiomes.Add(context, _maps);
         if (context.IsModuleActive(SentBiomes.ChunksModuleId)) BiomeAttachment.Add(context, _biomes, _maps);
+        if (_tintProperty is not null && context.IsModuleActive(BiomeTints.RendererModuleId)) _tints = AddTints(context, _biomes, _maps, _tintProperty);
         _generation?.Initialize();
         if (_generation is not null && context.IsModuleActive(SavedGeneration.SaveModuleId))
         {
@@ -125,6 +130,7 @@ public sealed class WorldModule : IModule
     /// <inheritdoc/>
     public void Release(ModuleContext context)
     {
+        _tints?.Dispose();
         _exportWindow?.Dispose();
         _viewWindow?.Dispose();
         _export?.Dispose();
@@ -146,6 +152,12 @@ public sealed class WorldModule : IModule
             DropDrawing(_exportWindow, _viewWindow);
         }
 
+        if (dependency.Id == BiomeTints.RendererModuleId)
+        {
+            _tints?.Dispose();
+            _tints = null;
+        }
+
         if (dependency.Id == TemplateExportLink.NetworkModuleId)
         {
             _export?.Dispose();
@@ -158,6 +170,10 @@ public sealed class WorldModule : IModule
 
     // Methods of their own, so that the types of the optional dependencies load only when they run.
     private static Func<bool>? FollowPlayers(ModuleContext context) => ConnectedPlayers.Follow(context);
+
+    private static IDisposable AddTints(ModuleContext context, BiomeRegistry biomes, BiomeMaps maps, FreeProperty property) => BiomeTints.Add(context, biomes, maps, property);
+
+    private static void RefreshTints(IDisposable tints) => (tints as BiomeTints)?.Refresh();
 
     private static IDisposable? LinkExport(ModuleContext context, IStructures? structures) => TemplateExportLink.Create(context, structures);
 
@@ -173,13 +189,19 @@ public sealed class WorldModule : IModule
         (view as GenerationWindow)?.DropDrawing();
     }
 
+    // The colors of a biome decide no block: they change at once, on both sides.
+    private void ReloadBiomes(ModuleContext context, ResourceReload reload)
+    {
+        foreach (string id in reload.Added.Select(r => r.ObjectId).Concat(reload.Removed).Concat(reload.ChangedTags)) reload.Refuse(id, WorldRules.KeptSettings);
+        if (_biomes!.ReloadColors(reload, context.Resources.GetAll<BiomeDefinition>(BiomeType), context.Resolve<IBlockRegistry>()) && _tints is not null) RefreshTints(_tints);
+    }
+
     // New settings in an open world would leave seams between its chunks.
     private static void KeepSettings(ResourceReload reload)
     {
-        const string Reason = "an open world keeps its generation settings; restart the context to use the new ones";
         foreach (string id in reload.Added.Concat(reload.Changed).Select(r => r.ObjectId).Concat(reload.Removed).Concat(reload.ChangedTags))
         {
-            reload.Refuse(id, Reason);
+            reload.Refuse(id, WorldRules.KeptSettings);
         }
     }
 }

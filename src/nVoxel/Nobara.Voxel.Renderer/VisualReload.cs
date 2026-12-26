@@ -10,20 +10,40 @@ using Nobara.Renderer;
 namespace Nobara.Voxel.Renderer;
 
 /// <summary>
-/// Development mode: watches the blocks, the meshes, and the materials that the visual of
-/// blocks was built from, and builds it again once a hot reload changed them.
+/// Builds the visual of blocks again when a module changes the tints that it
+/// asks for, and, in development mode, once a hot reload changed the blocks,
+/// the meshes, or the materials that it was built from.
 /// </summary>
 /// <remarks>
 /// nBlocks and nRenderer apply a reload in place and notify nobody: at each
 /// frame, the resource of each block and the versions of the meshes and of the
 /// materials are compared with those of the last build. Textures keep their place: they need nothing.
 /// </remarks>
-internal sealed class VisualReload(ModuleContext context, IBlockRegistry blocks, IRenderResources resources, ChunkRemesher remesher, Func<BlockVisuals> build) : IRenderExtractor
+internal sealed class VisualReload(ModuleContext context, IBlockRegistry blocks, IRenderResources resources, ChunkRemesher remesher, Func<BlockVisuals> build, bool watchResources) : IRenderExtractor
 {
     private readonly ResourceData[] _blocks = [.. blocks.Types.Select(t => t.Data)];
     private long _models = ModelVersions(resources);
 
     public void Extract(RenderExtraction extraction)
+    {
+        if (!(watchResources && HaveResourcesChanged()) && !remesher.Tints.NeedsRefresh)
+        {
+            return;
+        }
+
+        try
+        {
+            BlockVisuals visuals = build();
+            extraction.Chunks.SetTints(visuals.Tints);
+            remesher.Replace(visuals);
+        }
+        catch (Exception exception) when (exception is BlockVisualException or BlockLoadException)
+        {
+            context.Logger.Warning($"Hot reload: blocks keep their previous look. {exception.Message}");
+        }
+    }
+
+    private bool HaveResourcesChanged()
     {
         long models = ModelVersions(resources);
         bool changed = models != _models;
@@ -39,21 +59,7 @@ internal sealed class VisualReload(ModuleContext context, IBlockRegistry blocks,
             }
         }
 
-        if (!changed)
-        {
-            return;
-        }
-
-        try
-        {
-            BlockVisuals visuals = build();
-            extraction.Chunks.SetTints(visuals.Tints);
-            remesher.Replace(visuals);
-        }
-        catch (Exception exception) when (exception is BlockVisualException or BlockLoadException)
-        {
-            context.Logger.Warning($"Hot reload: blocks keep their previous look. {exception.Message}");
-        }
+        return changed;
     }
 
     // Counts the objects too: a reload may add one.

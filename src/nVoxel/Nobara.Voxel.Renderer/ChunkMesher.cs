@@ -46,6 +46,22 @@ internal sealed class MeshInput
     [HotPath]
     public bool HasLight { get; set; }
 
+    /// <summary>Gets or sets the tints of the blocks that depend on their position; <see langword="null"/> when each block has its own.</summary>
+    [HotPath]
+    public ChunkTints? Tints { get; set; }
+
+    /// <summary>Gets the tint of a cell of the chunk: that of its state, unless another one replaces it there.</summary>
+    [HotPath]
+    public int TintAt(uint state, int x, int y, int z, BlockVisuals visuals)
+    {
+        int tint = visuals.PlacedTintOf(state);
+        if ((tint & BlockVisuals.PositionBit) == 0) return tint;
+        int placed = Tints is null ? ChunkTints.Own : Tints.GetTint(state, new LocalBlockCoordinate(x, y, z));
+
+        // The index has 7 bits in the key of a face: any other value is the tint of the state.
+        return (uint)placed <= ChunkVertex.MaxTint ? placed : tint & ~BlockVisuals.PositionBit;
+    }
+
     /// <summary>Gets the index in the copy of a cell, from -1 to 32 along each axis.</summary>
     [HotPath]
     public static int Index(int x, int y, int z) => x + 1 + (Size * (z + 1 + (Size * (y + 1))));
@@ -274,7 +290,7 @@ internal sealed class ChunkMesher
                             // whose light is not the same at their four corners.
                             key = 1UL
                                 | ((ulong)texture << 1)
-                                | ((ulong)visuals.TintOf(state) << 18)
+                                | ((ulong)input.TintAt(state, x, y, z, visuals) << 18)
                                 | ((ulong)visuals.CategoryOf(state) << 25)
                                 | ((ulong)occlusion << 27)
                                 | ((ulong)visuals.FaceTurn(state, direction) << 35)
@@ -644,14 +660,14 @@ internal sealed class ChunkMesher
                         int model = visuals.ModelOf(state);
                         if (model >= 0)
                         {
-                            PlaceModel(output, visuals.Models[model], visuals.CategoryOf(state), visuals.TintOf(state), CellLight(input, cell), x, y, z);
+                            PlaceModel(output, visuals.Models[model], visuals.CategoryOf(state), input.TintAt(state, x, y, z, visuals), CellLight(input, cell), x, y, z);
                         }
                     }
                     else if (kind == BlockVisuals.Custom)
                     {
                         BlockDataView data = (visuals.Occludes(state) & BlockVisuals.InstanceBit) != 0 ? input.DataOf(cell) : BlockDataView.Empty;
                         var context = new BlockMeshContext(input, visuals, x, y, z, data);
-                        _writer.Begin(output, x, y, z, visuals.TintOf(state), CellLight(input, cell));
+                        _writer.Begin(output, x, y, z, input.TintAt(state, x, y, z, visuals), CellLight(input, cell));
                         visuals.Meshers[visuals.MesherOf(state)].Mesh(context, _writer);
                     }
                 }

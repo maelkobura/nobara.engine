@@ -13,8 +13,9 @@ namespace Nobara.World;
 /// </summary>
 /// <remarks>
 /// nWorld builds the registry while it initializes, before the modules that
-/// depend on it, and never changes it afterward: a reload of the resources in
-/// development mode applies to the next start. Any thread may read it.
+/// depend on it. A reload of the resources in development mode changes the
+/// colors of the biomes; the rest applies to the next start. Any thread may
+/// read it.
 /// </remarks>
 public interface IBiomeRegistry
 {

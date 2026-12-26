@@ -12,7 +12,9 @@ using Nobara.Core.Loading;
 using Nobara.Core.Logging;
 using Nobara.Core.Mathematics;
 using Nobara.Entity;
+using Nobara.Frames;
 using Nobara.Game;
+using Nobara.Graphics;
 using Nobara.Items;
 using Nobara.Items.Build;
 using Nobara.Lighting;
@@ -20,10 +22,13 @@ using Nobara.Network;
 using Nobara.Network.Entities;
 using Nobara.Network.Voxel;
 using Nobara.Network.Voxel.Tests.Support;
+using Nobara.Renderer;
 using Nobara.ResourceCompiler;
 using Nobara.ResourceCompiler.Nof;
 using Nobara.Save;
 using Nobara.Voxel;
+using Nobara.Voxel.Renderer;
+using Nobara.Voxel.Renderer.Tests.Support;
 using Nobara.World.Build;
 using Nobara.World.Tests.Schemas;
 using F = Nobara.Formats;
@@ -41,6 +46,8 @@ internal sealed class WorldHarness : IDisposable
     public const string PlayId = "example.play";
     public const string HillsType = "example.terrain.hills";
     private const string SaveId = "nobara.save";
+    private const string WindowId = "example.window";
+    private const string GraphicsId = "example.graphics";
     private const string PlayState = "state:example.play.play";
 
     private static readonly (string Id, Type Type, Func<IModule> Create)[] RealModules =
@@ -59,6 +66,15 @@ internal sealed class WorldHarness : IDisposable
         ("nobara.world", typeof(WorldModule), () => new WorldModule()),
     ];
 
+    // Those of a client that draws, before nWorld.
+    private static readonly (string Id, Type Type, Func<IModule> Create)[] RenderModules =
+    [
+        ("nobara.frames", typeof(FramesModule), () => new FramesModule()),
+        ("nobara.graphics", typeof(GraphicsModule), () => new GraphicsModule()),
+        ("nobara.renderer", typeof(RendererModule), () => new RendererModule()),
+        ("nobara.voxel.renderer", typeof(VoxelRendererModule), () => new VoxelRendererModule()),
+    ];
+
     private readonly List<(string Id, byte[] Resources)> _content = [];
 
     /// <summary>Gets the binary files of the content modules, by their path in the resources folder.</summary>
@@ -75,6 +91,8 @@ internal sealed class WorldHarness : IDisposable
         CompiledModule.FromAssembly(typeof(ItemsModule).Assembly.Location)!,
         CompiledModule.FromAssembly(typeof(BlocksModule).Assembly.Location)!,
         CompiledModule.FromAssembly(typeof(WorldModule).Assembly.Location)!,
+        CompiledModule.FromAssembly(typeof(RendererModule).Assembly.Location)!,
+        CompiledModule.FromAssembly(typeof(VoxelRendererModule).Assembly.Location)!,
         Terrain,
     ];
 
@@ -119,6 +137,9 @@ internal sealed class WorldHarness : IDisposable
 
     /// <summary>Gets or sets whether nLighting is there.</summary>
     public bool WithLighting { get; set; }
+
+    /// <summary>Gets or sets whether the client meshes its chunks, with nVoxel.Renderer on a window and a graphics backend that show nothing.</summary>
+    public bool WithRenderer { get; set; }
 
     /// <summary>Gets or sets where nSave keeps the worlds; without it, nSave is not there.</summary>
     public IStorageBackend? Backend { get; set; }
@@ -202,13 +223,14 @@ internal sealed class WorldHarness : IDisposable
         distribution.Loop.Phases.Add(new F.Phase { Name = "Input" });
         distribution.Loop.Phases.Add(new F.Phase { Name = "Simulation", Fixed = true });
         distribution.Loop.Phases.Add(new F.Phase { Name = "PostSimulation" });
+        if (WithRenderer) distribution.Loop.Phases.Add(new F.Phase { Name = "Render" });
         foreach (string id in _content.Select(c => c.Id).Append(TerrainId))
         {
             distribution.ErrorPolicy.Modules.Add(new F.ModulePolicy { Module = id, Policy = TerrainPolicy });
         }
 
         distribution.ErrorPolicy.Modules.Add(new F.ModulePolicy { Module = PlayId, Policy = PlayPolicy });
-        foreach (string id in RealModules.Select(m => m.Id).Where(id => (WithLighting || id != "nobara.lighting") && (Backend is not null || id != SaveId) && (Hub is not null || !id.StartsWith("nobara.network", StringComparison.Ordinal))).Append(PlayId).Append(TerrainId).Concat(_content.Select(c => c.Id)))
+        foreach (string id in RealModules.Select(m => m.Id).Where(id => (WithLighting || id != "nobara.lighting") && (Backend is not null || id != SaveId) && (Hub is not null || !id.StartsWith("nobara.network", StringComparison.Ordinal))).Concat(WithRenderer ? [WindowId, GraphicsId, .. RenderModules.Select(m => m.Id)] : []).Append(PlayId).Append(TerrainId).Concat(_content.Select(c => c.Id)))
         {
             distribution.Modules.Add(new F.DistributionModule { Id = id, Version = "1.0.0", Hash = ByteString.CopyFrom(new byte[32]) });
         }
@@ -298,12 +320,22 @@ internal sealed class WorldHarness : IDisposable
         return manifest;
     }
 
+    // A module that provides the only backend of another one.
+    private static F.ModuleManifest BackendManifest(string id, string of, params string[] dependencies)
+    {
+        F.ModuleManifest manifest = Manifest(id, [of, .. dependencies]);
+        (manifest.Level, manifest.Side, manifest.BackendOf) = (F.Level.Platform, F.Side.Client, of);
+        return manifest;
+    }
+
+    private static (string Id, Type Type, Func<IModule> Create) FindReal(string id) => RealModules.Concat(RenderModules).FirstOrDefault(m => m.Id == id);
+
     private sealed class Source(WorldHarness harness) : IModuleSource
     {
         public ModuleImage Discover(ExpectedModule module)
         {
             byte[] manifest;
-            if (RealModules.FirstOrDefault(m => m.Id == module.Id).Type is { } type)
+            if (FindReal(module.Id).Type is { } type)
             {
                 using Stream stream = type.Assembly.GetManifestResourceStream("nobara/module.pb")!;
                 using var copy = new MemoryStream();
@@ -316,6 +348,14 @@ internal sealed class WorldHarness : IDisposable
 
                 manifest = real.ToByteArray();
             }
+            else if (module.Id == WindowId)
+            {
+                manifest = BackendManifest(WindowId, "nobara.frames").ToByteArray();
+            }
+            else if (module.Id == GraphicsId)
+            {
+                manifest = BackendManifest(GraphicsId, "nobara.graphics", "nobara.frames").ToByteArray();
+            }
             else if (module.Id == TerrainId)
             {
                 string[] lighting = harness.WithLighting ? ["nobara.lighting"] : [];
@@ -326,6 +366,7 @@ internal sealed class WorldHarness : IDisposable
                 string[] save = harness.Backend is null ? [] : [SaveId];
                 string[] network = harness.Hub is null ? [] : ["nobara.network", "nobara.network.voxel"];
                 F.ModuleManifest play = Manifest(PlayId, ["nobara.world", "nobara.game", "nobara.context", "nobara.voxel", .. save, .. network]);
+                if (harness.WithRenderer) play.Dependencies.Add(((string[])["nobara.renderer", "nobara.voxel.renderer"]).Select(id => new F.Dependency { Id = id, Range = "^1.0", Optional = true }));
                 if (harness.Backend is not null) play.BackendOf = SaveId;
                 play.States.Add(new F.StateDeclaration { Id = PlayState });
                 manifest = play.ToByteArray();
@@ -340,7 +381,7 @@ internal sealed class WorldHarness : IDisposable
 
         public LoadedModule Load(ModuleImage image)
         {
-            (string Id, Type Type, Func<IModule> Create) real = RealModules.FirstOrDefault(m => m.Id == image.Id);
+            (string Id, Type Type, Func<IModule> Create) real = FindReal(image.Id);
             if (real.Type is not null)
             {
                 return new LoadedModule(real.Type.Assembly, () =>
@@ -351,6 +392,8 @@ internal sealed class WorldHarness : IDisposable
                 });
             }
 
+            if (image.Id == WindowId) return new LoadedModule(null, () => new WindowBackendModule(new FakeWindowBackend()));
+            if (image.Id == GraphicsId) return new LoadedModule(null, () => new GraphicsBackendModule(new FakeGraphicsBackend("fake")));
             if (image.Id == TerrainId)
             {
                 return new LoadedModule(
@@ -415,6 +458,16 @@ internal sealed class WorldHarness : IDisposable
     }
 
     private sealed class ContentModule : IModule;
+
+    private sealed class WindowBackendModule(FakeWindowBackend backend) : IModule
+    {
+        public void Initialize(ModuleContext context) => context.Resolve<IWindowBackends>().Register(context, backend);
+    }
+
+    private sealed class GraphicsBackendModule(FakeGraphicsBackend backend) : IModule
+    {
+        public void Initialize(ModuleContext context) => context.Resolve<IGraphicsBackends>().Register(context, backend);
+    }
 
     private sealed class Entry : IWorldEntryProvider
     {
