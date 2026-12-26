@@ -33,8 +33,12 @@ Every element is optional.
 
 | Attribute or element | Content | Default |
 | --- | --- | --- |
-| `grass`, `foliage`, `water` | A color, written `#RRGGBB` in sRGB. It multiplies the color of the texture. | White, which leaves the texture as it is. |
+| `grass`, `foliage`, `water` | A color, written `#RRGGBB` in sRGB. It multiplies the texture of the blocks that ask for it. | The blocks keep their own color. |
 | `<Block block="…" color="…"/>`, repeated | The color of one type of block in this biome, instead of the three others. A block is written once. | None. |
+
+A block asks for one of the three with its free property
+[`RenderBiomeTint`](../../../src/nWorld/README.md#colors-of-the-blocks). In code, a
+color that the biome does not give reads as white (`Biome.GrassColor`).
 
 ### Climate
 
@@ -74,5 +78,7 @@ its range, can only come from an override.
 
 ## Hot reload
 
-A biome that is changed, added, or removed while the game runs in development
-mode is not applied: a warning says that the context must restart.
+The tints of a biome that change while the game runs in development mode apply at
+once: the chunks are drawn again with the new colors. The rest of the biome, and a
+biome that is added or removed, are not applied: a warning says that the context must
+restart.

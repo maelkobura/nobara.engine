@@ -59,6 +59,7 @@ server only: a client never generates a world nor receives its seed.
 | `nobara.network.voxel` | `^1.0` | Optional |
 | `nobara.renderer` | `^1.0` | Optional |
 | `nobara.save` | `^1.0` | Optional |
+| `nobara.voxel.renderer` | `^1.0` | Optional |
 <!-- nobara:generated:end -->
 
 ## Entry points
@@ -394,6 +395,42 @@ Choosing the biomes of a chunk with three noises of 4 octaves and a depth takes
 computer. Without a depth, the 8 layers of cells are the same, and 100 biomes take
 16 µs. A mix with `BiomeBlend` over 16 blocks takes 43 µs for 20 biomes.
 
+### Colors of the blocks
+
+On a client with nVoxel.Renderer, a block takes a color of the biome of its cell
+when it asks for it, with a free property that nWorld declares, variants applied:
+
+| Property | Type | Effect |
+| --- | --- | --- |
+| `RenderBiomeTint` | `grass`, `foliage`, or `water` | The block takes that color of its biome instead of its [`RenderTint`](../nVoxel/README.md#resources). |
+
+```xml
+<Block>
+  <Name>Grass</Name>
+  <Content><Shape>shape:nobara.cube</Shape></Content>
+  <Properties>
+    <RenderTexture>texture://Example/Blocks/Grass</RenderTexture>
+    <RenderTint>#7CBD6B</RenderTint>
+    <RenderBiomeTint>grass</RenderBiomeTint>
+  </Properties>
+</Block>
+```
+
+The color is the first of these that exists:
+
+1. the one that the biome gives to the type of the block, in its `<Block>` elements,
+   even if the block asks for none;
+2. the one of the biome that the block asks for;
+3. the `RenderTint` of the block: where there is no biome, where the biome does not
+   give the color, on a grid other than the terrain, out of the world such as in an
+   icon, and without nWorld.
+
+The border between two biomes is sharp, and follows the cells of 4 × 4 × 4 blocks.
+A change of the biomes of a chunk remeshes that chunk. The colors that blocks may
+take count in the [palette of
+tints](../../docs/explanation/glossary.md#palette-of-tints), which holds 127: a color
+that several biomes share counts once, and one that no block asks for does not count.
+
 ### Generation of a chunk
 
 nVoxel asks for a chunk; nWorld answers `Later`, and wakes it once it is
@@ -560,7 +597,7 @@ The schemas of other modules may import
   `IGeneratorSettings`, or `IFeatureShape` follows them too.
 - The registries never change after they are built, so any thread may read them.
   An open world keeps its generation settings: a reload in development mode is
-  refused with a warning.
+  refused with a warning, except for the colors of the biomes, which change at once.
 - `Biome.Index` and `Generator.Index` change when a module is added. Save, send,
   and derive seeds from the identifier instead.
 - **The bits are a contract.** A change to a function, to the derivation of the
@@ -642,7 +679,9 @@ The schemas of other modules may import
 - The biomes of a chunk above the band are chosen on the loop thread, as the chunk
   loads.
 - Only the terrain has biomes, not the other grids.
-- The colors of a biome are not used in rendering.
+- The colors of two biomes do not blend at their border.
+- The colors of a biome count in the generation settings that a save keeps: after a
+  change of one, the next opening of the world tells that the settings changed.
 - `DeterministicMath` has no tangent, no inverse trigonometric function, and no
   hyperbolic function.
 - `Noise.FillChunk` uses no SIMD instructions.

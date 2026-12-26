@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Nobara.Voxel.Renderer.Tests" />
+    <InternalsVisibleTo Include="Nobara.World.Tests" />
   </ItemGroup>
 
 </Project>

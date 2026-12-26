@@ -14,6 +14,22 @@ namespace Nobara.World;
 /// <param name="Color">The color.</param>
 public readonly record struct BlockTint(BlockType Block, BiomeColor Color);
 
+/// <summary>Which of the colors of a biome a block takes.</summary>
+internal enum BiomeTintKind
+{
+    /// <summary>None: the block has its own tint.</summary>
+    None,
+
+    /// <summary><see cref="Biome.GrassColor"/>.</summary>
+    Grass,
+
+    /// <summary><see cref="Biome.FoliageColor"/>.</summary>
+    Foliage,
+
+    /// <summary><see cref="Biome.WaterColor"/>.</summary>
+    Water,
+}
+
 /// <summary>The colors of a biome, <see langword="null"/> for those that it does not give.</summary>
 internal sealed record BiomeColors(BiomeColor? Grass, BiomeColor? Foliage, BiomeColor? Water, ImmutableArray<BlockTint> Blocks)
 {
@@ -96,6 +112,27 @@ public sealed class Biome
         if (_colors.Equals(colors)) return false;
         _colors = colors;
         return true;
+    }
+
+    /// <summary>Gets the color that a block takes in this biome: the one of its type, else the one that it asks for.</summary>
+    /// <param name="kind">The color that the block asks for.</param>
+    /// <param name="block">The type of the block, or <see langword="null"/> when no biome names it.</param>
+    /// <returns>The color, or <see langword="null"/> when the biome gives none: the block keeps its own.</returns>
+    internal BiomeColor? GetTint(BiomeTintKind kind, BlockType? block)
+    {
+        BiomeColors colors = _colors;
+        foreach (BlockTint tint in colors.Blocks)
+        {
+            if (ReferenceEquals(tint.Block, block)) return tint.Color;
+        }
+
+        return kind switch
+        {
+            BiomeTintKind.Grass => colors.Grass,
+            BiomeTintKind.Foliage => colors.Foliage,
+            BiomeTintKind.Water => colors.Water,
+            _ => null,
+        };
     }
 }
 

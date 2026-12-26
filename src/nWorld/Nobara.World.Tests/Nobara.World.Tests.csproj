@@ -30,6 +30,12 @@
     <Compile Include="..\..\nNetwork\Nobara.Network.Voxel.Tests\Support\LinkTransport.cs" Link="Support\LinkTransport.cs" />
   </ItemGroup>
 
+  <!-- The window and the graphics backend of a client that draws. -->
+  <ItemGroup>
+    <Compile Include="..\..\nVoxel\Nobara.Voxel.Renderer.Tests\Support\FakeDevice.cs" Link="Support\FakeDevice.cs" />
+    <Compile Include="..\..\nVoxel\Nobara.Voxel.Renderer.Tests\Support\FakeWindow.cs" Link="Support\FakeWindow.cs" />
+  </ItemGroup>
+
   <!-- The resource types of a generator module, which import the schemas of nWorld. -->
   <ItemGroup>
     <Protobuf Include="Schemas/*.proto" ProtoRoot="Schemas" GrpcServices="None" AdditionalImportDirs="../../../tools/Nobara.ResourceCompiler/Protos;../Nobara.World/Schemas" />
@@ -43,6 +49,10 @@
     <ProjectReference Include="..\Nobara.World\Nobara.World.csproj" />
     <ProjectReference Include="..\Nobara.World.Build\Nobara.World.Build.csproj" />
     <ProjectReference Include="..\..\nLighting\Nobara.Lighting\Nobara.Lighting.csproj" />
+    <ProjectReference Include="..\..\nFrames\Nobara.Frames\Nobara.Frames.csproj" />
+    <ProjectReference Include="..\..\nGraphics\Nobara.Graphics\Nobara.Graphics.csproj" />
+    <ProjectReference Include="..\..\nRenderer\Nobara.Renderer\Nobara.Renderer.csproj" />
+    <ProjectReference Include="..\..\nVoxel\Nobara.Voxel.Renderer\Nobara.Voxel.Renderer.csproj" />
     <ProjectReference Include="..\..\nNetwork\Nobara.Network\Nobara.Network.csproj" />
     <ProjectReference Include="..\..\nNetwork\Nobara.Network.Entities\Nobara.Network.Entities.csproj" />
     <ProjectReference Include="..\..\nNetwork\Nobara.Network.Voxel\Nobara.Network.Voxel.csproj" />
