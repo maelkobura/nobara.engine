@@ -85,6 +85,33 @@ internal sealed partial class OpenWorld
         }
     }
 
+    /// <summary>Tells which chunks of a terrain <see cref="Read"/> would find, on any thread.</summary>
+    public void FindSaved(DimensionId dimension, ReadOnlySpan<ChunkCoordinate> chunks, Span<bool> saved)
+    {
+        // The session ended meanwhile: nothing is saved any longer.
+        if (!Cache.TryEnterRead()) return;
+        try
+        {
+            for (int i = 0; i < chunks.Length; i++)
+            {
+                try
+                {
+                    // A record may hold entities only.
+                    saved[i] = Cache.Read(SaveKeys.TerrainChunk(dimension, chunks[i]), ChunkRecord.Parser, static r => r.FormatVersion) is { Voxel.IsEmpty: false };
+                }
+                catch (StorageException)
+                {
+                    // No generator replaces a chunk that cannot be read.
+                    saved[i] = true;
+                }
+            }
+        }
+        finally
+        {
+            Cache.ExitRead();
+        }
+    }
+
     /// <summary>Copies a chunk of a terrain that leaves memory, when its blocks changed since the save holds them.</summary>
     public void OnUnloading(Grid terrain, ChunkCoordinate coordinate, TrackedChunk tracked, bool changed)
     {
