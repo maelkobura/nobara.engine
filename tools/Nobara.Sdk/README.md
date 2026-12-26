@@ -238,7 +238,7 @@ project file does not repeat it:
 | `<Description>` | `PackageDescription` | Description |
 | `<Authors>` | `Authors` | Authors |
 | `<License>` | `PackageLicenseExpression` | License |
-| `<Logo>` | `PackageIcon` | Icon, stored as `logo.png` |
+| `<Logo>` | `PackageIcon` | Icon, stored as `logo.png`; none when the image is missing or invalid |
 | `<Link type="website">` | `PackageProjectUrl` | Project address |
 | `<Link type="source">` | `RepositoryUrl` | Repository address |
 
@@ -270,7 +270,7 @@ A module may hold `.proto` schemas in `Schemas/` and resources in
 Every module embeds `nobara/module.pb` and `nobara/resources.pb`; a module with
 schemas also embeds `nobara/schemas.pb`, and the binary files referenced by its
 resources are embedded as `nobara/files/<path>`. The logo and the banner of a
-module that has them are embedded as `nobara/logo.png` and `nobara/banner.png`.
+module that has valid ones are embedded as `nobara/logo.png` and `nobara/banner.png`.
 
 A schema may import a schema of a declared dependency, by its path in the
 `Schemas/` folder of that dependency; see [the schema options

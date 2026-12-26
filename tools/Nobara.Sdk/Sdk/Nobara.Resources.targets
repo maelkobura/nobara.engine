@@ -125,6 +125,20 @@
       <_NobaraEmbedded Include="$([System.String]::Copy('%(_NobaraEmbeddedLine.Identity)').Split('|')[1])"
                        LogicalName="$([System.String]::Copy('%(_NobaraEmbeddedLine.Identity)').Split('|')[0])" />
       <_CoreCompileResourceInputs Include="@(_NobaraEmbedded)" WithCulture="false" Type="Non-Resx" />
+      <CustomAdditionalCompileInputs Include="$(NobaraIntermediateDirectory)embedded.txt" />
+    </ItemGroup>
+  </Target>
+
+  <!--
+    The icon of the package is the logo that the resource compiler accepted,
+    so that a missing or invalid one never fails the packing.
+  -->
+  <Target Name="NobaraPackLogo" BeforeTargets="_GetPackageFiles" Condition="'$(NobaraProjectKind)' == 'Module' and Exists('$(NobaraIntermediateDirectory)logo.png')">
+    <PropertyGroup>
+      <PackageIcon>logo.png</PackageIcon>
+    </PropertyGroup>
+    <ItemGroup>
+      <None Include="$(NobaraIntermediateDirectory)logo.png" Pack="true" PackagePath="logo.png" Visible="false" />
     </ItemGroup>
   </Target>
 

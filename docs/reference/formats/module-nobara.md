@@ -124,9 +124,10 @@ The paths of the images are relative to `module.nobara`. The images are
 independent: a module may have both, either, or none, and neither replaces the
 other. They are embedded in the assembly of the module, unchanged, as
 `nobara/logo.png` and `nobara/banner.png`, so that they can be read without
-loading it. A missing file, a file that is not a PNG image, and an image of the
-wrong size are errors (`NRC111`). A change of an image alone builds the module
-again.
+loading it. An image never fails the build: a file that does not exist counts
+as no image, without a message, and a file that is not a PNG image or has the
+wrong size is left out with the warning `NRC111`. A change of an image alone
+builds the module again.
 
 `Nobara.Sdk` also [fills the NuGet package](../../../tools/Nobara.Sdk/README.md#package-metadata)
 of the module from this block, and a module reads it at run time through

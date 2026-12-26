@@ -83,12 +83,20 @@ public sealed class ModuleAboutTests : IDisposable
     }
 
     [Fact]
-    public void Accepts_an_empty_block()
+    public void Requires_no_element()
     {
-        var diagnostics = new DiagnosticBag();
+        string[] elements =
+        [
+            string.Empty, "<Name>A</Name>", "<Description>A</Description>", "<Logo>a.png</Logo>", "<Banner>a.png</Banner>",
+            "<Authors><Author name=\"A\" /></Authors>", "<License>MIT</License>", "<Links><Link type=\"issues\" url=\"https://example.com\" /></Links>",
+        ];
+        foreach (string element in elements)
+        {
+            var diagnostics = new DiagnosticBag();
 
-        Assert.NotNull(Read("<About />", diagnostics)?.About);
-        Assert.Empty(diagnostics.Items);
+            Assert.NotNull(Read($"<About>{element}</About>", diagnostics)?.About);
+            Assert.Empty(diagnostics.Items);
+        }
     }
 
     [Theory]
@@ -149,20 +157,29 @@ public sealed class ModuleAboutTests : IDisposable
     [InlineData("Banner", 1028, 257)]
     [InlineData("Banner", 1023, 256)]
     [InlineData("Banner", 0, 1 << 30)]
-    public void Reports_an_image_of_the_wrong_size(string element, int width, int height)
+    public void Leaves_out_an_image_of_the_wrong_size_with_a_warning(string element, int width, int height)
     {
         WritePng("image.png", width, height);
 
         Assert.Contains($"it is {width}x{height} pixels", RefusedImage(element));
     }
 
+    [Fact]
+    public void Ignores_a_missing_image()
+    {
+        var diagnostics = new DiagnosticBag();
+        ModuleManifest manifest = Read("<About><Logo>logo.png</Logo><Banner>assets/banner.png</Banner></About>", diagnostics)!;
+
+        Assert.Null(AboutImages.ReadLogo(manifest, diagnostics));
+        Assert.Null(AboutImages.ReadBanner(manifest, diagnostics));
+        Assert.Empty(diagnostics.Items);
+    }
+
     [Theory]
     [InlineData("Logo")]
     [InlineData("Banner")]
-    public void Reports_a_missing_image_and_a_file_that_is_not_a_png(string element)
+    public void Leaves_out_a_file_that_is_not_a_png_with_a_warning(string element)
     {
-        Assert.Contains("the file does not exist", RefusedImage(element));
-
         Directory.CreateDirectory(_folder);
         File.WriteAllText(Path.Combine(_folder, "image.png"), "a text that is longer than the header of an image");
         Assert.Contains("it is not a PNG image", RefusedImage(element));
@@ -176,11 +193,12 @@ public sealed class ModuleAboutTests : IDisposable
 
         Assert.Null(element == "Logo" ? AboutImages.ReadLogo(manifest, diagnostics) : AboutImages.ReadBanner(manifest, diagnostics));
 
-        Diagnostic error = Assert.Single(diagnostics.Items);
-        Assert.Equal("NRC111", error.Code);
-        Assert.Equal(4, error.Line);
-        Assert.Equal(manifest.File, error.File);
-        Assert.Contains("'image.png'", error.Message);
-        return error.Message;
+        Diagnostic warning = Assert.Single(diagnostics.Items);
+        Assert.Equal(DiagnosticSeverity.Warning, warning.Severity);
+        Assert.Equal("NRC111", warning.Code);
+        Assert.Equal(4, warning.Line);
+        Assert.Equal(manifest.File, warning.File);
+        Assert.Contains("'image.png'", warning.Message);
+        return warning.Message;
     }
 }

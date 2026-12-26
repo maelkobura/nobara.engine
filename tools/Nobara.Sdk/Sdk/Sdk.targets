@@ -45,14 +45,12 @@
       <PackageLicenseFile Condition="'$(_NobaraAboutLicense)' != ''" />
       <PackageProjectUrl Condition="'$(_NobaraAboutWebsite)' != ''">$(_NobaraAboutWebsite)</PackageProjectUrl>
       <RepositoryUrl Condition="'$(_NobaraAboutSource)' != ''">$(_NobaraAboutSource)</RepositoryUrl>
-      <PackageIcon Condition="'$(_NobaraAboutLogo)' != ''">logo.png</PackageIcon>
     </PropertyGroup>
 
-    <!-- The images are inputs of the resource compiler, which checks and embeds them. -->
+    <!-- The images are inputs of the resource compiler, which embeds those that are valid. -->
     <ItemGroup>
       <NobaraAboutImage Include="$(_NobaraAboutLogo);$(_NobaraAboutBanner)" />
       <UpToDateCheckInput Include="@(NobaraAboutImage)" />
-      <None Include="$(_NobaraAboutLogo)" Pack="true" PackagePath="logo.png" Visible="false" Condition="'$(_NobaraAboutLogo)' != ''" />
       <ProjectReference Include="@(_NobaraModuleProjectReference)" />
       <PackageReference Include="@(_NobaraModulePackageReference)" />
     </ItemGroup>

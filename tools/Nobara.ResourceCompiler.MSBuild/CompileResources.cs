@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+using System.Text;
 using Google.Protobuf;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
@@ -76,19 +77,22 @@ public sealed class CompileResources : Microsoft.Build.Utilities.Task
         WriteIfChanged(modulePath, ManifestCompiler.Compile(manifest).ToByteArray());
         embedded.Add((CompiledModule.ManifestResource, modulePath));
 
-        // The images are copied, so that what is embedded is what was checked.
+        // The images are copied, so that what is embedded and packed is what was checked.
         foreach ((string resource, string file, byte[]? image) in new[]
         {
             (CompiledModule.LogoResource, "logo.png", AboutImages.ReadLogo(manifest, diagnostics)),
             (CompiledModule.BannerResource, "banner.png", AboutImages.ReadBanner(manifest, diagnostics)),
         })
         {
-            if (image is not null)
+            string path = Path.Combine(output, file);
+            if (image is null)
             {
-                string path = Path.Combine(output, file);
-                WriteIfChanged(path, image);
-                embedded.Add((resource, path));
+                File.Delete(path);
+                continue;
             }
+
+            WriteIfChanged(path, image);
+            embedded.Add((resource, path));
         }
 
         byte[]? schemas = null;
@@ -142,7 +146,8 @@ public sealed class CompileResources : Microsoft.Build.Utilities.Task
             embedded.Add((CompiledModule.FilesPrefix + file.Path, path));
         }
 
-        File.WriteAllLines(Path.Combine(output, "embedded.txt"), embedded.Select(e => e.Name + "|" + e.Path));
+        // The C# compiler also takes the list as an input: a resource that goes away changes nothing else.
+        WriteIfChanged(Path.Combine(output, "embedded.txt"), Encoding.UTF8.GetBytes(string.Concat(embedded.Select(e => e.Name + "|" + e.Path + "\n"))));
 
         // The target compares its inputs with this stamp, which changes on
         // every run even when the compiled files do not.

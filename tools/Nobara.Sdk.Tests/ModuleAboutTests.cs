@@ -35,9 +35,9 @@ public sealed class ModuleAboutTests : IDisposable
         return png;
     }
 
-    private byte[]? Embedded(string name)
+    private byte[]? Embedded(string name, string configuration = "Debug")
     {
-        string path = Path.Combine(_workspace.Root, "Example.Blocks", "bin", "Debug", "net10.0", "Example.Blocks.dll");
+        string path = Path.Combine(_workspace.Root, "Example.Blocks", "bin", configuration, "net10.0", "Example.Blocks.dll");
         var context = new AssemblyLoadContext(null, isCollectible: true);
         try
         {
@@ -105,16 +105,45 @@ public sealed class ModuleAboutTests : IDisposable
     }
 
     [Fact]
-    public void Fails_the_build_on_an_invalid_image_with_the_line_of_its_element()
+    public void Leaves_missing_and_invalid_images_out_of_the_assembly_and_of_the_package()
     {
         string project = WriteModule("\n<Logo>logo.png</Logo>\n<Banner>banner.png</Banner>");
         WritePng("logo.png", 300, 300);
 
-        DotnetResult result = _workspace.Build(project);
+        (XElement metadata, byte[]? icon, string output) = Pack(project);
 
-        Assert.NotEqual(0, result.ExitCode);
-        Assert.Contains("module.nobara(2,2): error NRC111: the logo 'logo.png' cannot be used: it is 300x300 pixels", result.Output);
-        Assert.Contains("module.nobara(3,2): error NRC111: the banner 'banner.png' cannot be used: the file does not exist", result.Output);
+        Assert.Contains("module.nobara(2,2): warning NRC111: the logo 'logo.png' is left out: it is 300x300 pixels", output);
+        Assert.DoesNotContain("banner.png", output);
+        Assert.Null(icon);
+        Assert.DoesNotContain(metadata.Elements(), e => e.Name.LocalName == "icon");
+        Assert.Null(Embedded("nobara/logo.png", "Release"));
+        Assert.Null(Embedded("nobara/banner.png", "Release"));
+    }
+
+    [Fact]
+    public void Follows_an_image_that_appears_becomes_invalid_or_goes_away()
+    {
+        string project = WriteModule("<Logo>logo.png</Logo><Banner>banner.png</Banner>");
+        void Build()
+        {
+            DotnetResult result = _workspace.Build(project);
+            Assert.True(result.ExitCode == 0, result.Output);
+        }
+
+        Build();
+        Assert.Null(Embedded("nobara/logo.png"));
+
+        byte[] logo = WritePng("logo.png", 64, 64);
+        byte[] banner = WritePng("banner.png", 64, 16);
+        Build();
+        Assert.Equal(logo, Embedded("nobara/logo.png"));
+        Assert.Equal(banner, Embedded("nobara/banner.png"));
+
+        WritePng("logo.png", 64, 32);
+        File.Delete(Path.Combine(_workspace.Root, "Example.Blocks", "banner.png"));
+        Build();
+        Assert.Null(Embedded("nobara/logo.png"));
+        Assert.Null(Embedded("nobara/banner.png"));
     }
 
     [Fact]
