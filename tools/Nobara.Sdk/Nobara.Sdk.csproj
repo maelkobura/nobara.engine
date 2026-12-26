@@ -51,6 +51,7 @@
   -->
   <ItemGroup>
     <Compile Include="..\Nobara.ResourceCompiler\Diagnostics\Diagnostic.cs" Link="Shared\Diagnostic.cs" />
+    <Compile Include="..\Nobara.ResourceCompiler\Manifests\LicenseExpression.cs" Link="Shared\LicenseExpression.cs" />
     <Compile Include="..\Nobara.ResourceCompiler\Manifests\ManifestModel.cs" Link="Shared\ManifestModel.cs" />
     <Compile Include="..\Nobara.ResourceCompiler\Manifests\ManifestXml.cs" Link="Shared\ManifestXml.cs" />
     <Compile Include="..\Nobara.ResourceCompiler\Manifests\ModuleManifestReader.cs" Link="Shared\ModuleManifestReader.cs" />

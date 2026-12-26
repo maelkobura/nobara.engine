@@ -106,6 +106,13 @@ internal sealed class TestDistribution : IDisposable
         return this;
     }
 
+    /// <summary>Gives a module a data resource by its full name, such as its logo.</summary>
+    public TestDistribution Resource(string id, string name, byte[] content)
+    {
+        _modules.Single(m => m.Manifest.Id == id).Data[name] = content;
+        return this;
+    }
+
     /// <summary>Sets the error policy of a module.</summary>
     public TestDistribution Policy(string id, F.Policy policy)
     {
@@ -195,6 +202,9 @@ internal sealed class TestDistribution : IDisposable
             Entry entry = distribution._modules.Single(m => m.Manifest.Id == module.Id);
             return new ModuleImage(module.Id, "memory:" + module.Id, entry.Manifest.ToByteArray());
         }
+
+        public byte[]? ReadResource(ModuleImage image, string name) =>
+            distribution._modules.Single(m => m.Manifest.Id == image.Id).Data.GetValueOrDefault(name);
 
         public LoadedModule Load(ModuleImage image)
         {

@@ -23,14 +23,34 @@
       <Output TaskParameter="ProjectReferences" ItemName="_NobaraModuleProjectReference" />
       <Output TaskParameter="PackageReferences" ItemName="_NobaraModulePackageReference" />
       <Output TaskParameter="OptionalModules" PropertyName="NobaraOptionalModules" />
+      <Output TaskParameter="Title" PropertyName="_NobaraAboutTitle" />
+      <Output TaskParameter="Description" PropertyName="_NobaraAboutDescription" />
+      <Output TaskParameter="Authors" PropertyName="_NobaraAboutAuthors" />
+      <Output TaskParameter="License" PropertyName="_NobaraAboutLicense" />
+      <Output TaskParameter="Website" PropertyName="_NobaraAboutWebsite" />
+      <Output TaskParameter="Source" PropertyName="_NobaraAboutSource" />
+      <Output TaskParameter="Logo" PropertyName="_NobaraAboutLogo" />
+      <Output TaskParameter="Banner" PropertyName="_NobaraAboutBanner" />
     </ReadModuleManifest>
 
+    <!-- What <About> gives wins over the project file; what it leaves out keeps its value. -->
     <PropertyGroup>
       <Version>$(NobaraModuleVersion)</Version>
       <PackageVersion>$(NobaraModuleVersion)</PackageVersion>
+      <Title Condition="'$(_NobaraAboutTitle)' != ''">$(_NobaraAboutTitle)</Title>
+      <PackageDescription Condition="'$(_NobaraAboutDescription)' != ''">$(_NobaraAboutDescription)</PackageDescription>
+      <Authors Condition="'$(_NobaraAboutAuthors)' != ''">$(_NobaraAboutAuthors)</Authors>
+      <PackageLicenseExpression Condition="'$(_NobaraAboutLicense)' != ''">$(_NobaraAboutLicense)</PackageLicenseExpression>
+      <!-- NuGet refuses a package with both. -->
+      <PackageLicenseFile Condition="'$(_NobaraAboutLicense)' != ''" />
+      <PackageProjectUrl Condition="'$(_NobaraAboutWebsite)' != ''">$(_NobaraAboutWebsite)</PackageProjectUrl>
+      <RepositoryUrl Condition="'$(_NobaraAboutSource)' != ''">$(_NobaraAboutSource)</RepositoryUrl>
     </PropertyGroup>
 
+    <!-- The images are inputs of the resource compiler, which embeds those that are valid. -->
     <ItemGroup>
+      <NobaraAboutImage Include="$(_NobaraAboutLogo);$(_NobaraAboutBanner)" />
+      <UpToDateCheckInput Include="@(NobaraAboutImage)" />
       <ProjectReference Include="@(_NobaraModuleProjectReference)" />
       <PackageReference Include="@(_NobaraModulePackageReference)" />
     </ItemGroup>

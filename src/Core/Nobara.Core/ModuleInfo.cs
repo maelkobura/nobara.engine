@@ -56,6 +56,48 @@ public sealed record ModuleDependency(string ModuleId, string Range, bool Option
 public sealed record StateDeclaration(string StateId, Side Side);
 
 /// <summary>
+/// What a module says about itself, for a screen that lists modules. Every
+/// element is optional: an empty string stands for one that the module does
+/// not give.
+/// </summary>
+/// <remarks>Texts are plain and are not translation keys.</remarks>
+public sealed class ModuleAbout
+{
+    /// <summary>The name of the manifest resource that holds the logo of a module, a PNG image.</summary>
+    public const string LogoResource = "nobara/logo.png";
+
+    /// <summary>The name of the manifest resource that holds the banner of a module, a PNG image.</summary>
+    public const string BannerResource = "nobara/banner.png";
+
+    internal static ModuleAbout Empty { get; } = new();
+
+    internal ModuleAbout()
+    {
+    }
+
+    /// <summary>Gets the display name; without one, a list shows <see cref="ModuleInfo.Id"/>.</summary>
+    public string Name { get; internal init; } = string.Empty;
+
+    /// <summary>Gets the description.</summary>
+    public string Description { get; internal init; } = string.Empty;
+
+    /// <summary>Gets the names of the authors.</summary>
+    public IReadOnlyList<string> Authors { get; internal init; } = [];
+
+    /// <summary>Gets the license, an SPDX expression: <c>MPL-2.0</c>.</summary>
+    public string License { get; internal init; } = string.Empty;
+
+    /// <summary>Gets the address of the website, in <c>https</c>.</summary>
+    public string Website { get; internal init; } = string.Empty;
+
+    /// <summary>Gets the address of the source code, in <c>https</c>.</summary>
+    public string Source { get; internal init; } = string.Empty;
+
+    /// <summary>Gets the address where problems are reported, in <c>https</c>.</summary>
+    public string Issues { get; internal init; } = string.Empty;
+}
+
+/// <summary>
 /// What the core knows about a module of the distribution: its manifest, and
 /// the choices of the distribution for it.
 /// </summary>
@@ -134,6 +176,35 @@ public sealed class ModuleInfo
     /// required and platform modules.
     /// </summary>
     public ErrorPolicy ErrorPolicy { get; }
+
+    /// <summary>Gets what the module says about itself: display name, description, authors, license, and links.</summary>
+    public ModuleAbout About { get; internal init; } = ModuleAbout.Empty;
+
+    /// <summary>Reads a data resource of the module by name, without its code.</summary>
+    internal Func<string, byte[]?> ReadResource { get; init; } = static _ => null;
+
+    /// <summary>Reads the logo of the module, whether the module runs or not.</summary>
+    /// <returns>
+    /// The bytes of a square PNG image of at most 256x256 pixels, or
+    /// <see langword="null"/> when the module has none.
+    /// </returns>
+    /// <remarks>
+    /// Nothing is kept: each call reads the file of the module again and
+    /// allocates, so call it once, when a screen shows the module, and from a
+    /// job rather than from the loop thread. It can be called from any thread.
+    /// The core does not decode the image.
+    /// </remarks>
+    /// <exception cref="IOException">The file of the module cannot be read any more.</exception>
+    public byte[]? ReadLogo() => ReadResource(ModuleAbout.LogoResource);
+
+    /// <summary>Reads the banner of the module, whether the module runs or not.</summary>
+    /// <returns>
+    /// The bytes of a PNG image four times wider than high, of at most
+    /// 1024x256 pixels, or <see langword="null"/> when the module has none.
+    /// </returns>
+    /// <remarks>It has the cost and the threads of <see cref="ReadLogo"/>.</remarks>
+    /// <exception cref="IOException">The file of the module cannot be read any more.</exception>
+    public byte[]? ReadBanner() => ReadResource(ModuleAbout.BannerResource);
 
     /// <summary>Gets the configuration keys the module declares, as compiled.</summary>
     internal IReadOnlyList<Nobara.Formats.SettingDeclaration> SettingDeclarations { get; init; } = [];

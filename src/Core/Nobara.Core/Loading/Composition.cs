@@ -129,7 +129,7 @@ internal static class Composition
             }
         }
 
-        return new DiscoveredModule(distribution.CreateInfo(manifest, entry.Required), image, index);
+        return new DiscoveredModule(distribution.CreateInfo(manifest, entry.Required, name => source.ReadResource(image, name)), image, index);
     }
 
     // Checks that do not depend on the side: versions, cycles, and the level rule.

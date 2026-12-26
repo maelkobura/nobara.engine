@@ -45,7 +45,8 @@ manifests, resources, and schemas.
 | `EngineContext.RunFrame()`, `EngineContext.Run()`, `EngineContext.RequestStop()` | Run one frame of the loop, run frames until a stop is requested, and request that stop. |
 | `IModule` | The code of a module, instantiated once per context. Each lifecycle step is a method that does nothing by default. |
 | `[assembly: ModuleEntry(typeof(...))]` | Names the class that implements `IModule` in the assembly of a module. |
-| `ModuleContext` | What a module receives at each step: `Publish`, `Resolve`, `TryResolve`, `IsModuleActive`, `AddEmergencyHook`, `VerifyStates`, `Post`, `SynchronizationContext`, `RequestStop`, `ForwardStopRequest`, `InterceptStopRequests`, `GetContextControl`, `ReportFault`, its rank in the load order (`LoadOrder`), the modules of its context in load order, disabled ones included (`ContextModules`), whether the engine runs in development mode (`DevelopmentMode`), its logger, the identity of the game, its initial states, and its modules (`Distribution`), the loop, its settings, its resources, its module configuration, its jobs, its profiler, and the data folders. |
+| `ModuleContext` | What a module receives at each step: `Publish`, `Resolve`, `TryResolve`, `IsModuleActive`, `AddEmergencyHook`, `VerifyStates`, `Post`, `SynchronizationContext`, `RequestStop`, `ForwardStopRequest`, `InterceptStopRequests`, `GetContextControl`, `ReportFault`, its rank in the load order (`LoadOrder`), the modules of its context in load order, disabled ones included (`ContextModules`), those of the process (`ProcessModules`), whether the engine runs in development mode (`DevelopmentMode`), its logger, the identity of the game, its initial states, and its modules (`Distribution`), the loop, its settings, its resources, its module configuration, its jobs, its profiler, and the data folders. |
+| `ModuleInfo`, `ModuleAbout` | A module of the distribution: its manifest, and [its presentation](#presentation-of-the-modules). |
 | `ModuleSettings`, `SettingSubscription` | `context.Settings`: the configuration keys of the module and of its dependencies, typed reads, the values the player chooses, the changes of values, and the settings file. |
 | `ModuleResources`, `ResourceData`, `ResourceTag`, `FreeProperty` | `context.Resources`: decoders, decoded objects, loaded resources, tags, free properties, and binary files. |
 | `ModuleContext.ModuleConfig`, `GenericElement` | The `<ModuleConfig>` block of `engine.nobara` that targets the module, in the generic representation. |
@@ -459,6 +460,31 @@ Every problem is reported at once in a `ModuleCompositionException`, whose
 messages name the module and the cause. A dedicated server does not load
 modules that only run on the client.
 
+### Presentation of the modules
+
+A module may declare in [`<About>`](../../docs/reference/formats/module-nobara.md#about)
+of its `module.nobara` what a list of modules shows. `ModuleInfo.About` gives
+the texts and the links, with an empty string for each one that the module
+leaves out. `ReadLogo` and `ReadBanner` give the bytes of the PNG images, or
+`null` when the module does not have the image: the default image is up to the
+screen.
+
+```csharp
+// Run by context.Jobs: the logos are read from disk.
+private sealed class ReadLogos(IReadOnlyList<ModuleInfo> modules, byte[]?[] logos) : IJobFor
+{
+    public void Execute(int index) => logos[index] = modules[index].ReadLogo();
+}
+```
+
+`ProcessModules` holds the modules of both sides in a client, and those that
+were disabled after an error. The core neither decodes nor keeps the images:
+each call asks the module source again, which reads the file of the module
+without running its code. Call them once per screen, from a job.
+
+`AssemblyModuleSource.ReadManifestResource` reads the same images from the bytes
+of an assembly that is not part of the distribution, or that was refused.
+
 ### Configuration keys
 
 The keys of the modules of this repository are listed in [the configuration
@@ -761,6 +787,8 @@ The core reads the compiled formats, whose definitions are in
 [the resource compiler](../../tools/Nobara.ResourceCompiler/README.md#compiled-formats):
 
 - `nobara/module.pb`, the module manifest, from the assembly of each module;
+- `nobara/logo.png` and `nobara/banner.png`, the images of the modules that have
+  them, as they are;
 - `nobara/resources.pb`, `nobara/schemas.pb`, and `nobara/files/`, the
   resources, schemas, and binary files of each module;
 - `nobara/distribution.pb`, the distribution manifest, from the entry
@@ -852,6 +880,9 @@ It provides no resource type.
 - `Save` writes the keys of the modules that the process loads: a value that
   the file holds for a module absent from the process, such as a client key
   in a server folder, is lost.
+- `ProcessModules` leaves out the modules that the target disables, whose
+  assemblies are not installed, and, in a dedicated server, those that only run
+  on the client.
 - The static loading mode is an interface only: no implementation of
   `IModuleSource` loads modules compiled into the executable.
 - The core checks the files of `lib/` that the distribution records; a

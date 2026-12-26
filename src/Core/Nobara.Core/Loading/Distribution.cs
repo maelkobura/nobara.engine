@@ -142,7 +142,7 @@ internal sealed class Distribution
     private static string[] DeclaredModules(F.DistributionManifest manifest) =>
         manifest.DeclaredModules.Count > 0 ? manifest.DeclaredModules.Select(m => m.Id).ToArray() : manifest.Modules.Select(m => m.Id).ToArray();
 
-    public ModuleInfo CreateInfo(F.ModuleManifest manifest, bool required)
+    public ModuleInfo CreateInfo(F.ModuleManifest manifest, bool required, Func<string, byte[]?> readResource)
     {
         ModuleLevel level = manifest.Level == F.Level.Platform ? ModuleLevel.Platform : ModuleLevel.Game;
 
@@ -167,8 +167,21 @@ internal sealed class Distribution
             policy)
         {
             SettingDeclarations = manifest.Settings.ToArray(),
+            About = manifest.About is null ? ModuleAbout.Empty : About(manifest.About),
+            ReadResource = readResource,
         };
     }
+
+    private static ModuleAbout About(F.About about) => new()
+    {
+        Name = about.Name,
+        Description = about.Description,
+        Authors = about.Authors.ToArray(),
+        License = about.License,
+        Website = about.Website,
+        Source = about.Source,
+        Issues = about.Issues,
+    };
 
     private static ErrorPolicy Policy(F.Policy policy) => policy switch
     {
