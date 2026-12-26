@@ -125,9 +125,12 @@ internal sealed class BasinWorld : IDisposable
     public uint Block(int x, int y, int z) => Terrain.GetBlock(new BlockCoordinate(x, y, z));
 
     /// <summary>Makes chunks active, and waits until they are loaded.</summary>
-    public void Hold(params ChunkCoordinate[] chunks)
+    public void Hold(params ChunkCoordinate[] chunks) => Hold(TicketLevel.Active, chunks);
+
+    /// <summary>Holds chunks at a level, and waits until they are loaded.</summary>
+    public void Hold(TicketLevel level, params ChunkCoordinate[] chunks)
     {
-        foreach (ChunkCoordinate chunk in chunks) _tickets.Add(Loading.AddTicket(Context, Terrain, chunk, TicketLevel.Active));
+        foreach (ChunkCoordinate chunk in chunks) _tickets.Add(Loading.AddTicket(Context, Terrain, chunk, level));
         Until(() => chunks.All(c => Loading.GetStatus(Terrain, c).IsLoaded));
     }
 

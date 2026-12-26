@@ -14,7 +14,8 @@ namespace Nobara.Fluid.World;
 /// start. A pool starts from a drawn cell and takes every open cell that
 /// touches it, up to its level. When that goes out of its radius, onto another
 /// fluid, or out of the band, the hollow is not closed there: the level goes no
-/// higher, or nothing is placed.
+/// higher, or nothing is placed, unless the pool may leak
+/// (<see cref="FluidPool.CanLeak"/>).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -24,9 +25,9 @@ namespace Nobara.Fluid.World;
 /// <para>
 /// A chunk finds by itself every pool that touches it, from the blocks that the
 /// previous stage left, and fills its own part, so the order of the chunks
-/// changes nothing. Two pools never cut each other: when the cells of two of
-/// them touch, one is inside the other. The higher one takes both, whatever
-/// their fluids.
+/// changes nothing. Two closed pools never cut each other: when the cells of two
+/// of them touch, one is inside the other. Each cell goes to the highest pool
+/// that takes it, whatever their fluids.
 /// </para>
 /// </remarks>
 public sealed class FluidPools
@@ -115,7 +116,8 @@ public sealed class FluidPools
             long y = pool.IsOnSurface ? ground + 1 : ((long)cy * Size) + dy;
             if (!pool.IsOnSurface && (y > ground || !search.TryFall(((long)cx * Size) + dx, ref y, ((long)cz * Size) + dz))) continue;
             if (y < (pool.MinY ?? int.MinValue) || y > (pool.MaxY ?? int.MaxValue)) continue;
-            int cellCount = search.Find(((long)cx * Size) + dx, y, ((long)cz * Size) + dz, pool.Radius, depth, out int level);
+            int cellCount = search.Find(((long)cx * Size) + dx, y, ((long)cz * Size) + dz, pool.Radius, depth, false, out int level);
+            if (cellCount == 0 && pool.CanLeak) cellCount = search.Find(((long)cx * Size) + dx, y, ((long)cz * Size) + dz, pool.Radius, depth, true, out level);
             for (int i = 0; i < cellCount; i++)
             {
                 if (!search.TryGetLocal(i, out int index)) continue;
@@ -164,6 +166,7 @@ internal ref struct PoolSearch
     private int _z;
     private int _radius;
     private int _count;
+    private bool _leaks;
 
     public PoolSearch(in StageChunk chunk, RoomTable rooms, DimensionGeneration dimension, Span<ushort> found, Span<ulong> seen)
     {
@@ -202,13 +205,15 @@ internal ref struct PoolSearch
     /// <param name="z">The origin along Z.</param>
     /// <param name="radius">How far the pool may go.</param>
     /// <param name="depth">The most layers of cells from the origin up.</param>
+    /// <param name="leaks">Whether the pool stops at the height of its origin, and leaves open what is under it.</param>
     /// <param name="level">The height of its highest cells.</param>
     /// <returns>The number of cells; 0 without a closed hollow.</returns>
-    public int Find(long x, long y, long z, int radius, int depth, out int level)
+    public int Find(long x, long y, long z, int radius, int depth, bool leaks, out int level)
     {
         level = 0;
         if (!Touches(x, y, z, 0) || y < _minY || y > _maxY) return 0;
         (_x, _y, _z, _radius, _count) = ((int)x, (int)y, (int)z, radius, 0);
+        _leaks = leaks;
         if (!Look(_x, _y, _z, out FluidCapacity origin) || origin.Amount == 0) return 0;
         _seen.Clear();
         Add(Reach, Reach, Reach);
@@ -286,6 +291,7 @@ internal ref struct PoolSearch
     // Adds a cell that touches one of the pool. False when the pool would go where it cannot.
     private bool Enter(in FluidCapacity from, BlockFace face, int x, int y, int z)
     {
+        if (_leaks && y < Reach) return true;
         bool isInside = Math.Abs(x - Reach) <= _radius && Math.Abs(z - Reach) <= _radius && y >= 0;
         if (isInside && (_seen[IndexOf(x, y, z) >> 6] & (1UL << (IndexOf(x, y, z) & 63))) != 0) return true;
         int height = _y + y - Reach;

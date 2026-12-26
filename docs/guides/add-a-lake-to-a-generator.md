@@ -81,6 +81,13 @@ Assert.Equal(0, context.Resolve<IFluidSimulation>().Activity.ActiveCells);
 
 A cell that wakes shows a fluid that is open somewhere.
 
+## Let a lake run into a cave
+
+A hollow with a hole in its bottom stays dry. Set `FluidPool.CanLeak`, and it is filled
+too: the fluid falls through the hole as soon as the chunks are active. The hollow must
+still be closed on its sides. Each of these lakes costs updates when a player comes near,
+and a lake of a fluid of the mode `Levels` never runs dry.
+
 ## Make a reservoir
 
 An ocean that players drain should stay full. Pass `isReservoir: true` to `CreateFill`, or

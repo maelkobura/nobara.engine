@@ -291,14 +291,15 @@ its shape: every cell over the ground up to one height, as long as no cave opens
 For a [pool](glossary.md#fluid-pool), it is
 searched. From a drawn origin, the search takes every open cell that touches it, at its
 height or lower. If one of them is out of reach, in another fluid, or under the band, the
-hollow is open and stays dry. Otherwise, the level goes up by one, and the search goes on,
+hollow is open and stays dry, unless the pool may leak: it then starts at its origin, and
+runs out through what is open under it. Otherwise, the level goes up by one, and the search goes on,
 until the hollow opens or the depth drawn is reached.
 
 A pool that crosses chunks is found by each one of them alone, from the blocks that the
 stage before left. All of them see the same blocks, so they find the same cells, and each
 fills its own.
 
-Two pools never meet halfway. A pool is all the open cells that touch each other up to
+Two closed pools never meet halfway. A pool is all the open cells that touch each other up to
 its level. So if two of them share a cell, the lower one is inside the higher one, and
 giving each cell to the highest pool leaves whole pools only. The order of the chunks
-has no part in it.
+has no part in it, and neither has it for a pool that leaks.

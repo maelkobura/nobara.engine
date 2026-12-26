@@ -48,4 +48,12 @@ public sealed record FluidPool(Fluid Fluid, GenerationSeed Seed)
 
     /// <summary>Gets whether its cells are marked as a reservoir: they give fluid and never empty.</summary>
     public bool IsReservoir { get; init; }
+
+    /// <summary>
+    /// Gets whether a hollow with a hole in its bottom, such as one over a
+    /// cave, is filled too, from the origin of the pool up. Its fluid runs out
+    /// through the hole once the chunks are loaded: the world is not at rest
+    /// there. Otherwise, such a hollow stays dry.
+    /// </summary>
+    public bool CanLeak { get; init; }
 }

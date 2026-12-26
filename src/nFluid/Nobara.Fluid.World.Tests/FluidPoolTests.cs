@@ -141,6 +141,45 @@ public sealed class FluidPoolTests
     }
 
     [Fact]
+    public void ALakeThatMayLeakRunsIntoTheCaveUnderIt()
+    {
+        // The well of the test above. The chunks find the same lake in any order.
+        ChunkCoordinate[] area = BasinWorld.Area(-1, 0, -1, 0);
+        string? expected = null;
+        foreach (bool isReversed in new[] { false, true })
+        {
+            using var world = new BasinWorld(w => Bowl(w, 0, 0, 8, (x, y, z) => (y >= -30 && x == 0 && z == 0) || y == -30), (w, stages) => Pools(w, stages, b => Lake(b) with { CanLeak = true }), isReversed ? 6 : 1);
+
+            // Loaded and not active: nothing runs yet.
+            ChunkCoordinate[] order = [.. area];
+            if (isReversed) Array.Reverse(order);
+            world.Hold(TicketLevel.Loaded, order);
+            Dictionary<BlockCoordinate, FluidCell> cells = world.Dump(area);
+            Assert.NotEmpty(cells);
+            Assert.All(cells, c => Assert.True(c.Value.IsSource && c.Key.Y is >= 5 and <= Ground && Math.Abs(c.Key.X) < 8 && Math.Abs(c.Key.Z) < 8));
+            Assert.Equal(expected ??= world.Fingerprint(area), world.Fingerprint(area));
+
+            world.Hold(area);
+            world.Until(() => !world.Get(0, -30, 0).IsEmpty);
+        }
+    }
+
+    [Fact]
+    public void APoolThatMayLeakIsTheSameInAClosedHollow()
+    {
+        ChunkCoordinate[] area = BasinWorld.Area(-1, 0, -1, 0);
+        string[] worlds = [.. new[] { false, true }.Select(canLeak =>
+        {
+            using var world = new BasinWorld(w => Bowl(w, 0, 0, 10), (w, stages) => Pools(w, stages, b => Lake(b) with { CanLeak = canLeak }));
+            world.Hold(area);
+            Assert.NotEmpty(world.Dump(area));
+            FluidFillTests.AssertSleeps(world);
+            return world.Fingerprint(area);
+        })];
+        Assert.Equal(worlds[0], worlds[1]);
+    }
+
+    [Fact]
     public void ALakeStopsUnderTheLowestPointOfItsRim()
     {
         // A trench as high as 8 leaves the bowl.
