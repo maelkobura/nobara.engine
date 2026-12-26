@@ -23,6 +23,9 @@ player is described in [the core page](../../src/Core/README.md#configuration-ke
 | `blocks.maxStatesPerType` | distribution | [nBlocks](../../src/nBlocks/README.md#configuration) |
 | `debug.tools` | distribution | [nDebug](../../src/nDebug/README.md#configuration) |
 | `fluid.operationsPerTick` | distribution | [nFluid](../../src/nFluid/README.md#configuration) |
+| `fluid.updateRate` | distribution | [nFluid](../../src/nFluid/README.md#configuration) |
+| `fluid.updatesPerSecond` | distribution | [nFluid](../../src/nFluid/README.md#configuration) |
+| `fluid.updateThreshold` | distribution | [nFluid](../../src/nFluid/README.md#configuration) |
 | `frames.backend` | user | [nFrames](../../src/nFrames/README.md#configuration) |
 | `frames.backgroundFps` | user | [nFrames](../../src/nFrames/README.md#configuration) |
 | `frames.fullscreenHeight` | user | [nFrames](../../src/nFrames/README.md#configuration) |

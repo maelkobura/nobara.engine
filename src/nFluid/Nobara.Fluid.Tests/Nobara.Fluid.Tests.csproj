@@ -34,6 +34,8 @@
     <ProjectReference Include="..\..\nBlocks\Nobara.Blocks.Build\Nobara.Blocks.Build.csproj" />
     <ProjectReference Include="..\..\nItems\Nobara.Items.Build\Nobara.Items.Build.csproj" />
     <ProjectReference Include="..\..\nNetwork\Nobara.Network\Nobara.Network.csproj" />
+    <ProjectReference Include="..\..\nNetwork\Nobara.Network.Entities\Nobara.Network.Entities.csproj" />
+    <ProjectReference Include="..\..\nNetwork\Nobara.Network.Voxel\Nobara.Network.Voxel.csproj" />
     <ProjectReference Include="..\..\..\tools\Nobara.ResourceCompiler\Nobara.ResourceCompiler.csproj" />
   </ItemGroup>
 

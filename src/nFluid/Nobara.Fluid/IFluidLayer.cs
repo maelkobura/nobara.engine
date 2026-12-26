@@ -170,7 +170,9 @@ public interface IFluidLayer
     /// <returns>The subscription; dispose it to stop.</returns>
     /// <remarks>
     /// A chunk that loads or unloads with its fluid is not told: follow the
-    /// residency of the chunks for that. Nothing is told on a client.
+    /// residency of the chunks for that. On a client, the changes are those
+    /// that the server sent, some times per second, and a chunk that is received
+    /// again while it is in memory is told as a whole.
     /// </remarks>
     IDisposable Subscribe(ModuleContext module, FluidChangesHandler handler);
 }

@@ -29,6 +29,9 @@ internal sealed class FluidRegistry(Logger logger) : IFluidRegistry, IChannelIde
 
     public IReadOnlyList<Fluid> Fluids => Known;
 
+    /// <summary>Gets the number of indices given, those of the fluids that no module defines included.</summary>
+    internal int Count { [HotPath] get => Volatile.Read(ref _all).Length; }
+
     int IChannelIdentities.Bits { [HotPath] get => FluidCell.TypeBits; }
 
     private Fluid[] Known => _known ?? throw new InvalidOperationException("The fluid registry is built while nFluid initializes; a module that depends on nobara.fluid reads it from its own initialization on.");

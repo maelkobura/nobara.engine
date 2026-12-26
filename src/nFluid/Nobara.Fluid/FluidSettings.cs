@@ -13,4 +13,21 @@ public static class FluidSettings
     /// left waits for the next tick, the nearest chunks to the players first.
     /// </summary>
     public const string OperationsPerTick = "fluid.operationsPerTick";
+
+    /// <summary>The times per second that a server sends the changes of the fluids to its clients; a <c>distribution</c> key.</summary>
+    public const string UpdatesPerSecond = "fluid.updatesPerSecond";
+
+    /// <summary>
+    /// The change of amount, out of 255, from which a cell that still changes is
+    /// sent again; a <c>distribution</c> key. A cell that stopped is always sent
+    /// as it is. 1 sends every change.
+    /// </summary>
+    public const string UpdateThreshold = "fluid.updateThreshold";
+
+    /// <summary>
+    /// The rate of the changes of the fluids to a client, in KiB per second; a
+    /// <c>distribution</c> key. What is left waits, the nearest chunks to the
+    /// client first.
+    /// </summary>
+    public const string UpdateRate = "fluid.updateRate";
 }

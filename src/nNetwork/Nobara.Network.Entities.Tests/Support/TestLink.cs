@@ -37,6 +37,7 @@ internal sealed class TestLink(LinkHub hub) : NetworkTransport
     private int _nextPeer;
     private bool _listening;
     private long _polls;
+    private long _lastReliable;
 
     public override string Name => TransportName;
 
@@ -47,6 +48,9 @@ internal sealed class TestLink(LinkHub hub) : NetworkTransport
 
     /// <summary>Gets or sets how many polls of the other side a packet of an unreliable channel waits before it arrives.</summary>
     public Func<NetworkChannel, int, int>? Delay { get; set; }
+
+    /// <summary>Gets or sets how many polls of the other side a packet of a reliable channel waits before it arrives; those that follow wait behind it, as behind a packet that was lost and is sent again.</summary>
+    public Func<int, int>? ReliableDelay { get; set; }
 
     /// <summary>Gets or sets the most events that this transport hands over in one poll; the others wait, in order, as on a slow link. No limit when <see langword="null"/>.</summary>
     public int? MaxPerPoll { get; set; }
@@ -87,6 +91,12 @@ internal sealed class TestLink(LinkHub hub) : NetworkTransport
 
         byte[] copy = payload.ToArray();
         int delay = unreliable ? Delay?.Invoke(channel, number) ?? 0 : 0;
+        if (!unreliable && ReliableDelay is { } reliable)
+        {
+            _lastReliable = Math.Max(_lastReliable, link.Remote._polls + reliable(number));
+            delay = (int)(_lastReliable - link.Remote._polls);
+        }
+
         link.Remote.Enqueue(delay, e => e.OnReceived(link.RemotePeer, channel, copy));
         return true;
     }

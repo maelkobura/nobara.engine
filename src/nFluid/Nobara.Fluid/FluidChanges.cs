@@ -43,6 +43,9 @@ public readonly ref struct FluidChanges
     /// <summary>Gets the chunk.</summary>
     public Chunk Chunk { [HotPath] get; }
 
+    /// <summary>Gets a bit per cell, by local index.</summary>
+    internal ReadOnlySpan<ulong> Words { [HotPath] get => _cells; }
+
     /// <summary>
     /// Gets what blocks pushed out of their cells, and what a merge of grids
     /// found no room for: these volumes are in no cell any more, and are lost
