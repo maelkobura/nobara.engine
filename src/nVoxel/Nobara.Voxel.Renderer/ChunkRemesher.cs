@@ -23,6 +23,9 @@ internal sealed class MeshWork
     /// <summary>Gets or sets the copy of the light of the chunk, taken with the copy of its blocks; created at the first remesh with nLighting.</summary>
     public MeshLightCopy? Light { get; set; }
 
+    /// <summary>Gets or sets what holds the tints by position of the chunk; created at the first remesh with an <see cref="IBlockTintSource"/>.</summary>
+    public ChunkTints? Tints { get; set; }
+
     public BlockVisuals Visuals { get; set; } = null!;
 
     public ChunkEntry? Entry { get; set; }
@@ -136,6 +139,7 @@ internal sealed class ChunkRemesher : IRenderExtractor, IVoxelMeshing
     public ChunkRemesher(ModuleContext context)
     {
         _context = context;
+        Tints = new TintUsers(context);
         _maxRunning = Math.Max(1, context.Jobs.WorkerCount * 2);
     }
 
@@ -184,6 +188,54 @@ internal sealed class ChunkRemesher : IRenderExtractor, IVoxelMeshing
         return new MesherRegistration(this, shapeId, mesher);
     }
 
+    public TintRegistration RegisterTints(ModuleContext owner, ITintUser user)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        if (user is IBlockTintSource) throw new ArgumentException($"What gives the tints of blocks by position is registered with {nameof(RegisterBlockTints)}.", nameof(user));
+        return AddTints(owner, user);
+    }
+
+    public TintRegistration RegisterBlockTints(ModuleContext owner, IBlockTintSource source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        return AddTints(owner, source);
+    }
+
+    private TintRegistration AddTints(ModuleContext owner, ITintUser user)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        if (_started)
+        {
+            throw new InvalidOperationException("Tints are registered before nVoxel.Renderer starts, while modules register or initialize.");
+        }
+
+        var registration = new TintRegistration(this, owner, user);
+        Tints.Add(registration);
+        return registration;
+    }
+
+    /// <summary>Gets the modules that share the palette of tints.</summary>
+    internal TintUsers Tints { get; }
+
+    /// <summary>Makes the palette of tints again at the next frame.</summary>
+    internal void RefreshTints() => Tints.NeedsRefresh = true;
+
+    /// <summary>Marks a chunk whose blocks have other tints. Its neighbors do not show them.</summary>
+    internal void OnTintsChanged(Grid grid, ChunkCoordinate chunk)
+    {
+        if (_visuals is not null && _grids.TryGetValue(grid, out GridEntry? entry) && entry.Chunks.TryGetValue(chunk, out ChunkEntry? chunkEntry))
+        {
+            Mark(chunkEntry, urgent: false);
+        }
+    }
+
+    /// <summary>Forgets a module that no longer needs tints.</summary>
+    internal void Remove(TintRegistration registration)
+    {
+        Tints.Remove(registration);
+        if (registration.User is IBlockTintSource) MarkAll();
+    }
+
     public BlockVisual GetVisual(uint state) => Visuals.Get(state);
 
     public int VisualVersion { get; private set; }
@@ -230,6 +282,11 @@ internal sealed class ChunkRemesher : IRenderExtractor, IVoxelMeshing
     {
         _visuals = visuals;
         VisualVersion++;
+        MarkAll();
+    }
+
+    private void MarkAll()
+    {
         foreach (GridEntry grid in _grids.Values)
         {
             foreach (ChunkEntry entry in grid.Chunks.Values)
@@ -648,6 +705,13 @@ internal sealed class ChunkRemesher : IRenderExtractor, IVoxelMeshing
         else
         {
             work.Input.HasLight = false;
+        }
+
+        work.Input.Tints = null;
+        if (Tints.Source is { } source)
+        {
+            work.Tints ??= source.CreateChunkTints();
+            if (source.TryFreeze(grid, entry.Coordinate, work.Tints)) work.Input.Tints = work.Tints;
         }
 
         entry.Running = work;

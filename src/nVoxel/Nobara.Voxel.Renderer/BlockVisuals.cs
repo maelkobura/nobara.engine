@@ -219,6 +219,15 @@ internal sealed class BlockVisuals
     [HotPath]
     public BlockVisual Get(uint state) => state < (uint)Kinds.Length ? new BlockVisual(this, state) : throw new ArgumentOutOfRangeException(nameof(state));
 
+    /// <summary>Marks the states whose tint a module gives by position.</summary>
+    public void MarkPositions(IBlockTintSource source)
+    {
+        for (uint state = 0; state < (uint)TintIndices.Length; state++)
+        {
+            if (Kinds[state] != Air && source.DependsOnPosition(state)) TintIndices[state] |= PositionBit;
+        }
+    }
+
     /// <summary>Gets the unit vector of a direction.</summary>
     [HotPath]
     public static Vector3 Normal(int direction) => direction switch
@@ -246,9 +255,10 @@ internal static class BlockVisualBuilder
     /// <param name="resources">The render resources.</param>
     /// <param name="properties">The declared properties.</param>
     /// <param name="meshers">The meshers of shapes added by modules, by shape.</param>
-    /// <returns>The tables.</returns>
+    /// <param name="palette">Receives the tints of the blocks.</param>
+    /// <returns>The tables, without the colors of the palette.</returns>
     /// <exception cref="BlockVisualException">A property names a resource that does not exist, or has a value that cannot be read.</exception>
-    public static BlockVisuals Build(ModuleContext context, IBlockRegistry blocks, IShapeRegistry shapes, IMultiBlockRegistry multiBlocks, IRenderResources resources, VisualProperties properties, IReadOnlyDictionary<string, IBlockMesher> meshers)
+    public static BlockVisuals Build(ModuleContext context, IBlockRegistry blocks, IShapeRegistry shapes, IMultiBlockRegistry multiBlocks, IRenderResources resources, VisualProperties properties, IReadOnlyDictionary<string, IBlockMesher> meshers, ITintPalette palette)
     {
         var visuals = new BlockVisuals(blocks.StateCount);
         var problems = new List<string>();
@@ -259,8 +269,6 @@ internal static class BlockVisualBuilder
 
         var mesherIds = meshers.Keys.Order(StringComparer.Ordinal).ToArray();
         visuals.Meshers = [.. mesherIds.Select(id => meshers[id])];
-        var tintIndex = new Dictionary<Vector3, int> { [Vector3.One] = 0 };
-        var tintColors = new List<Vector3> { Vector3.One };
         var modelIndex = new Dictionary<(string Mesh, Matrix4x4 Orientation, uint Fallback), int>();
         var modelList = new List<ModelGeometry>();
 
@@ -338,7 +346,7 @@ internal static class BlockVisualBuilder
                 context.Logger.Warning($"Block '{type.ObjectId}' ({type.Source}) has a cube shape and no RenderTexture: its faces are not drawn.");
             }
 
-            visuals.TintIndices[state] = (byte)ResolveTint(tints[state], tintIndex, tintColors, problems);
+            visuals.TintIndices[state] = (byte)ResolveTint(type, tints[state], palette, problems);
 
             if (kind == BlockVisuals.Model && (!multiBlocks.IsMultiBlock(state) || multiBlocks.IsOrigin(state)))
             {
@@ -352,7 +360,6 @@ internal static class BlockVisualBuilder
         }
 
         visuals.Models = [.. modelList];
-        visuals.Tints = [.. tintColors];
         return visuals;
     }
 
@@ -466,7 +473,7 @@ internal static class BlockVisualBuilder
         return BlockVisuals.Pack(texture.Location);
     }
 
-    private static int ResolveTint(GenericElement? value, Dictionary<Vector3, int> index, List<Vector3> colors, List<string> problems)
+    private static int ResolveTint(BlockType type, GenericElement? value, ITintPalette palette, List<string> problems)
     {
         if (value is null)
         {
@@ -480,28 +487,7 @@ internal static class BlockVisualBuilder
             return 0;
         }
 
-        var color = new Vector3(Linear((rgb >> 16) & 0xFF), Linear((rgb >> 8) & 0xFF), Linear(rgb & 0xFF));
-        if (index.TryGetValue(color, out int existing))
-        {
-            return existing;
-        }
-
-        if (colors.Count > ChunkVertex.MaxTint)
-        {
-            problems.Add($"{value.Source}: the blocks have more than {ChunkVertex.MaxTint} tints, which is what a chunk vertex holds.");
-            return 0;
-        }
-
-        index[color] = colors.Count;
-        colors.Add(color);
-        return colors.Count - 1;
-    }
-
-    // An 8-bit sRGB channel as a linear value.
-    private static float Linear(uint channel)
-    {
-        float c = channel / 255f;
-        return c <= 0.04045f ? c / 12.92f : MathF.Pow((c + 0.055f) / 1.055f, 2.4f);
+        return palette.Request((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, type.ObjectId);
     }
 
     private static int ResolveModel(

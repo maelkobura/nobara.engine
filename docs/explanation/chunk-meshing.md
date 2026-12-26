@@ -20,6 +20,32 @@ The look of a block is in free properties of its resource:
 nBlocks applies the variants, so a lamp that is lit has a texture of its own
 without any code; the meshing reads a table per state, built once at start.
 
+## Tints
+
+A vertex of a chunk has 7 bits for its tint, not a color: a whole color would
+make every vertex larger. The 7 bits are an index in the [palette of
+tints](glossary.md#palette-of-tints), which all the geometry of the chunks
+shares, whatever the module that made it. nVoxel.Renderer holds the palette alone,
+so that two modules never write over the colors of each other: each asks for its
+colors before the first chunk is meshed, and receives their indices. When the
+colors do not fit, the game stops at the start with the list of who asks for what,
+rather than show wrong colors later.
+
+Most blocks have one tint, read in the table of the states. Some depend on where
+they are, such as grass that takes the color of its biome. nVoxel.Renderer
+does not know biomes: another module, nWorld, tells which states depend on their
+position, and gives the index for a state in a cell. What it answers from is
+frozen when the remesh starts, like the blocks; for a biome map, which never
+changes, that is a reference and copies nothing. The states that do not depend
+on their position are never asked for, so a world without biomes meshes as fast.
+
+Greedy meshing does not merge two faces of different tints. The border between two
+biomes is therefore an edge between quads, and it is sharp.
+
+A hot reload makes the palette again. A color that stays keeps its index, and
+one that is gone keeps its place while there is room: the chunks that still wait for
+their remesh show their old colors, not those of another block.
+
 ## Greedy meshing of cubes
 
 A chunk of 32³ blocks has up to 196,608 faces of cubes. Most of them are

@@ -107,7 +107,7 @@ public readonly struct BlockVisual
     /// <summary>Gets the category of the faces of the block, from its <c>Opacity</c>.</summary>
     public ChunkCategory Category => _visuals.CategoryOf(_state);
 
-    /// <summary>Gets the index of the tint of the block in the palette of tints, 0 for none.</summary>
+    /// <summary>Gets the index in the palette of the tint of the block, from its <c>RenderTint</c>, 0 for none. In the world, an <see cref="IBlockTintSource"/> may give it another one.</summary>
     public int Tint => _visuals.TintOf(_state);
 
     /// <summary>Gets the rotation of the orientation of the state, in the cell (<see cref="IShapeRegistry.GetOrientation"/>).</summary>
@@ -124,8 +124,8 @@ public readonly struct BlockVisual
 /// <summary>
 /// Receives the geometry of a block from a mesher: vertices in the
 /// coordinates of the cell, from (0, 0, 0) to (1, 1, 1), and triangles in a
-/// category. The writer moves them to the block, and gives them the tint of
-/// the block and the light of its cell: a block that is not a cube is lit
+/// category. The writer moves them to the block, and gives them the tint that
+/// the block has there and the light of its cell: a block that is not a cube is lit
 /// evenly, without smooth light.
 /// </summary>
 [HotPath]
@@ -230,6 +230,30 @@ public interface IVoxelMeshing
     /// <exception cref="InvalidOperationException">nVoxel.Renderer started.</exception>
     IDisposable RegisterMesher(ModuleContext owner, string shapeId, IBlockMesher mesher);
 
+    /// <summary>
+    /// Shares the palette of tints of the chunks with a module that puts its
+    /// own geometry in them. Register it while the module registers or
+    /// initializes: the palette is filled when nVoxel.Renderer starts.
+    /// </summary>
+    /// <param name="owner">The module.</param>
+    /// <param name="user">What asks for the colors.</param>
+    /// <returns>The registration.</returns>
+    /// <exception cref="ArgumentException"><paramref name="user"/> gives the tints of blocks by position: use <see cref="RegisterBlockTints"/>.</exception>
+    /// <exception cref="InvalidOperationException">nVoxel.Renderer started.</exception>
+    TintRegistration RegisterTints(ModuleContext owner, ITintUser user);
+
+    /// <summary>
+    /// Registers what gives blocks a tint that depends on where they are, such
+    /// as the color of a biome. One module does; register it while the module
+    /// registers or initializes.
+    /// </summary>
+    /// <param name="owner">The module.</param>
+    /// <param name="source">What gives the tints.</param>
+    /// <returns>The registration, with which the module tells that the tints of a chunk changed.</returns>
+    /// <exception cref="ArgumentException">Another module gives them already.</exception>
+    /// <exception cref="InvalidOperationException">nVoxel.Renderer started.</exception>
+    TintRegistration RegisterBlockTints(ModuleContext owner, IBlockTintSource source);
+
     /// <summary>Gets the visual of a block state, once nVoxel.Renderer started.</summary>
     /// <param name="state">The state.</param>
     /// <returns>The visual.</returns>
@@ -237,8 +261,9 @@ public interface IVoxelMeshing
     BlockVisual GetVisual(uint state);
 
     /// <summary>
-    /// Gets a number that grows each time a hot reload changes how blocks look:
-    /// their free properties, or the models they show. A module that keeps
+    /// Gets a number that grows each time the look of the blocks is built again:
+    /// after a hot reload of their free properties or of the models they show,
+    /// or after <see cref="TintRegistration.Refresh"/>. A module that keeps
     /// what it made of <see cref="MeshBlock"/> makes it again then.
     /// </summary>
     int VisualVersion { get; }
@@ -246,6 +271,7 @@ public interface IVoxelMeshing
     /// <summary>
     /// Meshes one block alone, with every face showing, at full light, for a
     /// module that shows it out of the world, such as an item or a preview.
+    /// It has its own tint, from <c>RenderTint</c>, wherever the player is.
     /// </summary>
     /// <param name="state">The state. For the origin of a multi-block, every cell of the block is meshed; for another of its cells, that cell alone.</param>
     /// <returns>
