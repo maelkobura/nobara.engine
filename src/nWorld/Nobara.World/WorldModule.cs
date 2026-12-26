@@ -33,6 +33,9 @@ public sealed class WorldModule : IModule
     /// <summary>The type prefix of the identifiers of features: <c>feature</c>.</summary>
     public const string FeatureType = "feature";
 
+    /// <summary>The type prefix of the identifiers of structures: <c>structure</c>.</summary>
+    public const string StructureType = "structure";
+
     private BiomeRegistry? _biomes;
     private BiomeMaps? _maps;
     private GeneratorRegistry? _generators;
@@ -45,9 +48,11 @@ public sealed class WorldModule : IModule
         context.Resources.RegisterDecoder(BiomeType, BiomeDefinition.Decode);
         context.Resources.RegisterDecoder(GeneratorType, GeneratorDefinition.Decode);
         context.Resources.RegisterDecoder(FeatureType, FeatureDefinition.Decode);
+        context.Resources.RegisterDecoder(StructureType, StructureDefinition.Decode);
         context.Resources.RegisterReloadHandler(BiomeType, KeepSettings);
         context.Resources.RegisterReloadHandler(GeneratorType, KeepSettings);
         context.Resources.RegisterReloadHandler(FeatureType, KeepSettings);
+        context.Resources.RegisterReloadHandler(StructureType, KeepSettings);
         context.Publish<IBiomeRegistry>(_biomes);
         _maps = new BiomeMaps(context, _biomes);
         context.Publish<IBiomeMaps>(_maps);
@@ -55,12 +60,14 @@ public sealed class WorldModule : IModule
         // A client never generates: a call that needs a generator fails there instead of giving another world.
         if (context.Side == Side.Server)
         {
-            _generators = new GeneratorRegistry();
-            _generation = new WorldGeneration(context, _maps);
+            var structures = new StructureRegistry();
+            _generators = new GeneratorRegistry(structures);
+            _generation = new WorldGeneration(context, _maps, structures);
             _generators.RegisterSelector(context, BiomeSelectorSettings.DefaultType, NearestSelector.Create);
             _generators.RegisterSelector(context, BiomeSelectorSettings.ThresholdsType, ThresholdSelector.Create);
             context.Publish<IGeneratorRegistry>(_generators);
             context.Publish<IWorldGeneration>(_generation);
+            context.Publish<IStructures>(_generation.Structures);
         }
     }
 
@@ -72,7 +79,11 @@ public sealed class WorldModule : IModule
         if (context.IsModuleActive(SavedGeneration.SaveModuleId)) SavedBiomes.Add(context, _maps);
         if (context.IsModuleActive(SentBiomes.ChunksModuleId)) BiomeAttachment.Add(context, _biomes, _maps);
         _generation?.Initialize();
-        if (_generation is not null && context.IsModuleActive(SavedGeneration.SaveModuleId)) _generation.Follow(SavedGeneration.Follow(context, _generation.OnWorldOpened));
+        if (_generation is not null && context.IsModuleActive(SavedGeneration.SaveModuleId))
+        {
+            _generation.Follow(SavedStructures.Follow(context));
+            _generation.Follow(SavedGeneration.Follow(context, _generation.OnWorldOpened));
+        }
 
         context.Logger.Info($"The biome registry holds {_biomes.Biomes.Count} biomes and {_biomes.Tags.Count} tags.");
     }
@@ -87,9 +98,11 @@ public sealed class WorldModule : IModule
                 context,
                 context.Resources.GetAll<GeneratorDefinition>(GeneratorType),
                 context.Resources.GetAll<FeatureDefinition>(FeatureType),
+                context.Resources.GetAll<StructureDefinition>(StructureType),
                 _biomes!,
                 context.Resolve<IBlockRegistry>(),
-                context.Resolve<IMultiBlockRegistry>());
+                context.Resolve<IMultiBlockRegistry>(),
+                context.Resolve<IChunkSerialization>());
             context.Logger.Info($"The generator registry holds {_generators.Generators.Count} generators.");
         }
     }

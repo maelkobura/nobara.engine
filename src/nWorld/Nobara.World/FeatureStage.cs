@@ -132,12 +132,18 @@ internal sealed class FeatureStage : IGenerationStage
     private readonly GenerationData<int>? _heights;
     private readonly int _minY;
     private readonly int _maxY;
+    private readonly DimensionGeneration _dimension;
+
+    // How far from the chunk the extent of a feature that counts may go: that of a whole one, compared with another one.
+    private readonly int _margin;
 
     public FeatureStage(StageContext context, IReadOnlyList<Feature> features, GenerationData<int>? heights, bool[] isMultiBlock)
     {
         Generator generator = context.Dimension.Generator;
         _features = [.. features.Where(f => f.IsAvailable).Select((f, i) => new PlacedFeature(f, i, generator, context.StageSeed, isMultiBlock))];
         _heights = heights;
+        _dimension = context.Dimension;
+        _margin = _features.Length == 0 ? 0 : 4 * _features.Max(f => Math.Max(f.Extent.Horizontal, Math.Max(f.Extent.Up, f.Extent.Down)));
         _minY = context.Dimension.MinY;
         _maxY = context.Dimension.MaxY;
     }
@@ -155,15 +161,30 @@ internal sealed class FeatureStage : IGenerationStage
         Span<byte> strengths = stackalloc byte[Chunk.Volume];
         strengths.Clear();
         var bounds = BlockBox.Of(chunk.Coordinate);
+        StructurePlan[] structures = _dimension.Structures?.Find(bounds.Grow(_margin)) ?? [];
         foreach (PlacedFeature feature in _features)
         {
             var walk = new FeatureWalk(chunk, feature, _heights, bounds, _minY, _maxY);
             while (walk.MoveNext())
             {
-                if (!Fits(chunk, walk) || (feature.IsWhole && IsTaken(chunk, walk))) continue;
+                if (IsInStructure(structures, walk) || !Fits(chunk, walk) || (feature.IsWhole && IsTaken(chunk, walk, structures))) continue;
                 Build(chunk, walk, blocks, strengths);
             }
         }
+    }
+
+    // No feature grows where it could reach a structure: neither a tree in a house, nor ore in its walls.
+    [HotPath]
+    private static bool IsInStructure(StructurePlan[] structures, in FeatureWalk walk)
+    {
+        if (structures.Length == 0) return false;
+        BlockBox box = walk.Box;
+        foreach (StructurePlan structure in structures)
+        {
+            if (structure.HasPieceIn(box)) return true;
+        }
+
+        return false;
     }
 
     [HotPath]
@@ -193,7 +214,7 @@ internal sealed class FeatureStage : IGenerationStage
     /// out would lead from feature to feature, out of any radius.
     /// </summary>
     [HotPath]
-    private bool IsTaken(in StageChunk chunk, in FeatureWalk place)
+    private bool IsTaken(in StageChunk chunk, in FeatureWalk place, StructurePlan[] structures)
     {
         BlockBox extent = place.Box;
         for (int i = 0; i <= place.Feature.Order; i++)
@@ -204,7 +225,7 @@ internal sealed class FeatureStage : IGenerationStage
             while (walk.MoveNext())
             {
                 if (i == place.Feature.Order && !walk.IsBefore(place)) break;
-                if (Fits(chunk, walk)) return true;
+                if (!IsInStructure(structures, walk) && Fits(chunk, walk)) return true;
             }
         }
 
@@ -224,6 +245,28 @@ internal readonly record struct BlockBox(long MinX, long MinY, long MinZ, long M
         const long Size = VoxelCoordinates.ChunkSize;
         return new BlockBox(chunk.X * Size, chunk.Y * Size, chunk.Z * Size, (chunk.X * Size) + Size - 1, (chunk.Y * Size) + Size - 1, (chunk.Z * Size) + Size - 1);
     }
+
+    /// <summary>Gets whether its blocks have coordinates of 32 bits.</summary>
+    public bool HasCoordinates => MinX >= int.MinValue && MinY >= int.MinValue && MinZ >= int.MinValue && MaxX <= int.MaxValue && MaxY <= int.MaxValue && MaxZ <= int.MaxValue;
+
+    /// <summary>Tells whether two boxes share a block.</summary>
+    public bool Meets(in BlockBox other) =>
+        MinX <= other.MaxX && MaxX >= other.MinX && MinZ <= other.MaxZ && MaxZ >= other.MinZ && MinY <= other.MaxY && MaxY >= other.MinY;
+
+    /// <summary>Moves the box.</summary>
+    public BlockBox Move(long x, long y, long z) => new(MinX + x, MinY + y, MinZ + z, MaxX + x, MaxY + y, MaxZ + z);
+
+    /// <summary>Adds blocks on every side.</summary>
+    public BlockBox Grow(long blocks) => new(MinX - blocks, MinY - blocks, MinZ - blocks, MaxX + blocks, MaxY + blocks, MaxZ + blocks);
+
+    /// <summary>Turns the box around the block 0, 0, 0 by clockwise quarter turns, as nVoxel turns a grid.</summary>
+    public BlockBox Turn(int turns) => turns switch
+    {
+        0 => this,
+        1 => new BlockBox(-MaxZ, MinY, MinX, -MinZ, MaxY, MaxX),
+        2 => new BlockBox(-MaxX, MinY, -MaxZ, -MinX, MaxY, -MinZ),
+        _ => new BlockBox(MinZ, MinY, -MaxX, MaxZ, MaxY, -MinX),
+    };
 }
 
 /// <summary>

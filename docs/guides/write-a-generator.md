@@ -245,6 +245,14 @@ height of the highest block of each column, from the
 [data](../../src/nWorld/README.md#stages) that an earlier stage wrote; without it, only
 the features underground are placed. See [Add a feature](add-a-feature.md).
 
+## Let modules add structures
+
+Ruins and villages are larger than a feature. A generator that calls
+`StageList.AddStructures`, before its features, places the
+[`Structure`](../reference/formats/structure.md) resources of every module. It gives an
+`IGroundHeight`, which calculates the height of any column from the seed, without a chunk;
+without it, only the structures at a fixed height are placed.
+
 ## Give the world biomes
 
 A `<Selector>` in the `Generator` resource chooses a

@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+using System.Collections.Immutable;
 using Nobara.Core;
 using Nobara.Game;
 using Nobara.Voxel;
@@ -107,6 +108,15 @@ public sealed class DimensionGeneration
     /// <see cref="Generator.Selector"/> or no biome to choose.
     /// </summary>
     public BiomeSampler? Biomes { get; internal set; }
+
+    /// <summary>Gets the seed of the world, for what two dimensions share.</summary>
+    internal GenerationSeed WorldSeed { get; init; }
+
+    /// <summary>Gets or sets what decides the structures, or <see langword="null"/> without a stage for them.</summary>
+    internal StructurePlanner? Structures { get; set; }
+
+    /// <summary>Gets what gives the structures that the saved world has started.</summary>
+    internal Func<ImmutableArray<StructurePlan>> StartedStructures { get; init; } = static () => [];
 
     /// <summary>
     /// Gets the fingerprint of the settings, in lowercase hexadecimal: the

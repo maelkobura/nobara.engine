@@ -23,6 +23,9 @@ public static class HeightmapStages
     /// <summary>The stage that carves the caves. To replace it, turn it off in the <c>Generator</c> and insert another one after it.</summary>
     public const string Caves = "nobara.heightmap.caves";
 
+    /// <summary>The stage that places the structures, such as ruins and villages, on the ground of <see cref="Heights"/> as this generator makes it.</summary>
+    public const string Structures = "nobara.heightmap.structures";
+
     /// <summary>The stage that places the features: trees, ores, boulders. It reads the chunks around its own when there are some.</summary>
     public const string Features = "nobara.heightmap.features";
 
@@ -41,6 +44,7 @@ public static class HeightmapStages
         .Add(Surface, new StageOptions { Reads = [Heights], Writes = [GenerationData.Blocks] }, context => new SurfaceStage(context, blocks))
         .Add(Caves, new StageOptions { Reads = [Heights], Writes = [GenerationData.Blocks] }, context => new CaveStage(context))
         .AddInsertionPoint(InsertionPoints.Ground)
+        .AddStructures(Structures, context => new SurfaceHeights(context.Dimension, new SurfaceBiomes(context)))
         .AddFeatures(Features, Heights)
         .AddInsertionPoint(InsertionPoints.Decoration);
 }

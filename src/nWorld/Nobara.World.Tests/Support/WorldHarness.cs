@@ -61,6 +61,9 @@ internal sealed class WorldHarness : IDisposable
 
     private readonly List<(string Id, byte[] Resources)> _content = [];
 
+    /// <summary>Gets the binary files of the content modules, by their path in the resources folder.</summary>
+    public Dictionary<string, byte[]> Files { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Gets the generator module, as the compiler reads it from its assembly.</summary>
     public static CompiledModule Terrain { get; } = new(
         new F.ModuleManifest { Format = 1, Id = TerrainId, Version = "1.0.0" },
@@ -135,13 +138,22 @@ internal sealed class WorldHarness : IDisposable
         .WithStages(HillsStages.Declare);
 
     /// <summary>Compiles the resources of a module that depends on nBlocks, nWorld, and the generator module.</summary>
-    public static CompilationResult Compile(string moduleId, string nof, params CompiledModule[] dependencies)
+    public static CompilationResult Compile(string moduleId, string nof, params CompiledModule[] dependencies) => Compile(moduleId, nof, [], dependencies);
+
+    /// <summary>Compiles resources that name binary files, whose content plays no part.</summary>
+    public static CompilationResult Compile(string moduleId, string nof, IEnumerable<string> files, CompiledModule[] dependencies)
     {
         string root = Path.Combine(Path.GetTempPath(), "nobara-world-tests", "nof-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
         {
             File.WriteAllText(Path.Combine(root, "world.nof"), nof);
+            foreach (string file in files)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(root, file))!);
+                File.WriteAllBytes(Path.Combine(root, file), []);
+            }
+
             var compiler = new ResourceCompiler.ResourceCompiler(new ResourceCompilerOptions
             {
                 ModuleId = moduleId,
@@ -263,7 +275,7 @@ internal sealed class WorldHarness : IDisposable
     {
         FileDescriptorSet set = FileDescriptorSet.Parser.ParseFrom(CompiledModule.FromAssembly(typeof(WorldModule).Assembly.Location)!.Schemas);
         FileDescriptor schema = HillsReflection.Descriptor;
-        foreach (FileDescriptorProto file in set.File.Where(f => f.Name is "biome.proto" or "biome_map.proto" or "generator.proto" or "generation.proto" or "feature.proto").ToList())
+        foreach (FileDescriptorProto file in set.File.Where(f => f.Name is "biome.proto" or "biome_map.proto" or "generator.proto" or "generation.proto" or "feature.proto" or "structure.proto" or "structure_template.proto" or "started_structure.proto").ToList())
         {
             set.File.Remove(file);
         }
@@ -345,7 +357,10 @@ internal sealed class WorldHarness : IDisposable
             }
 
             byte[] resources = harness._content.Single(c => c.Id == image.Id).Resources;
-            return new LoadedModule(null, () => new ContentModule(), name => name == "nobara/resources.pb" ? new MemoryStream(resources) : null);
+            return new LoadedModule(null, () => new ContentModule(), name =>
+                name == "nobara/resources.pb" ? new MemoryStream(resources)
+                : harness.Files.FirstOrDefault(f => name == "nobara/files/" + f.Key).Value is { } file ? new MemoryStream(file)
+                : null);
         }
     }
 

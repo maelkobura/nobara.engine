@@ -54,6 +54,8 @@ internal sealed class HeightmapWorld : IDisposable
     private static readonly CompiledModule[] Platform =
         [.. RealModules.Where(m => m.Id is not ("nobara.game" or "nobara.context" or "nobara.entity")).Select(m => CompiledModule.FromAssembly(m.Type.Assembly.Location)!)];
 
+    private static readonly string RuinFile = Path.Combine(AppContext.BaseDirectory, "Samples", "ruin.nbst");
+
     private readonly List<IDisposable> _tickets = [];
     private readonly ManualClock _clock = new();
     private readonly CompiledModule[] _content;
@@ -105,6 +107,9 @@ internal sealed class HeightmapWorld : IDisposable
     /// <summary>Compiles the module of <c>Samples/features.nof</c>, which adds features to the biomes of the other sample.</summary>
     public static CompiledModule Features(CompiledModule worlds) => Module("example.features", Sample("features.nof"), worlds);
 
+    /// <summary>Compiles the module of <c>Samples/ruins.nof</c>, which adds a structure to every biome of the other sample.</summary>
+    public static CompiledModule Ruins(CompiledModule worlds) => Module("example.ruins", Sample("ruins.nof"), worlds);
+
     /// <summary>The change that takes the caves away.</summary>
     public static (string Old, string New) NoCaves => ("<Caves threshold=\"0.08\"/>", string.Empty);
 
@@ -115,6 +120,7 @@ internal sealed class HeightmapWorld : IDisposable
         try
         {
             File.WriteAllText(Path.Combine(root, "world.nof"), nof);
+            File.Copy(RuinFile, Path.Combine(root, "ruin.nbst"));
             var compiler = new ResourceCompiler.ResourceCompiler(new ResourceCompilerOptions
             {
                 ModuleId = id,
@@ -247,7 +253,12 @@ internal sealed class HeightmapWorld : IDisposable
             if (RealModules.FirstOrDefault(m => m.Id == image.Id) is { Type: { } type, Create: { } create }) return new LoadedModule(type.Assembly, create);
             if (image.Id == PlayId) return new LoadedModule(null, () => new PlayModule(world));
             byte[] resources = world._content.Single(c => c.Id == image.Id).Resources.ToByteArray();
-            return new LoadedModule(null, () => new ContentModule(), name => name == "nobara/resources.pb" ? new MemoryStream(resources) : null);
+            return new LoadedModule(null, () => new ContentModule(), name => name switch
+            {
+                "nobara/resources.pb" => new MemoryStream(resources),
+                "nobara/files/ruin.nbst" => File.OpenRead(RuinFile),
+                _ => null,
+            });
         }
     }
 

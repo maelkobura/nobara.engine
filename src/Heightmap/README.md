@@ -55,6 +55,7 @@ The generator needs a `<Selector>` and at least one
 | `nobara.heightmap.surface` | Places the other layers, from the height down. |
 | `nobara.heightmap.caves` | Carves the caves. |
 | `InsertionPoints.Ground` | |
+| `nobara.heightmap.structures` | Places the [structures](../../docs/explanation/glossary.md#structure): ruins, villages. |
 | `nobara.heightmap.features` | Places the [features](../../docs/explanation/glossary.md#feature): trees, ores, boulders, plants. |
 | `InsertionPoints.Decoration` | |
 
@@ -103,8 +104,16 @@ the biomes of the generator, without any code: see [Add a
 feature](../../docs/guides/add-a-feature.md). They come after the caves. On the surface,
 one is placed over the height of the column, and not where a cave has opened the ground.
 
+### Structures
+
+The [`Structure`](../../docs/reference/formats/structure.md) resources of any module are
+placed after the caves and before the features. Their height comes from the ground of
+`nobara.heightmap.terrain` at their origin: neither a cave nor a stage that another module
+inserts changes it.
+
 ### Changing the generator from another module
 
+- **Add a structure**: write a `Structure` that names a biome or the generator.
 - **Add a feature**: write a `Feature` that names a biome or the generator.
 - **Insert a stage** at one of the points above, with
   `IGeneratorRegistry.InsertStages`: see [Write a
@@ -162,4 +171,4 @@ None. The settings of a generator are resources.
 - The cover of the caves counts straight up: a tunnel may still open on the side of
   a cliff.
 - The borders of the layers follow the cells of 4 × 4 blocks of the biomes.
-- There are no structures, oceans, or rivers.
+- There are no oceans or rivers.

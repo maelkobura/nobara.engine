@@ -26,7 +26,10 @@ internal sealed class GeneratorRegistry : IGeneratorRegistry
     private readonly Dictionary<string, Generator> _byId = new(StringComparer.Ordinal);
     private readonly List<StageInsertionRegistration> _insertions = [];
     private readonly FeatureRegistry _features = new();
+    private readonly StructureRegistry _structures;
     private Generator[]? _generators;
+
+    public GeneratorRegistry(StructureRegistry structures) => _structures = structures;
 
     public IReadOnlyList<Generator> Generators => Built;
 
@@ -112,7 +115,7 @@ internal sealed class GeneratorRegistry : IGeneratorRegistry
 
     /// <summary>Builds the generators, once every module has registered its types.</summary>
     /// <exception cref="WorldLoadException">A generator, or a resource that names one, cannot be loaded.</exception>
-    public void Build(ModuleContext context, IReadOnlyList<GeneratorDefinition> definitions, IReadOnlyList<FeatureDefinition> features, IBiomeRegistry biomes, IBlockRegistry blocks, IMultiBlockRegistry multiBlocks)
+    public void Build(ModuleContext context, IReadOnlyList<GeneratorDefinition> definitions, IReadOnlyList<FeatureDefinition> features, IReadOnlyList<StructureDefinition> structures, IBiomeRegistry biomes, IBlockRegistry blocks, IMultiBlockRegistry multiBlocks, IChunkSerialization serialization)
     {
         var problems = new List<WorldProblem>();
         GeneratorDefinition[] sorted = [.. definitions.OrderBy(d => d.Resource.ObjectId, StringComparer.Ordinal)];
@@ -121,11 +124,12 @@ internal sealed class GeneratorRegistry : IGeneratorRegistry
         Dictionary<string, IGeneratorSettings> settings = ReadSettings(byId, problems);
 
         _features.Build(context, features, biomes, blocks, multiBlocks, problems);
-        foreach (FeatureDefinition feature in features)
+        _structures.Build(context, structures, biomes, blocks, multiBlocks, serialization, problems);
+        foreach ((ResourceData resource, IEnumerable<string> named) in features.Select(f => (f.Resource, (IEnumerable<string>)f.Content.Generator)).Concat(structures.Select(s => (s.Resource, (IEnumerable<string>)s.Content.Generator))))
         {
-            foreach (string id in feature.Content.Generator.Where(g => !byId.ContainsKey(g)))
+            foreach (string id in named.Where(g => !byId.ContainsKey(g)))
             {
-                problems.Add(new WorldProblem(feature.Resource.ObjectId, $"it names the generator '{id}', which does not exist", feature.Resource.Source));
+                problems.Add(new WorldProblem(resource.ObjectId, $"it names the generator '{id}', which does not exist", resource.Source));
             }
         }
 
@@ -178,6 +182,7 @@ internal sealed class GeneratorRegistry : IGeneratorRegistry
 
             // Without a selector, no biome is known at any place.
             generator.SetFeatures([.. _features.Features.Where(f => f.GrowsEverywhereIn(generator) || (generator.BiomeSelector is not null && f.GrowsIn(generator)))]);
+            generator.SetStructures([.. _structures.Structures.Where(s => s.IsPlacedIn(generator))]);
             AddStages(context, generator, problems);
 
             // Copied now: a resource reloaded later does not change a generator.
@@ -290,6 +295,15 @@ internal sealed class GeneratorRegistry : IGeneratorRegistry
         }
 
         generator.SetStages(ordered);
+        if (stages.Structures is { } built)
+        {
+            generator.SetPlacedStructures(built.Stage, built.Placed);
+        }
+        else if (generator.Structures.FirstOrDefault(s => s.IsEverywhereIn(generator)) is { } structure)
+        {
+            context.Logger.Warning($"'{structure}' names '{generator}', whose type '{generator.TypeName}' has no stage for structures: it places none.");
+        }
+
         if (stages.Features is { } placed)
         {
             generator.SetPlacedFeatures(placed.Stage, placed.Placed);

@@ -70,6 +70,7 @@ higher, is asked first.
 | `IBiomeRegistry` | Both | The biomes and their tags, from the initialization of the modules that depend on nWorld. |
 | `IBiomeMaps` | Both | The biome of a block, the [biomes of a chunk](#biomes-of-the-chunks), and their changes. On the server, changes them. |
 | `IGeneratorRegistry` | Server | Registers a type of generator, a type of feature, or a biome selector, and inserts stages while modules initialize; gives the generators from their start. |
+| `IStructures` | Server | Finds the structures at a place, in a box, or the nearest one, without generating a chunk, and calls the handlers of their [markers](#markers). |
 | `IWorldGeneration` | Server | Gives a generator to a dimension and the seed to the world, before the session starts; tells how a dimension is generated during the session, and when the settings of a saved world changed. |
 
 A generator uses the other types directly:
@@ -89,6 +90,8 @@ A generator uses the other types directly:
 | `BiomeBlend` | The weights of the biomes around a column of blocks, for a terrain without cliffs at their borders. |
 | `Feature`, `FeatureType`, `IFeatureSettings` | A feature, and what a module declares to add a type of its own. |
 | `IFeatureShape`, `FeatureExtent`, `FeatureCanvas` | The shape of a feature: how far it goes, and where it places its blocks. |
+| `Structure`, `IGroundHeight` | A structure, and what a generator gives to place it: the height of its ground. |
+| `StructureLocation`, `StructureMarker` | A structure in the world, and a cell of it that code finishes. |
 | `IBiomeSelector` | A way to choose the biomes, which a module registers. |
 | `StageList`, `StageInsertions`, `InsertionPoints` | The stages of a type, and those that other modules insert. |
 
@@ -254,6 +257,64 @@ from the chunk.
 When a shape throws, the failure is that of the module of its type. If the error policy
 turns this module off, the new chunks are generated without its features, with a warning.
 
+### Structures
+
+A generator declares one stage for its
+[structures](../../docs/explanation/glossary.md#structure), with `StageList.AddStructures`,
+before the one of the features. It gives an `IGroundHeight`, which tells the height of the
+ground at any place from the seed alone:
+
+```csharp
+stages.AddStructures("example.terrain.structures", context => new Ground(context));
+```
+
+Without it, only the structures at a fixed height are placed. The stage reads no chunk
+around its own.
+
+Any module then adds a [`Structure`](../../docs/reference/formats/structure.md), made of
+[templates](../../docs/reference/formats/structure-template.md):
+
+1. The first chunk near a square of the placement decides its structure: origin, height,
+   biome, turns, and the template of each piece. This reads the generator, never a block, and
+   the result is the same whichever chunk asks first.
+2. Each chunk places its own part of the pieces that cross it. The block data and the
+   markers come with the blocks, only where a later stage left the block of the template.
+3. The features come next, and stay out of the box of each piece.
+
+```csharp
+IStructures structures = context.Resolve<IStructures>();
+StructureLocation? ruin = await structures.FindNearestAsync(dimension, "structure:example.ruins.camp", player, radius: 5000);
+```
+
+The search runs in a job, up to 32,768 blocks away, or 128 times the `spacing` if that is less. Its task completes out of the loop
+thread.
+
+With nSave, the section `nobara.world/structures` of the dimension keeps the structures of
+which a chunk entered the world, with their pieces. A change in the resources moves none of
+them.
+
+### Markers
+
+A structure marks the cells that code finishes, such as a chest to fill:
+
+```csharp
+_chests = structures.SubscribeMarker(context, "example.ruins.chest", marker =>
+{
+    DerivedRandom random = marker.Seed.CreateRandom();
+    // Attach the inventory to marker.Block of marker.Terrain, and fill it from the draws.
+});
+```
+
+The handler runs on the loop thread, in the tick when the generated chunk enters the world.
+The chunk is saved with what the handler did, and one read from the save calls nothing: a
+marker is handled once in the life of a saved world. `marker.Seed` is the same each time the
+world is generated. A marker whose block a later stage replaced is dropped. A name that no
+module handles gives one warning.
+
+Only what the handler writes in the chunk is saved with it. Work that it submits for later, such
+as an entity to create, is lost if the game crashes after a save point and before that work: the
+marker is not handled again.
+
 ### Biomes of the chunks
 
 A chunk has one biome for each cell of 4 × 4 × 4 blocks, 512 in all, so a cave
@@ -349,8 +410,9 @@ the save holds before it builds the dimensions:
   seed of the world, which is kept too;
 - the **generation settings** are in the section `nobara.world/generation` of the
   dimension: the band, the names of the stages that run, and the compiled content
-  of the generator, of its settings, of its biomes with their parameters, and of its
-  features with their settings and the members of the tags that they name.
+  of the generator, of its settings, of its biomes with their parameters, of its
+  features with their settings, of its structures with the fingerprints of their
+  templates, and the members of the tags that they name.
 
 The settings have a
 [fingerprint](../../docs/explanation/glossary.md#settings-fingerprint),
@@ -399,6 +461,7 @@ One chunk that needs more proto-chunks than the limit is generated all the same.
 | [`Biome`](../../docs/reference/formats/biome.md) | `biome:` | Colors, climate, tags, and free properties. |
 | [`Generator`](../../docs/reference/formats/generator.md) | `generator:` | Type, band, selector, and stages. |
 | [`Feature`](../../docs/reference/formats/feature.md) | `feature:` | Shape, placement, and biomes of a tree, an ore, or a plant. |
+| [`Structure`](../../docs/reference/formats/structure.md) | `structure:` | Placement, height, pieces, and biomes of a building. |
 
 The schemas of other modules may import
 [`<Noise>`](../../docs/reference/formats/noise.md) and
@@ -427,6 +490,8 @@ The schemas of other modules may import
   feature: it depends on its draws and its settings only.
 - A selector runs on several threads at once, and depends on the values of the
   axes only.
+- `IStructures` is used on the loop thread. An `IGroundHeight` is called by several threads
+  at once.
 - `IBiomeMaps` is read on the loop thread, or in a job that declares
   `IBiomeMaps.Access`; it is written on the loop thread. A `BiomeMap` never
   changes.
@@ -454,6 +519,13 @@ The schemas of other modules may import
 - Without nSave, the seed and the settings are lost with the session: the game
   gives the same ones each time.
 - Features are blocks: none places an entity, or data in a block.
+- The pieces of a structure are at fixed places and at the height of one origin: none follows
+  the ground by itself, and none is chosen from another one.
+- A structure added to an existing world is cut at the border of the chunks generated
+  before.
+- The save holds one list of started structures for each dimension, written whole when it changes:
+  a small `spacing` in a large world makes it long.
+- A structure places blocks, block data, and markers. It places no entity and no fluid.
 - A feature is refused when a part of it that it needs has no room. It is not moved to
   a better place.
 - When a module that inserts stages is turned off during a session, the chunks

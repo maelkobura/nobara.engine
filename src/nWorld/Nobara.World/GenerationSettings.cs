@@ -87,6 +87,13 @@ internal static class SettingsRecords
             foreach ((string id, ImmutableArray<string> members) in feature.Tags) contents[id] = ByteString.CopyFromUtf8(string.Join('\n', members));
         }
 
+        foreach (Structure structure in generator.PlacedStructures)
+        {
+            // A template decides the blocks as much as the resource that names it.
+            contents[structure.ObjectId] = ByteString.CopyFrom([.. Sorted(structure.Content).Span, .. TemplatesOf(structure)]);
+            foreach ((string id, ImmutableArray<string> members) in structure.Tags) contents[id] = ByteString.CopyFromUtf8(string.Join('\n', members));
+        }
+
         return [.. contents.Select(c => new GenerationResource { Id = c.Key, Content = c.Value })];
 
         void Add(string id) => contents[id] = find(id) is { } resource ? ByteString.CopyFrom(resource.Content.Span) : ByteString.Empty;
@@ -133,6 +140,30 @@ internal static class SettingsRecords
         return new GenerationSettingsChange(dimension, FingerprintOf(saved), FingerprintOf(current), resources, stages);
     }
 
+    private static byte[] TemplatesOf(Structure structure) => System.Text.Encoding.UTF8.GetBytes(string.Concat(structure.Pieces
+        .SelectMany(p => p.Variants)
+        .Select(v => $"{v.Template.File}\n{v.Template.Hash}\n")
+        .Distinct(StringComparer.Ordinal)
+        .Order(StringComparer.Ordinal)));
+
+    // The order of the pieces decides their draws: only the places are sorted.
+    private static ByteString Sorted(Schemas.Structure content)
+    {
+        content = content.Clone();
+        Sort(content.Biome);
+        Sort(content.BiomeTag);
+        Sort(content.Generator);
+        return content.ToByteString();
+    }
+
+    private static void Sort(RepeatedField<string> values) => Replace(values, [.. values.Order(StringComparer.Ordinal)]);
+
+    private static void Replace<T>(RepeatedField<T> values, T[] sorted)
+    {
+        values.Clear();
+        values.Add(sorted);
+    }
+
     // Two modules may each add a biome or a block to a feature.
     private static ByteString Sorted(Schemas.Feature content)
     {
@@ -144,16 +175,8 @@ internal static class SettingsRecords
         SortBlocks(content.Placement.Replace);
         return content.ToByteString();
 
-        static void Sort(RepeatedField<string> values) => Replace(values, [.. values.Order(StringComparer.Ordinal)]);
-
         static void SortBlocks(RepeatedField<FeatureBlocks> values) =>
             Replace(values, [.. values.OrderBy(v => v.Block, StringComparer.Ordinal).ThenBy(v => v.Tag, StringComparer.Ordinal)]);
-
-        static void Replace<T>(RepeatedField<T> values, T[] sorted)
-        {
-            values.Clear();
-            values.Add(sorted);
-        }
     }
 
     // Two modules may each add an axis or turn off a stage: their overrides apply in the order in which the modules load.

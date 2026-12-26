@@ -12,6 +12,8 @@ namespace Nobara.Heightmap.Tests;
 /// <c>Samples/features.nof</c>, has the bits written in
 /// <c>fingerprints.txt</c>, on every machine. A change of a fingerprint is a
 /// change of every world generated afterward: explain it in the pull request.
+/// The lines that start with <c>ruins</c> are those of the world that has the
+/// structures of <c>Samples/ruins.nof</c> too.
 /// </summary>
 public sealed class ReferenceFingerprintTests
 {
@@ -37,15 +39,29 @@ public sealed class ReferenceFingerprintTests
     [Fact]
     public void NeitherTheWorkersNorTheOrderChangeTheWorld()
     {
-        using var one = Start(workers: 1);
-        using var many = Start(workers: 6);
+        using var one = Start(workers: 1, hasRuins: true);
+        using var many = Start(workers: 6, hasRuins: true);
 
         Assert.Equal(one.LoadArea(0, 0, 3).Fingerprint(), many.LoadArea(0, 0, 3, reverse: true).Fingerprint());
     }
 
-    private static HeightmapWorld Start(ulong seed = 20260101, int? workers = null)
+    [Theory]
+    [InlineData(1)]
+    [InlineData(20260101)]
+    public void TheWorldWithRuinsIsTheOneOfReference(ulong seed)
+    {
+        string[] expected = [.. File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "fingerprints.txt")).Where(l => l.StartsWith($"ruins {seed} ", StringComparison.Ordinal))];
+        using var world = Start(seed, hasRuins: true);
+
+        string[] actual = [.. Places.Select(p => $"ruins {seed} {p.X} {p.Z} {world.LoadArea(p.X, p.Z, 2).Fingerprint()}")];
+
+        Assert.True(expected.SequenceEqual(actual), "The fingerprints are now:" + Environment.NewLine + string.Join(Environment.NewLine, actual));
+    }
+
+    private static HeightmapWorld Start(ulong seed = 20260101, int? workers = null, bool hasRuins = false)
     {
         CompiledModule worlds = HeightmapWorld.Worlds();
-        return new HeightmapWorld(seed, workers, content: [worlds, HeightmapWorld.Features(worlds)]);
+        CompiledModule[] content = [worlds, HeightmapWorld.Features(worlds)];
+        return new HeightmapWorld(seed, workers, content: hasRuins ? [.. content, HeightmapWorld.Ruins(worlds)] : content);
     }
 }

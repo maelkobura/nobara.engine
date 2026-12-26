@@ -35,8 +35,8 @@ message GenerationSettings {
   repeated string stages = 4;
 
   // The generator, its settings, its biomes, and their parameters, its
-  // features, their settings, and the tags that they name, sorted by
-  // identifier.
+  // features, their settings, its structures, and the tags that they name,
+  // sorted by identifier.
   repeated GenerationResource resources = 5;
 }
 
@@ -45,7 +45,8 @@ message GenerationResource {
   // #block:example.soil.
   string id = 1;
 
-  // The compiled content, the overrides applied: the message of its type. For
+  // The compiled content, the overrides applied: the message of its type,
+  // followed for a structure by the SHA-256 of each of its templates. For
   // a tag, the identifiers of its members, one per line, in UTF-8.
   bytes content = 2;
 }
