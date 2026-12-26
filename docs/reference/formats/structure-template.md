@@ -1,7 +1,8 @@
 # The structure template
 
 This page is the reference for the `.nbst` file, a box of blocks that a
-[`Structure`](structure.md) places. It is a protobuf message, `StructureTemplateFile`,
+[`Structure`](structure.md) places. The game [exports
+it](../../guides/export-a-structure.md). It is a protobuf message, `StructureTemplateFile`,
 defined in `src/nWorld/Nobara.World/Schemas/structure_template.proto`.
 
 ## Principles

@@ -42,6 +42,14 @@ internal static class HeightmapRules
             yield return new HeightmapProblem(InvalidSettings, $"the blend radius must be from {BiomeBlend.MinRadius} to {BiomeBlend.MaxRadius}");
         }
 
+        foreach ((string name, Schemas.Pool pool) in content.Lake.Select(p => ("lake", p)).Concat(content.Pocket.Select(p => ("pocket", p))))
+        {
+            if (!(pool.Count is > 0 and <= PoolSettings.MaxCount)) yield return new HeightmapProblem(InvalidSettings, $"the count of a {name} must be above 0, and {PoolSettings.MaxCount} at most");
+            if (pool.HasRadius && pool.Radius is < 1 or > PoolSettings.MaxRadius) yield return new HeightmapProblem(InvalidSettings, $"the radius of a {name} must be from 1 to {PoolSettings.MaxRadius}");
+            if (pool.HasDepth && pool.Depth is < 1 or > PoolSettings.MaxDepth) yield return new HeightmapProblem(InvalidSettings, $"the depth of a {name} must be from 1 to {PoolSettings.MaxDepth}");
+            if (pool.HasMin && pool.HasMax && pool.Min > pool.Max) yield return new HeightmapProblem(InvalidSettings, $"the min of a {name} is above its max");
+        }
+
         if (content.Caves is not { } caves) yield break;
         if (caves.HasThreshold && !(caves.Threshold > 0 && double.IsFinite(caves.Threshold))) yield return new HeightmapProblem(InvalidSettings, "the threshold of the caves must be finite and above 0");
         if (caves.HasMin && caves.HasMax && caves.Min > caves.Max) yield return new HeightmapProblem(InvalidSettings, "the min of the caves is above their max");

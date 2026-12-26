@@ -278,3 +278,28 @@ fluid touches. Those at rest go back to sleep at their first update. The others 
 on from where the chunk stopped, even when a chunk beside it changed meanwhile. A
 mass of sources whose sides are closed wakes nothing, and neither does a flat pool of
 a volume, apart from thin edges.
+
+## Fluids made by generation
+
+A generated chunk brings its fluids, and nFluid looks at it as at any chunk that loads.
+Nothing has to run for a lake to exist: if its mass is closed, the look wakes nothing,
+and the lake costs nothing until a player digs. If a cell is open, it wakes and runs. No
+fluid is ever stuck in the air.
+
+A spring is placed to run. A sea and a pool are placed closed. For a sea, this comes from
+its shape: every cell over the ground up to one height, as long as no cave opens on it.
+For a [pool](glossary.md#fluid-pool), it is
+searched. From a drawn origin, the search takes every open cell that touches it, at its
+height or lower. If one of them is out of reach, in another fluid, or under the band, the
+hollow is open and stays dry, unless the pool may leak: it then starts at its origin, and
+runs out through what is open under it. Otherwise, the level goes up by one, and the search goes on,
+until the hollow opens or the depth drawn is reached.
+
+A pool that crosses chunks is found by each one of them alone, from the blocks that the
+stage before left. All of them see the same blocks, so they find the same cells, and each
+fills its own.
+
+Two closed pools never meet halfway. A pool is all the open cells that touch each other up to
+its level. So if two of them share a cell, the lower one is inside the higher one, and
+giving each cell to the highest pool leaves whole pools only. The order of the chunks
+has no part in it, and neither has it for a pool that leaks.

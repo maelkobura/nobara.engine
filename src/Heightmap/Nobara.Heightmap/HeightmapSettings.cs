@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+using System.Collections.Immutable;
 using Nobara.Core.Resources;
 using Nobara.World;
 
@@ -31,6 +32,9 @@ public sealed class HeightmapSettings : IGeneratorSettings
                 Cover = caves.Cover,
             }
             : null;
+        Sea = content.Sea is { } sea ? new SeaSettings(sea.Fluid, sea.Level) { IsReservoir = sea.Reservoir, FloodsCaves = sea.FloodCaves } : null;
+        Lakes = [.. content.Lake.Select(Read)];
+        Pockets = [.. content.Pocket.Select(Read)];
     }
 
     /// <inheritdoc/>
@@ -44,6 +48,73 @@ public sealed class HeightmapSettings : IGeneratorSettings
 
     /// <summary>Gets the caves, or <see langword="null"/> when the generator has none.</summary>
     public CaveSettings? Caves { get; }
+
+    /// <summary>Gets the sea, or <see langword="null"/> when the generator has none.</summary>
+    public SeaSettings? Sea { get; }
+
+    /// <summary>Gets the kinds of lake, on the ground.</summary>
+    public ImmutableArray<PoolSettings> Lakes { get; }
+
+    /// <summary>Gets the kinds of pocket, on the floor of the caves.</summary>
+    public ImmutableArray<PoolSettings> Pockets { get; }
+
+    private static PoolSettings Read(Schemas.Pool pool) => new(pool.Fluid, pool.Count)
+    {
+        Radius = pool.HasRadius ? pool.Radius : PoolSettings.MaxRadius,
+        Depth = pool.HasDepth ? pool.Depth : PoolSettings.DefaultDepth,
+        MinY = pool.HasMin ? pool.Min : null,
+        MaxY = pool.HasMax ? pool.Max : null,
+        IsReservoir = pool.Reservoir,
+        CanLeak = pool.CanLeak,
+    };
+}
+
+/// <summary>The sea of a generator: a fluid over all the ground under a level.</summary>
+/// <param name="FluidId">The object identifier of the fluid.</param>
+/// <param name="Level">The height of its highest cells.</param>
+public sealed record SeaSettings(string FluidId, int Level)
+{
+    /// <summary>Gets whether its cells are a reservoir: they give fluid and never empty.</summary>
+    public bool IsReservoir { get; init; }
+
+    /// <summary>Gets whether the caves under the level are full of the sea. Otherwise they are dry, and none is carved next to the sea.</summary>
+    public bool FloodsCaves { get; init; }
+}
+
+/// <summary>A kind of lake or of pocket: a fluid at rest in the closed hollows of the ground or of the caves.</summary>
+/// <param name="FluidId">The object identifier of the fluid.</param>
+/// <param name="Count">The attempts, above 0: for each area of 32 × 32 blocks for a lake, for each cube of 32 blocks for a pocket. A fraction is a chance.</param>
+public sealed record PoolSettings(string FluidId, double Count)
+{
+    /// <summary>The largest <see cref="Count"/>.</summary>
+    public const double MaxCount = 256;
+
+    /// <summary>The largest <see cref="Radius"/>, which is also the default one.</summary>
+    public const int MaxRadius = 15;
+
+    /// <summary>The largest <see cref="Depth"/>.</summary>
+    public const int MaxDepth = 16;
+
+    /// <summary>The depth of a pool that does not give one.</summary>
+    public const int DefaultDepth = 4;
+
+    /// <summary>Gets how far it goes from its origin along X and Z, in blocks. A larger hollow stays dry.</summary>
+    public int Radius { get; init; } = MaxRadius;
+
+    /// <summary>Gets the most blocks between its origin and its surface. Each one draws its own, up to this one.</summary>
+    public int Depth { get; init; } = DefaultDepth;
+
+    /// <summary>Gets the lowest height where it starts, or <see langword="null"/> for no limit but the band.</summary>
+    public int? MinY { get; init; }
+
+    /// <summary>Gets the greatest height where it starts, or <see langword="null"/> for no limit but the band.</summary>
+    public int? MaxY { get; init; }
+
+    /// <summary>Gets whether a hollow with a hole in its bottom, such as one over a cave, is filled too, and runs out through it. Otherwise it stays dry.</summary>
+    public bool CanLeak { get; init; }
+
+    /// <summary>Gets whether its cells are a reservoir: they give fluid and never empty.</summary>
+    public bool IsReservoir { get; init; }
 }
 
 /// <summary>

@@ -1,0 +1,39 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// The messages of the export of a structure template, between the debug tools
+// of a client and a server in development mode.
+syntax = "proto3";
+
+package nobara.world;
+
+option csharp_namespace = "Nobara.World.Schemas";
+
+// Asks the server to write the blocks of a box, in the dimension of the player.
+message TemplateExportRequest {
+  // Two opposite corners, both included.
+  sint32 first_x = 1;
+  sint32 first_y = 2;
+  sint32 first_z = 3;
+  sint32 second_x = 4;
+  sint32 second_y = 5;
+  sint32 second_z = 6;
+
+  // The name of the file, without its extension.
+  string name = 7;
+
+  // The block that means "leave the world as it is"; none when empty.
+  string unchanged = 8;
+}
+
+message TemplateExportReply {
+  // Where the file is, on the machine of the server; empty when nothing was written.
+  string path = 1;
+
+  // Why nothing was written.
+  repeated string problems = 2;
+
+  // What the file leaves out.
+  repeated string warnings = 3;
+}

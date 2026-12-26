@@ -57,6 +57,56 @@ message HeightmapSettings {
 
   // The caves; none when absent.
   Caves caves = 3;
+
+  // The sea; none when absent. The fluids need the module nobara.fluid.world.
+  Sea sea = 4;
+
+  // The kinds of lake, on the ground.
+  repeated Pool lake = 5;
+
+  // The kinds of pocket, on the floor of the caves.
+  repeated Pool pocket = 6;
+}
+
+// <Sea fluid="fluid:example.worlds.water" level="20"/>
+message Sea {
+  string fluid = 1 [(nobara.ref) = "fluid", (nobara.required) = true];
+
+  // The height of the highest cells of the sea.
+  int32 level = 2 [(nobara.required) = true];
+
+  // Whether its cells give fluid and never empty.
+  bool reservoir = 3;
+
+  // Whether the caves under the level are full of the sea. Otherwise they are
+  // dry, and none is carved next to it.
+  bool flood_caves = 4;
+}
+
+// <Lake fluid="fluid:example.worlds.water" count="0.5" radius="12" depth="4"/>
+message Pool {
+  string fluid = 1 [(nobara.ref) = "fluid", (nobara.required) = true];
+
+  // The attempts: for each area of 32 x 32 blocks for a lake, for each cube of
+  // 32 blocks for a pocket. A fraction is a chance.
+  double count = 2 [(nobara.required) = true, (nobara.min) = 0, (nobara.max) = 256];
+
+  // How far it goes from its origin, in blocks; 15 when absent.
+  optional int32 radius = 3 [(nobara.min) = 1, (nobara.max) = 15];
+
+  // The most blocks from its origin to its surface; 4 when absent.
+  optional int32 depth = 4 [(nobara.min) = 1, (nobara.max) = 16];
+
+  // The heights where it starts; those of the band when absent.
+  optional int32 min = 5;
+  optional int32 max = 6;
+
+  // Whether its cells give fluid and never empty.
+  bool reservoir = 7;
+
+  // Whether a hollow with a hole in its bottom is filled too, and runs out
+  // through it once the world is loaded. Otherwise it stays dry.
+  bool can_leak = 8;
 }
 
 // <Caves threshold="0.08" min="-48" max="60" cover="6"><Noise>...</Noise></Caves>

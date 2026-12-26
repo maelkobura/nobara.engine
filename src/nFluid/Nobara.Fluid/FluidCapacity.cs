@@ -135,6 +135,10 @@ internal sealed class CapacityTable
         return _instance[state] ? Evaluate(chunk, index, state) : _states[state];
     }
 
+    /// <summary>Gets the capacity of a cell whose block has a state and no data.</summary>
+    [HotPath]
+    public FluidCapacity Get(uint state) => state < (uint)_states.Length ? _states[state] : throw new ArgumentOutOfRangeException(nameof(state), "No block has the state, or nFluid has not started.");
+
     /// <summary>Tells whether a change of a block may change the capacity of its cell.</summary>
     [HotPath]
     public bool Differs(uint before, uint after, bool dataChanged) =>

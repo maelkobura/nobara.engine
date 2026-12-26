@@ -12,6 +12,9 @@
   <Block><Name>Sandstone</Name><Content><Shape>shape:nobara.cube</Shape></Content></Block>
   <Block><Name>Snow</Name><Content><Shape>shape:nobara.cube</Shape></Content></Block>
 
+  <Fluid><Name>Water</Name><Content><Mode>Levels</Mode></Content></Fluid>
+  <Fluid><Name>Lava</Name><Content><Mode>Levels</Mode><Viscosity>10</Viscosity><FormsSources>false</FormsSources></Content></Fluid>
+
   <Biome><Name>Plains</Name><Content><Tints grass="#79C05A"/></Content></Biome>
   <Biome><Name>Desert</Name><Content><Climate temperature="1" humidity="0"/></Content></Biome>
   <Biome><Name>Mountains</Name><Content><Climate temperature="0.2" humidity="0.5"/></Content></Biome>
@@ -35,6 +38,9 @@
       <Generator>generator:example.worlds.overworld</Generator>
       <BlendRadius>24</BlendRadius>
       <Caves threshold="0.08"/>
+      <Sea fluid="fluid:example.worlds.water" level="28"/>
+      <Lake fluid="fluid:example.worlds.water" count="8" depth="5"/>
+      <Pocket fluid="fluid:example.worlds.lava" count="4" depth="3" max="-20"/>
     </Content>
   </HeightmapSettings>
 

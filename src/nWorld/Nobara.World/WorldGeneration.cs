@@ -20,6 +20,7 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
 
     private readonly ModuleContext _module;
     private readonly BiomeMaps _biomes;
+    private readonly GeneratorRegistry _registry;
     private readonly List<DimensionGeneratorHandle> _generators = [];
     private readonly List<GeneratedDimension> _dimensions = [];
     private readonly List<GenerationSettingsSubscription> _settingsChanged = [];
@@ -37,8 +38,9 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
     private IHeightMaps _heights = null!;
     private IBlockRegistry _blocks = null!;
 
-    public WorldGeneration(ModuleContext module, BiomeMaps biomes, StructureRegistry structures)
+    public WorldGeneration(ModuleContext module, BiomeMaps biomes, GeneratorRegistry registry, StructureRegistry structures)
     {
+        _registry = registry;
         _structures = structures;
         Structures = new StructureService(module, this, structures);
         _module = module;
@@ -272,7 +274,7 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
             if ((stage.Module is { } module && !IsActive(module)) || stage.Stage is FeatureStage { LacksModule: true }) return true;
         }
 
-        return false;
+        return Array.Exists(dimension.Pipeline.Outputs, o => !o.Output.IsActive);
     }
 
     private void Rebuild(int index)
@@ -281,7 +283,7 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
         GeneratedDimension replacement = Build(old.Generation, old.Grid);
         if (replacement.Pipeline is not null)
         {
-            _module.Logger.Warning($"The dimension {old.Generation.Dimension.Value} goes on without the generation stages of the modules that are off: its new chunks may not match the others.");
+            _module.Logger.Warning($"The dimension {old.Generation.Dimension.Value} goes on without what was withdrawn from its generation, or whose module is off: its new chunks may not match the others.");
         }
 
         Generator.Replace(old, replacement);
@@ -318,7 +320,7 @@ internal sealed class WorldGeneration : IWorldGeneration, ITickSystem
         }
 
         ModuleContext? selectorModule = ReferenceEquals(generator.SelectorModule, _module) ? null : generator.SelectorModule;
-        return new GeneratedDimension(generation, terrain, new ChunkPipeline(generation, stages, selectorModule, generator.Fill?.DefaultState ?? 0, _opaque), null, biomes);
+        return new GeneratedDimension(generation, terrain, new ChunkPipeline(generation, stages, selectorModule, generator.Fill?.DefaultState ?? 0, _opaque, _registry.Outputs), null, biomes);
 
         GeneratedDimension Fail(string reason) => new(generation, terrain, null, reason, biomes);
     }

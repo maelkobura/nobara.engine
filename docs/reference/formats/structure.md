@@ -8,7 +8,8 @@ village. It says how far apart, at which height, in which biomes, and which
 declares a dependency on `nobara.world`. The common structure of a resource is described
 in [the `.nof` reference](nof.md).
 
-For something small that comes many times, such as a tree, use a
+[Export and place a structure](../../guides/export-a-structure.md) goes through one. For
+something small that comes many times, such as a tree, use a
 [`Feature`](feature.md).
 
 ## Example

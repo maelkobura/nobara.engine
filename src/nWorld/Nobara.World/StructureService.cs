@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using System.Diagnostics.CodeAnalysis;
+using Nobara.Blocks;
 using Nobara.Core;
 using Nobara.Core.Jobs;
 using Nobara.Core.Mathematics;
@@ -57,6 +58,12 @@ internal sealed class StructureService : IStructures, ITickSystem
 
     public IReadOnlyList<StructureLocation> FindIn(DimensionId dimension, BlockCoordinate min, BlockCoordinate max) =>
         [.. (PlannerOf(dimension)?.Find(new BlockBox(min.X, min.Y, min.Z, max.X, max.Y, max.Z)) ?? []).Select(p => new StructureLocation(p))];
+
+    public StructureExport Export(DimensionId dimension, BlockCoordinate first, BlockCoordinate second, string? unchanged = null)
+    {
+        if (!_module.Resolve<IVoxelWorlds>().TryGetTerrain(dimension, out Grid? terrain)) throw new ArgumentException($"The {dimension} has no terrain.", nameof(dimension));
+        return TemplateExporter.Export(terrain!, first, second, unchanged, _module.Resolve<IBlockRegistry>(), _module.Resolve<IMultiBlockRegistry>(), _module.Resolve<IOriginalStates>(), _module.Resolve<IChunkSerialization>());
+    }
 
     public Task<StructureLocation?> FindNearestAsync(DimensionId dimension, string structureId, BlockCoordinate from, int radius, CancellationToken cancellation = default)
     {

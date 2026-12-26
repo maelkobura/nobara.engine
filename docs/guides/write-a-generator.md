@@ -253,6 +253,11 @@ Ruins and villages are larger than a feature. A generator that calls
 `IGroundHeight`, which calculates the height of any column from the seed, without a chunk;
 without it, only the structures at a fixed height are placed.
 
+## Add water
+
+A stage may also write fluids, which enter the world with the blocks: see [Add a lake to a
+generator](add-a-lake-to-a-generator.md).
+
 ## Give the world biomes
 
 A `<Selector>` in the `Generator` resource chooses a

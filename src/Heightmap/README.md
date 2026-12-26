@@ -7,7 +7,7 @@ glossary](../../docs/explanation/glossary.md).
 
 ## Purpose
 
-Heightmap generates hills, layers of blocks, and caves from resources: a game
+Heightmap generates hills, layers of blocks, caves, and fluids from resources: a game
 writes [biomes](../../docs/explanation/glossary.md#biome) and no code. It is the
 reference generator of [nWorld](../nWorld/README.md), and an example for others:
 each part is a [stage](../../docs/explanation/glossary.md#generation-stage) that
@@ -35,6 +35,8 @@ generates nothing.
 | `nobara.blocks` | `^1.0` | Required |
 | `nobara.voxel` | `^1.0` | Required |
 | `nobara.world` | `^1.0` | Required |
+| `nobara.fluid` | `^1.0` | Optional |
+| `nobara.fluid.world` | `^1.0` | Optional |
 <!-- nobara:generated:end -->
 
 ## Entry points
@@ -57,13 +59,19 @@ The generator needs a `<Selector>` and at least one
 | `InsertionPoints.Ground` | |
 | `nobara.heightmap.structures` | Places the [structures](../../docs/explanation/glossary.md#structure): ruins, villages. |
 | `nobara.heightmap.features` | Places the [features](../../docs/explanation/glossary.md#feature): trees, ores, boulders, plants. |
+| `nobara.heightmap.sea` | Fills the sea. |
+| `nobara.heightmap.pools` | Fills the lakes and the pockets. |
 | `InsertionPoints.Decoration` | |
+
+The last two exist only for a generator whose settings have such fluids; otherwise, their
+names are insertion points.
 
 nWorld chooses the biomes before the first stage, and finds the highest blocks of
 the columns after the last one: neither is a stage of this module.
 
-Only the stage of the features reads the chunks around its own, as far as the largest
-feature needs. In a world without features, a chunk is generated alone.
+Three stages may read the chunks around their own: the caves, beside a sea that does not
+flood them; the features, as far as the largest one needs; the lakes and the pockets. In
+a world without any of these, a chunk is generated alone.
 
 ### Height of the ground
 
@@ -111,6 +119,25 @@ placed after the caves and before the features. Their height comes from the grou
 `nobara.heightmap.terrain` at their origin: neither a cave nor a stage that another module
 inserts changes it.
 
+### Sea, lakes, and pockets
+
+The [`HeightmapSettings`](../../docs/reference/formats/heightmap-settings.md#fluids) of the
+generator may have a sea, kinds of lake on the ground, and kinds of pocket on the floor of
+the caves, each of any fluid. The module `nobara.fluid.world` places them. It is optional:
+without it, everything is dry, and a warning says so. The ground and the caves are the
+same; only the plants that a fluid would have taken away stay.
+
+All of it is at rest when the world is generated, and runs when a player opens a wall:
+
+- The sea covers the ground under its level. Either the caves stay dry, and none is
+  carved in a block that touches the sea, or it floods all those under its level.
+- A lake and a pocket fill a closed hollow of the ground or of a cave, up to the lowest
+  point of its rim at most. Where the hollow is open, such as over a cave, there is none,
+  unless its `canLeak` says to fill it all the same: it then runs into the cave.
+
+The fluids come after the features, so that they fit the blocks that are there. A tree
+grows on the bottom of the sea unless the `min` of its placement is above the level.
+
 ### Changing the generator from another module
 
 - **Add a structure**: write a `Structure` that names a biome or the generator.
@@ -138,7 +165,7 @@ None. The settings of a generator are resources.
 | Type | Prefix | Content |
 | --- | --- | --- |
 | [`HeightmapBiome`](../../docs/reference/formats/heightmap-biome.md) | `heightmapbiome:` | The place, the relief, and the layers of a biome. |
-| [`HeightmapSettings`](../../docs/reference/formats/heightmap-settings.md) | `heightmapsettings:` | The blend radius and the caves of a generator. |
+| [`HeightmapSettings`](../../docs/reference/formats/heightmap-settings.md) | `heightmapsettings:` | The blend radius, the caves, and the fluids of a generator. |
 
 ## Constraints
 
@@ -147,6 +174,8 @@ None. The settings of a generator are resources.
   the origin and a billion blocks from it, with the fingerprints in
   `Nobara.Heightmap.Tests/fingerprints.txt`. A change of a fingerprint leaves seams
   in every existing world: a pull request that makes one explains it.
+- The kinds of lake and of pocket draw from their rank in the settings: one added after
+  the others moves none of them.
 - The noise of a biome derives from the identifier of its `HeightmapBiome`: a biome
   that a module adds changes the ground only where it is, and up to the blend
   radius around.
@@ -171,4 +200,10 @@ None. The settings of a generator are resources.
 - The cover of the caves counts straight up: a tunnel may still open on the side of
   a cliff.
 - The borders of the layers follow the cells of 4 × 4 blocks of the biomes.
-- There are no oceans or rivers.
+- There are no rivers. A sea has no relief nor biome of its own.
+- With dry caves, a ground whose highest block leaves room for a fluid, such as a slab,
+  is filled by the sea once the chunk is loaded, and not before.
+- Nothing digs a lake: they fill the hollows of the ground. A smooth noise leaves few, so
+  give several attempts, or more octaves.
+- A stage that replaces the caves keeps them away from the sea by itself. Where it does
+  not, the sea runs into them.

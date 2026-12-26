@@ -58,6 +58,7 @@ internal sealed class ChunkGenerator : IChunkContentProvider
     private readonly List<ColumnHeights> _columns = [];
     private readonly List<GenerationTarget> _targets = [];
     private readonly Queue<StageFailure> _failures = new();
+    private readonly Queue<(GenerationOutput Output, ChunkCoordinate Chunk, Exception Exception)> _outputFailures = new();
     private readonly List<ChunkDelivery> _deliveries = [];
     private readonly Lock _deliveryLock = new();
     private readonly LinkedList<ProtoChunk> _unusedChunks = new();
@@ -128,6 +129,7 @@ internal sealed class ChunkGenerator : IChunkContentProvider
         _columns.Clear();
         _targets.Clear();
         _failures.Clear();
+        _outputFailures.Clear();
         _unusedChunks.Clear();
         _unusedColumns.Clear();
         _spareDemands.Clear();
@@ -228,6 +230,7 @@ internal sealed class ChunkGenerator : IChunkContentProvider
             else if (delivery.FillState != 0) content.States.Fill(delivery.FillState);
             content.SetGeneratedColumnHeights(delivery.Column!.Heights);
             GiveRest(delivery, content);
+            if (delivery.Chunk is { } made && content.Refusal is null) GiveOutputs(delivery, made, content);
         }
 
         delivery.IsTaken = true;
@@ -747,6 +750,11 @@ internal sealed class ChunkGenerator : IChunkContentProvider
     // Once everything is in order: reporting a failure may stop the engine.
     private void ReportFailures()
     {
+        while (_outputFailures.TryDequeue(out (GenerationOutput Output, ChunkCoordinate Chunk, Exception Exception) lost))
+        {
+            lost.Output.Module.ReportFault(new InvalidOperationException($"The values of '{lost.Output.Data}' could not enter the chunk {lost.Chunk}: {lost.Exception.Message}", lost.Exception));
+        }
+
         while (_failures.TryDequeue(out StageFailure? failure))
         {
             // A feature that another module provides is not a mistake of the generator that places it.
@@ -821,6 +829,30 @@ internal sealed class ChunkGenerator : IChunkContentProvider
         }
 
         return null;
+    }
+
+    [HotPath]
+    private static void GiveOutputs(ChunkDelivery delivery, ProtoChunk chunk, ChunkContent content)
+    {
+        foreach ((GenerationOutput output, int slot) in chunk.Pipeline.Outputs)
+        {
+            try
+            {
+                output.Write(chunk.Values[slot]!, content);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                Refuse(delivery, output, exception, content);
+                return;
+            }
+        }
+    }
+
+    [AllocatingWork("Runs once for a handler that throws, which stops the load of its chunk.")]
+    private static void Refuse(ChunkDelivery delivery, GenerationOutput output, Exception exception, ChunkContent content)
+    {
+        delivery.OutputFailure = (output, exception);
+        content.Refuse($"the values of '{output.Data}' could not enter the chunk: {exception.Message}");
     }
 
     // Done in the job; what is found enters the world with the blocks, on the loop thread.
@@ -899,6 +931,8 @@ internal sealed class ChunkGenerator : IChunkContentProvider
                 if (delivery.Column is { } column && ReferenceEquals(Find(delivery.Dimension.Generation.Dimension), column.Dimension)) Release(column);
                 delivery.Chunk = null;
                 delivery.Column = null;
+                if (delivery.OutputFailure is { } failure) _outputFailures.Enqueue((failure.Output, delivery.Coordinate, failure.Exception));
+                delivery.OutputFailure = null;
                 _spareDeliveries.Push(delivery);
             }
         }

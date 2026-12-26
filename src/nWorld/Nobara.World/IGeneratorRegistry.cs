@@ -73,6 +73,27 @@ public interface IGeneratorRegistry
     /// <exception cref="InvalidOperationException">The generators are already built.</exception>
     FeatureTypeRegistration RegisterFeatureType(ModuleContext module, FeatureType type);
 
+    /// <summary>
+    /// Brings a kind of value into the world with the blocks, such as the fluid
+    /// beside them: once the last stage of a chunk has run, the handler puts the
+    /// values in its content, for example in a channel of nVoxel.
+    /// </summary>
+    /// <typeparam name="T">The type of a value.</typeparam>
+    /// <param name="module">The module that provides the values.</param>
+    /// <param name="data">The kind of value.</param>
+    /// <param name="handler">
+    /// Writes the values in the content of a chunk. It is called for the chunks
+    /// that the stages of the band made, when one of their stages writes the
+    /// values. When it throws, the failure is that of the module, and the chunk
+    /// fails.
+    /// </param>
+    /// <returns>The registration, which withdraws the handler.</returns>
+    /// <remarks>While the error policy keeps the module off, new chunks come without its values.</remarks>
+    /// <exception cref="ArgumentException">The kind of value is one of nWorld, or already has a handler.</exception>
+    /// <exception cref="InvalidOperationException">The generators are already built.</exception>
+    GenerationOutput RegisterOutput<T>(ModuleContext module, GenerationData<T> data, GenerationOutputHandler<T> handler)
+        where T : unmanaged;
+
     /// <summary>Gets a generator by its object identifier.</summary>
     /// <param name="objectId">The identifier: <c>generator:example.worlds.overworld</c>.</param>
     /// <returns>The generator.</returns>

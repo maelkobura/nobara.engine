@@ -394,14 +394,16 @@ internal sealed class FlowRule
         if (work.Near[near] is not { } chunk) return;
         bool isBelow = (stepX | stepY | stepZ) == 0;
         (int ix, int iy, int iz) = isBelow ? (x, y + 1, z) : (x + stepX, y + stepY, z + stepZ);
-        FluidCell outside = work.HasFluid[near] ? _layer.Get(chunk, FlowChunk.LocalIndex(x, y, z)) : default;
-        FluidCell inside = work.HasFluid[FlowChunk.Center] ? _layer.Get(work.Chunk, FlowChunk.LocalIndex(ix, iy, iz)) : default;
+        (int outsideIndex, int insideIndex) = (FlowChunk.LocalIndex(x, y, z), FlowChunk.LocalIndex(ix, iy, iz));
+        FluidCell outside = work.HasFluid[near] ? _layer.Get(chunk, outsideIndex) : default;
+        FluidCell inside = work.HasFluid[FlowChunk.Center] ? _layer.Get(work.Chunk, insideIndex) : default;
         if (outside.IsEmpty && inside.IsEmpty) return;
 
         // From the inside out: below and beside, not above. A flow outside is looked at again, whatever it touches.
         bool leaves = !inside.IsEmpty && Flows(inside) && stepY == 0;
-        if (IsFree(outside) && (leaves || !outside.IsEmpty)) work.WakeAt(x, y, z, 0);
-        if (!isBelow && !outside.IsEmpty && Flows(outside) && IsFree(inside)) work.WakeAt(ix, iy, iz, 0);
+        // A full block has no room for a flow, and stays asleep.
+        if (IsFree(outside) && (!outside.IsEmpty || (leaves && _capacities.Get(chunk, outsideIndex).Amount > 0))) work.WakeAt(x, y, z, 0);
+        if (!isBelow && !outside.IsEmpty && Flows(outside) && IsFree(inside) && (!inside.IsEmpty || _capacities.Get(work.Chunk, insideIndex).Amount > 0)) work.WakeAt(ix, iy, iz, 0);
     }
 
     /// <summary>A cell with what its block leaves to fluids.</summary>

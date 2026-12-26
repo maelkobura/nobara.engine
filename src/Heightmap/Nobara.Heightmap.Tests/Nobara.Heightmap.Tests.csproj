@@ -32,6 +32,8 @@
   <ItemGroup>
     <ProjectReference Include="..\Nobara.Heightmap\Nobara.Heightmap.csproj" />
     <ProjectReference Include="..\Nobara.Heightmap.Build\Nobara.Heightmap.Build.csproj" />
+    <ProjectReference Include="..\..\nFluid\Nobara.Fluid.World\Nobara.Fluid.World.csproj" />
+    <ProjectReference Include="..\..\nFluid\Nobara.Fluid.Build\Nobara.Fluid.Build.csproj" />
     <ProjectReference Include="..\..\nBlocks\Nobara.Blocks.Build\Nobara.Blocks.Build.csproj" />
     <ProjectReference Include="..\..\nItems\Nobara.Items.Build\Nobara.Items.Build.csproj" />
     <ProjectReference Include="..\..\..\tools\Nobara.ResourceCompiler\Nobara.ResourceCompiler.csproj" />

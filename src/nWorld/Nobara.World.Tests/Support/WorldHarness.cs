@@ -84,6 +84,9 @@ internal sealed class WorldHarness : IDisposable
 
     public ManualClock Clock { get; } = new();
 
+    /// <summary>Gets nWorld, once it is loaded.</summary>
+    public WorldModule? World { get; private set; }
+
     /// <summary>Gets the context of the generator module.</summary>
     public ModuleContext Context { get; private set; } = null!;
 
@@ -275,7 +278,7 @@ internal sealed class WorldHarness : IDisposable
     {
         FileDescriptorSet set = FileDescriptorSet.Parser.ParseFrom(CompiledModule.FromAssembly(typeof(WorldModule).Assembly.Location)!.Schemas);
         FileDescriptor schema = HillsReflection.Descriptor;
-        foreach (FileDescriptorProto file in set.File.Where(f => f.Name is "biome.proto" or "biome_map.proto" or "generator.proto" or "generation.proto" or "feature.proto" or "structure.proto" or "structure_template.proto" or "started_structure.proto").ToList())
+        foreach (FileDescriptorProto file in set.File.Where(f => f.Name is "biome.proto" or "biome_map.proto" or "generator.proto" or "generation.proto" or "feature.proto" or "structure.proto" or "structure_template.proto" or "started_structure.proto" or "template_export.proto").ToList())
         {
             set.File.Remove(file);
         }
@@ -340,7 +343,12 @@ internal sealed class WorldHarness : IDisposable
             (string Id, Type Type, Func<IModule> Create) real = RealModules.FirstOrDefault(m => m.Id == image.Id);
             if (real.Type is not null)
             {
-                return new LoadedModule(real.Type.Assembly, real.Create);
+                return new LoadedModule(real.Type.Assembly, () =>
+                {
+                    IModule created = real.Create();
+                    if (created is WorldModule world) harness.World = world;
+                    return created;
+                });
             }
 
             if (image.Id == TerrainId)

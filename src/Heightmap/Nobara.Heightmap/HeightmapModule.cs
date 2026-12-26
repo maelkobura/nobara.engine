@@ -49,7 +49,7 @@ public sealed class HeightmapModule : IModule
         generators.RegisterType(context, new GeneratorType(GeneratorTypeName)
             .WithBiomeParameters<HeightmapBiome>(BiomeType)
             .WithSettings<HeightmapSettings>(SettingsType)
-            .WithStages(stages => HeightmapStages.Declare(stages, blocks)));
+            .WithStages(stages => HeightmapStages.Declare(stages, context, blocks)));
     }
 
     // New settings in an open world would leave seams between its chunks.

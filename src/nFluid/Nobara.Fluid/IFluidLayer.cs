@@ -78,6 +78,25 @@ public interface IFluidLayer
     [HotPath]
     FluidCapacity GetCapacity(Chunk chunk, int localIndex);
 
+    /// <summary>Gets what the state of a block leaves to fluids, on any thread, once nFluid has started.</summary>
+    /// <param name="blockState">The index of the state.</param>
+    /// <returns>The capacity. For a shape that depends on the data of its block, it is the one of a block without data.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">No block has the state.</exception>
+    [HotPath]
+    FluidCapacity GetCapacity(uint blockState);
+
+    /// <summary>
+    /// Gives its fluid to a chunk that a provider makes, before it enters the
+    /// world (<see cref="IChunkContentProvider.Produce"/>), on any thread. The
+    /// simulation looks at the chunk once it is loaded: a mass at rest sleeps,
+    /// and any other one runs.
+    /// </summary>
+    /// <param name="content">The content of the chunk, whose blocks are there already.</param>
+    /// <param name="cells">The 32,768 cells, by local index. What is above the capacity of a cell is cut.</param>
+    /// <exception cref="ArgumentException"><paramref name="cells"/> does not hold one cell per block.</exception>
+    [HotPath]
+    void SetContent(ChunkContent content, ReadOnlySpan<FluidCell> cells);
+
     /// <summary>Replaces what a cell holds.</summary>
     /// <param name="grid">The grid.</param>
     /// <param name="position">The cell.</param>
