@@ -2,6 +2,8 @@
   "config": {
     "default": true,
     // Prose is not wrapped by hand.
-    "MD013": false
+    "MD013": false,
+    // The logo of a README follows the color scheme of the reader.
+    "MD033": { "allowed_elements": ["picture", "source", "img"] }
   }
 }
