@@ -1,5 +1,10 @@
 # nDebug
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo.png">
+  <img alt="nDebug" src="logo-light.png" width="265">
+</picture>
+
 This page is the module sheet of nDebug, the module of the debug user
 interface. It describes what the module provides to other modules and the
 rules it enforces. Terms are defined in [the
