@@ -1,5 +1,10 @@
 # nBlocks
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo.png">
+  <img alt="nBlocks" src="logo-light.png" width="284">
+</picture>
+
 This page is the module sheet of nBlocks, the block registry. It describes
 what the module provides to other modules and the rules it enforces. Terms
 are defined in [the glossary](https://github.com/NobaraEngine/docs/blob/main/explanation/glossary.md).
