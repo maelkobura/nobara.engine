@@ -9,4 +9,9 @@
   <Version>1.0.0</Version>
   <Level>platform</Level>
   <Side>both</Side>
+
+  <About>
+    <Logo>../icon.png</Logo>
+    <Banner>../banner.png</Banner>
+  </About>
 </NobaraModule>
