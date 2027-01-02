@@ -1,5 +1,10 @@
 # nInput
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo.png">
+  <img alt="nInput" src="logo-light.png" width="228">
+</picture>
+
 This page is the module sheet of nInput, the input module. It describes what
 the module provides to other modules and the rules it enforces. Terms are
 defined in [the glossary](https://github.com/NobaraEngine/docs/blob/main/explanation/glossary.md).
