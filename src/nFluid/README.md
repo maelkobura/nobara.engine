@@ -1,5 +1,10 @@
 # nFluid
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo.png">
+  <img alt="nFluid" src="logo-light.png" width="205">
+</picture>
+
 nFluid gives the cells of a grid a fluid beside their block: water, oil, lava,
 or any other that a module defines.
 
