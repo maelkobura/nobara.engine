@@ -1,5 +1,10 @@
 # nFrames
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo.png">
+  <img alt="nFrames" src="logo-light.png" width="288">
+</picture>
+
 This page is the module sheet of nFrames, the window module, and of its
 backend extensions nFrames.SDL2 and nFrames.Null. It describes what they
 provide to other modules and the rules they enforce. Terms are defined in [the
