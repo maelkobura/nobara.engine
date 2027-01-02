@@ -1,5 +1,10 @@
 # nSave
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo.png">
+  <img alt="nSave" src="logo-light.png" width="225">
+</picture>
+
 This page is the module sheet of nSave, the save module, and of its backend
 extension nSave.Disk. It describes what they provide to other modules and
 the rules they enforce. Terms are defined in [the
