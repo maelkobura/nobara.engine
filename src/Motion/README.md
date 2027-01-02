@@ -1,5 +1,10 @@
 # Motion
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo.png">
+  <img alt="Motion" src="logo-light.png" width="238">
+</picture>
+
 This page is the module sheet of Motion, the module that makes grids move.
 It describes what it provides to other modules and the rules it enforces.
 Terms are defined in [the glossary](https://github.com/NobaraEngine/docs/blob/main/explanation/glossary.md).
