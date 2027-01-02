@@ -1,5 +1,10 @@
 # UNGP
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo.png">
+  <img alt="UNGP" src="logo-light.png" width="431">
+</picture>
+
 This page is the module sheet of UNGP, the Universal Nobara Graphics
 Pipeline. It describes what the module provides to other modules and the
 rules it follows. Terms are defined in [the
