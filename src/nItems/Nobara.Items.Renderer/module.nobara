@@ -10,6 +10,11 @@
   <Level>platform</Level>
   <Side>client</Side>
 
+  <About>
+    <Logo>../icon.png</Logo>
+    <Banner>../banner.png</Banner>
+  </About>
+
   <Dependencies>
     <Module id="nobara.items" version="^1.0" />
     <Module id="nobara.renderer" version="^1.0" />

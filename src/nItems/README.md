@@ -1,5 +1,10 @@
 # nItems
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo.png">
+  <img alt="nItems" src="logo-light.png" width="238">
+</picture>
+
 This page is the module sheet of nItems, the item registry, and of its client
 extension nItems.Renderer, which shows items. It describes what the modules
 provide to other modules and the rules they enforce. Terms
