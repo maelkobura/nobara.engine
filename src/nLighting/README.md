@@ -1,5 +1,10 @@
 # nLighting
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo.png">
+  <img alt="nLighting" src="logo-light.png" width="306">
+</picture>
+
 nLighting computes the light of voxel grids: a sky channel and a block
 channel per block, the blocks that emit light and the blocks that filter it,
 the propagation of both channels from block to block within a budget per
