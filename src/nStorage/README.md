@@ -1,5 +1,10 @@
 # nStorage
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo.png">
+  <img alt="nStorage" src="logo-light.png" width="324">
+</picture>
+
 This page is the module sheet of nStorage, the toolkit for storing items. It
 describes what the module provides to other modules and the rules it
 enforces. Terms are defined in [the glossary](https://github.com/NobaraEngine/docs/blob/main/explanation/glossary.md).
