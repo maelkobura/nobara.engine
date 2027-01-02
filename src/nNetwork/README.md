@@ -1,5 +1,10 @@
 # nNetwork
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo.png">
+  <img alt="nNetwork" src="logo-light.png" width="334">
+</picture>
+
 This page is the module sheet of nNetwork, the network module. It describes
 what the module provides to other modules and the rules it enforces. Terms
 are defined in [the glossary](https://github.com/NobaraEngine/docs/blob/main/explanation/glossary.md).

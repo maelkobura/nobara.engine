@@ -10,6 +10,11 @@
   <Level>platform</Level>
   <Side>both</Side>
 
+  <About>
+    <Logo>../icon.png</Logo>
+    <Banner>../banner.png</Banner>
+  </About>
+
   <Dependencies>
     <Module id="nobara.context" version="^1.0" />
     <Module id="nobara.game" version="^1.0" optional="true" />
