@@ -1,5 +1,10 @@
 # Core
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo.png">
+  <img alt="Core" src="logo-light.png" width="360">
+</picture>
+
 This page is the module sheet of the core: what it provides to modules and
 to the entry point of a game, and the rules it enforces. The core is
 described in context in [the architecture page](https://github.com/NobaraEngine/docs/blob/main/explanation/architecture.md).
