@@ -10,6 +10,11 @@
   <Level>platform</Level>
   <Side>both</Side>
 
+  <About>
+    <Logo>../icon.png</Logo>
+    <Banner>../banner.png</Banner>
+  </About>
+
   <Dependencies>
     <Module id="nobara.physics" version="^1.0" />
     <Module id="nobara.voxel" version="^1.0" />
