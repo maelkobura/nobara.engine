@@ -10,6 +10,11 @@
   <Level>platform</Level>
   <Side>client</Side>
 
+  <About>
+    <Logo>../icon.png</Logo>
+    <Banner>../banner.png</Banner>
+  </About>
+
   <Dependencies>
     <Module id="nobara.frames" version="^1.0" />
   </Dependencies>

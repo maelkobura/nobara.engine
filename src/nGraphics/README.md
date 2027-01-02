@@ -1,5 +1,10 @@
 # nGraphics
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo.png">
+  <img alt="nGraphics" src="logo-light.png" width="347">
+</picture>
+
 This page is the module sheet of nGraphics, the rendering hardware interface,
 and of its backend extension nGraphics.OpenGL. It describes what they provide
 to other modules and the rules they enforce. Terms are defined in [the
