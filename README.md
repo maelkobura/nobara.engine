@@ -1,5 +1,10 @@
 # Nobara
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png">
+  <img alt="Nobara Engine" src="assets/logo-light.png" width="600">
+</picture>
+
 Nobara is a modular voxel game engine written in C# on .NET. A game is an
 assembly of modules on top of a small core.
 
@@ -46,3 +51,5 @@ Outside contributions are not accepted. The repository is public to be read.
 ## License
 
 [Mozilla Public License 2.0](LICENSE).
+
+The license grants no right to the Nobara name or logo.
