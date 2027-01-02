@@ -1,5 +1,10 @@
 # nWorld
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo.png">
+  <img alt="nWorld" src="logo-light.png" width="249">
+</picture>
+
 nWorld is the framework of world generation. It brings each chunk through the
 stages that a generator module writes, and holds the calculations that they are
 written with, which give the same bits on every machine, and the resources that
