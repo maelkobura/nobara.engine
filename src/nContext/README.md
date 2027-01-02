@@ -1,5 +1,10 @@
 # nContext
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo.png">
+  <img alt="nContext" src="logo-light.png" width="317">
+</picture>
+
 This page is the module sheet of nContext, the module that drives the states
 of the application and its world sessions. It describes what the module provides to other modules
 and the rules it enforces. Terms are defined in [the
