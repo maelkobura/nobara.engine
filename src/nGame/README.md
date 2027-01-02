@@ -1,5 +1,10 @@
 # nGame
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo.png">
+  <img alt="nGame" src="logo-light.png" width="235">
+</picture>
+
 This page is the module sheet of nGame, the master of the simulation tick. It
 describes what the module provides to other modules and the rules it
 enforces. Terms are defined in [the glossary](https://github.com/NobaraEngine/docs/blob/main/explanation/glossary.md).
