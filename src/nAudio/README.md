@@ -1,5 +1,10 @@
 # nAudio
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo.png">
+  <img alt="nAudio" src="logo-light.png" width="240">
+</picture>
+
 This page is the module sheet of nAudio, the audio module, and of its backend
 extension nAudio.OpenAL. It describes what they provide to other modules and
 the rules they enforce. Terms are defined in [the
